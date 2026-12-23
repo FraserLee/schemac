@@ -1,6 +1,8 @@
 // jshg -- JSON Schema to zero-dependency C23 structs, decoders and encoders.
 #include "base.h"
+#include "ir.h"
 #include "json.h"
+#include "schema.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,7 +13,9 @@ static void usage(void)
           "\n"
           "  -o <dir>       write <prefix>.h and <prefix>.c here (default .)\n"
           "  -p <prefix>    symbol and file prefix (default from schema name)\n"
-          "  --stats        report what the schema contains, generate nothing\n",
+          "  --stats        report what the schema contains, generate nothing\n"
+          "  --dump-ir      print the lowered type table, generate nothing\n"
+          "  --null-as-absent  decode JSON null as an absent field\n",
           stderr);
     exit(2);
 }
@@ -61,12 +65,18 @@ static void survey(const Json *v, Stats *st, int depth)
 
 int main(int argc, char **argv)
 {
-    const char *path   = nullptr;
-    bool        stats  = false;
+    const char *path    = nullptr;
+    const char *prefix  = "Jshg";
+    bool        stats   = false;
+    bool        dump_ir = false;
+    LowerOpts   opts    = {0};
 
     for (int i = 1; i < argc; i++) {
         Str arg = str_from(argv[i]);
-        if (str_eq(arg, S("--stats")))     stats = true;
+        if (str_eq(arg, S("--stats")))            stats = true;
+        else if (str_eq(arg, S("--dump-ir")))          dump_ir = true;
+        else if (str_eq(arg, S("--null-as-absent")))   opts.null_as_absent = true;
+        else if (str_eq(arg, S("-p")) && i + 1 < argc) prefix = argv[++i];
         else if (str_eq(arg, S("-h")) || str_eq(arg, S("--help"))) usage();
         else if (arg.n && arg.p[0] == '-') die("unknown option %s", argv[i]);
         else if (path) die("more than one schema given");
@@ -94,5 +104,16 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    die("code generation not wired up yet; try --stats");
+    Ir ir = ir_new(&a, str_from(prefix), 1 << 15);
+    schema_lower(&ir, root, opts);
+
+    if (dump_ir) {
+        Sb  b   = sb_new(&a);
+        ir_dump(&ir, &b);
+        Str out = sb_done(&b, &a);
+        fwrite(out.p, 1, (size_t)out.n, stdout);
+        return 0;
+    }
+
+    die("code generation not wired up yet; try --dump-ir or --stats");
 }
