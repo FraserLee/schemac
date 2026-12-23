@@ -37,14 +37,14 @@ static bool rejects(const char *text)
         char *buf = New(&a, char, (ptrdiff_t)strlen(text) + 1);
         memcpy(buf, text, strlen(text));
         parse(&a, buf);
-        _exit(0);                       // parsed, so the input was accepted
+        _exit(0); // parsed, so the input was accepted
     }
     int status = 0;
     waitpid(pid, &status, 0);
     return WIFEXITED(status) && WEXITSTATUS(status) == 1;
 }
 
-// --- cases ---
+// --- cases -------------------------------------------------------------------
 
 static void test_scalars(Arena *a)
 {
@@ -109,8 +109,8 @@ static void test_unescape(Arena *a)
         CHECK(v->kind == JSON_STR);
         CHECK(v->str.n == cases[i].want_n);
         CHECK(memcmp(v->str.p, cases[i].want, (size_t)cases[i].want_n) == 0);
-        CHECK(v->str.p[v->str.n] == 0);             // NUL-terminated in place
-        CHECK(v->str.n <= original - 2);            // never grew
+        CHECK(v->str.p[v->str.n] == 0); // NUL-terminated in place
+        CHECK(v->str.n <= original - 2); // never grew
         CHECK(v->str.p >= buf && v->str.p + v->str.n < buf + original);
     }
 }
@@ -126,29 +126,29 @@ static void test_canonical(Arena *a)
 static void test_rejects(void)
 {
     const char *bad[] = {
-        "{\"a\":1,}",                   // trailing comma in object
-        "[1,2,]",                       // trailing comma in array
-        "[1,,2]",                       // hole
-        "01",                           // leading zero
-        "-",                            // bare sign
-        "1.",                           // no digit after point
-        ".5",                           // no integer part
-        "1e",                           // empty exponent
+        "{\"a\":1,}", // trailing comma in object
+        "[1,2,]", // trailing comma in array
+        "[1,,2]", // hole
+        "01", // leading zero
+        "-", // bare sign
+        "1.", // no digit after point
+        ".5", // no integer part
+        "1e", // empty exponent
         "\"unterminated",
-        "\"\\q\"",                      // unknown escape
-        "\"\\u00\"",                    // truncated \u
-        "\"\\ud83d\"",                  // high surrogate alone
-        "\"\\udc00\"",                  // low surrogate alone
-        "\"raw\ncontrol\"",             // unescaped control character
-        "\"\xc3\x28\"",                 // invalid UTF-8 continuation
-        "\"\xc0\x80\"",                 // overlong encoding
-        "\"\xed\xa0\x80\"",             // UTF-8 encoded surrogate
-        "{\"a\":1,\"a\":2}",            // duplicate key
-        "{\"a\" 1}",                    // missing colon
-        "[1] [2]",                      // trailing content
-        "",                             // empty input
-        "tru",                          // truncated literal
-        "{",                            // truncated object
+        "\"\\q\"", // unknown escape
+        "\"\\u00\"", // truncated \u
+        "\"\\ud83d\"", // high surrogate alone
+        "\"\\udc00\"", // low surrogate alone
+        "\"raw\ncontrol\"", // unescaped control character
+        "\"\xc3\x28\"", // invalid UTF-8 continuation
+        "\"\xc0\x80\"", // overlong encoding
+        "\"\xed\xa0\x80\"", // UTF-8 encoded surrogate
+        "{\"a\":1,\"a\":2}", // duplicate key
+        "{\"a\" 1}", // missing colon
+        "[1] [2]", // trailing content
+        "", // empty input
+        "tru", // truncated literal
+        "{", // truncated object
     };
 
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
