@@ -1,0 +1,214 @@
+#include "base.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// --- arena -------------------------------------------------------------------
+
+Arena arena_new(size_t cap)
+{
+    char *mem = malloc(cap);
+    if (!mem) die("arena_new: out of memory reserving %zu bytes", cap);
+    return (Arena){mem, mem + cap};
+}
+
+void *arena_alloc(Arena *a, ptrdiff_t size, ptrdiff_t align, ptrdiff_t count)
+{
+    ptrdiff_t pad = -(uintptr_t)a->beg & (align - 1);
+    if (count > (a->end - a->beg - pad) / size)
+        die("arena exhausted: wanted %td bytes, %td left",
+            size * count, a->end - a->beg);
+    char *p = a->beg + pad;
+    a->beg += pad + size * count;
+    memset(p, 0, size * count);
+    return p;
+}
+
+// --- strings -----------------------------------------------------------------
+
+Str str_from(const char *cstr)
+{
+    return (Str){(char *)cstr, cstr ? (ptrdiff_t)strlen(cstr) : 0};
+}
+
+bool str_eq(Str a, Str b)
+{
+    return a.n == b.n && (a.n == 0 || memcmp(a.p, b.p, (size_t)a.n) == 0);
+}
+
+bool str_has_prefix(Str s, Str prefix)
+{
+    return s.n >= prefix.n && memcmp(s.p, prefix.p, (size_t)prefix.n) == 0;
+}
+
+Str str_cut(Str s, ptrdiff_t from)
+{
+    if (from >= s.n) return (Str){s.p + s.n, 0};
+    return (Str){s.p + from, s.n - from};
+}
+
+Str str_dup(Arena *a, Str s)
+{
+    char *p = New(a, char, s.n);
+    if (s.n) memcpy(p, s.p, (size_t)s.n);
+    return (Str){p, s.n};
+}
+
+Str str_cat(Arena *a, Str x, Str y)
+{
+    char *p = New(a, char, x.n + y.n);
+    if (x.n) memcpy(p, x.p, (size_t)x.n);
+    if (y.n) memcpy(p + x.n, y.p, (size_t)y.n);
+    return (Str){p, x.n + y.n};
+}
+
+char *str_cstr(Arena *a, Str s)
+{
+    char *p = New(a, char, s.n + 1);
+    if (s.n) memcpy(p, s.p, (size_t)s.n);
+    p[s.n] = 0;
+    return p;
+}
+
+// FNV-1a. Used for structural dedup of subschemas, not for anything adversarial.
+uint64_t str_hash(Str s)
+{
+    uint64_t h = 0xcbf29ce484222325u;
+    for (ptrdiff_t i = 0; i < s.n; i++) {
+        h ^= (uint8_t)s.p[i];
+        h *= 0x100000001b3u;
+    }
+    return h;
+}
+
+// --- builder -----------------------------------------------------------------
+
+enum { BLK_CAP = 4080 };
+
+struct Blk {
+    Blk      *next;
+    ptrdiff_t len;
+    char      buf[BLK_CAP];
+};
+
+Sb sb_new(Arena *a)
+{
+    Sb b = {.a = a};
+    b.head = b.tail = New(a, Blk, 1);
+    return b;
+}
+
+void sb_str(Sb *b, Str s)
+{
+    while (s.n > 0) {
+        if (b->tail->len == BLK_CAP) {
+            Blk *blk = New(b->a, Blk, 1);
+            b->tail->next = blk;
+            b->tail = blk;
+        }
+        ptrdiff_t room = BLK_CAP - b->tail->len;
+        ptrdiff_t take = s.n < room ? s.n : room;
+        memcpy(b->tail->buf + b->tail->len, s.p, (size_t)take);
+        b->tail->len += take;
+        b->len += take;
+        s = str_cut(s, take);
+    }
+}
+
+void sb_cstr(Sb *b, const char *s) { sb_str(b, str_from(s)); }
+void sb_ch(Sb *b, char c)          { sb_str(b, (Str){&c, 1}); }
+
+void sb_i64(Sb *b, int64_t v)
+{
+    char  tmp[24];
+    char *end = tmp + sizeof tmp;
+    char *p   = end;
+    // Negate into unsigned so INT64_MIN has no special case.
+    uint64_t u = v < 0 ? -(uint64_t)v : (uint64_t)v;
+    do { *--p = (char)('0' + u % 10); u /= 10; } while (u);
+    if (v < 0) *--p = '-';
+    sb_str(b, (Str){p, end - p});
+}
+
+void sb_f64(Sb *b, double v)
+{
+    char tmp[32];
+    int  n = snprintf(tmp, sizeof tmp, "%.17g", v);
+    sb_str(b, (Str){tmp, n});
+}
+
+void sb_fmt(Sb *b, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    for (const char *p = fmt; *p; p++) {
+        if (*p != '%') { sb_ch(b, *p); continue; }
+        switch (*++p) {
+        case 's': sb_cstr(b, va_arg(ap, const char *));      break;
+        case 'S': sb_str(b, va_arg(ap, Str));                break;
+        case 'd': sb_i64(b, va_arg(ap, int));                break;
+        case 'l': sb_i64(b, va_arg(ap, int64_t));            break;
+        case 'f': sb_f64(b, va_arg(ap, double));             break;
+        case 'c': sb_ch(b, (char)va_arg(ap, int));           break;
+        case '%': sb_ch(b, '%');                             break;
+        default:  die("sb_fmt: bad verb %%%c", *p);
+        }
+    }
+    va_end(ap);
+}
+
+Str sb_done(Sb *b, Arena *a)
+{
+    char *p = New(a, char, b->len + 1);
+    ptrdiff_t at = 0;
+    for (Blk *blk = b->head; blk; blk = blk->next) {
+        memcpy(p + at, blk->buf, (size_t)blk->len);
+        at += blk->len;
+    }
+    p[at] = 0;
+    return (Str){p, at};
+}
+
+// --- files -------------------------------------------------------------------
+
+Str read_file(Arena *a, const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) die("cannot open %s", path);
+    if (fseek(f, 0, SEEK_END) != 0) die("cannot seek %s", path);
+    long size = ftell(f);
+    if (size < 0) die("cannot size %s", path);
+    rewind(f);
+
+    char *buf = New(a, char, (ptrdiff_t)size + 1);
+    if (size && fread(buf, 1, (size_t)size, f) != (size_t)size)
+        die("short read on %s", path);
+    fclose(f);
+    buf[size] = 0;
+    return (Str){buf, (ptrdiff_t)size};
+}
+
+// --- diagnostics -------------------------------------------------------------
+
+[[noreturn]] void die(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    fputs("jshg: ", stderr);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+    exit(1);
+}
+
+void warn(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    fputs("jshg: warning: ", stderr);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+}
