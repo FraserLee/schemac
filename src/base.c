@@ -38,22 +38,10 @@ bool str_eq(Str a, Str b)
     return a.n == b.n && (a.n == 0 || memcmp(a.p, b.p, (size_t)a.n) == 0);
 }
 
-bool str_has_prefix(Str s, Str prefix)
-{
-    return s.n >= prefix.n && memcmp(s.p, prefix.p, (size_t)prefix.n) == 0;
-}
-
 Str str_cut(Str s, ptrdiff_t from)
 {
     if (from >= s.n) return (Str){s.p + s.n, 0};
     return (Str){s.p + from, s.n - from};
-}
-
-Str str_dup(Arena *a, Str s)
-{
-    char *p = New(a, char, s.n);
-    if (s.n) memcpy(p, s.p, (size_t)s.n);
-    return (Str){p, s.n};
 }
 
 Str str_cat(Arena *a, Str x, Str y)
@@ -62,14 +50,6 @@ Str str_cat(Arena *a, Str x, Str y)
     if (x.n) memcpy(p, x.p, (size_t)x.n);
     if (y.n) memcpy(p + x.n, y.p, (size_t)y.n);
     return (Str){p, x.n + y.n};
-}
-
-char *str_cstr(Arena *a, Str s)
-{
-    char *p = New(a, char, s.n + 1);
-    if (s.n) memcpy(p, s.p, (size_t)s.n);
-    p[s.n] = 0;
-    return p;
 }
 
 // FNV-1a. Used for structural dedup of subschemas, not for anything adversarial.
@@ -201,14 +181,4 @@ Str read_file(Arena *a, const char *path)
     fputc('\n', stderr);
     va_end(ap);
     exit(1);
-}
-
-void warn(const char *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    fputs("jshg: warning: ", stderr);
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
-    va_end(ap);
 }

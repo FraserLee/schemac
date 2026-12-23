@@ -21,9 +21,6 @@ void  *arena_alloc (Arena *a, ptrdiff_t size, ptrdiff_t align, ptrdiff_t count);
 
 #define New(a, T, n) ((T *)arena_alloc((a), sizeof(T), alignof(T), (n)))
 
-// Arenas are values: save one by copy, restore by assignment. Everything
-// allocated in between is released by that assignment.
-
 // --- strings -----------------------------------------------------------------
 //
 // Not NUL-terminated unless a function says so. Points into the input buffer
@@ -38,11 +35,8 @@ typedef struct {
 
 Str       str_from       (const char *cstr);
 bool      str_eq         (Str a, Str b);
-bool      str_has_prefix (Str s, Str prefix);
-Str       str_cut        (Str s, ptrdiff_t from);   // s[from..]
-Str       str_dup        (Arena *a, Str s);
+Str       str_cut        (Str s, ptrdiff_t from); // s[from..]
 Str       str_cat        (Arena *a, Str x, Str y);
-char     *str_cstr       (Arena *a, Str s);         // NUL-terminated, for libc
 uint64_t  str_hash       (Str s);
 
 // --- builder -----------------------------------------------------------------
@@ -64,7 +58,7 @@ void sb_cstr (Sb *b, const char *s);
 void sb_ch   (Sb *b, char c);
 void sb_i64  (Sb *b, int64_t v);
 void sb_f64  (Sb *b, double v);
-Str  sb_done (Sb *b, Arena *a);                     // flatten to one Str
+Str  sb_done (Sb *b, Arena *a); // flatten to one Str
 
 // %s char*, %S Str, %d int, %l int64_t, %f double, %c char, %% percent.
 // Deliberately not printf: no format-string surprises, no varargs promotion
@@ -80,6 +74,5 @@ Str read_file (Arena *a, const char *path);
 // --- diagnostics -------------------------------------------------------------
 
 [[noreturn]] void die  (const char *fmt, ...);
-             void warn (const char *fmt, ...);
 
 #endif

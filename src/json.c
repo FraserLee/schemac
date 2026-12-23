@@ -7,7 +7,7 @@ enum { MAX_DEPTH = 512 };
 
 typedef struct {
     char       *p, *end;
-    char       *base;                 // for reporting byte offsets
+    char       *base; // for reporting byte offsets
     const char *file;
     int         depth;
 } P;
@@ -154,8 +154,8 @@ static Str parse_string(P *s)
         default: s->p = r - 1; bad(s, "unknown escape");
         }
     }
-    s->p = r + 1;                       // past the closing quote
-    *w   = 0;                           // fits: w is at or before that quote
+    s->p = r + 1; // past the closing quote
+    *w   = 0; // fits: w is at or before that quote
     return (Str){start, w - start};
 }
 
@@ -280,7 +280,7 @@ static int32_t count_elems(P *s, char open)
     P      save  = *s;
     char   close = open == '{' ? '}' : ']';
     int32_t n    = 0;
-    s->p++;                           // past the opening bracket
+    s->p++; // past the opening bracket
     ws(s);
     if (peek(s) == close) { *s = save; return 0; }
     for (;;) {
@@ -397,18 +397,6 @@ Json *json_get(const Json *v, Str key)
 }
 
 bool json_has(const Json *v, Str key) { return json_get(v, key) != nullptr; }
-
-Str json_want_str(const Json *v, const char *what)
-{
-    if (!v || v->kind != JSON_STR) die("%s: expected a string", what);
-    return v->str;
-}
-
-int64_t json_want_int(const Json *v, const char *what)
-{
-    if (!v || v->kind != JSON_NUM || !v->is_int) die("%s: expected an integer", what);
-    return v->num.i;
-}
 
 // --- canonical ---------------------------------------------------------------
 

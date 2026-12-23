@@ -19,7 +19,7 @@ typedef enum : uint8_t {
 typedef struct Json Json;
 struct Json {
     JsonKind kind;
-    bool     is_int;                  // JSON_NUM written without '.', 'e', 'E'
+    bool     is_int; // JSON_NUM written without '.', 'e', 'E'
     union {
         bool   boolean;
         struct { double f; int64_t i; } num;
@@ -38,11 +38,6 @@ Json *json_parse (Arena *a, Str text, const char *filename);
 // Null when absent or when `v` is not an object.
 Json *json_get   (const Json *v, Str key);
 bool  json_has   (const Json *v, Str key);
-
-// Die if the node is the wrong kind: the schema either has the shape we require
-// or the generator has no business guessing.
-Str      json_want_str (const Json *v, const char *what);
-int64_t  json_want_int (const Json *v, const char *what);
 
 // Re-serialises minified; keys structural dedup of inline subschemas.
 Str      json_canonical (Arena *a, const Json *v);
