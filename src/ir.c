@@ -1,0 +1,450 @@
+#include "ir.h"
+
+#include <string.h>
+
+// How eagerly a shared subschema gets hoisted out of its use site and given a
+// name. Repeating a two-field shape inline reads better than sending the reader
+// to a separate definition, so small shapes have to earn their name by being
+// used often.
+enum {
+    HOIST_MIN_FIELDS = 3, // shared structs this big get a name
+    HOIST_USES_ALWAYS = 4, // ...or any shape used this often
+};
+
+// --- table -------------------------------------------------------------------
+
+typedef struct DedupSlot {
+    uint64_t hash;
+    Str      canonical;
+    TypeId   id;
+} DedupSlot;
+
+Ir ir_new(Arena *a, Str prefix, int32_t cap)
+{
+    Ir ir = {
+        .a        = a,
+        .prefix   = prefix,
+        .cap      = cap,
+        .types    = New(a, Type, cap),
+        .slot_cap = cap * 4, // keep the load factor well under half
+    };
+    ir.slots = New(a, DedupSlot, ir.slot_cap);
+    ir.n     = 1; // index 0 is NO_TYPE
+    return ir;
+}
+
+TypeId ir_add(Ir *ir, TypeKind kind)
+{
+    if (ir->n >= ir->cap) die("type table full (%d); schema far larger than expected", ir->cap);
+    TypeId id = (TypeId)ir->n++;
+    ir->types[id] = (Type){.kind = kind};
+    return id;
+}
+
+Type *ir_at(Ir *ir, TypeId id)
+{
+    if (id == NO_TYPE || (int32_t)id >= ir->n) die("bad TypeId %u", id);
+    return &ir->types[id];
+}
+
+// --- dedup -------------------------------------------------------------------
+
+static int32_t slot_of(Ir *ir, Str canonical, uint64_t h)
+{
+    int32_t mask = ir->slot_cap - 1;
+    int32_t i    = (int32_t)(h & (uint64_t)mask);
+    for (;;) {
+        DedupSlot *s = &ir->slots[i];
+        if (s->id == NO_TYPE) return i; // empty
+        if (s->hash == h && str_eq(s->canonical, canonical)) return i;
+        i = (i + 1) & mask;
+    }
+}
+
+TypeId ir_lookup(Ir *ir, Str canonical)
+{
+    return ir->slots[slot_of(ir, canonical, str_hash(canonical))].id;
+}
+
+void ir_intern(Ir *ir, Str canonical, TypeId id)
+{
+    uint64_t   h = str_hash(canonical);
+    DedupSlot *s = &ir->slots[slot_of(ir, canonical, h)];
+    if (s->id != NO_TYPE) return; // first wins
+    *s = (DedupSlot){h, canonical, id};
+}
+
+void ir_add_alias(Ir *ir, TypeId id, Str name)
+{
+    Type *t = ir_at(ir, id);
+    for (int32_t i = 0; i < t->n_aliases; i++)
+        if (str_eq(t->aliases[i], name)) return;
+    // Aliases are few -- a handful across a whole schema -- so a fresh copy per
+    // addition costs less than carrying a capacity around.
+    Str *grown = New(ir->a, Str, t->n_aliases + 1);
+    for (int32_t i = 0; i < t->n_aliases; i++) grown[i] = t->aliases[i];
+    grown[t->n_aliases] = name;
+    t->aliases = grown;
+    t->n_aliases++;
+}
+
+// --- graph -------------------------------------------------------------------
+
+static int32_t child_count(Ir *ir, TypeId id)
+{
+    Type *t = ir_at(ir, id);
+    switch (t->kind) {
+    case T_STRUCT: return t->st.n + (t->st.extra != NO_TYPE ? 1 : 0);
+    case T_UNION:  return t->un.n;
+    case T_ARRAY:  return 1;
+    case T_MAP:    return 1;
+    default:       return 0;
+    }
+}
+
+static TypeId child_at(Ir *ir, TypeId id, int32_t i)
+{
+    Type *t = ir_at(ir, id);
+    switch (t->kind) {
+    case T_STRUCT: return i < t->st.n ? t->st.fields[i].type : t->st.extra;
+    case T_UNION:  return t->un.variants[i].type;
+    case T_ARRAY:  return t->arr.elem;
+    case T_MAP:    return t->map.val;
+    default:       die("type %u has no children", id);
+    }
+}
+
+// Tarjan, iteratively: the type graph is shallow but a schema is attacker-
+// supplied input to a build tool, and blowing the C stack is a poor diagnostic.
+void ir_mark_cycles(Ir *ir)
+{
+    Arena scratch = *ir->a;
+
+    int32_t *index   = New(&scratch, int32_t, ir->n);
+    int32_t *lowlink = New(&scratch, int32_t, ir->n);
+    bool    *on_stk  = New(&scratch, bool,    ir->n);
+    TypeId  *stk     = New(&scratch, TypeId,  ir->n);
+    TypeId  *call    = New(&scratch, TypeId,  ir->n + 1);
+    int32_t *cursor  = New(&scratch, int32_t, ir->n + 1);
+
+    for (int32_t i = 0; i < ir->n; i++) index[i] = -1;
+
+    int32_t next = 0, sp = 0;
+
+    for (TypeId root = 1; root < (TypeId)ir->n; root++) {
+        if (index[root] != -1) continue;
+
+        int32_t depth = 0;
+        call[depth]   = root;
+        cursor[depth] = 0;
+        index[root]   = lowlink[root] = next++;
+        stk[sp++]     = root;
+        on_stk[root]  = true;
+
+        while (depth >= 0) {
+            TypeId v = call[depth];
+
+            if (cursor[depth] < child_count(ir, v)) {
+                TypeId w = child_at(ir, v, cursor[depth]++);
+                if (w == NO_TYPE) continue;
+                if (index[w] == -1) {
+                    index[w] = lowlink[w] = next++;
+                    stk[sp++] = w;
+                    on_stk[w] = true;
+                    call[++depth]  = w;
+                    cursor[depth]  = 0;
+                } else if (on_stk[w]) {
+                    if (index[w] < lowlink[v]) lowlink[v] = index[w];
+                }
+                continue;
+            }
+
+            // v is finished: close its component, then fold into its parent.
+            if (lowlink[v] == index[v]) {
+                int32_t members = 0, base = sp;
+                do { base--; members++; } while (stk[base] != v);
+                // A component is cyclic if it has more than one member, or one
+                // member that points at itself.
+                bool cyclic = members > 1;
+                if (!cyclic) {
+                    for (int32_t i = 0; i < child_count(ir, v); i++)
+                        if (child_at(ir, v, i) == v) cyclic = true;
+                }
+                for (int32_t i = base; i < sp; i++) {
+                    on_stk[stk[i]] = false;
+                    if (cyclic) ir->types[stk[i]].in_cycle = true;
+                }
+                sp = base;
+            }
+            depth--;
+            if (depth >= 0) {
+                TypeId parent = call[depth];
+                if (lowlink[v] < lowlink[parent]) lowlink[parent] = lowlink[v];
+            }
+        }
+    }
+}
+
+// --- naming ------------------------------------------------------------------
+
+static const char *kind_name(TypeKind k)
+{
+    switch (k) {
+    case T_BOOL:   return "bool";
+    case T_INT:    return "int";
+    case T_NUM:    return "num";
+    case T_STR:    return "str";
+    case T_BYTES:  return "bytes";
+    case T_RAW:    return "raw";
+    case T_ENUM:   return "enum";
+    case T_ARRAY:  return "array";
+    case T_MAP:    return "map";
+    case T_STRUCT: return "struct";
+    case T_UNION:  return "union";
+    }
+    return "?";
+}
+
+
+static bool wants_name(const Type *t)
+{
+    if (t->is_def || t->in_cycle) return true;
+    // A union carries a tag enum of its own, which has nowhere to live unless
+    // the union is named.
+    if (t->kind == T_UNION) return true;
+    if (t->kind != T_STRUCT && t->kind != T_ENUM) return false;
+    if (t->uses >= HOIST_USES_ALWAYS) return true;
+    if (t->uses >= 2 && t->kind == T_ENUM) return true;
+    return t->uses >= 2 && t->kind == T_STRUCT && t->st.n >= HOIST_MIN_FIELDS;
+}
+
+// Path segments that say how a subschema was reached rather than what it is.
+static bool noise(Str seg)
+{
+    static const char *skip[] = {"$defs", "definitions", "properties",
+                                 "additionalProperties", "allOf", "then", "else",
+                                 "items", "anyOf", "oneOf"};
+    for (size_t i = 0; i < sizeof skip / sizeof *skip; i++)
+        if (str_eq(seg, str_from(skip[i]))) return true;
+    // A branch or element index says nothing about the type.
+    bool all_digits = seg.n > 0;
+    for (ptrdiff_t i = 0; i < seg.n; i++)
+        if (seg.p[i] < '0' || seg.p[i] > '9') all_digits = false;
+    return all_digits;
+}
+
+static void append_pascal(Sb *b, Str seg)
+{
+    bool upper = true;
+    for (ptrdiff_t i = 0; i < seg.n; i++) {
+        char c = seg.p[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9'))) {
+            upper = true; // '.', '/', '-', '_' all break
+            continue;
+        }
+        if (upper && c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        sb_ch(b, c);
+        upper = false;
+    }
+}
+
+// A type reached from many places should not be named after whichever of them
+// happened to be lowered first: `{const: "2.0"}` appears under 36 different
+// requests, and calling it McpCallToolRequest_Jsonrpc tells the reader
+// something false. Shared types take just the leaf segment -- McpJsonrpc --
+// and the collision pass sorts out the rest.
+static Str name_from_path(Ir *ir, Str path, bool leaf_only)
+{
+    Sb b = sb_new(ir->a);
+    sb_str(&b, ir->prefix);
+
+    if (leaf_only) {
+        ptrdiff_t cut = path.n;
+        for (ptrdiff_t i = path.n; i-- > 0;) {
+            if (path.p[i] != '/') continue;
+            Str seg = {path.p + i + 1, cut - i - 1};
+            if (seg.n && !noise(seg)) {
+                append_pascal(&b, seg);
+                return sb_done(&b, ir->a);
+            }
+            cut = i;
+        }
+    }
+
+    // Split on '/', keeping the first meaningful segment attached to the rest
+    // with an underscore so the owning definition stays readable.
+    ptrdiff_t start = 0;
+    int32_t   kept  = 0;
+    for (ptrdiff_t i = 0; i <= path.n; i++) {
+        if (i != path.n && path.p[i] != '/') continue;
+        Str seg = {path.p + start, i - start};
+        start   = i + 1;
+        if (seg.n == 0 || str_eq(seg, S("#"))) continue;
+        if (str_eq(seg, S("items")))      { sb_cstr(&b, "_Item"); kept++; continue; }
+        if (str_eq(seg, S("anyOf")) ||
+            str_eq(seg, S("oneOf")))      { sb_cstr(&b, "_Alt");  kept++; continue; }
+        if (noise(seg)) continue;
+
+        if (kept == 1) sb_ch(&b, '_');
+        append_pascal(&b, seg);
+        kept++;
+    }
+    if (kept == 0) sb_cstr(&b, "Anon");
+    return sb_done(&b, ir->a);
+}
+
+static bool name_taken(const Ir *ir, Str name, TypeId except)
+{
+    for (TypeId i = 1; i < (TypeId)ir->n; i++) {
+        if (i == except) continue;
+        if (str_eq(ir->types[i].name, name)) return true;
+        for (int32_t k = 0; k < ir->types[i].n_aliases; k++)
+            if (str_eq(ir->types[i].aliases[k], name)) return true;
+    }
+    return false;
+}
+
+// Variant names come from the branch types, so they can only be settled once
+// those have names. An unnamed inline branch falls back to its kind, which is
+// what distinguishes it in a union of scalars.
+static void name_variants(Ir *ir)
+{
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->kind != T_UNION) continue;
+        for (int32_t i = 0; i < t->un.n; i++) {
+            Variant *v = &t->un.variants[i];
+            if (v->cname.n) continue;
+            if (v->disc_value.n) { v->cname = v->disc_value; continue; }
+
+            Str bn = ir->types[v->type].name;
+            if (bn.n > ir->prefix.n && str_eq((Str){bn.p, ir->prefix.n}, ir->prefix))
+                v->cname = str_cut(bn, ir->prefix.n);
+            else if (bn.n)
+                v->cname = bn;
+            else
+                v->cname = str_from(kind_name(ir->types[v->type].kind));
+        }
+    }
+}
+
+void ir_assign_names(Ir *ir)
+{
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!wants_name(t)) { t->name = (Str){0}; continue; }
+        if (t->name.n == 0)
+            t->name = name_from_path(ir, t->path, !t->is_def && t->uses >= 2);
+    }
+
+    // Two definitions that sanitise to the same C identifier are genuinely
+    // ambiguous; picking one silently would be worse than refusing.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!t->is_def || t->name.n == 0) continue;
+        for (TypeId j = id + 1; j < (TypeId)ir->n; j++)
+            if (ir->types[j].is_def && str_eq(ir->types[j].name, t->name))
+                die("definitions %.*s and %.*s both map to the C name %.*s",
+                    (int)t->path.n, t->path.p,
+                    (int)ir->types[j].path.n, ir->types[j].path.p,
+                    (int)t->name.n, t->name.p);
+    }
+
+    // Resolve collisions by getting more specific, not by counting: a leaf name
+    // that clashes falls back to its full path, and only a clash between two
+    // full paths earns a numeric suffix. A definition never yields its name --
+    // it is the one the schema's reader will go looking for.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->name.n == 0 || t->is_def) continue;
+        if (!name_taken(ir, t->name, id)) continue;
+
+        Str full = name_from_path(ir, t->path, false);
+        if (!name_taken(ir, full, id)) { t->name = full; continue; }
+
+        for (int32_t suffix = 2;; suffix++) {
+            Sb b = sb_new(ir->a);
+            sb_str(&b, full);
+            sb_ch(&b, '_');
+            sb_i64(&b, suffix);
+            Str candidate = sb_done(&b, ir->a);
+            if (!name_taken(ir, candidate, id)) { t->name = candidate; break; }
+        }
+    }
+
+    name_variants(ir);
+}
+
+// --- dump --------------------------------------------------------------------
+
+static void dump_ref(Ir *ir, Sb *b, TypeId id)
+{
+    if (id == NO_TYPE) { sb_cstr(b, "-"); return; }
+    Type *t = ir_at(ir, id);
+    if (t->name.n) sb_str(b, t->name);
+    else           sb_fmt(b, "%s#%d", kind_name(t->kind), (int)id);
+}
+
+void ir_dump(Ir *ir, Sb *b)
+{
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        sb_fmt(b, "#%d %s", (int)id, kind_name(t->kind));
+        if (t->name.n)  sb_fmt(b, " %S", t->name);
+        for (int32_t i = 0; i < t->n_aliases; i++)
+            sb_fmt(b, " = %S", t->aliases[i]);
+        if (t->is_def)  sb_cstr(b, " [def]");
+        if (t->in_cycle)sb_cstr(b, " [cyclic]");
+        sb_fmt(b, " uses=%d", t->uses);
+        if (t->path.n)  sb_fmt(b, "  %S", t->path);
+        sb_ch(b, '\n');
+
+        switch (t->kind) {
+        case T_STRUCT:
+            for (int32_t i = 0; i < t->st.n; i++) {
+                Field *f = &t->st.fields[i];
+                sb_fmt(b, "      %S%s%s: ", f->json,
+                       f->required ? "" : "?", f->nullable ? " null" : "");
+                dump_ref(ir, b, f->type);
+                sb_ch(b, '\n');
+            }
+            if (t->st.extra != NO_TYPE) {
+                sb_cstr(b, "      <extra>: ");
+                dump_ref(ir, b, t->st.extra);
+                sb_ch(b, '\n');
+            }
+            if (t->st.keep_raw) sb_cstr(b, "      <keeps raw>\n");
+            if (t->st.closed)   sb_cstr(b, "      <closed>\n");
+            break;
+        case T_UNION:
+            if (t->un.disc_prop.n) sb_fmt(b, "      <tag: %S>\n", t->un.disc_prop);
+            for (int32_t i = 0; i < t->un.n; i++) {
+                sb_fmt(b, "      | %S = ", t->un.variants[i].cname);
+                dump_ref(ir, b, t->un.variants[i].type);
+                if (t->un.variants[i].disc_value.n)
+                    sb_fmt(b, "  <\"%S\">", t->un.variants[i].disc_value);
+                sb_ch(b, '\n');
+            }
+            break;
+        case T_ARRAY:
+            sb_cstr(b, "      elem: ");
+            dump_ref(ir, b, t->arr.elem);
+            if (t->arr.max_items >= 0) sb_fmt(b, "  max=%l", t->arr.max_items);
+            sb_ch(b, '\n');
+            break;
+        case T_MAP:
+            sb_cstr(b, "      val: ");
+            dump_ref(ir, b, t->map.val);
+            sb_ch(b, '\n');
+            break;
+        case T_ENUM:
+            for (int32_t i = 0; i < t->en.n; i++)
+                sb_fmt(b, "      %S = \"%S\"\n", t->en.names[i], t->en.values[i]);
+            break;
+        default:
+            break;
+        }
+    }
+    sb_fmt(b, "\n%d types\n", ir->n - 1);
+}
