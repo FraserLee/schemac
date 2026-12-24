@@ -13,8 +13,6 @@
 #include "err.h"
 #include "hooks.h"
 
-// Validation defaults off under NDEBUG. Define SCHEMAC_VALIDATE=1 for
-// untrusted input, or set it explicitly to override the default.
 #ifndef SCHEMAC_VALIDATE
 #  ifdef NDEBUG
 #    define SCHEMAC_VALIDATE 0
