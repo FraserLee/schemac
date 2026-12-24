@@ -5,7 +5,7 @@
 //#end
 
 // --- scan --------------------------------------------------------------------
-// Resumable, read-only scan for container counts and JSON validation.
+// Read-only scan for container counts and JSON validation.
 
 // Decode four hex digits; the caller checks that all four bytes exist.
 static uint32_t schemac__hex4(const char *p)
@@ -36,8 +36,7 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c)
 }
 #endif
 
-static inline const char *schemac__run_end(const char *p, const char *end,
-                                           int validating)
+static inline char *schemac__run_end(char *p, char *end)
 {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     while (end - p >= 8) {
@@ -45,11 +44,11 @@ static inline const char *schemac__run_end(const char *p, const char *end,
         memcpy(&v, p, 8);
 
         uint64_t stop = schemac__has_byte(v, '"') | schemac__has_byte(v, '\\');
-        if (validating) {
-            // Check control and non-ASCII bytes separately.
-            stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
-            stop |= v & SCHEMAC__HIGHS;
-        }
+#if SCHEMAC_VALIDATE
+        // Check control and non-ASCII bytes separately.
+        stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
+        stop |= v & SCHEMAC__HIGHS;
+#endif
         // Borrow can mark bytes above a match; the lowest marked byte is exact.
         if (stop) return p + (__builtin_ctzll(stop) >> 3);
         p += 8;
@@ -59,12 +58,11 @@ static inline const char *schemac__run_end(const char *p, const char *end,
     while (p < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\') break;
-        if (validating && (c < 0x20 || c >= 0x80)) break;
+        if (SCHEMAC_VALIDATE && (c < 0x20 || c >= 0x80)) break;
         p++;
     }
     return p;
 }
-
 
 // Validate an escape, including any surrogate pair, and return its end.
 // p starts immediately after the backslash.
@@ -131,7 +129,7 @@ static char *schemac__str_end(char *p, char *end)
 {
     if (p >= end || *p != '"') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
     p++;
-    while ((p = (char *)schemac__run_end(p, end, SCHEMAC_VALIDATE)) < end) {
+    while ((p = schemac__run_end(p, end)) < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"') return p + 1;
         p = c == '\\' ? schemac__esc_end(p + 1, end)
@@ -357,7 +355,7 @@ SCHEMAC__API struct SchemacStr schemac__str(struct Schemac__Dec *d)
     while (1) {
         // Copy unescaped runs in bulk.
         char *run = r;
-        while ((r = (char *)schemac__run_end(r, end, SCHEMAC_VALIDATE)) < end) {
+        while ((r = schemac__run_end(r, end)) < end) {
             unsigned char c = (unsigned char)*r;
             if (c == '"' || c == '\\') break;
             r = schemac__utf8_end(r, end); // a control byte, or multi-byte

@@ -267,13 +267,10 @@ void js_decode_schema(char *buf,
 
 size_t js_encode_schema(const struct JsSchema *v, char *out, size_t cap);
 
-// Caller-supplied decode failure hook. Must longjmp or abort to stop decoding.
-// at identifies the failure location; encoding uses the separate hook below.
-void js_fail(const char *at, enum JsErr err);
-
-// Like js_fail, this hook must not return normally.
-// what names the invalid value or key.
-void js_enc_fail(const char *what, enum JsErr err);
+// Caller-supplied failure hooks. Neither may return: longjmp or abort.
+// Decoding passes where it failed; encoding names the invalid value or key.
+[[noreturn]] void js_fail(const char *at, enum JsErr err);
+[[noreturn]] void js_enc_fail(const char *what, enum JsErr err);
 
 #ifdef __cplusplus
 }
@@ -298,12 +295,8 @@ struct JsStr { char *p; uint32_t n; };
 #  define JS_MAX_DEPTH 512
 #endif
 
-#ifndef SCHEMAC__JS_FAIL
-#  define SCHEMAC__JS_FAIL(at, err) js_fail((at), (err))
-#endif
-#ifndef SCHEMAC__JS_ENC_FAIL
-#  define SCHEMAC__JS_ENC_FAIL(what, err) js_enc_fail((what), (err))
-#endif
+#define SCHEMAC__JS_FAIL(at, err) js_fail((at), (err))
+#define SCHEMAC__JS_ENC_FAIL(what, err) js_enc_fail((what), (err))
 
 // --- memory ------------------------------------------------------------------
 
@@ -324,22 +317,15 @@ static inline void *schemac__js_alloc(
     struct JsArena *a, size_t size, size_t align, size_t n
 ) {
     size_t want = size * n;
-    if (n && want / n != size) {
-        SCHEMAC__JS_FAIL(a->beg, JS_ERR_SPACE);
-        return NULL;
-    }
+    if (n && want / n != size) SCHEMAC__JS_FAIL(a->beg, JS_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
     if (want + pad > (size_t)(a->end - a->beg)) {
-        if (!a->grow || !a->grow(a, want + align)) {
+        if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__JS_FAIL(a->beg, JS_ERR_SPACE);
-            return NULL;
-        }
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-        if (want + pad > (size_t)(a->end - a->beg)) {
+        if (want + pad > (size_t)(a->end - a->beg))
             SCHEMAC__JS_FAIL(a->beg, JS_ERR_SPACE);
-            return NULL;
-        }
     }
     char *p = a->beg + pad;
     a->beg += pad + want;
@@ -364,7 +350,7 @@ static inline void *schemac__js_alloc(
 struct Schemac__JsCount {
     uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
-    uint32_t n;   // members; UINT32_MAX until the container closes
+    uint32_t n;   // members
 };
 
 // Stack entry for an open container.
@@ -376,24 +362,17 @@ struct Schemac__JsOpen {
 
 struct Schemac__JsDec {
     char                  *p, *end;
-    char                  *base; // for reporting offsets
+    char                  *base; // counts are offsets from here
     struct JsArena   *perm, *scratch;
 
-    // Iterative scanner for container counts and extents, run on demand.
-    char                  *scan_p;
+    // Container counts and extents, scanned on demand, and the scan's stack.
     struct Schemac__JsCount *counts;
     uint32_t               count_n, count_cap, count_at;
     struct Schemac__JsOpen  *open;
     uint32_t               open_cap;
-    int                    scan_depth;
-    uint8_t                scan_done;
-
-    // Nonzero inside preserved regions; decoded values must not overwrite input.
-    uint32_t               keep_depth;
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-// Scanning starts on demand.
 [[maybe_unused]] static void schemac__js_dec_init(struct Schemac__JsDec *d,
                                                   char *buf,
                                                   size_t n,
@@ -406,12 +385,14 @@ struct Schemac__JsDec {
 // Checks that nothing follows the value the parse read. Validation only.
 [[maybe_unused]] static void schemac__js_dec_finish(struct Schemac__JsDec *d);
 
+static inline char *schemac__js_ws_end(char *p, char *end) {
+    for (; p < end; p++)
+        if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') break;
+    return p;
+}
+
 static inline void schemac__js_ws(struct Schemac__JsDec *d) {
-    while (d->p < d->end) {
-        char c = *d->p;
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') break;
-        d->p++;
-    }
+    d->p = schemac__js_ws_end(d->p, d->end);
 }
 
 static inline void schemac__js_byte(struct Schemac__JsDec *d, char c) {
@@ -423,8 +404,8 @@ static inline void schemac__js_byte(struct Schemac__JsDec *d, char c) {
     d->p++;
 }
 
-// Decode and NUL-terminate a string in place, or in perm inside kept regions.
-// The writer never overtakes the reader.
+// Decode and NUL-terminate a string in place: the writer never overtakes the
+// reader.
 [[maybe_unused]] static struct JsStr schemac__js_str(struct Schemac__JsDec *d);
 [[maybe_unused]] static int64_t schemac__js_i64(struct Schemac__JsDec *d);
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
@@ -520,7 +501,7 @@ void js_heap_free(struct JsArena *a);
 #include <float.h>
 
 // --- scan --------------------------------------------------------------------
-// Resumable, read-only scan for container counts and JSON validation.
+// Read-only scan for container counts and JSON validation.
 
 // Decode four hex digits; the caller checks that all four bytes exist.
 static uint32_t schemac__js_hex4(const char *p) {
@@ -531,21 +512,10 @@ static uint32_t schemac__js_hex4(const char *p) {
         if      (c >= '0' && c <= '9') x = (uint32_t)(c - '0');
         else if (c >= 'a' && c <= 'f') x = (uint32_t)(c - 'a' + 10);
         else if (c >= 'A' && c <= 'F') x = (uint32_t)(c - 'A' + 10);
-        else {
-            SCHEMAC__JS_FAIL(p + i, JS_ERR_SYNTAX);
-            return 0;
-        }
+        else SCHEMAC__JS_FAIL(p + i, JS_ERR_SYNTAX);
         v = (v << 4) | x;
     }
     return v;
-}
-
-static void schemac__js_scan_ws(struct Schemac__JsDec *d) {
-    while (d->scan_p < d->end) {
-        char c = *d->scan_p;
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') break;
-        d->scan_p++;
-    }
 }
 
 // Find the first quote or backslash, eight bytes at a time when supported.
@@ -560,20 +530,18 @@ static inline uint64_t schemac__js_has_byte(uint64_t v, unsigned char c) {
 }
 #endif
 
-static inline const char *schemac__js_run_end(
-    const char *p, const char *end, int validating
-) {
+static inline char *schemac__js_run_end(char *p, char *end) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     while (end - p >= 8) {
         uint64_t v;
         memcpy(&v, p, 8);
 
         uint64_t stop = schemac__js_has_byte(v, '"') | schemac__js_has_byte(v, '\\');
-        if (validating) {
-            // Check control and non-ASCII bytes separately.
-            stop |= (v - SCHEMAC__JS_ONES * 0x20) & ~v & SCHEMAC__JS_HIGHS;
-            stop |= v & SCHEMAC__JS_HIGHS;
-        }
+#if JS_VALIDATE
+        // Check control and non-ASCII bytes separately.
+        stop |= (v - SCHEMAC__JS_ONES * 0x20) & ~v & SCHEMAC__JS_HIGHS;
+        stop |= v & SCHEMAC__JS_HIGHS;
+#endif
         // Borrow can mark bytes above a match; the lowest marked byte is exact.
         if (stop) return p + (__builtin_ctzll(stop) >> 3);
         p += 8;
@@ -583,7 +551,7 @@ static inline const char *schemac__js_run_end(
     while (p < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\') break;
-        if (validating && (c < 0x20 || c >= 0x80)) break;
+        if (JS_VALIDATE && (c < 0x20 || c >= 0x80)) break;
         p++;
     }
     return p;
@@ -592,42 +560,27 @@ static inline const char *schemac__js_run_end(
 // Validate an escape, including any surrogate pair, and return its end.
 // p starts immediately after the backslash.
 static char *schemac__js_esc_end(char *p, char *end) {
-    if (p >= end) {
-        SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        return end;
-    }
+    if (p >= end) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
 #if JS_VALIDATE
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
         return p + 1;
     case 'u': {
-        if (end - p < 5) {
-            SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-            return end;
-        }
+        if (end - p < 5) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
         uint32_t cp = schemac__js_hex4(p + 1);
         if (cp >= 0xD800 && cp <= 0xDBFF) {
-            if (end - p < 11 || p[5] != '\\' || p[6] != 'u') {
+            if (end - p < 11 || p[5] != '\\' || p[6] != 'u')
                 SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
-                return end;
-            }
             uint32_t lo = schemac__js_hex4(p + 7);
-            if (lo < 0xDC00 || lo > 0xDFFF) {
-                SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
-                return end;
-            }
+            if (lo < 0xDC00 || lo > 0xDFFF) SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
             return p + 11;
         }
-        if (cp >= 0xDC00 && cp <= 0xDFFF) {
-            SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
-            return end;
-        }
+        if (cp >= 0xDC00 && cp <= 0xDFFF) SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
         return p + 5;
     }
     default:
         SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        return end;
     }
 #else
     return p + (*p == 'u' ? 5 : 1);
@@ -641,34 +594,20 @@ static char *schemac__js_utf8_end(char *p, char *end) {
     int           extra;
     uint32_t      cp;
 
-    if (c < 0x20) {
-        SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        return end;
-    }
+    if (c < 0x20) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
     if      (c >= 0xC2 && c <= 0xDF) { extra = 1; cp = c & 0x1Fu; }
     else if (c >= 0xE0 && c <= 0xEF) { extra = 2; cp = c & 0x0Fu; }
     else if (c >= 0xF0 && c <= 0xF4) { extra = 3; cp = c & 0x07u; }
-    else {
-        SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
-        return end;
-    }
-    if (p + extra >= end) {
-        SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
-        return end;
-    }
+    else SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
+    if (p + extra >= end) SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
     for (int i = 1; i <= extra; i++) {
         unsigned char cc = (unsigned char)p[i];
-        if ((cc & 0xC0) != 0x80) {
-            SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
-            return end;
-        }
+        if ((cc & 0xC0) != 0x80) SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
         cp = (cp << 6) | (cc & 0x3Fu);
     }
     if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
-        (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) {
+        (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
-        return end;
-    }
     return p + extra + 1;
 #else
     (void)end;
@@ -676,60 +615,41 @@ static char *schemac__js_utf8_end(char *p, char *end) {
 #endif
 }
 
-// Scan a string without writing. Validate escapes and UTF-8 when enabled;
-// report whether the string contains an escape.
-static char *schemac__js_str_end(char *p, char *end, bool *escaped) {
-    if (p >= end || *p != '"') {
-        SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        return end;
-    }
+// Scan a string without writing. Validate escapes and UTF-8 when enabled.
+static char *schemac__js_str_end(char *p, char *end) {
+    if (p >= end || *p != '"') SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
     p++;
-    while ((p = (char *)schemac__js_run_end(p, end, JS_VALIDATE)) < end) {
+    while ((p = schemac__js_run_end(p, end)) < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"') return p + 1;
-        if (c == '\\') {
-            if (escaped) *escaped = true;
-            p = schemac__js_esc_end(p + 1, end);
-            continue;
-        }
-        p = schemac__js_utf8_end(p, end);
+        p = c == '\\' ? schemac__js_esc_end(p + 1, end)
+                      : schemac__js_utf8_end(p, end);
     }
     SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-    return end;
 }
 
 // Validate JSON number syntax and return its end.
 static char *schemac__js_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
 #if JS_VALIDATE
-    if (p >= end) {
-        SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        return end;
-    }
+    if (p >= end) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
     if (*p == '0') {
         p++;
     } else {
-        if (*p < '1' || *p > '9') {
-            SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-            return end;
-        }
+        if (*p < '1' || *p > '9') SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
         while (p < end && *p >= '0' && *p <= '9') p++;
     }
     if (p < end && *p == '.') {
         p++;
-        if (p >= end || *p < '0' || *p > '9') {
+        if (p >= end || *p < '0' || *p > '9')
             SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-            return end;
-        }
         while (p < end && *p >= '0' && *p <= '9') p++;
     }
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9') {
+        if (p >= end || *p < '0' || *p > '9')
             SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-            return end;
-        }
         while (p < end && *p >= '0' && *p <= '9') p++;
     }
 #else
@@ -747,10 +667,8 @@ static char *schemac__js_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
 #if JS_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0) {
+    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
         SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        return end;
-    }
 #else
     (void)lit;
     (void)end;
@@ -758,120 +676,74 @@ static char *schemac__js_lit_end(
     return p + n;
 }
 
-// Grow scanner tables geometrically in the arena. Old storage remains until
-// arena reset; all reads use the current pointers in d.
-#define SCHEMAC__JS_SEED 16 // enough for ordinary traffic to never grow at all
-
-// Tables grow only when length equals capacity.
-static void *schemac__js_regrow(struct JsArena *a,
-                                const void *old,
-                                size_t size,
-                                size_t align,
-                                uint32_t have,
-                                uint32_t want
+// Double a full scanner table in scratch. Old storage remains until the arena
+// resets; all reads use the current pointers in d.
+static void *schemac__js_grow_table(
+    struct JsArena *a, const void *old, uint32_t *cap, size_t size, size_t align
 ) {
-    void *p = schemac__js_alloc(a, size, align, want);
-    if (have) memcpy(p, old, (size_t)have * size);
+    uint32_t n = *cap ? *cap * 2 : 16; // ordinary traffic never grows past 16
+    void    *p = schemac__js_alloc(a, size, align, n);
+    if (*cap) memcpy(p, old, *cap * size);
+    *cap = n;
     return p;
 }
 
 // Explicit cast for generated C++ headers.
-#define SCHEMAC__JS_REGROW(a, T, p, have, want)                                   \
-    ((T *)schemac__js_regrow((a), (p), sizeof(T), alignof(T), (have), (want)))
+#define SCHEMAC__JS_GROW_TABLE(d, T, v, cap)                                      \
+    ((T *)schemac__js_grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
 
-static void schemac__js_counts_room(struct Schemac__JsDec *d) {
-    if (d->count_n < d->count_cap) return;
-    uint32_t cap = d->count_cap ? d->count_cap * 2 : SCHEMAC__JS_SEED;
-    d->counts = SCHEMAC__JS_REGROW(d->scratch, struct Schemac__JsCount, d->counts,
-                                d->count_cap, cap);
-    d->count_cap = cap;
-}
-
-static void schemac__js_open_room(struct Schemac__JsDec *d) {
-    if ((uint32_t)d->scan_depth < d->open_cap) return;
-    uint32_t cap = d->open_cap ? d->open_cap * 2 : SCHEMAC__JS_SEED;
-    d->open = SCHEMAC__JS_REGROW(d->scratch, struct Schemac__JsOpen, d->open,
-                              d->open_cap, cap);
-    d->open_cap = cap;
-}
-
-// Advances the scanner by one member or one close, then returns.
-static void schemac__js_scan_step(struct Schemac__JsDec *d) {
-    schemac__js_scan_ws(d);
-
-    if (d->scan_depth > 0) {
-        int  top   = d->scan_depth - 1;
-        char close = d->open[top].obj ? '}' : ']';
-
-        if (d->scan_p < d->end && *d->scan_p == close) {
-            d->scan_p++;
-            d->counts[d->open[top].slot].end = (uint32_t)(d->scan_p - d->base);
-            d->counts[d->open[top].slot].n = d->open[top].len;
-            if (--d->scan_depth == 0) d->scan_done = 1;
-            return;
-        }
-        if (d->open[top].len > 0) {
-            if (d->scan_p >= d->end || *d->scan_p != ',') {
-                SCHEMAC__JS_FAIL(d->scan_p, JS_ERR_SYNTAX);
-                return;
+// Scan the value at the cursor without moving it, recording the extent and
+// member count of every container in it.
+static void schemac__js_scan(struct Schemac__JsDec *d) {
+    char *p = d->p, *end = d->end;
+    int   depth = 0;
+    do {
+        p = schemac__js_ws_end(p, end);
+        if (depth > 0) {
+            struct Schemac__JsOpen *top = &d->open[depth - 1];
+            if (p < end && *p == (top->obj ? '}' : ']')) {
+                p++;
+                d->counts[top->slot].end = (uint32_t)(p - d->base);
+                d->counts[top->slot].n   = top->len;
+                depth--;
+                continue;
             }
-            d->scan_p++;
-            schemac__js_scan_ws(d);
-        }
-        if (d->open[top].obj) {
-            d->scan_p = schemac__js_str_end(d->scan_p, d->end, NULL);
-            schemac__js_scan_ws(d);
-            if (d->scan_p >= d->end || *d->scan_p != ':') {
-                SCHEMAC__JS_FAIL(d->scan_p, JS_ERR_SYNTAX);
-                return;
+            if (top->len > 0) {
+                if (p >= end || *p != ',') SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
+                p = schemac__js_ws_end(p + 1, end);
             }
-            d->scan_p++;
-            schemac__js_scan_ws(d);
+            if (top->obj) {
+                p = schemac__js_ws_end(schemac__js_str_end(p, end), end);
+                if (p >= end || *p != ':') SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
+                p = schemac__js_ws_end(p + 1, end);
+            }
+            top->len++;
         }
-        d->open[top].len++;
-    }
+        if (p >= end) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
 
-    if (d->scan_p >= d->end) {
-        SCHEMAC__JS_FAIL(d->scan_p, JS_ERR_SYNTAX);
-        return;
-    }
-
-    switch (*d->scan_p) {
-    case '{':
-    case '[': {
-        if (d->scan_depth >= JS_MAX_DEPTH) {
-            SCHEMAC__JS_FAIL(d->scan_p, JS_ERR_DEPTH);
-            return;
+        switch (*p) {
+        case '{':
+        case '[': {
+            if (depth >= JS_MAX_DEPTH) SCHEMAC__JS_FAIL(p, JS_ERR_DEPTH);
+            if (d->count_n == d->count_cap)
+                d->counts = SCHEMAC__JS_GROW_TABLE(d, struct Schemac__JsCount,
+                                                d->counts, d->count_cap);
+            if ((uint32_t)depth == d->open_cap)
+                d->open = SCHEMAC__JS_GROW_TABLE(d, struct Schemac__JsOpen, d->open,
+                                              d->open_cap);
+            d->counts[d->count_n].at = (uint32_t)(p - d->base);
+            d->open[depth++] = (struct Schemac__JsOpen){
+                .slot = d->count_n++, .obj = *p == '{'};
+            p++;
+            break;
         }
-        schemac__js_counts_room(d);
-        schemac__js_open_room(d);
-        uint32_t slot = d->count_n++;
-        d->counts[slot].at = (uint32_t)(d->scan_p - d->base);
-        d->counts[slot].n  = UINT32_MAX;
-
-        d->open[d->scan_depth] = (struct Schemac__JsOpen){
-            .slot = slot, .obj = *d->scan_p == '{'};
-        d->scan_depth++;
-        d->scan_p++;
-        return;
-    }
-    case '"':
-        d->scan_p = schemac__js_str_end(d->scan_p, d->end, NULL);
-        break;
-    case 't':
-        d->scan_p = schemac__js_lit_end(d->scan_p, d->end, "true", 4);
-        break;
-    case 'f':
-        d->scan_p = schemac__js_lit_end(d->scan_p, d->end, "false", 5);
-        break;
-    case 'n':
-        d->scan_p = schemac__js_lit_end(d->scan_p, d->end, "null", 4);
-        break;
-    default:
-        d->scan_p = schemac__js_num_end(d->scan_p, d->end);
-        break;
-    }
-    if (d->scan_depth == 0) d->scan_done = 1;
+        case '"': p = schemac__js_str_end(p, end);             break;
+        case 't': p = schemac__js_lit_end(p, end, "true", 4);  break;
+        case 'f': p = schemac__js_lit_end(p, end, "false", 5); break;
+        case 'n': p = schemac__js_lit_end(p, end, "null", 4);  break;
+        default:  p = schemac__js_num_end(p, end);             break;
+        }
+    } while (depth);
 }
 
 [[maybe_unused]] static void schemac__js_dec_init(struct Schemac__JsDec *d,
@@ -882,20 +754,11 @@ static void schemac__js_scan_step(struct Schemac__JsDec *d) {
 ) {
     *d = (struct Schemac__JsDec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
-        .scan_p = buf,
     };
 }
 
-// Scan the current container and record all nested containers.
-static void schemac__js_scan_here(struct Schemac__JsDec *d) {
-    d->scan_p     = d->p;
-    d->scan_depth = 0;
-    d->scan_done  = 0;
-    while (!d->scan_done) schemac__js_scan_step(d);
-}
-
 // Return the current container's count and extent, scanning if needed.
-static struct Schemac__JsCount *schemac__js_container_at_cursor(
+static struct Schemac__JsCount *schemac__js_container(
     struct Schemac__JsDec *d
 ) {
     uint32_t want = (uint32_t)(d->p - d->base);
@@ -907,20 +770,15 @@ static struct Schemac__JsCount *schemac__js_container_at_cursor(
         return &d->counts[d->count_at];
 
     uint32_t slot = d->count_n;
-    schemac__js_scan_here(d);
-    if (slot >= d->count_n || d->counts[slot].at != want ||
-        d->counts[slot].n == UINT32_MAX) {
-        SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-        return NULL;
-    }
+    schemac__js_scan(d);
+    if (slot == d->count_n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX); // a scalar
     d->count_at = slot;
     return &d->counts[slot];
 }
 
 [[maybe_unused]] static uint32_t schemac__js_count(struct Schemac__JsDec *d) {
     schemac__js_ws(d);
-    struct Schemac__JsCount *c = schemac__js_container_at_cursor(d);
-    return c ? c->n : 0;
+    return schemac__js_container(d)->n;
 }
 
 // Parsing and scanning validated the value; check for trailing data.
@@ -953,27 +811,8 @@ static char *schemac__js_utf8_put(char *w, uint32_t cp) {
     return w;
 }
 
-static bool schemac__js_skip_string(struct Schemac__JsDec *d);
-
-// Copy a preserved string to perm, then unescape it with the shared decoder.
-static struct JsStr schemac__js_str_kept(struct Schemac__JsDec *d) {
-    char *start = d->p;
-    (void)schemac__js_skip_string(d);
-    uint32_t n = (uint32_t)(d->p - start); // both quotes included
-
-    char *copy = SCHEMAC__JS_NEW(d->perm, char, n);
-    memcpy(copy, start, n);
-
-    struct Schemac__JsDec tmp = *d;
-    tmp.p          = copy;
-    tmp.end        = copy + n;
-    tmp.keep_depth = 0;
-    return schemac__js_str(&tmp);
-}
-
 [[maybe_unused]] static struct JsStr schemac__js_str(struct Schemac__JsDec *d) {
     schemac__js_ws(d);
-    if (d->keep_depth) return schemac__js_str_kept(d);
     schemac__js_byte(d, '"');
 
     char *end = d->end; // nothing below moves it, and the scan reads it often
@@ -981,7 +820,7 @@ static struct JsStr schemac__js_str_kept(struct Schemac__JsDec *d) {
     while (1) {
         // Copy unescaped runs in bulk.
         char *run = r;
-        while ((r = (char *)schemac__js_run_end(r, end, JS_VALIDATE)) < end) {
+        while ((r = schemac__js_run_end(r, end)) < end) {
             unsigned char c = (unsigned char)*r;
             if (c == '"' || c == '\\') break;
             r = schemac__js_utf8_end(r, end); // a control byte, or multi-byte
@@ -990,17 +829,11 @@ static struct JsStr schemac__js_str_kept(struct Schemac__JsDec *d) {
             if (w != run) memmove(w, run, (size_t)(r - run));
             w += r - run;
         }
-        if (r >= end) {
-            SCHEMAC__JS_FAIL(r, JS_ERR_SYNTAX);
-            return (struct JsStr){};
-        }
+        if (r >= end) SCHEMAC__JS_FAIL(r, JS_ERR_SYNTAX);
         if (*r == '"') break;
 
         r++; // past the backslash
-        if (r >= end) {
-            SCHEMAC__JS_FAIL(r, JS_ERR_SYNTAX);
-            return (struct JsStr){};
-        }
+        if (r >= end) SCHEMAC__JS_FAIL(r, JS_ERR_SYNTAX);
         switch (*r++) {
         case '"':  *w++ = '"';  break;
         case '\\': *w++ = '\\'; break;
@@ -1011,10 +844,7 @@ static struct JsStr schemac__js_str_kept(struct Schemac__JsDec *d) {
         case 'r':  *w++ = '\r'; break;
         case 't':  *w++ = '\t'; break;
         case 'u': {
-            if (r + 4 > end) {
-                SCHEMAC__JS_FAIL(r, JS_ERR_SYNTAX);
-                return (struct JsStr){};
-            }
+            if (r + 4 > end) SCHEMAC__JS_FAIL(r, JS_ERR_SYNTAX);
             uint32_t cp = schemac__js_hex4(r);
             r += 4;
             // Preserve \u0000 as six bytes so C strings round-trip without truncation.
@@ -1024,27 +854,21 @@ static struct JsStr schemac__js_str_kept(struct Schemac__JsDec *d) {
                 break;
             }
             if (cp >= 0xD800 && cp <= 0xDBFF) {
-                if (r + 6 > end || r[0] != '\\' || r[1] != 'u') {
+                if (r + 6 > end || r[0] != '\\' || r[1] != 'u')
                     SCHEMAC__JS_FAIL(r, JS_ERR_UTF8);
-                    return (struct JsStr){};
-                }
                 uint32_t lo = schemac__js_hex4(r + 2);
-                if (lo < 0xDC00 || lo > 0xDFFF) {
+                if (lo < 0xDC00 || lo > 0xDFFF)
                     SCHEMAC__JS_FAIL(r, JS_ERR_UTF8);
-                    return (struct JsStr){};
-                }
                 cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                 r += 6;
             } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
                 SCHEMAC__JS_FAIL(r, JS_ERR_UTF8);
-                return (struct JsStr){};
             }
             w = schemac__js_utf8_put(w, cp);
             break;
         }
         default:
             SCHEMAC__JS_FAIL(r - 1, JS_ERR_SYNTAX);
-            return (struct JsStr){};
         }
     }
 
@@ -1068,34 +892,33 @@ static inline void schemac__js_number_head(struct Schemac__JsDec *d) {
 #endif
 }
 
-[[maybe_unused]] static int64_t schemac__js_i64(struct Schemac__JsDec *d) {
-    schemac__js_ws(d);
-    int neg = 0;
-    if (d->p < d->end && *d->p == '-') {
-        neg = 1;
-        d->p++;
-    }
+// Read a decimal magnitude, saturating at UINT64_MAX; validation rejects that.
+static uint64_t schemac__js_digits(struct Schemac__JsDec *d) {
     schemac__js_number_head(d);
-    uint64_t u = 0;
-    int      over = 0;
+    uint64_t u    = 0;
+    bool     over = false;
     while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
         uint64_t digit = (uint64_t)(*d->p++ - '0');
-        if (u > (UINT64_MAX - digit) / 10) {
-            over = 1;
-            continue;
-        }
-        u = u * 10 + digit;
+        over |= u > (UINT64_MAX - digit) / 10;
+        u     = over ? UINT64_MAX : u * 10 + digit;
     }
+#if JS_VALIDATE
+    if (over) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
+#endif
+    return u;
+}
+
+[[maybe_unused]] static int64_t schemac__js_i64(struct Schemac__JsDec *d) {
+    schemac__js_ws(d);
+    bool neg = d->p < d->end && *d->p == '-';
+    d->p += neg;
+    uint64_t u = schemac__js_digits(d);
 
     // Check the magnitude as unsigned: INT64_MIN has no signed positive value.
-    uint64_t limit = neg ? (uint64_t)INT64_MAX + 1 : (uint64_t)INT64_MAX;
+    uint64_t limit = (uint64_t)INT64_MAX + neg;
 #if JS_VALIDATE
-    if (over || u > limit) {
-        SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-        return 0;
-    }
+    if (u > limit) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #else
-    (void)over;
     if (u > limit) u = limit;
 #endif
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
@@ -1107,20 +930,15 @@ static const double schemac__js_pow10_exact[] = {
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
-// Macros allow generated headers to #undef these names.
-#define SCHEMAC__JS_POW10_EXACT_MAX       22
-#define SCHEMAC__JS_MANTISSA_EXACT_DIGITS 19
-
 [[maybe_unused]] static double schemac__js_f64(struct Schemac__JsDec *d) {
+    enum { SCHEMAC__JS_POW10_EXACT_MAX = 22, SCHEMAC__JS_MANTISSA_EXACT_DIGITS = 19 };
+
     schemac__js_ws(d);
     const char *start = d->p;
     (void)start; // only the validating build reports on it
 
-    int neg = 0;
-    if (d->p < d->end && *d->p == '-') {
-        neg = 1;
-        d->p++;
-    }
+    bool neg = d->p < d->end && *d->p == '-';
+    d->p += neg;
 
     // Accumulate the mantissa in uint64; excess digits adjust the exponent.
     schemac__js_number_head(d);
@@ -1138,10 +956,8 @@ static const double schemac__js_pow10_exact[] = {
     if (d->p < d->end && *d->p == '.') {
         d->p++;
 #if JS_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9') {
+        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
             SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-            return 0;
-        }
 #endif
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (digits < SCHEMAC__JS_MANTISSA_EXACT_DIGITS) {
@@ -1153,10 +969,8 @@ static const double schemac__js_pow10_exact[] = {
         }
     }
 #if JS_VALIDATE
-    if (digits == 0 && mant == 0 && d->p == start + neg) {
+    if (digits == 0 && mant == 0 && d->p == start + neg)
         SCHEMAC__JS_FAIL(start, JS_ERR_TYPE);
-        return 0;
-    }
 #endif
     if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
         d->p++;
@@ -1164,10 +978,8 @@ static const double schemac__js_pow10_exact[] = {
         if (d->p < d->end && (*d->p == '+' || *d->p == '-'))
             esign = (*d->p++ == '-') ? -1 : 1;
 #if JS_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9') {
+        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
             SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-            return 0;
-        }
 #endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
@@ -1223,29 +1035,15 @@ static const double schemac__js_pow10_exact[] = {
 
 // --- spans -------------------------------------------------------------------
 
-// Scan without modifying raw bytes; report whether an escape was present.
-static bool schemac__js_skip_string(struct Schemac__JsDec *d) {
-    bool escaped = false;
-    d->p = schemac__js_str_end(d->p, d->end, &escaped);
-    return escaped;
-}
-
 // Walks one value without writing anything, keeping the count cursor in step.
 [[maybe_unused]] static void schemac__js_skip(struct Schemac__JsDec *d) {
     schemac__js_ws(d);
-    if (d->p >= d->end) {
-        SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-        return;
-    }
+    if (d->p >= d->end) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
 
     switch (*d->p) {
     case '{':
-    case '[': {
-        struct Schemac__JsCount *c = schemac__js_container_at_cursor(d);
-        if (c) d->p = d->base + c->end;
-        return;
-    }
-    case '"': schemac__js_skip_string(d);                           return;
+    case '[': d->p = d->base + schemac__js_container(d)->end; return;
+    case '"': d->p = schemac__js_str_end(d->p, d->end);             return;
     case 't': d->p = schemac__js_lit_end(d->p, d->end, "true", 4);  return;
     case 'f': d->p = schemac__js_lit_end(d->p, d->end, "false", 5); return;
     case 'n': d->p = schemac__js_lit_end(d->p, d->end, "null", 4);  return;
@@ -1255,19 +1053,17 @@ static bool schemac__js_skip_string(struct Schemac__JsDec *d) {
 
 [[maybe_unused]] static struct JsStr schemac__js_key(struct Schemac__JsDec *d) {
     schemac__js_ws(d);
-    char    *start   = d->p;
-    bool     escaped = schemac__js_skip_string(d);
-    char    *body    = start + 1;
-    uint32_t n       = (uint32_t)(d->p - start - 2);
-
-    if (!escaped) return (struct JsStr){body, n};
+    char *start = d->p;
+    d->p = schemac__js_str_end(start, d->end);
+    uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    if (!memchr(start, '\\', n)) return (struct JsStr){start + 1, n - 2};
 
     // Unescape in scratch to preserve the input.
-    char *copy = SCHEMAC__JS_NEW(d->scratch, char, n + 2);
-    memcpy(copy, start, n + 2);
+    char *copy = SCHEMAC__JS_NEW(d->scratch, char, n);
+    memcpy(copy, start, n);
     struct Schemac__JsDec tmp = *d;
     tmp.p   = copy;
-    tmp.end = copy + n + 2;
+    tmp.end = copy + n;
     return schemac__js_str(&tmp);
 }
 
