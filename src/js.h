@@ -958,6 +958,12 @@ static void js__scan_literal(struct Js__Dec *d, const char *lit, size_t n)
 // Doubling copies, because the arena cannot resize in place and the entries
 // have to stay contiguous for the cursor to walk. Every read goes through
 // d->counts, so moving them is invisible to the scan in progress.
+//
+// A bump arena cannot reclaim what it hands out, so each generation before the
+// last is stranded -- 12,096 bytes of the 24,384 that message reserves. That is
+// deliberate, not a leak: the alternative is a pre-pass over the document to
+// count containers before reserving for them, and it buys 12 KB against the
+// 700 KB the per-byte reservation cost.
 static void js__counts_room(struct Js__Dec *d)
 {
     if (d->count_n < d->count_cap) return;
