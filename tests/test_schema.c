@@ -9,7 +9,7 @@
 
 #include "check.h"
 
-static Ir lower_text(Arena *a, const char *text)
+static Ir lower_at(Arena *a, const char *text, Str base)
 {
     ptrdiff_t n   = (ptrdiff_t)strlen(text);
     char     *buf = New(a, char, n + 1);
@@ -19,9 +19,14 @@ static Ir lower_text(Arena *a, const char *text)
     Ir        ir   = ir_new(a, S("T"), S("T"));
     Refs     *refs = New(a, Refs, 1);
     *refs = refs_new(a, 1 << 10);
-    refs_index(refs, root, S("file:<test>"));
-    schema_lower(&ir, root, S("file:<test>"), refs);
+    refs_index(refs, root, base);
+    schema_lower(&ir, root, base, refs);
     return ir;
+}
+
+static Ir lower_text(Arena *a, const char *text)
+{
+    return lower_at(a, text, S("file:<test>"));
 }
 
 static TypeId by_name(Ir *ir, const char *name)
@@ -287,6 +292,19 @@ static void test_conventions(Arena *a)
     CHECK(ir_at(&ir, field_of(&ir, w, "spec")->type)->st.keep_raw);
 }
 
+static void test_root_names(Arena *a)
+{
+    const char *obj = "{\"type\":\"object\"}";
+    Ir ir = lower_at(a, obj, S("file:schemas/reply.json"));
+    CHECK(by_name(&ir, "TReply") != NO_TYPE);
+    ir = lower_at(a, obj, S("https://example.com/tool.schema.json"));
+    CHECK(by_name(&ir, "TToolSchema") != NO_TYPE);
+    ir = lower_at(a, obj, S("https://example.com/shape"));
+    CHECK(by_name(&ir, "TShape") != NO_TYPE);
+    ir = lower_at(a, obj, S("file:.json"));
+    CHECK(by_name(&ir, "TRoot") != NO_TYPE);
+}
+
 static void test_discriminator(Arena *a)
 {
     // Both spellings: OpenAPI 3's object with a mapping, and Swagger 2's bare
@@ -364,6 +382,7 @@ int main(void)
     test_scalars_and_arrays(&a);
     test_names_are_unique(&a);
     test_conventions(&a);
+    test_root_names(&a);
     test_discriminator(&a);
     test_pattern_warning(&a);
 

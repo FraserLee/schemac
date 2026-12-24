@@ -1103,8 +1103,8 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         }
     }
 
-    // Name root types from the final $id segment. A nonzero type tag indicates a
-    // present type keyword.
+    // Name root types from the final $id segment, less its extension. A nonzero
+    // type tag indicates a present type keyword.
     if (o->type.kind || o->properties || o->anyOf ||
         o->allOf) {
         TypeId id = lower(&l, root, S("#"), base);
@@ -1114,6 +1114,8 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
             ptrdiff_t cut = base.n;
             while (cut > 0 && base.p[cut - 1] != '/' && base.p[cut - 1] != ':') cut--;
             Str leaf = str_cut(base, cut);
+            for (ptrdiff_t i = leaf.n; i-- > 0;)
+                if (leaf.p[i] == '.') { leaf.n = i; break; }
             t->name = leaf.n ? def_cname(a, ir->prefix, leaf)
                              : str_cat(a, ir->prefix, S("Root"));
         }
