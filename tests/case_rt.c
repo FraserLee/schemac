@@ -13,14 +13,14 @@ static const char *const errname[] = {
 #include "errname.h"
 };
 
-void sc_fail(const char *at, enum ScErr err)
+void schemac_sc_fail_hook(const char *at, enum ScErr err)
 {
     (void)at;
     printf("!%s\n", errname[err]);
     exit(0);
 }
 
-void sc_enc_fail(const char *what, enum ScErr err)
+void schemac_sc_enc_fail_hook(const char *what, enum ScErr err)
 {
     printf("!%s %s\n", errname[err], what);
     exit(0);

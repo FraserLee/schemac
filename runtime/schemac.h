@@ -32,9 +32,9 @@
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-#define SCHEMAC__FAIL(at, err) schemac_fail((at), (err))
+#define SCHEMAC__FAIL(at, err) schemac_fail_hook((at), (err))
 //#opt SCHEMAC__ENC_FAIL
-#define SCHEMAC__ENC_FAIL(what, err) schemac_enc_fail((what), (err))
+#define SCHEMAC__ENC_FAIL(what, err) schemac_enc_fail_hook((what), (err))
 //#end
 
 // --- memory ------------------------------------------------------------------

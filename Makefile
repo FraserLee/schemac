@@ -139,7 +139,7 @@ build/meta: tests/meta.c src/js.h
 build/two_headers: tests/two_headers.c build/mcp.h build/ex.h
 	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/two_headers.c
 	@nm -g $@ 2>/dev/null | grep ' T ' | awk '{print $$3}' \
-		| grep -vE '^_(mcp|ex)_(decode|encode)_|^_(mcp|ex)_(enc_)?fail|^_main$$' \
+		| grep -vE '^_(mcp|ex)_(decode|encode)_|^_schemac_(mcp|ex)_(enc_)?fail_hook$$|^_main$$' \
 		| grep -vE '^__mh_execute_header$$' \
 		| sed 's/^/  leaked: /' > build/two_headers.leaks; \
 	if [ -s build/two_headers.leaks ]; then \

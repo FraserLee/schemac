@@ -9,10 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-void mcp_fail(const char *at, enum McpErr err) { (void)at; (void)err; abort(); }
-void ex_fail(const char *at, enum ExErr err)   { (void)at; (void)err; abort(); }
-void mcp_enc_fail(const char *w, enum McpErr err) { (void)w; (void)err; abort(); }
-void ex_enc_fail(const char *w, enum ExErr err)   { (void)w; (void)err; abort(); }
+void schemac_mcp_fail_hook(const char *at, enum McpErr err)    { (void)at; (void)err; abort(); }
+void schemac_ex_fail_hook(const char *at, enum ExErr err)      { (void)at; (void)err; abort(); }
+void schemac_mcp_enc_fail_hook(const char *w, enum McpErr err) { (void)w; (void)err; abort(); }
+void schemac_ex_enc_fail_hook(const char *w, enum ExErr err)   { (void)w; (void)err; abort(); }
 
 // Names a caller might plausibly have.
 static int  hex4(int x)       { return x; }

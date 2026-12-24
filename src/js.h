@@ -259,8 +259,8 @@ size_t js_encode_schema(const struct JsSchema *v, char *out, size_t cap);
 
 // Caller-supplied failure hooks. Neither may return: longjmp or abort.
 // Decoding passes where it failed; encoding names the invalid value or key.
-[[noreturn]] void js_fail(const char *at, enum JsErr err);
-[[noreturn]] void js_enc_fail(const char *what, enum JsErr err);
+[[noreturn]] void schemac_js_fail_hook(const char *at, enum JsErr err);
+[[noreturn]] void schemac_js_enc_fail_hook(const char *what, enum JsErr err);
 
 #ifdef __cplusplus
 }
@@ -285,8 +285,8 @@ struct JsStr { char *p; uint32_t n; };
 #  define JS_MAX_DEPTH 512
 #endif
 
-#define SCHEMAC__JS_FAIL(at, err) js_fail((at), (err))
-#define SCHEMAC__JS_ENC_FAIL(what, err) js_enc_fail((what), (err))
+#define SCHEMAC__JS_FAIL(at, err) schemac_js_fail_hook((at), (err))
+#define SCHEMAC__JS_ENC_FAIL(what, err) schemac_js_enc_fail_hook((what), (err))
 
 // --- memory ------------------------------------------------------------------
 
@@ -1322,13 +1322,13 @@ void js_heap_free(struct JsArena *a) {
     *a = js_heap();
 }
 
-void js_fail(const char *at, enum JsErr err) {
+void schemac_js_fail_hook(const char *at, enum JsErr err) {
     fprintf(stderr, "js: decode failed at %p, error %d\n",
             (const void *)at, (int)err);
     abort();
 }
 
-void js_enc_fail(const char *what, enum JsErr err) {
+void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
     const char *why = "nothing set";
     if (err == JS_ERR_SYNTAX)    why = "not well-formed JSON";
     if (err == JS_ERR_RANGE)     why = "JSON cannot spell it";

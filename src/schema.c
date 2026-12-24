@@ -140,7 +140,7 @@ static void explain(Sb *b, Where w, enum JsErr err)
 }
 
 // Report malformed schemas with a source location and stop.
-void js_fail(const char *at, enum JsErr err)
+void schemac_js_fail_hook(const char *at, enum JsErr err)
 {
     Where w = diag_at(at);
     Sb    b = diag_msg();
@@ -150,7 +150,7 @@ void js_fail(const char *at, enum JsErr err)
 
 // Report nonfinite decoded numbers as schema errors; other re-encoding failures
 // indicate generator bugs.
-void js_enc_fail(const char *what, enum JsErr err)
+void schemac_js_enc_fail_hook(const char *what, enum JsErr err)
 {
     if (err == JS_ERR_RANGE)
         die("a number in the schema is outside what a double can hold");

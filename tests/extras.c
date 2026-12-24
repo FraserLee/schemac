@@ -14,7 +14,7 @@ static int     trapped;
 static enum ExErr   last_err;
 static const char  *last_what;
 
-void ex_fail(const char *at, enum ExErr err)
+void schemac_ex_fail_hook(const char *at, enum ExErr err)
 {
     (void)at;
     last_err = err;
@@ -24,7 +24,7 @@ void ex_fail(const char *at, enum ExErr err)
 }
 
 // Encoding errors identify the value by name.
-void ex_enc_fail(const char *what, enum ExErr err)
+void schemac_ex_enc_fail_hook(const char *what, enum ExErr err)
 {
     last_what = what;
     last_err  = err;

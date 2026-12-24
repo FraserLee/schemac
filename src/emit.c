@@ -120,22 +120,30 @@ static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
 }
 
 // Spell the placeholder at p, a casing of "schemac", and set *len to the bytes
-// it replaces. Public names take the module: schemac_fail becomes mcp_fail.
+// it replaces. Public names take the module: schemac_heap becomes mcp_heap.
 // Internals add it: schemac__ws, SCHEMAC__FAIL and Schemac__Dec become
-// schemac__mcp_ws, SCHEMAC__MCP_FAIL and Schemac__McpDec.
+// schemac__mcp_ws, SCHEMAC__MCP_FAIL and Schemac__McpDec. Hooks the caller
+// defines keep the placeholder too: schemac_fail_hook, schemac_mcp_fail_hook.
 static bool is_own(const char *p)
 {
     return strncmp(p, "schemac", 7) == 0 || strncmp(p, "SCHEMAC", 7) == 0 ||
            strncmp(p, "Schemac", 7) == 0;
 }
 
+static bool is_hook(const char *p)
+{
+    const char *q = p;
+    while (ident_char(*q)) q++;
+    return q - p > 5 && strncmp(q - 5, "_hook", 5) == 0;
+}
+
 static Str own_name(const Names *nm, const char *p, ptrdiff_t *len)
 {
     char k = p[0] == 's' ? 's' : p[1] == 'C' ? 'S' : 'P';
-    if (strncmp(p + 7, "__", 2) != 0) {
-        *len = 7;
+    *len = 7;
+    if (k == 's' && is_hook(p)) return nm->hook;
+    if (strncmp(p + 7, "__", 2) != 0)
         return k == 's' ? nm->lower : k == 'S' ? nm->screaming : nm->prefix;
-    }
     *len = k == 'P' ? 9 : 8;
     return k == 's' ? nm->fn : k == 'S' ? nm->mac : nm->ty;
 }
@@ -295,6 +303,7 @@ Names schemac_names(Ir *ir, Arena *a)
         .tag       = ir->prefix.n ? str_cat(a, screaming, S("_")) : (Str){0},
         .module    = ir->module,
         .lower     = lower,
+        .hook      = str_cat(a, S("schemac_"), lower),
         .screaming = screaming,
         .fn        = str_cat(a, S("schemac__"), lower),
         .mac       = str_cat(a, S("SCHEMAC__"), screaming),

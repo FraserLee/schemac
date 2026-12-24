@@ -125,8 +125,8 @@ Enum values and union tags start at 1; zero is reserved.
 
 Encoding returns the required length and writes up to the buffer capacity.
 It does not append a NUL terminator.
-Decode failures call mcp_fail; encode failures call mcp_enc_fail. Neither
-hook may return normally.
+Decode failures call schemac_mcp_fail_hook; encode failures call
+schemac_mcp_enc_fail_hook. Neither hook may return normally.
 
 MCP_VALIDATE defaults to 0 with NDEBUG, 1 otherwise. Set it to 1 for untrusted
 input. Encoding always checks values; duplicate-key checks require validation.

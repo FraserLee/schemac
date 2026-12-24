@@ -39,14 +39,14 @@ void schemac_heap_free(struct SchemacArena *a)
     *a = schemac_heap();
 }
 
-void schemac_fail(const char *at, enum SchemacErr err)
+void schemac_fail_hook(const char *at, enum SchemacErr err)
 {
     fprintf(stderr, "schemac: decode failed at %p, error %d\n",
             (const void *)at, (int)err);
     abort();
 }
 
-void schemac_enc_fail(const char *what, enum SchemacErr err)
+void schemac_enc_fail_hook(const char *what, enum SchemacErr err)
 {
     const char *why = "nothing set";
     if (err == SCHEMAC_ERR_SYNTAX)    why = "not well-formed JSON";

@@ -9,14 +9,14 @@
 
 #include "check.h"
 
-void mcp_fail(const char *at, enum McpErr err)
+void schemac_mcp_fail_hook(const char *at, enum McpErr err)
 {
     (void)at;
     fprintf(stderr, "\n  unexpected failure, err=%d", (int)err);
     abort();
 }
 
-void mcp_enc_fail(const char *what, enum McpErr err)
+void schemac_mcp_enc_fail_hook(const char *what, enum McpErr err)
 {
     fprintf(stderr, "\n  cannot encode %s, err=%d", what, (int)err);
     abort();

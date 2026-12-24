@@ -104,9 +104,9 @@ Scanner nesting limit; default 512.
 .El
 .Pp
 Without defaults, provide the generated
-.Fn <module>_fail
+.Fn schemac_<module>_fail_hook
 and
-.Fn <module>_enc_fail
+.Fn schemac_<module>_enc_fail_hook
 hooks with the signatures declared in the header.
 The decode hook receives an input position; the encode hook receives a value
 name.

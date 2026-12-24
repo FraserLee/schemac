@@ -16,7 +16,7 @@ static enum SchemacErr  last_err;
 
 static const char *last_what;
 
-void schemac_fail(const char *at, enum SchemacErr err)
+void schemac_fail_hook(const char *at, enum SchemacErr err)
 {
     (void)at;
     last_err = err;
@@ -26,7 +26,7 @@ void schemac_fail(const char *at, enum SchemacErr err)
 }
 
 // Encoding errors identify the value by name.
-void schemac_enc_fail(const char *what, enum SchemacErr err)
+void schemac_enc_fail_hook(const char *what, enum SchemacErr err)
 {
     last_what = what;
     last_err  = err;

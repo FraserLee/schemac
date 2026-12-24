@@ -16,7 +16,7 @@ static const char  *last_what;
 
 const char *current_test = "?";
 
-void mcp_fail(const char *at, enum McpErr err)
+void schemac_mcp_fail_hook(const char *at, enum McpErr err)
 {
     (void)at;
     if (!trapped) fprintf(stderr, "\n  in %s: ", current_test);
@@ -27,7 +27,7 @@ void mcp_fail(const char *at, enum McpErr err)
 }
 
 // Encoding errors identify the value by name.
-void mcp_enc_fail(const char *what, enum McpErr err)
+void schemac_mcp_enc_fail_hook(const char *what, enum McpErr err)
 {
     last_what = what;
     last_err  = err;

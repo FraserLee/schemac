@@ -12,7 +12,7 @@
 static jmp_buf trap;
 static int     trapped;
 
-void js_fail(const char *at, enum JsErr err)
+void schemac_js_fail_hook(const char *at, enum JsErr err)
 {
     (void)at;
     if (trapped) longjmp(trap, 1);
@@ -20,7 +20,7 @@ void js_fail(const char *at, enum JsErr err)
     abort();
 }
 
-void js_enc_fail(const char *what, enum JsErr err)
+void schemac_js_enc_fail_hook(const char *what, enum JsErr err)
 {
     if (trapped) longjmp(trap, 1);
     fprintf(stderr, "\n  cannot encode %s, err=%d", what, (int)err);
