@@ -147,14 +147,6 @@ static Str opt_emitted(Arena *a, const Names *nm, Str sym)
     return str_cat(a, own, str_cut(sym, len));
 }
 
-// Reject unknown block names.
-static bool opt_kept(const Opt *opts, int32_t n, Str sym)
-{
-    for (int32_t i = 0; i < n; i++)
-        if (str_eq(opts[i].sym, sym)) return opts[i].want;
-    die("runtime: no //#opt %.*s", (int)sym.n, sym.p);
-}
-
 static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
                          const Names *nm, const char *const *srcs,
                          int32_t n_src)
@@ -978,15 +970,6 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_str(&e.b, code);
-    sb_fmt(&e.b, "\n#undef %S_NEW\n#undef %S_ONES\n"
-                 "#undef %S_HIGHS\n#undef %S_ENC_NEST\n",
-           e.mac, e.mac, e.mac, e.mac);
-    if (opt_kept(opts, n_opt, S("SCHEMAC__ONCE")))
-        sb_fmt(&e.b, "#undef %S_ONCE\n", e.mac);
-    if (opt_kept(opts, n_opt, S("schemac__f64")))
-        sb_fmt(&e.b, "#undef %S_POW10_EXACT_MAX\n"
-                     "#undef %S_MANTISSA_EXACT_DIGITS\n",
-               e.mac, e.mac);
     sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n",
            e.mac, e.screaming);
 
