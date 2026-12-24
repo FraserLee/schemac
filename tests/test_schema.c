@@ -4,19 +4,9 @@
 #include "refs.h"
 #include "schema.h"
 
-#include <stdio.h>
 #include <string.h>
 
-static int checks = 0, failures = 0;
-
-#define CHECK(cond)                                                            \
-    do {                                                                       \
-        checks++;                                                              \
-        if (!(cond)) {                                                         \
-            failures++;                                                        \
-            fprintf(stderr, "\n  %s:%d: CHECK(%s)", __FILE__, __LINE__, #cond);\
-        }                                                                      \
-    } while (0)
+#include "check.h"
 
 static Ir lower_text(Arena *a, const char *text)
 {
@@ -344,10 +334,5 @@ int main(void)
     test_conventions(&a);
     test_discriminator(&a);
 
-    if (failures) {
-        fprintf(stderr, "\n%d/%d checks failed\n", failures, checks);
-        return 1;
-    }
-    printf("%d checks passed\n", checks);
-    return 0;
+    return check_report();
 }
