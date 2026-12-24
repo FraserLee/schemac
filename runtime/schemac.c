@@ -414,6 +414,7 @@ SCHEMAC__API struct SchemacStr schemac__str(struct Schemac__Dec *d)
 
 // --- scalars -----------------------------------------------------------------
 
+//#opt schemac__number_head
 // Reject a missing first digit or a leading zero before scalar conversion.
 static inline void schemac__number_head(struct Schemac__Dec *d)
 {
@@ -427,33 +428,39 @@ static inline void schemac__number_head(struct Schemac__Dec *d)
     (void)d;
 #endif
 }
+//#end
+
+//#opt schemac__digits
+// Read a decimal magnitude, saturating at UINT64_MAX; validation rejects that.
+static uint64_t schemac__digits(struct Schemac__Dec *d)
+{
+    schemac__number_head(d);
+    uint64_t u    = 0;
+    bool     over = false;
+    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
+        uint64_t digit = (uint64_t)(*d->p++ - '0');
+        over |= u > (UINT64_MAX - digit) / 10;
+        u     = over ? UINT64_MAX : u * 10 + digit;
+    }
+#if SCHEMAC_VALIDATE
+    if (over) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
+#endif
+    return u;
+}
+//#end
 
 SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d)
 {
     schemac__ws(d);
-    int neg = 0;
-    if (d->p < d->end && *d->p == '-') {
-        neg = 1;
-        d->p++;
-    }
-    schemac__number_head(d);
-    uint64_t u = 0;
-    int      over = 0;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-        uint64_t digit = (uint64_t)(*d->p++ - '0');
-        if (u > (UINT64_MAX - digit) / 10) {
-            over = 1;
-            continue;
-        }
-        u = u * 10 + digit;
-    }
+    bool neg = d->p < d->end && *d->p == '-';
+    d->p += neg;
+    uint64_t u = schemac__digits(d);
 
     // Check the magnitude as unsigned: INT64_MIN has no signed positive value.
-    uint64_t limit = neg ? (uint64_t)INT64_MAX + 1 : (uint64_t)INT64_MAX;
+    uint64_t limit = (uint64_t)INT64_MAX + neg;
 #if SCHEMAC_VALIDATE
-    if (over || u > limit) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
+    if (u > limit) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
 #else
-    (void)over;
     if (u > limit) u = limit;
 #endif
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
@@ -463,23 +470,7 @@ SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d)
 SCHEMAC__API uint64_t schemac__u64(struct Schemac__Dec *d)
 {
     schemac__ws(d);
-    schemac__number_head(d);
-    uint64_t u = 0;
-    int      over = 0;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-        uint64_t digit = (uint64_t)(*d->p++ - '0');
-        if (u > (UINT64_MAX - digit) / 10) {
-            over = 1;
-            continue;
-        }
-        u = u * 10 + digit;
-    }
-#if SCHEMAC_VALIDATE
-    if (over) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-#else
-    if (over) u = UINT64_MAX;
-#endif
-    return u;
+    return schemac__digits(d);
 }
 //#end
 
