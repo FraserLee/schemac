@@ -392,7 +392,7 @@ static const char tools_list[] = {
 };
 
 #define PEAK_TOOLS 53
-#define PEAK_BYTES 35680 // measured, both builds; see test_peak_memory
+#define PEAK_BYTES 23776 // measured, both builds; see test_peak_memory
 
 static size_t decode_tools_list(void)
 {
@@ -416,8 +416,8 @@ static void test_peak_memory(void)
 
     size_t peak = decode_tools_list();
 
-    // Expected peak: 34.8 KB for 58.6 KB of JSON, including 10.9 KB of tools.
-    // Allow a one-eighth margin for allocation changes.
+    // Expected peak: 23.2 KB for 58.6 KB of JSON -- 10.9 KB of decoded values
+    // and 12.3 KB of scanner tables. Allow a one-eighth margin for changes.
     CHECK(peak < PEAK_BYTES + PEAK_BYTES / 8);
     CHECK(peak > PEAK_BYTES - PEAK_BYTES / 8);
     // Peak arena use must remain below the input size.
