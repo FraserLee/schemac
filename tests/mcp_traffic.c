@@ -458,6 +458,29 @@ static void test_encoder_reports_length_without_writing(void)
     CHECK((unsigned char)small[sizeof small - 1] != 0x7f || need <= sizeof small);
 }
 
+// Outside the MCP_VALIDATE guard on purpose: this is the one that used to pass
+// in the trusted build by writing `"result":` and nothing after it. What the
+// encoder checks is the caller's own value, so it has to hold in both builds.
+static void test_encode_refuses_an_unset_union(void)
+{
+    static char out[256];
+    struct McpCallToolResultResponse res = {
+        .id      = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 3},
+        .jsonrpc = MCP_JSONRPC_N2_0,
+    };
+
+    checks++;
+    trapped = 1;
+    if (setjmp(trap) == 0) {
+        size_t n = mcp_encode_call_tool_result_response(&res, out, sizeof out);
+        failures++;
+        fprintf(stderr, "\n  encoded an unset union as %.*s", (int)n, out);
+    } else {
+        CHECK(last_err == MCP_ERR_AMBIGUOUS);
+    }
+    trapped = 0;
+}
+
 int main(void)
 {
     current_test = "test_initialize_request";
@@ -502,6 +525,8 @@ int main(void)
     test_roundtrip_union_and_array();
     current_test = "test_encoder_reports_length_without_writing";
     test_encoder_reports_length_without_writing();
+    current_test = "test_encode_refuses_an_unset_union";
+    test_encode_refuses_an_unset_union();
 
     return check_report();
 }

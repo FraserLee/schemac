@@ -17,6 +17,12 @@ COMPILE-TIME OPTIONS
      unset, so a release build trusts its input. Set it to 1 for a
      server reading untrusted traffic. Implementation unit only.
 
+     It says nothing about the encoders. Trusting the peer and
+     trusting yourself are separate questions: what an encode checks
+     is your own value -- a required member left null, a union tag
+     never set -- and that is a bug in any build. Those checks are
+     always on.
+
   #define JS_PRETTY
 
      Lay encoded output out Elm style instead of on one line. Only
@@ -3068,9 +3074,7 @@ void js_decode_schema(char *buf, size_t n,
             js_put(e, (*v).boolean ? "true" : "false", (*v).boolean ? 4 : 5);
         break;
     default:
-#if JS_VALIDATE
         JS__FAIL((const char *)0, JS_ERR_AMBIGUOUS);
-#endif
         break;
     }
 }
@@ -3644,9 +3648,7 @@ void js_decode_schema(char *buf, size_t n,
             js_enc_close(e, ']');
         break;
     default:
-#if JS_VALIDATE
         JS__FAIL((const char *)0, JS_ERR_AMBIGUOUS);
-#endif
         break;
     }
 }
@@ -3699,9 +3701,7 @@ void js_decode_schema(char *buf, size_t n,
             js_enc_StringArray(e, &(*v).string_array);
         break;
     default:
-#if JS_VALIDATE
         JS__FAIL((const char *)0, JS_ERR_AMBIGUOUS);
-#endif
         break;
     }
 }
@@ -3717,9 +3717,7 @@ void js_decode_schema(char *buf, size_t n,
             js_enc_Object_Discriminator_Alt(e, &(*v).object_discriminator_alt);
         break;
     default:
-#if JS_VALIDATE
         JS__FAIL((const char *)0, JS_ERR_AMBIGUOUS);
-#endif
         break;
     }
 }
@@ -3729,10 +3727,8 @@ void js_decode_schema(char *buf, size_t n,
 {
     js_enc_open(e, '{');
     int first = 1;
-#if JS_VALIDATE
     if (!(*v).propertyName)
         JS__FAIL((const char *)0, JS_ERR_MISSING);
-#endif
     js_enc_next(e, first);
     first = 0;
     js_put(e, "\"propertyName\"", 14);

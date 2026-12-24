@@ -1,5 +1,12 @@
 // Emits the encoders. snprintf-style throughout: the length needed is always
 // reported, only what fits is written, and nothing is allocated.
+//
+// What the encoder checks is not gated on <PREFIX>_VALIDATE. That switch is a
+// statement about the peer; everything here is a statement about the caller's
+// own value, and a program does not stop being wrong about itself because it
+// was compiled with NDEBUG. Each check is a compare the value's own tag or
+// pointer already answers, and what it buys is the difference between a crash
+// and `"result":` with nothing after it going down the wire.
 #include "emit.h"
 
 #include <string.h>
@@ -150,11 +157,10 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         // Required and null is a bug here, not an empty value: writing "" for
         // it is valid-looking JSON with the wrong field in it.
         if (f->required && at) {
-            sb_fmt(n->b, "#if %S_VALIDATE\n%sif (!%S.%S%s", n->screaming, ind,
-                   v, f->cname, at);
+            sb_fmt(n->b, "%sif (!%S.%S%s", ind, v, f->cname, at);
             if (f->nullable) sb_fmt(n->b, " && !%S.is_null.%S", v, f->cname);
-            sb_fmt(n->b, ")\n%s    %S__FAIL((const char *)0, %S_ERR_MISSING);\n"
-                         "#endif\n", ind, n->screaming, n->screaming);
+            sb_fmt(n->b, ")\n%s    %S__FAIL((const char *)0, %S_ERR_MISSING);\n",
+                   ind, n->screaming, n->screaming);
         }
 
         if (track_first) {
@@ -189,16 +195,12 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.extra.n; i++) {\n", ind, v);
         // An extra key that repeats a declared member would put that member in
         // the output twice; RFC 8259 leaves the result up to whoever reads it.
-        if (t->st.n) {
-            sb_fmt(n->b, "#if %S_VALIDATE\n", n->screaming);
-            for (int32_t f = 0; f < t->st.n; f++)
-                sb_fmt(n->b, "%s    if (strcmp(%S.extra.v[i].k, \"%Q\") == 0)\n"
-                             "%s        %S__FAIL(%S.extra.v[i].k,"
-                             " %S_ERR_DUPLICATE);\n",
-                       ind, v, t->st.fields[f].json,
-                       ind, n->screaming, v, n->screaming);
-            sb_cstr(n->b, "#endif\n");
-        }
+        for (int32_t f = 0; f < t->st.n; f++)
+            sb_fmt(n->b, "%s    if (strcmp(%S.extra.v[i].k, \"%Q\") == 0)\n"
+                         "%s        %S__FAIL(%S.extra.v[i].k,"
+                         " %S_ERR_DUPLICATE);\n",
+                   ind, v, t->st.fields[f].json,
+                   ind, n->screaming, v, n->screaming);
         if (track_first) {
             sb_fmt(n->b, "%s    if (!first) %S_putc(e, ',');\n", ind, n->lower);
             sb_fmt(n->b, "%s    first = 0;\n", ind);
@@ -255,10 +257,8 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%s    break;\n", ind);
     } else {
         sb_fmt(n->b, "%sdefault:\n", ind);
-        sb_fmt(n->b, "#if %S_VALIDATE\n", n->screaming);
         sb_fmt(n->b, "%s    %S__FAIL((const char *)0, %S_ERR_AMBIGUOUS);\n",
                ind, n->screaming, n->screaming);
-        sb_fmt(n->b, "#endif\n");
         sb_fmt(n->b, "%s    break;\n", ind);
     }
     sb_fmt(n->b, "%s}\n", ind);
