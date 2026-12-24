@@ -244,11 +244,14 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
     Str   m    = dot(d, lv);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
-    sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
+    // Only the tail needs the count, once validation is off.
+    bool rest = t->tup.rest != NO_TYPE;
+    if (rest) sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
     sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+    if (!rest) sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
     sb_fmt(d->b, "%sif (n < %d) %S_FAIL(d->p, %S_ERR_MISSING);\n", ind,
            (int)t->tup.n, d->mac, d->screaming);
-    if (t->tup.rest == NO_TYPE)
+    if (!rest)
         sb_fmt(d->b, "%sif (n > %d) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                (int)t->tup.n, d->mac, d->screaming);
     sb_cstr(d->b, "#endif\n");
@@ -262,7 +265,7 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s%S_ws(d);\n", ind, d->fn);
     }
 
-    if (t->tup.rest != NO_TYPE) {
+    if (rest) {
         sb_fmt(d->b, "%s%Srest.n = n - %d;\n", ind, m, (int)t->tup.n);
         sb_fmt(d->b, "%s%Srest.v = %Srest.n ? %S_NEW(d->perm,"
                      " __typeof__(*%Srest.v), %Srest.n) : NULL;\n",
