@@ -14,7 +14,7 @@ static Ir lower_text(Arena *a, const char *text)
     memcpy(buf, text, (size_t)n);
 
     struct JsSchema *root = schema_read(a, (Str){buf, n}, "<test>");
-    Ir        ir   = ir_new(a, S("T"));
+    Ir        ir   = ir_new(a, S("T"), S("T"));
     Refs     *refs = New(a, Refs, 1);
     *refs = refs_new(a, 1 << 10);
     refs_index(refs, root, S("file:<test>"));

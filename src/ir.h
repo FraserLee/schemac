@@ -157,11 +157,16 @@ typedef struct {
     // Structural dedup: canonical subschema text -> TypeId.
     struct DedupSlot *slots;
 
+    // What -p asked for, pasted onto every name the schema itself spells, and
+    // empty when it asked for nothing. The module names the header, its macros
+    // and the runtime inside it, and is never empty: two headers that share a
+    // module name share an include guard.
     Str         prefix;
+    Str         module;
     Str         command; // the argv that produced it, for the header
 } Ir;
 
-Ir      ir_new      (Arena *a, Str prefix);
+Ir      ir_new      (Arena *a, Str prefix, Str module);
 TypeId  ir_add      (Ir *ir, TypeKind kind);
 Type   *ir_at       (Ir *ir, TypeId id);
 

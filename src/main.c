@@ -71,7 +71,7 @@ int main(int argc, char **argv)
     Str              text = read_file(&a, path);
     struct JsSchema *root = schema_read(&a, text, path);
 
-    Ir   ir   = ir_new(&a, str_from(prefix));
+    Ir   ir   = ir_new(&a, str_from(prefix), str_from(prefix));
     Refs refs = refs_new(&a, 1 << 12);
 
     // Recorded in the header, so whoever finds it can regenerate it.
@@ -106,15 +106,15 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    Str  lower  = schemac_snake(&a, ir.prefix);
-    Str  module = emit_header(&ir, &a);
+    Str  lower  = schemac_snake(&a, ir.module);
+    Str  header = emit_header(&ir, &a);
     char name[256];
     snprintf(name, sizeof name, "%s/%.*s.h", outdir, (int)lower.n, lower.p);
 
     FILE *f = fopen(name, "wb");
     if (!f) die("cannot write %s", name);
-    fwrite(module.p, 1, (size_t)module.n, f);
+    fwrite(header.p, 1, (size_t)header.n, f);
     fclose(f);
-    fprintf(stderr, "wrote %s (%td bytes)\n", name, module.n);
+    fprintf(stderr, "wrote %s (%td bytes)\n", name, header.n);
     return 0;
 }

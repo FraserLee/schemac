@@ -9,7 +9,7 @@ typedef struct {
     Ir    *ir;
     Arena *a;
     Sb    *b;
-    Str    prefix, lower, screaming;
+    Str    prefix, tag, module, lower, screaming;
     // Labels are function-scoped, and one function can inline the same deduped
     // type twice, so they are numbered per emission rather than per type.
     int32_t label;
@@ -141,9 +141,9 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
         if (byte >= 0)
             sb_fmt(d->b, " && s.p[%d] == '%Q'", (int)byte, (Str){&v.p[byte], 1});
         sb_fmt(d->b, "\n#if %S_VALIDATE\n%s        && memcmp(s.p, \"%Q\", %d) == 0\n"
-                     "#endif\n%s       ) %S = %S_%S_%S;\n",
+                     "#endif\n%s       ) %S = %S%S_%S;\n",
                d->screaming, ind, v, (int)v.n, ind, lv,
-               d->screaming, up, t->en.names[i]);
+               d->tag, up, t->en.names[i]);
     }
     sb_fmt(d->b, "%s    else %S__FAIL(s.p, %S_ERR_ENUM);\n%s}\n",
            ind, d->screaming, d->screaming, ind);
@@ -474,7 +474,7 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind)
     Variant *v  = &t->un.variants[i];
     Str      up = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
 
-    sb_fmt(d->b, "%s%S.kind = %S_%S_%S;\n", ind, lv, d->screaming, up,
+    sb_fmt(d->b, "%s%S.kind = %S%S_%S;\n", ind, lv, d->tag, up,
            schemac_screaming(d->a, v->cname));
     decode_into(d, v->type, fmt(d, "$.@", lv, schemac_snake(d->a, v->cname)), ind);
 }
@@ -572,13 +572,13 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
 
         sb_fmt(d->b, "#ifdef %S\n", chooser);
         sb_fmt(d->b, "%s{\n", ind);
-        sb_fmt(d->b, "%s    struct %S__Mark here = %S_mark(d);\n", ind, d->prefix,
-               d->lower);
+        sb_fmt(d->b, "%s    struct %S__Mark here = %S_mark(d);\n", ind,
+               d->module, d->lower);
         sb_fmt(d->b, "%s    struct %SRaw span = %S_raw(d);\n", ind, d->prefix, d->lower);
         sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->lower);
         sb_fmt(d->b, "%s    switch (%S(span)) {\n", ind, chooser);
         for (int32_t i = 0; i < t->un.n; i++) {
-            sb_fmt(d->b, "%s    case %S_%S_%S:\n", ind, d->screaming,
+            sb_fmt(d->b, "%s    case %S%S_%S:\n", ind, d->tag,
                    schemac_screaming(d->a, schemac_bare(d->ir, t->name)),
                    schemac_screaming(d->a, t->un.variants[i].cname));
             decode_branch(d, id, i, lv, deep.p);
@@ -682,11 +682,12 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind)
     decode_body(d, id, lv, ind);
 }
 
-void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
+void emit_decoders(Ir *ir, Arena *a, Sb *b)
 {
-    D d = {
-        .ir = ir, .a = a, .b = b,
-        .prefix = ir->prefix, .lower = lower, .screaming = screaming,
+    Names nm = schemac_names(ir, a);
+    D     d  = {
+        .ir = ir, .a = a, .b = b, .prefix = nm.prefix, .tag = nm.tag,
+        .module = nm.module, .lower = nm.lower, .screaming = nm.screaming,
     };
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
@@ -694,7 +695,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
         if (!schemac_has_fn(t)) continue;
         sb_fmt(b, "[[maybe_unused]] static void %S(struct %S__Dec *d,\n"
                   "        struct %S *out);\n", dec_fn(&d, id),
-               ir->prefix, t->name);
+               d.module, t->name);
     }
     sb_ch(b, '\n');
 
@@ -703,7 +704,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
         if (!schemac_has_fn(t)) continue;
         sb_fmt(b, "[[maybe_unused]] static void %S(struct %S__Dec *d,\n"
                   "        struct %S *out)\n{\n", dec_fn(&d, id),
-               ir->prefix, t->name);
+               d.module, t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
             sb_cstr(b, "    (void)out;\n");
         decode_body(&d, id, S("(*out)"), "    ");
@@ -715,15 +716,15 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(b, "void %S_decode_%S(char *buf, size_t n,\n"
+        sb_fmt(b, "void %S(char *buf, size_t n,\n"
                   "        struct %SArena *perm, struct %SArena *scratch,\n"
                   "        struct %S *out)\n{\n",
-               lower, schemac_snake(a, schemac_bare(ir, t->name)),
-               ir->prefix, ir->prefix, t->name);
+               schemac_entry(ir, a, "decode", t->name),
+               d.prefix, d.prefix, t->name);
         sb_fmt(b, "    struct %S__Dec d;\n"
                   "    %S_dec_init(&d, buf, n, perm, scratch);\n",
-               ir->prefix, lower);
+               d.module, d.lower);
         sb_fmt(b, "    %S(&d, out);\n    %S_dec_finish(&d);\n}\n\n",
-               dec_fn(&d, id), lower);
+               dec_fn(&d, id), d.lower);
     }
 }

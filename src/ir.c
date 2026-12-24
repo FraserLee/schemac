@@ -25,11 +25,12 @@ typedef struct DedupSlot {
 // reservation that is already larger -- so it is a constant rather than a knob.
 enum { IR_CAP = 1 << 15, IR_SLOTS = IR_CAP * 4 }; // load factor well under half
 
-Ir ir_new(Arena *a, Str prefix)
+Ir ir_new(Arena *a, Str prefix, Str module)
 {
     return (Ir){
         .a      = a,
         .prefix = prefix,
+        .module = module,
         .types  = New(a, Type, IR_CAP),
         .slots  = New(a, DedupSlot, IR_SLOTS),
         .n      = 1, // index 0 is NO_TYPE

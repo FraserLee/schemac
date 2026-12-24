@@ -7,12 +7,30 @@
 #include "ir.h"
 
 // The whole module: declarations, and the implementation behind
-// <PREFIX>_IMPLEMENTATION.
+// <MODULE>_IMPLEMENTATION.
 Str emit_header (Ir *ir, Arena *a);
+
+// How a generated name is spelled. The schema's own vocabulary -- its types,
+// its enumerators, its entry points -- takes the prefix, which -p supplies and
+// which is otherwise empty. The runtime underneath it takes the module name,
+// which the header and its macros are named after and which is never empty.
+typedef struct {
+    Str prefix;    // Mcp, or empty: the schema's types
+    Str tag;       // MCP_, or empty: the schema's enumerators
+    Str module;    // Mcp: the runtime's internal types, Mcp__Dec
+    Str lower;     // mcp: the runtime's functions, and the file name
+    Str screaming; // MCP: the macros, which stay unique either way
+} Names;
+
+Names schemac_names (Ir *ir, Arena *a);
+
+// A definition's public entry point: <verb> is "decode" or "encode".
+Str schemac_entry (Ir *ir, Arena *a, const char *verb, Str name);
 
 // Shared by the header and the body emitters, so their names agree.
 Str  schemac_screaming (Arena *a, Str s);   // TextContent -> TEXT_CONTENT
 Str  schemac_snake     (Arena *a, Str s);   // TextContent -> text_content
+Str  schemac_pascal    (Arena *a, Str s);   // text_content -> TextContent
 Str  schemac_bare      (Ir *ir, Str name);  // strips the prefix
 bool schemac_indirect  (Ir *ir, TypeId id); // a pointer, to close a cycle
 bool schemac_has_fn    (const Type *t);     // a named composite: gets a
@@ -35,7 +53,7 @@ void schemac_comment   (Sb *b, Str text);
 // must not be escaped.
 Str  schemac_json      (Arena *a, Str text);
 
-void emit_decoders  (Ir *ir, Arena *a, Sb *b, Str lower, Str screaming);
-void emit_encoders  (Ir *ir, Arena *a, Sb *b, Str lower, Str screaming);
+void emit_decoders  (Ir *ir, Arena *a, Sb *b);
+void emit_encoders  (Ir *ir, Arena *a, Sb *b);
 
 #endif

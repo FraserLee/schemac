@@ -31,8 +31,10 @@ typedef struct {
     Ir   *ir;
     Arena *a;
     Sb    b;
-    Str   prefix; // as given, e.g. Mcp
-    Str   screaming; // upper case, e.g. MCP
+    Str   prefix; // the schema's own types, e.g. Mcp or nothing
+    Str   tag; // its enumerators, e.g. MCP_ or nothing
+    Str   module; // the runtime's internal types, e.g. Mcp
+    Str   screaming; // the macros, e.g. MCP
     bool *done;
 } E;
 
@@ -237,12 +239,54 @@ Str schemac_snake(Arena *a, Str s)
     return is_c_keyword(up) ? str_cat(a, up, S("_")) : up;
 }
 
+// A file name, a $defs key or an $id's last segment to a type name: every
+// separator breaks a word and the letter after it leads one. The rest is left
+// as it was written, so JSONRPCRequest survives.
+Str schemac_pascal(Arena *a, Str s)
+{
+    Sb   b     = sb_new(a);
+    bool upper = true;
+    for (ptrdiff_t i = 0; i < s.n; i++) {
+        char c = s.p[i];
+        bool alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                     (c >= '0' && c <= '9');
+        if (!alnum) { upper = true; continue; }
+        if (upper && c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        sb_ch(&b, c);
+        upper = false;
+    }
+    return sb_done(&b, a);
+}
+
 // Name without the prefix, for building member and tag names.
 Str schemac_bare(Ir *ir, Str name)
 {
     if (name.n > ir->prefix.n && str_eq((Str){name.p, ir->prefix.n}, ir->prefix))
         return str_cut(name, ir->prefix.n);
     return name;
+}
+
+Names schemac_names(Ir *ir, Arena *a)
+{
+    Str screaming = schemac_screaming(a, ir->module);
+    return (Names){
+        .prefix    = ir->prefix,
+        .tag       = str_cat(a, screaming, S("_")),
+        .module    = ir->module,
+        .lower     = schemac_snake(a, ir->module),
+        .screaming = screaming,
+    };
+}
+
+// Prefixed, an entry point joins the runtime's own functions and is spelled
+// like them: mcp_decode_tool.
+Str schemac_entry(Ir *ir, Arena *a, const char *verb, Str name)
+{
+    Str bare = schemac_bare(ir, name);
+    Sb  b    = sb_new(a);
+    sb_fmt(&b, "%S_%s_%S", schemac_snake(a, ir->module), verb,
+           schemac_snake(a, bare));
+    return sb_done(&b, a);
 }
 
 // --- comments ----------------------------------------------------------------
@@ -592,7 +636,7 @@ static void emit_union(E *e, TypeId id)
     sb_fmt(&e->b, "    enum %SKind : uint%d_t {\n", t->name,
            t->un.n + 1 <= 256 ? 8 : t->un.n + 1 <= 65536 ? 16 : 32);
     for (int32_t i = 0; i < t->un.n; i++)
-        sb_fmt(&e->b, "        %S_%S_%S%s,\n", e->screaming, up,
+        sb_fmt(&e->b, "        %S%S_%S%s,\n", e->tag, up,
                schemac_screaming(e->a, t->un.variants[i].cname),
                i ? "" : " = 1");
     sb_cstr(&e->b, "    } kind;\n\n    union {\n");
@@ -657,8 +701,8 @@ static void emit_cxx_tags(E *e)
         sb_fmt(&e->b, "static constexpr %S::%SKind\n", t->name, t->name);
         for (int32_t i = 0; i < t->un.n; i++) {
             Str v = schemac_screaming(e->a, t->un.variants[i].cname);
-            sb_fmt(&e->b, "    %S_%S_%S = %S::%S_%S_%S%s\n",
-                   e->screaming, up, v, t->name, e->screaming, up, v,
+            sb_fmt(&e->b, "    %S%S_%S = %S::%S%S_%S%s\n",
+                   e->tag, up, v, t->name, e->tag, up, v,
                    i + 1 < t->un.n ? "," : ";");
         }
     }
@@ -687,7 +731,7 @@ static void emit_enum(E *e, TypeId id)
     sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name,
            t->en.n + 1 <= 256 ? 8 : t->en.n + 1 <= 65536 ? 16 : 32);
     for (int32_t i = 0; i < t->en.n; i++) {
-        sb_fmt(&e->b, "    %S_%S_%S%s, // \"", e->screaming, up, t->en.names[i],
+        sb_fmt(&e->b, "    %S%S_%S%s, // \"", e->tag, up, t->en.names[i],
                i ? "" : " = 1");
         schemac_comment(&e->b, t->en.values[i]);
         sb_cstr(&e->b, "\"\n");
@@ -823,21 +867,24 @@ static void emit_def(E *e, TypeId id)
 
 Str emit_header(Ir *ir, Arena *a)
 {
-    E e = {
+    Names nm = schemac_names(ir, a);
+    E     e  = {
         .ir        = ir,
         .a         = a,
         .b         = sb_new(a),
-        .prefix    = ir->prefix,
-        .screaming = schemac_screaming(a, ir->prefix),
+        .prefix    = nm.prefix,
+        .tag       = nm.tag,
+        .module    = nm.module,
+        .screaming = nm.screaming,
         .done      = New(a, bool, ir->n),
     };
-    Str lower = schemac_snake(a, ir->prefix);
+    Str lower = nm.lower;
 
     // The decoders and encoders are built first, though they go last: which of
     // the runtime this schema reaches is read off their text, below.
     Sb gen = sb_new(a);
-    emit_decoders(ir, a, &gen, lower, e.screaming);
-    emit_encoders(ir, a, &gen, lower, e.screaming);
+    emit_decoders(ir, a, &gen);
+    emit_encoders(ir, a, &gen);
     Str code = sb_done(&gen, a);
 
     // Then which of the runtime's optional parts that code reaches.
@@ -891,11 +938,11 @@ Str emit_header(Ir *ir, Arena *a)
     // header would be skipped in silence. The spelling marker makes that a
     // diagnostic instead.
     sb_fmt(&e.b, "#if defined(%S_H) && !defined(%S_H_%S)\n", e.screaming,
-           e.screaming, e.prefix);
+           e.screaming, e.module);
     sb_fmt(&e.b, "#error \"%S_H is already defined by a header whose prefix "
                  "differs only in case\"\n#endif\n\n", e.screaming);
     sb_fmt(&e.b, "#ifndef %S_H\n#define %S_H\n#define %S_H_%S\n\n",
-           e.screaming, e.screaming, e.screaming, e.prefix);
+           e.screaming, e.screaming, e.screaming, e.module);
     sb_fmt(&e.b, "#include <stdint.h>\n#include <stddef.h>\n\n");
     sb_fmt(&e.b,
         "/* The runtime is internal to whichever translation unit implements\n"
@@ -934,10 +981,10 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(&e.b, "void %S_decode_%S(char *buf, size_t n,\n"
+        sb_fmt(&e.b, "void %S(char *buf, size_t n,\n"
                      "        struct %SArena *perm, struct %SArena *scratch,\n"
                      "        struct %S *out);\n",
-               lower, schemac_snake(a, schemac_bare(ir, t->name)),
+               schemac_entry(ir, a, "decode", t->name),
                e.prefix, e.prefix, t->name);
     }
 
@@ -947,10 +994,9 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(&e.b, "size_t %S_encode_%S(const struct %S *v, char *out,\n"
+        sb_fmt(&e.b, "size_t %S(const struct %S *v, char *out,\n"
                      "        size_t cap);\n",
-               lower, schemac_snake(a, schemac_bare(ir, t->name)),
-               t->name);
+               schemac_entry(ir, a, "encode", t->name), t->name);
     }
 
     emit_cxx_tags(&e);
