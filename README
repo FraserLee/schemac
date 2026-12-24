@@ -58,13 +58,14 @@ Using the output
     #define MCP_DEFAULTS          // or write the two hooks yourself
     #include "mcp.h"
 
-    struct McpHeap heap = {0};
+    struct McpHeap heap = {0};      // the block chain has to start empty
     struct McpArena perm = mcp_heap(&heap), scratch = mcp_heap(&heap);
 
-    struct McpTool tool = {0};
+    struct McpTool tool;                          // the decode clears it
     mcp_decode_tool(json, len, &perm, &scratch, &tool);
     if (tool.title) use(tool.title);              // absence is a null pointer
-    if (tool.has.outputSchema) use_schema(tool);  // elsewhere, a presence bit
+    if (tool.has.outputSchema) use_schema(tool);  // a bit only where the value
+                                                  // cannot express absence
 
     size_t n = mcp_encode_tool(&tool, out, sizeof out);   // snprintf-style
 
