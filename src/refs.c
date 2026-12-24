@@ -30,7 +30,7 @@ static bool has_scheme(Str s)
     if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return false;
     for (ptrdiff_t i = 1; i < s.n; i++) {
         c = s.p[i];
-        if (c == ':') return i > 0;
+        if (c == ':') return true;
         bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                   (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
         if (!ok) return false;
@@ -83,7 +83,6 @@ Str uri_resolve(Arena *a, Str base, Str ref)
     if (has_scheme(ref)) return ref;
     if (base.n == 0) return ref;
 
-    // Split the base into scheme+authority and path, keeping any fragment off.
     ptrdiff_t hash = find_char(base, '#');
     Str       b    = hash < 0 ? base : (Str){base.p, hash};
 
@@ -92,7 +91,8 @@ Str uri_resolve(Arena *a, Str base, Str ref)
     if (scheme_end >= 0 && b.n > scheme_end + 2 &&
         b.p[scheme_end + 1] == '/' && b.p[scheme_end + 2] == '/') {
         authority_end = scheme_end + 3;
-        while (authority_end < b.n && b.p[authority_end] != '/') authority_end++;
+        while (authority_end < b.n && b.p[authority_end] != '/')
+            authority_end++;
     } else if (scheme_end >= 0) {
         authority_end = scheme_end + 1;
     }
@@ -105,7 +105,7 @@ Str uri_resolve(Arena *a, Str base, Str ref)
     if (ref.p[0] == '/')
         return str_cat(a, prefix, remove_dot_segments(a, ref));
 
-    // Merge with the base path, which means dropping its last segment.
+    // RFC 3986 section 5.2.3: merge drops the base path's last segment.
     ptrdiff_t cut = b_path.n;
     while (cut > 0 && b_path.p[cut - 1] != '/') cut--;
     Str merged = str_cat(a, (Str){b_path.p, cut}, ref);
@@ -114,12 +114,11 @@ Str uri_resolve(Arena *a, Str base, Str ref)
 
 // --- schema slots ------------------------------------------------------------
 //
-// Every keyword of an object whose value holds schemas. Both walks below -- one
-// recording anchors, one resolving a JSON Pointer -- need the same list, and a
-// pointer token after a map or array keyword is a key or an index rather than a
-// keyword of its own, so what the slot holds travels with it. The vocabulary is
-// fixed by the specification, and the five schema maps all decode to the same
-// two arrays under five names, so one case serves them.
+// Every keyword of an object whose value holds schemas. Both walks below --
+// recording anchors, resolving a JSON Pointer -- need the same list, and what
+// a slot holds travels with it, since a pointer token after a map or array
+// keyword is a key or an index rather than a keyword. The five schema maps
+// decode to the same two arrays under five names, so one case serves them.
 
 typedef enum : uint8_t { AT_NONE, AT_SCHEMA, AT_ARRAY, AT_MAP, AT_DEPS } At;
 
@@ -131,7 +130,7 @@ typedef struct {
 
 #define SLOT(key, member, at) {S(key), offsetof(struct JsObject, member), at}
 
-enum { N_SLOTS = 21 }; // sized for the table below, which asserts the count
+enum { N_SLOTS = 21 };
 
 static bool schema_slot(const struct JsObject *o, int i, Slot *s)
 {
@@ -161,7 +160,7 @@ static bool schema_slot(const struct JsObject *o, int i, Slot *s)
     static_assert(sizeof table / sizeof *table == N_SLOTS);
     if (i >= N_SLOTS) return false;
 
-    // Every one of them is a pointer, so absence is a null and one read serves.
+    // Each is a pointer, so absence is a null and one read serves.
     void *v = *(void *const *)((const char *)o + table[i].off);
     *s = (Slot){table[i].key, v ? table[i].at : AT_NONE, v};
     return true;
@@ -171,14 +170,13 @@ static bool schema_slot(const struct JsObject *o, int i, Slot *s)
 
 // --- indexing ----------------------------------------------------------------
 
-static void record(Refs *r, Target **list, int32_t *n, int32_t cap, Str uri,
+static void record(Target *list, int32_t *n, int32_t cap, Str uri,
                    struct JsSchema *node)
 {
     for (int32_t i = 0; i < *n; i++)
-        if (str_eq((*list)[i].uri, uri)) return; // first wins
+        if (str_eq(list[i].uri, uri)) return; // first wins
     if (*n == cap) die("more than %d anchors in one schema set", cap);
-    (*list)[(*n)++] = (Target){uri, node};
-    (void)r;
+    list[(*n)++] = (Target){uri, node};
 }
 
 static void index_node(Refs *r, struct JsSchema *node, Str base)
@@ -192,19 +190,19 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
         ptrdiff_t hash = find_char(id, '#');
         Str       bare = hash < 0 ? id : (Str){id.p, hash};
         base = uri_resolve(r->a, base, bare);
-        record(r, &r->ids, &r->n_ids, r->cap_ids, base, node);
+        record(r->ids, &r->n_ids, r->cap_ids, base, node);
     }
 
     Str anchor = str_of(o->_anchor);
     if (anchor.n)
-        record(r, &r->ids, &r->n_ids, r->cap_ids,
+        record(r->ids, &r->n_ids, r->cap_ids,
                str_cat(r->a, str_cat(r->a, base, S("#")), anchor), node);
 
     Str dyn = str_of(o->_dynamicAnchor);
     if (dyn.n) {
-        record(r, &r->ids, &r->n_ids, r->cap_ids,
+        record(r->ids, &r->n_ids, r->cap_ids,
                str_cat(r->a, str_cat(r->a, base, S("#")), dyn), node);
-        record(r, &r->dynamic, &r->n_dynamic, r->cap_dynamic, dyn, node);
+        record(r->dynamic, &r->n_dynamic, r->cap_dynamic, dyn, node);
     }
 
     Slot s;
@@ -217,7 +215,8 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
             break;
         case AT_ARRAY: {
             const struct JsSchemaArray *arr = s.v;
-            for (uint32_t k = 0; k < arr->n; k++) index_node(r, arr->v[k], base);
+            for (uint32_t k = 0; k < arr->n; k++)
+                index_node(r, arr->v[k], base);
             break;
         }
         case AT_MAP: {
@@ -240,7 +239,7 @@ void refs_index(Refs *r, struct JsSchema *root, Str base)
 {
     // The document answers to its base whether or not it declares an $id, so
     // that a same-document reference resolves without one.
-    record(r, &r->ids, &r->n_ids, r->cap_ids, base, root);
+    record(r->ids, &r->n_ids, r->cap_ids, base, root);
     index_node(r, root, base);
 }
 
@@ -262,16 +261,14 @@ static Str unescape_token(Arena *a, Str tok)
     return sb_done(&b, a);
 }
 
-// Every reference that cannot be resolved is reported against the keyword that
-// holds it: the string the decoder handed back points into its own document, so
+// A reference that cannot be resolved is reported against the keyword holding
+// it: the string the decoder handed back points into its own document, so
 // `ref.p` places it without anything being threaded down to here.
 [[noreturn]] static void ref_die(Str ref, Sb *msg, Str note)
 {
     diag_die(diag_at(ref.p), msg, note);
 }
 
-// What the author probably meant, when one name they could have written is
-// close enough to read as a slip.
 static Str did_you_mean(Str want, const Str *names, int32_t n)
 {
     Str near = diag_nearest(want, names, n);
@@ -295,9 +292,9 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
     for (ptrdiff_t i = 0; i < pointer.n;) {
         ptrdiff_t start = ++i;
         while (i < pointer.n && pointer.p[i] != '/') i++;
-        Str tok = last = unescape_token(a, (Str){pointer.p + start, i - start});
+        Str tok = unescape_token(a, (Str){pointer.p + start, i - start});
+        last = tok;
 
-        // What this step could have matched instead, for the suggestion.
         Str    *cand   = nullptr;
         int32_t n_cand = 0;
 
@@ -329,9 +326,11 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
                     if (slot.at != AT_NONE) cand[n_cand++] = slot.key;
             }
             Sb b = diag_msg();
-            if (known) sb_fmt(&b, "$ref %S: this schema has no %S", whole, tok);
-            else       sb_fmt(&b, "$ref %S: %S is not a keyword that holds "
-                                  "subschemas", whole, tok);
+            if (known)
+                sb_fmt(&b, "$ref %S: this schema has no %S", whole, tok);
+            else
+                sb_fmt(&b, "$ref %S: %S is not a keyword that holds "
+                           "subschemas", whole, tok);
             ref_die(whole, &b, did_you_mean(tok, cand, n_cand));
         }
         case AT_ARRAY: {
@@ -407,8 +406,8 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
     return cur.v;
 }
 
-// The anchors of one document, and the documents loaded, as they were recorded:
-// a reference that missed was aiming at one of these.
+// Candidates for a reference that missed: the anchors of one document, and the
+// documents loaded, as they were recorded.
 static int32_t anchors_in(Refs *r, Str doc_uri, Str *out)
 {
     int32_t n = 0;

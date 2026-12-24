@@ -6,13 +6,13 @@
 #include "base.h"
 #include "js.h"
 
-// The schema reader hands back NUL-terminated strings into the document buffer;
-// the generator works in slices. A keyword that was absent is a null pointer,
+// The schema reader hands back NUL-terminated strings into the document
+// buffer; the generator works in slices. An absent keyword is a null pointer,
 // and reads here as the empty slice.
 static inline Str str_of(const char *s) { return s ? str_from(s) : (Str){0}; }
 
 typedef struct {
-    Str       uri; // absolute, with any fragment
+    Str              uri;  // absolute, with any fragment
     struct JsSchema *node;
 } Target;
 
@@ -33,9 +33,9 @@ typedef struct {
 
 Refs  refs_new  (Arena *a, int32_t cap);
 
-// Walks a document recording every $id, $anchor and $dynamicAnchor against the
-// base URI in force where it appears. Only genuine schema positions are
-// visited, so an $id string sitting inside an `enum` array is not an $id.
+// Records every $id, $anchor and $dynamicAnchor against the base URI in force
+// where it appears. Only genuine schema positions are visited, so an $id
+// string sitting inside an `enum` array is not an $id.
 void  refs_index (Refs *r, struct JsSchema *root, Str base);
 
 // RFC 3986 section 5: resolve `ref` against `base`.
