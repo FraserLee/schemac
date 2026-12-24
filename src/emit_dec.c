@@ -249,7 +249,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t  = ir_at(d->ir, id);
     Str   up = t->name.n ? schemac_screaming(d->a, schemac_bare(d->ir, t->name)) : (Str){0};
-    Str   deeper = fmt(d, "$            ", str_from(ind), (Str){0});
     int32_t label = d->label++;
 
     int32_t n_required = 0;
