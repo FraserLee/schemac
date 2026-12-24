@@ -1016,6 +1016,7 @@ Str emit_header(Ir *ir, Arena *a)
         "   OTHER DEALINGS IN THE SOFTWARE.\n"
         "*/\n");
 
-    return align_comments(a, squeeze_blanks(a, sb_done(&e.b, a)));
+    Str out = squeeze_blanks(a, sb_done(&e.b, a));
+    return align_comments(a, layout_signatures(a, out));
 }
 

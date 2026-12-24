@@ -9,6 +9,9 @@
 // Emit declarations and implementation guarded by <MODULE>_IMPLEMENTATION.
 Str emit_header (Ir *ir, Arena *a);
 
+// Fit file-scope function signatures to 80 columns.
+Str layout_signatures (Arena *a, Str text);
+
 // Align trailing comments on nearby lines. Runs last, on the finished layout.
 Str align_comments (Arena *a, Str text);
 
