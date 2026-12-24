@@ -1,10 +1,10 @@
-// Runtime for generated decoders and encoders. The caller owns the mutable
-// input buffer and both arenas.
+//# Runtime for generated decoders and encoders.
 //# Prefixes are rewritten in generated headers; this also builds standalone.
 //# Optional blocks are emitted when their symbol is referenced (src/emit.c).
 //# Keep block-only dependencies inside the block. Unconditional references,
 //# including comments, prevent pruning. //# comments are not emitted.
 //# No include guard: the generated header's covers it. Include once per unit.
+// The caller owns the mutable input buffer and both arenas.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -25,8 +25,7 @@
 #endif
 
 //#opt schemac__api_fallback
-//# Standalone fallback. Generated headers define this as static.
-
+//# Standalone build. Generated headers spell it [[maybe_unused]] static.
 #ifndef SCHEMAC__API
 #  define SCHEMAC__API
 #endif

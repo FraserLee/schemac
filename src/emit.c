@@ -193,6 +193,9 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
     // Quoted includes refer to runtime files embedded separately.
     static const char include[] = "#include \"";
     enum { INCLUDE = sizeof include - 1 };
+    // The runtime is private to the implementing unit.
+    static const char api[] = "SCHEMAC__API";
+    enum { API = sizeof api - 1 };
 
     for (const char *p = src; *p;) {
         const char *jump = NULL;
@@ -204,6 +207,10 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
         // Omit runtime maintenance notes and markers.
         if (strncmp(p, "//#", 3) == 0)              { p = line_end(p); }
         else if (strncmp(p, include, INCLUDE) == 0) { while (*p && *p != '\n') p++; }
+        else if (strncmp(p, api, API) == 0 && !ident_char(p[API])) {
+            sb_cstr(b, "[[maybe_unused]] static");
+            p += API;
+        }
         else if (is_own(p)) {
             ptrdiff_t len;
             sb_str(b, own_name(nm, p, &len));
@@ -951,12 +958,7 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, hooks_h, &nm, opts, 0);
     sb_cstr(&e.b, "\n" EXTERN_C_END);
 
-    sb_fmt(&e.b,
-        "\n/* The runtime below is internal to whichever translation unit\n"
-        "   implements this: the compiler sees it and the decoders as one\n"
-        "   unit, inlines across the boundary, and drops whatever this\n"
-        "   schema never reaches. */\n"
-        "#define %S_API [[maybe_unused]] static\n\n", e.mac);
+    emit_banner(&e, "runtime");
     for (int32_t i = 0; i < n_val; i++) opts[i].want = below[i];
     emit_runtime(&e.b, values_h, &nm, opts, n_opt);
     emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
@@ -976,9 +978,9 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_str(&e.b, code);
-    sb_fmt(&e.b, "\n#undef %S_API\n#undef %S_NEW\n#undef %S_ONES\n"
+    sb_fmt(&e.b, "\n#undef %S_NEW\n#undef %S_ONES\n"
                  "#undef %S_HIGHS\n#undef %S_ENC_NEST\n",
-           e.mac, e.mac, e.mac, e.mac, e.mac);
+           e.mac, e.mac, e.mac, e.mac);
     if (opt_kept(opts, n_opt, S("SCHEMAC__ONCE")))
         sb_fmt(&e.b, "#undef %S_ONCE\n", e.mac);
     if (opt_kept(opts, n_opt, S("schemac__f64")))
