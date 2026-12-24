@@ -264,6 +264,13 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
     Str body = str_from(ind);
     if (t->un.disc == DISC_NONE) {
         sb_fmt(n->b, "%sif (!%S.kind) {\n", ind, v);
+        // No branch and no bytes either: the same nothing-set failure a tagged
+        // union reports below, rather than a splice of a null span -- which
+        // read as malformed input, at a position the input never had.
+        sb_fmt(n->b, "%s    if (!%S.undecided.p)\n"
+                     "%s        %S__ENC_FAIL(\"%Q\", %S_ERR_MISSING);\n",
+               ind, v, ind, n->screaming, schemac_bare(n->ir, t->name),
+               n->screaming);
         sb_fmt(n->b, "%s    %S_enc_raw(e, %S.undecided);\n", ind, n->lower, v);
         sb_fmt(n->b, "%s} else {\n", ind);
         body = join(n, "$    ", str_from(ind), (Str){0});

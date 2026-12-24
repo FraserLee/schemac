@@ -621,6 +621,28 @@ static void test_encode_refuses_an_unset_union(void)
     trapped = 0;
 }
 
+// A union the document cannot separate keeps its bytes instead of a branch, so
+// an unset one has neither. That is the same nothing-set bug as above and now
+// reports as one: splicing the null span used to go to the decode hook, which
+// takes a position in the input, with a pointer that was never in it.
+static void test_encode_refuses_an_undecided_union_with_no_bytes(void)
+{
+    static char out[64];
+    struct McpPrimitiveSchemaDefinition v = {0};
+
+    checks++;
+    trapped = 1;
+    if (setjmp(trap) == 0) {
+        size_t n = mcp_encode_primitive_schema_definition(&v, out, sizeof out);
+        failures++;
+        fprintf(stderr, "\n  encoded an empty union as %.*s", (int)n, out);
+    } else {
+        CHECK(last_err == MCP_ERR_MISSING);
+        CHECK(strcmp(last_what, "PrimitiveSchemaDefinition") == 0);
+    }
+    trapped = 0;
+}
+
 int main(void)
 {
     current_test = "test_initialize_request";
@@ -673,6 +695,8 @@ int main(void)
     test_encoder_reports_length_without_writing();
     current_test = "test_encode_refuses_an_unset_union";
     test_encode_refuses_an_unset_union();
+    current_test = "test_encode_refuses_an_undecided_union_with_no_bytes";
+    test_encode_refuses_an_undecided_union_with_no_bytes();
 
     return check_report();
 }
