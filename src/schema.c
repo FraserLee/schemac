@@ -53,6 +53,14 @@ void js_fail(const char *at, enum JsErr err)
     die("%s:%td: %s", doc_path, at - doc_start, why[err]);
 }
 
+// The generator never encodes a schema, but js.h's public entry points are
+// declared whether or not anything calls them, so the hook has to exist. Being
+// reached at all is a bug in the generator, not in a schema.
+void js_enc_fail(const char *what, enum JsErr err)
+{
+    die("encoding %s: error %d", what, (int)err);
+}
+
 // The decoder rewrites `text` in place and points into it, so `text` has to
 // outlive the result. Both its arenas chain onto `a`, which hands out zeroed
 // memory: a decoded struct needs it, because the decoder writes only the

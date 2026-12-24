@@ -631,35 +631,15 @@ Str emit_header(Ir *ir, Arena *a)
         "      #define %S_IMPLEMENTATION\n"
         "      #include \"%S.h\"\n"
         "\n"
-        "COMPILE-TIME OPTIONS\n"
+        "COMPILE-TIME OPTIONS, all in the implementation unit\n"
         "\n"
-        "  #define %S_VALIDATE 0 | 1\n"
+        "  %S_VALIDATE 0|1    check the peer's bytes on decode; follows NDEBUG\n"
+        "  %S_PRETTY          lay encoded output out Elm style, not one line\n"
+        "  %S_DEFAULTS        arena and failure hook; define in exactly one unit\n"
+        "  %S_MAX_DEPTH 512   how deep a document may nest before refusal\n"
         "\n"
-        "     Whether a decode checks what it is given. Follows NDEBUG when\n"
-        "     unset, so a release build trusts its input. Set it to 1 for a\n"
-        "     server reading untrusted traffic. Implementation unit only.\n"
-        "\n"
-        "     It says nothing about the encoders. Trusting the peer and\n"
-        "     trusting yourself are separate questions: what an encode checks\n"
-        "     is your own value -- a required member left null, a union tag\n"
-        "     never set -- and that is a bug in any build. Those checks are\n"
-        "     always on.\n"
-        "\n"
-        "  #define %S_PRETTY\n"
-        "\n"
-        "     Lay encoded output out Elm style instead of on one line. Only\n"
-        "     needed where %S_IMPLEMENTATION is.\n"
-        "\n"
-        "  #define %S_DEFAULTS\n"
-        "\n"
-        "     Supply a heap-backed arena and a failure hook that aborts, so\n"
-        "     this works without you writing either. Define it in exactly one\n"
-        "     translation unit. Without it you define %S_fail yourself.\n"
-        "\n"
-        "  #define %S_MAX_DEPTH 512\n"
-        "\n"
-        "     How deeply a document may nest before it is refused.\n"
-        "     Implementation unit only.\n"
+        "  An encode checks your own values in every build. Without\n"
+        "  %S_DEFAULTS you define %S_fail yourself.\n"
         "\n"
         "LICENCE\n"
         "\n"
@@ -690,7 +670,7 @@ Str emit_header(Ir *ir, Arena *a)
         lower, SCHEMAC_VERSION, command,
         e.screaming, lower,
         e.screaming, e.screaming, e.screaming, e.screaming,
-        lower, e.screaming, e.screaming);
+        e.screaming, lower);
 
     // Two prefixes differing only in case share one guard, so the second
     // header would be skipped in silence. The spelling marker makes that a
@@ -777,6 +757,26 @@ Str emit_header(Ir *ir, Arena *a)
                lower, schemac_snake(a, schemac_bare(ir, t->name)),
                t->name);
     }
+
+    // The encoders' own hook, separate from the decoders'. The two report
+    // different things: a decode failure is about bytes a peer sent and points
+    // into them, an encode failure is about a value this program built and
+    // names it. One `at` parameter cannot be both, and a name arriving where a
+    // buffer position was expected is indistinguishable from an offset.
+    sb_fmt(&e.b,
+        "\n/* Supplied by the caller, like %S_fail, and with the same contract:\n"
+        "   it may log, longjmp or abort, but must not return normally. Raised\n"
+        "   when a value cannot be written as it stands -- a required member\n"
+        "   left null, a union tag never chosen, a key that would go out twice.\n"
+        "   That is this program's own bug, so it is checked in every build.\n"
+        "\n"
+        "   `what` names the value: \"CallToolResultResponse_Result\",\n"
+        "   \"Tool.name\", or the offending key. A string, never an offset. */\n"
+        "void %S_enc_fail(const char *what, enum %SErr err);\n",
+        lower, lower, e.prefix);
+    sb_fmt(&e.b, "#ifndef %S__ENC_FAIL\n"
+                 "#  define %S__ENC_FAIL(what, err) %S_enc_fail((what), (err))\n"
+                 "#endif\n", e.screaming, e.screaming, lower);
 
     sb_fmt(&e.b, "\n#endif // %S_H\n\n", e.screaming);
     sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n#ifndef %S_DEFAULTS_DECLARED\n"

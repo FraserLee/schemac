@@ -638,6 +638,19 @@ void js_decode_schema(char *buf, size_t n,
 size_t js_encode_schema(const struct JsSchema *v, char *out,
         size_t cap);
 
+/* Supplied by the caller, like js_fail, and with the same contract:
+   it may log, longjmp or abort, but must not return normally. Raised
+   when a value cannot be written as it stands -- a required member
+   left null, a union tag never chosen, a key that would go out twice.
+   That is this program's own bug, so it is checked in every build.
+
+   `what` names the value: "CallToolResultResponse_Result",
+   "Tool.name", or the offending key. A string, never an offset. */
+void js_enc_fail(const char *what, enum JsErr err);
+#ifndef JS__ENC_FAIL
+#  define JS__ENC_FAIL(what, err) js_enc_fail((what), (err))
+#endif
+
 #endif // JS_H
 
 #ifdef JS_DEFAULTS
@@ -2141,6 +2154,18 @@ void js_fail(const char *at, enum JsErr err)
             (const void *)at, (int)err);
     abort();
 }
+
+// Two codes reach here and no more, so they are spelled out: a number to look
+// up is the wrong answer to "which value, and what was wrong with it".
+void js_enc_fail(const char *what, enum JsErr err)
+{
+    // No continuation line: the prefix rewrite changes every name's width and
+    // would leave an aligned one ragged in the generated header.
+    const char *why = "nothing set";
+    if (err == JS_ERR_DUPLICATE) why = "would be written twice";
+    fprintf(stderr, "js: cannot encode %s: %s\n", what, why);
+    abort();
+}
 #endif
 
 [[maybe_unused]] static void js_dec_Schema(struct Js__Dec *d,
@@ -3074,7 +3099,7 @@ void js_decode_schema(char *buf, size_t n,
             js_put(e, (*v).boolean ? "true" : "false", (*v).boolean ? 4 : 5);
         break;
     default:
-        JS__FAIL((const char *)0, JS_ERR_AMBIGUOUS);
+        JS__ENC_FAIL("Schema", JS_ERR_MISSING);
         break;
     }
 }
@@ -3648,7 +3673,7 @@ void js_decode_schema(char *buf, size_t n,
             js_enc_close(e, ']');
         break;
     default:
-        JS__FAIL((const char *)0, JS_ERR_AMBIGUOUS);
+        JS__ENC_FAIL("Object_Type", JS_ERR_MISSING);
         break;
     }
 }
@@ -3701,7 +3726,7 @@ void js_decode_schema(char *buf, size_t n,
             js_enc_StringArray(e, &(*v).string_array);
         break;
     default:
-        JS__FAIL((const char *)0, JS_ERR_AMBIGUOUS);
+        JS__ENC_FAIL("Object_Dependencies", JS_ERR_MISSING);
         break;
     }
 }
@@ -3717,7 +3742,7 @@ void js_decode_schema(char *buf, size_t n,
             js_enc_Object_Discriminator_Alt(e, &(*v).object_discriminator_alt);
         break;
     default:
-        JS__FAIL((const char *)0, JS_ERR_AMBIGUOUS);
+        JS__ENC_FAIL("Object_Discriminator", JS_ERR_MISSING);
         break;
     }
 }
@@ -3728,7 +3753,7 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_open(e, '{');
     int first = 1;
     if (!(*v).propertyName)
-        JS__FAIL((const char *)0, JS_ERR_MISSING);
+        JS__ENC_FAIL("Object_Discriminator_Alt.propertyName", JS_ERR_MISSING);
     js_enc_next(e, first);
     first = 0;
     js_put(e, "\"propertyName\"", 14);

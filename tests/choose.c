@@ -16,6 +16,9 @@ int choose_server_result(const char *span, unsigned n);
 void mcp_fail(const char *a, enum McpErr e)
 { (void)a; fprintf(stderr, "fail %d\n", (int)e); abort(); }
 
+void mcp_enc_fail(const char *what, enum McpErr e)
+{ fprintf(stderr, "cannot encode %s, %d\n", what, (int)e); abort(); }
+
 static int pending_was_call_tool = 1;
 
 int choose_server_result(const char *span, unsigned n)

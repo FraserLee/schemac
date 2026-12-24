@@ -22,6 +22,13 @@ void js_fail(const char *at, enum JsErr err)
     abort();
 }
 
+void js_enc_fail(const char *what, enum JsErr err)
+{
+    if (trapped) longjmp(trap, 1);
+    fprintf(stderr, "\n  cannot encode %s, err=%d", what, (int)err);
+    abort();
+}
+
 static char perm_mem[1 << 22], scratch_mem[1 << 22];
 static char buf[1 << 16];
 

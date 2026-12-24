@@ -159,8 +159,11 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         if (f->required && at) {
             sb_fmt(n->b, "%sif (!%S.%S%s", ind, v, f->cname, at);
             if (f->nullable) sb_fmt(n->b, " && !%S.is_null.%S", v, f->cname);
-            sb_fmt(n->b, ")\n%s    %S__FAIL((const char *)0, %S_ERR_MISSING);\n",
-                   ind, n->screaming, n->screaming);
+            sb_fmt(n->b, ")\n%s    %S__ENC_FAIL(\"", ind, n->screaming);
+            // An inline sub-struct has no name of its own to give, so the key
+            // goes out alone rather than qualified by the wrong type.
+            if (t->name.n) sb_fmt(n->b, "%Q.", schemac_bare(n->ir, t->name));
+            sb_fmt(n->b, "%Q\", %S_ERR_MISSING);\n", f->json, n->screaming);
         }
 
         if (track_first) {
@@ -197,7 +200,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         // the output twice; RFC 8259 leaves the result up to whoever reads it.
         for (int32_t f = 0; f < t->st.n; f++)
             sb_fmt(n->b, "%s    if (strcmp(%S.extra.v[i].k, \"%Q\") == 0)\n"
-                         "%s        %S__FAIL(%S.extra.v[i].k,"
+                         "%s        %S__ENC_FAIL(%S.extra.v[i].k,"
                          " %S_ERR_DUPLICATE);\n",
                    ind, v, t->st.fields[f].json,
                    ind, n->screaming, v, n->screaming);
@@ -256,9 +259,15 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%s    %S_enc_raw(e, %S.undecided);\n", ind, n->lower, v);
         sb_fmt(n->b, "%s    break;\n", ind);
     } else {
+        // The union's own name is the diagnostic, and the generator is holding
+        // it: for an inline union it is already parent-plus-member, so
+        // CallToolResultResponse_Result is CallToolResultResponse.result. The
+        // path from the root is not available for a shared named union -- one
+        // mcp_enc_ContentBlock serves every user of it -- and the type name
+        // alone covers the distance that matters.
         sb_fmt(n->b, "%sdefault:\n", ind);
-        sb_fmt(n->b, "%s    %S__FAIL((const char *)0, %S_ERR_AMBIGUOUS);\n",
-               ind, n->screaming, n->screaming);
+        sb_fmt(n->b, "%s    %S__ENC_FAIL(\"%Q\", %S_ERR_MISSING);\n",
+               ind, n->screaming, schemac_bare(n->ir, t->name), n->screaming);
         sb_fmt(n->b, "%s    break;\n", ind);
     }
     sb_fmt(n->b, "%s}\n", ind);

@@ -14,6 +14,7 @@
 static jmp_buf trap;
 static int     trapped;
 static enum ExErr   last_err;
+static const char  *last_what;
 
 void ex_fail(const char *at, enum ExErr err)
 {
@@ -21,6 +22,16 @@ void ex_fail(const char *at, enum ExErr err)
     last_err = err;
     if (trapped) longjmp(trap, 1);
     fprintf(stderr, "\n  unexpected failure, err=%d", (int)err);
+    abort();
+}
+
+// The encode direction reports a name, not a buffer position.
+void ex_enc_fail(const char *what, enum ExErr err)
+{
+    last_what = what;
+    last_err  = err;
+    if (trapped) longjmp(trap, 1);
+    fprintf(stderr, "\n  cannot encode %s, err=%d", what, (int)err);
     abort();
 }
 

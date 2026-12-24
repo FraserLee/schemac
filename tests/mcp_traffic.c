@@ -12,6 +12,7 @@
 static jmp_buf trap;
 static int     trapped;
 static enum McpErr  last_err;
+static const char  *last_what;
 
 const char *current_test = "?";
 
@@ -22,6 +23,18 @@ void mcp_fail(const char *at, enum McpErr err)
     last_err = err;
     if (trapped) longjmp(trap, 1);
     fprintf(stderr, "\n  unexpected decode failure, err=%d", (int)err);
+    abort();
+}
+
+// The encode direction reports a name, not a buffer position, so a test can
+// assert on which value it was.
+void mcp_enc_fail(const char *what, enum McpErr err)
+{
+    last_what = what;
+    last_err  = err;
+    if (trapped) longjmp(trap, 1);
+    fprintf(stderr, "\n  in %s: cannot encode %s, err=%d",
+            current_test, what, (int)err);
     abort();
 }
 
@@ -476,7 +489,10 @@ static void test_encode_refuses_an_unset_union(void)
         failures++;
         fprintf(stderr, "\n  encoded an unset union as %.*s", (int)n, out);
     } else {
-        CHECK(last_err == MCP_ERR_AMBIGUOUS);
+        CHECK(last_err == MCP_ERR_MISSING);
+        // The name is the point: CallToolResultResponse_Result is exactly
+        // CallToolResultResponse.result, and it used to print as 0x0.
+        CHECK(strcmp(last_what, "CallToolResultResponse_Result") == 0);
     }
     trapped = 0;
 }

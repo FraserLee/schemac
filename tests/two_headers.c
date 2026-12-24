@@ -11,6 +11,8 @@
 
 void mcp_fail(const char *at, enum McpErr err) { (void)at; (void)err; }
 void ex_fail(const char *at, enum ExErr err)   { (void)at; (void)err; }
+void mcp_enc_fail(const char *w, enum McpErr err) { (void)w; (void)err; }
+void ex_enc_fail(const char *w, enum ExErr err)   { (void)w; (void)err; }
 
 // Names a caller might plausibly have.
 static int  hex4(int x)       { return x; }

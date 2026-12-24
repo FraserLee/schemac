@@ -16,6 +16,12 @@ void mcp_fail(const char *at, enum McpErr err)
     abort();
 }
 
+void mcp_enc_fail(const char *what, enum McpErr err)
+{
+    fprintf(stderr, "\n  cannot encode %s, err=%d", what, (int)err);
+    abort();
+}
+
 static char perm_mem[1 << 20], scratch_mem[1 << 20];
 static char buf[4096], out[4096];
 
