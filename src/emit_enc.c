@@ -43,6 +43,22 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
     Type *t  = ir_at(n->ir, id);
     Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
 
+    // Reject unset or invalid enum values to avoid emitting a key without a value.
+    Sb d = sb_new(n->a);
+    sb_fmt(&d, "%S_ENC_FAIL(\"%Q\", %S_ERR_MISSING);", n->mac,
+           schemac_bare(n->ir, t->name), n->screaming);
+    Str fail = sb_done(&d, n->a);
+
+    // A constant has one spelling to write.
+    if (t->en.n == 1) {
+        Str json = schemac_json(n->a, t->en.values[0]);
+        sb_fmt(n->b, "%sif (%S != %S%S_%S)\n%s    %S\n", ind, v, n->tag, up,
+               t->en.names[0], ind, fail);
+        sb_fmt(n->b, "%s%S_put(e, \"\\\"%Q\\\"\", %d);\n", ind, n->fn, json,
+               (int)json.n + 2);
+        return;
+    }
+
     // Align case bodies when they fit within 80 columns. Measure emitted text,
     // including %Q escapes.
     Str      *body  = New(n->a, Str, t->en.n ? t->en.n : 1);
@@ -81,11 +97,6 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%S\n", body[i]);
     }
 
-    // Reject unset or invalid enum values to avoid emitting a key without a value.
-    Sb d = sb_new(n->a);
-    sb_fmt(&d, "%S_ENC_FAIL(\"%Q\", %S_ERR_MISSING);", n->mac,
-           schemac_bare(n->ir, t->name), n->screaming);
-    Str fail = sb_done(&d, n->a);
     sb_fmt(n->b, "%sdefault:", ind);
     if (split || (ptrdiff_t)strlen(ind) + 9 + fail.n > 80)
         sb_fmt(n->b, "\n%s    ", ind);
