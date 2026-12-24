@@ -17,6 +17,10 @@ Str  schemac_bare      (Ir *ir, Str name); // strips the prefix
 bool schemac_indirect  (Ir *ir, TypeId id); // stored as a pointer to close a cycle
 void schemac_emit_ref  (Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent);
 
+// Schema text on one comment line, with nothing left in it that ends a comment
+// or continues a line.
+void schemac_comment   (Sb *b, Str text);
+
 void emit_decoders  (Ir *ir, Arena *a, Sb *b, Str lower, Str screaming);
 void emit_encoders  (Ir *ir, Arena *a, Sb *b, Str lower, Str screaming);
 

@@ -110,23 +110,61 @@ Str schemac_bare(Ir *ir, Str name)
 }
 
 // --- comments ----------------------------------------------------------------
+//
+// A comment is where the compiler stops reading, not where a terminal stops
+// rendering. A carriage return ends the line mid-comment and whatever follows
+// is code again; a line ending on a backslash splices the next one in; `*/`
+// closes a block comment. Schema text reaches a comment through here and
+// nowhere else.
 
-// Schema descriptions are prose, often several paragraphs. Wrap them as line
-// comments so that a `*/` in the text cannot end the comment early.
+static void spell_out(Sb *b, unsigned char c)
+{
+    static const char hex[] = "0123456789abcdef";
+    sb_fmt(b, "\\x%c%c", hex[c >> 4], hex[c & 15]);
+}
+
+// One comment line's worth, for either comment form, with no terminator left
+// in it and no line continuation at the end of it.
+void schemac_comment(Sb *b, Str text)
+{
+    char prev = 0;
+    for (ptrdiff_t i = 0; i < text.n; i++) {
+        unsigned char c = (unsigned char)text.p[i];
+        if (c < 0x20 || c == 0x7f) { spell_out(b, c); prev = 0; continue; }
+
+        // A backslash last on the line takes the next line into the comment,
+        // and clang splices it across trailing spaces too.
+        if (c == '\\') {
+            ptrdiff_t j = i + 1;
+            while (j < text.n && text.p[j] == ' ') j++;
+            if (j == text.n) { spell_out(b, c); prev = 0; continue; }
+        }
+        if ((c == '/' && prev == '*') || (c == '*' && prev == '/'))
+            sb_ch(b, ' ');
+        sb_ch(b, (char)c);
+        prev = (char)c;
+    }
+}
+
+// Schema descriptions are prose, often several paragraphs. Line comments keep
+// each paragraph a line of its own, and a `*/` in the text ends nothing.
 static void emit_doc(E *e, Str doc, const char *indent)
 {
     if (doc.n == 0) return;
-    ptrdiff_t col = 0;
-    bool      fresh = true;
-    for (ptrdiff_t i = 0; i < doc.n; i++) {
-        if (fresh) { sb_fmt(&e->b, "%s// ", indent); col = 0; fresh = false; }
-        char c = doc.p[i];
-        if (c == '\n') { sb_ch(&e->b, '\n'); fresh = true; continue; }
-        if (col > 72 && c == ' ') { sb_ch(&e->b, '\n'); fresh = true; continue; }
-        sb_ch(&e->b, c);
-        col++;
+    ptrdiff_t start = 0;
+    for (ptrdiff_t i = 0; i <= doc.n; i++) {
+        bool end = i == doc.n;
+        if (!end && doc.p[i] != '\n' && doc.p[i] != '\r' &&
+            !(i - start > 72 && doc.p[i] == ' ')) continue;
+        if (end && i == start) break; // the text ended on a break of its own
+
+        sb_fmt(&e->b, "%s// ", indent);
+        schemac_comment(&e->b, (Str){doc.p + start, i - start});
+        sb_ch(&e->b, '\n');
+        // CRLF is one line ending, not an empty line after every line.
+        if (!end && doc.p[i] == '\r' && i + 1 < doc.n && doc.p[i + 1] == '\n') i++;
+        start = i + 1;
     }
-    if (!fresh) sb_ch(&e->b, '\n');
 }
 
 // --- type references ---------------------------------------------------------
@@ -302,7 +340,10 @@ static void emit_struct(E *e, TypeId id)
         if (f->deprecated)       sb_cstr(&e->b, " // deprecated");
         if (f->read_only)        sb_cstr(&e->b, " // readOnly: never send this");
         if (f->write_only)       sb_cstr(&e->b, " // writeOnly: never returned");
-        if (f->default_json.n)   sb_fmt(&e->b, " // default %S", f->default_json);
+        if (f->default_json.n) {
+            sb_cstr(&e->b, " // default ");
+            schemac_comment(&e->b, f->default_json);
+        }
         sb_ch(&e->b, '\n');
     }
     if (t->st.extra != NO_TYPE) {
@@ -387,9 +428,11 @@ static void emit_enum(E *e, TypeId id)
     // Wide enough for the members: a uint8_t tag wraps silently past 256.
     sb_fmt(&e->b, "typedef enum : uint%d_t {\n",
            t->en.n <= 256 ? 8 : t->en.n <= 65536 ? 16 : 32);
-    for (int32_t i = 0; i < t->en.n; i++)
-        sb_fmt(&e->b, "    %S_%S_%S, // \"%S\"\n", e->screaming, up,
-               t->en.names[i], t->en.values[i]);
+    for (int32_t i = 0; i < t->en.n; i++) {
+        sb_fmt(&e->b, "    %S_%S_%S, // \"", e->screaming, up, t->en.names[i]);
+        schemac_comment(&e->b, t->en.values[i]);
+        sb_cstr(&e->b, "\"\n");
+    }
     sb_fmt(&e->b, "} %S;\n\n", t->name);
 }
 
@@ -521,6 +564,11 @@ Str emit_header(Ir *ir, Arena *a)
         .done      = New(a, bool, ir->n),
     };
 
+    // argv reaches the block comment below, and a path can hold anything.
+    Sb cmd = sb_new(a);
+    schemac_comment(&cmd, ir->command);
+    Str command = sb_done(&cmd, a);
+
     // stb style: the knobs are documented here rather than being flags on the
     // generator, so a decision can be changed without regenerating.
     sb_fmt(&e.b,
@@ -585,7 +633,7 @@ Str emit_header(Ir *ir, Arena *a)
         "*/\n"
         "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
         ,
-        schemac_snake(a, ir->prefix), SCHEMAC_VERSION, ir->command,
+        schemac_snake(a, ir->prefix), SCHEMAC_VERSION, command,
         e.screaming, schemac_snake(a, ir->prefix),
         e.screaming, e.screaming, e.screaming, e.screaming,
         schemac_snake(a, ir->prefix), e.screaming, e.screaming);
