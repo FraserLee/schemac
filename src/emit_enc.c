@@ -123,7 +123,7 @@ static void encode_array(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t    = ir_at(n->ir, id);
     Str   m    = dot(n, v);
-    Str   deep = join(n, "$        ", str_from(ind), (Str){0});
+    Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '[');\n", ind, n->fn);
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sn; i++) {\n", ind, m);
@@ -137,7 +137,7 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t    = ir_at(n->ir, id);
     Str   m    = dot(n, v);
-    Str   deep = join(n, "$        ", str_from(ind), (Str){0});
+    Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->fn);
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sn; i++) {\n", ind, m);
@@ -153,7 +153,7 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t    = ir_at(n->ir, id);
     Str   m    = dot(n, v);
-    Str   deep = join(n, "$        ", str_from(ind), (Str){0});
+    Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '[');\n", ind, n->fn);
     for (int32_t i = 0; i < t->tup.n; i++) {
@@ -174,7 +174,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t    = ir_at(n->ir, id);
     Str   m    = dot(n, v);
-    Str   deep = join(n, "$        ", str_from(ind), (Str){0});
+    Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->fn);
     // Include keep_raw members in comma tracking.
@@ -226,7 +226,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             sb_fmt(n->b, "%Sif (%Sis_null.%S) {\n", inner, m, f->cname);
             sb_fmt(n->b, "%S    %S_put(e, \"null\", 4);\n", inner, n->fn);
             sb_fmt(n->b, "%S} else {\n", inner);
-            encode_value(n, f->type, member, deep.p);
+            encode_value(n, f->type, member, join(n, "$    ", inner, (Str){0}).p);
             sb_fmt(n->b, "%S}\n", inner);
         } else {
             encode_value(n, f->type, member, inner.p);
@@ -286,7 +286,7 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
     Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
 
     Str body = str_from(ind);
-    Str deep = join(n, "$        ", body, (Str){0});
+    Str deep = join(n, "$    ", body, (Str){0});
 
     sb_fmt(n->b, "%Sswitch (%Skind) {\n", body, m);
     for (int32_t i = 0; i < t->un.n; i++) {
