@@ -126,21 +126,16 @@ static char *schemac__utf8_end(char *p, char *end)
 #endif
 }
 
-// Scan a string without writing. Validate escapes and UTF-8 when enabled;
-// report whether the string contains an escape.
-static char *schemac__str_end(char *p, char *end, bool *escaped)
+// Scan a string without writing. Validate escapes and UTF-8 when enabled.
+static char *schemac__str_end(char *p, char *end)
 {
     if (p >= end || *p != '"') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
     p++;
     while ((p = (char *)schemac__run_end(p, end, SCHEMAC_VALIDATE)) < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"') return p + 1;
-        if (c == '\\') {
-            if (escaped) *escaped = true;
-            p = schemac__esc_end(p + 1, end);
-            continue;
-        }
-        p = schemac__utf8_end(p, end);
+        p = c == '\\' ? schemac__esc_end(p + 1, end)
+                      : schemac__utf8_end(p, end);
     }
     SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
 }
@@ -231,7 +226,7 @@ static void schemac__scan(struct Schemac__Dec *d)
                 p = schemac__ws_end(p + 1, end);
             }
             if (top->obj) {
-                p = schemac__ws_end(schemac__str_end(p, end, NULL), end);
+                p = schemac__ws_end(schemac__str_end(p, end), end);
                 if (p >= end || *p != ':') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
@@ -255,7 +250,7 @@ static void schemac__scan(struct Schemac__Dec *d)
             p++;
             break;
         }
-        case '"': p = schemac__str_end(p, end, NULL);         break;
+        case '"': p = schemac__str_end(p, end);             break;
         case 't': p = schemac__lit_end(p, end, "true", 4);  break;
         case 'f': p = schemac__lit_end(p, end, "false", 5); break;
         case 'n': p = schemac__lit_end(p, end, "null", 4);  break;
@@ -273,7 +268,7 @@ SCHEMAC__API void schemac__dec_init(struct Schemac__Dec *d, char *buf, size_t n,
 }
 
 // Return the current container's count and extent, scanning if needed.
-static struct Schemac__Count *schemac__container_at_cursor(struct Schemac__Dec *d)
+static struct Schemac__Count *schemac__container(struct Schemac__Dec *d)
 {
     uint32_t want = (uint32_t)(d->p - d->base);
 
@@ -293,7 +288,7 @@ static struct Schemac__Count *schemac__container_at_cursor(struct Schemac__Dec *
 SCHEMAC__API uint32_t schemac__count(struct Schemac__Dec *d)
 {
     schemac__ws(d);
-    return schemac__container_at_cursor(d)->n;
+    return schemac__container(d)->n;
 }
 
 // Parsing and scanning validated the value; check for trailing data.
@@ -328,13 +323,11 @@ static char *schemac__utf8_put(char *w, uint32_t cp)
     return w;
 }
 
-static bool schemac__skip_string(struct Schemac__Dec *d);
-
 // Copy a preserved string to perm, then unescape it with the shared decoder.
 static struct SchemacStr schemac__str_kept(struct Schemac__Dec *d)
 {
     char *start = d->p;
-    (void)schemac__skip_string(d);
+    d->p = schemac__str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
 
     char *copy = SCHEMAC__NEW(d->perm, char, n);
@@ -620,14 +613,6 @@ SCHEMAC__API void schemac__null(struct Schemac__Dec *d)
 
 // --- spans -------------------------------------------------------------------
 
-// Scan without modifying raw bytes; report whether an escape was present.
-static bool schemac__skip_string(struct Schemac__Dec *d)
-{
-    bool escaped = false;
-    d->p = schemac__str_end(d->p, d->end, &escaped);
-    return escaped;
-}
-
 // Walks one value without writing anything, keeping the count cursor in step.
 SCHEMAC__API void schemac__skip(struct Schemac__Dec *d)
 {
@@ -636,8 +621,8 @@ SCHEMAC__API void schemac__skip(struct Schemac__Dec *d)
 
     switch (*d->p) {
     case '{':
-    case '[': d->p = d->base + schemac__container_at_cursor(d)->end; return;
-    case '"': schemac__skip_string(d);                           return;
+    case '[': d->p = d->base + schemac__container(d)->end; return;
+    case '"': d->p = schemac__str_end(d->p, d->end);             return;
     case 't': d->p = schemac__lit_end(d->p, d->end, "true", 4);  return;
     case 'f': d->p = schemac__lit_end(d->p, d->end, "false", 5); return;
     case 'n': d->p = schemac__lit_end(d->p, d->end, "null", 4);  return;
@@ -648,19 +633,17 @@ SCHEMAC__API void schemac__skip(struct Schemac__Dec *d)
 SCHEMAC__API struct SchemacStr schemac__key(struct Schemac__Dec *d)
 {
     schemac__ws(d);
-    char    *start   = d->p;
-    bool     escaped = schemac__skip_string(d);
-    char    *body    = start + 1;
-    uint32_t n       = (uint32_t)(d->p - start - 2);
-
-    if (!escaped) return (struct SchemacStr){body, n};
+    char *start = d->p;
+    d->p = schemac__str_end(start, d->end);
+    uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    if (!memchr(start, '\\', n)) return (struct SchemacStr){start + 1, n - 2};
 
     // Unescape in scratch to preserve the input.
-    char *copy = SCHEMAC__NEW(d->scratch, char, n + 2);
-    memcpy(copy, start, n + 2);
+    char *copy = SCHEMAC__NEW(d->scratch, char, n);
+    memcpy(copy, start, n);
     struct Schemac__Dec tmp = *d;
     tmp.p   = copy;
-    tmp.end = copy + n + 2;
+    tmp.end = copy + n;
     return schemac__str(&tmp);
 }
 
@@ -684,9 +667,8 @@ SCHEMAC__API struct SchemacStr schemac__peek_tag(struct Schemac__Dec *d,
         schemac__ws(d);
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
-            char *vs = d->p + 1;
-            (void)schemac__skip_string(d);
-            found = (struct SchemacStr){vs, (uint32_t)(d->p - vs - 1)};
+            char *e = schemac__str_end(d->p, d->end);
+            found = (struct SchemacStr){d->p + 1, (uint32_t)(e - d->p - 2)};
             break;
         }
         schemac__skip(d);
