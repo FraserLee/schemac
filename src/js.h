@@ -3060,7 +3060,7 @@ void js_fail(const char *at, JsErr err)
         }
         js_byte(d, '}');
 #if JS_VALIDATE
-        /* propertyName */
+        // propertyName
         if (seen[0] != UINT64_C(1)) JS__FAIL(d->p, JS_ERR_MISSING);
 #endif
     }
