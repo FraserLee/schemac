@@ -689,6 +689,97 @@ static void test_rejects(void)
     trapped = 0;
 }
 
+// JSON equality is semantic: whitespace, number spelling, member order and
+// escaping all vary without changing the value.
+static void test_json_eq(void)
+{
+    static const char *const same[][2] = {
+        // The same number written every way JSON allows.
+        {"1", "1.0"},            {"1", "1.00"},         {"1.0", "1.000e0"},
+        {"100", "1e2"},          {"1.5", "15e-1"},      {"0.05", "5e-2"},
+        {"0", "-0"},             {"0", "0.0e10"},       {"-2.50", "-2.5"},
+        {"1e2", "100.000"},      {"123.456", "0.123456e3"},
+        // Beyond 2^53, where converting to double would merge the two.
+        {"10000000000000000001", "1.0000000000000000001e19"},
+        // Insignificant whitespace, outside and inside.
+        {" 1 ", "1"},            {"[1,2]", "[ 1 , 2 ]"},
+        {"{\"a\":1}", "{ \"a\" : 1 }"},
+        {"[]", "[ ]"},           {"{}", "{\n}"},
+        // Members are a set, not a sequence.
+        {"{\"a\":1,\"b\":2}", "{\"b\":2,\"a\":1}"},
+        {"{\"a\":{\"x\":1,\"y\":2}}", "{\"a\":{\"y\":2,\"x\":1}}"},
+        // Strings compare by the text they denote.
+        {"\"A\"", "\"\\u0041\""},
+        {"\"a/b\"", "\"a\\/b\""},
+        {"\"\\n\"", "\"\\u000a\""},
+        {"\"caf\\u00e9\"", "\"caf\xc3\xa9\""},
+        {"\"\\ud83d\\ude00\"", "\"\xf0\x9f\x98\x80\""},
+        {"{\"\\u0041\":1}", "{\"A\":1}"}, // and so do keys
+        // Nesting, with every kind of leaf.
+        {"[{\"a\":[1,true,null,\"s\"]}]", "[ { \"a\" : [ 1.0, true, null, \"s\" ] } ]"},
+    };
+    for (size_t i = 0; i < sizeof same / sizeof *same; i++) {
+        const char *a = same[i][0], *b = same[i][1];
+        CHECK(schemac__json_eq(a, (uint32_t)strlen(a), b, (uint32_t)strlen(b)));
+        CHECK(schemac__json_eq(b, (uint32_t)strlen(b), a, (uint32_t)strlen(a)));
+    }
+
+    static const char *const differ[][2] = {
+        {"1", "2"},              {"1", "-1"},           {"1", "10"},
+        {"1e2", "1e3"},          {"0.1", "0.01"},       {"1.5", "1.4999"},
+        {"10000000000000000001", "10000000000000000002"},
+        {"1", "\"1\""},          {"true", "false"},     {"null", "0"},
+        {"[1,2]", "[2,1]"},      {"[1,2]", "[1,2,3]"},  {"[]", "{}"},
+        {"[[1]]", "[[2]]"},
+        {"{\"a\":1}", "{\"a\":2}"},
+        {"{\"a\":1}", "{\"b\":1}"},
+        {"{\"a\":1}", "{\"a\":1,\"b\":2}"},
+        {"\"a\"", "\"b\""},      {"\"a\"", "\"ab\""},   {"\"\"", "\"\\u0000\""},
+        {"\"\\u00e9\"", "\"e\""},
+    };
+    for (size_t i = 0; i < sizeof differ / sizeof *differ; i++) {
+        const char *a = differ[i][0], *b = differ[i][1];
+        CHECK(!schemac__json_eq(a, (uint32_t)strlen(a), b, (uint32_t)strlen(b)));
+        CHECK(!schemac__json_eq(b, (uint32_t)strlen(b), a, (uint32_t)strlen(a)));
+    }
+}
+
+// The check runs before the decoders unescape anything, so the bytes it reads
+// must still be the ones they will read.
+static void test_unique_items_leaves_the_input_alone(void)
+{
+    static const char *const uniq[] = {
+        "[]", "[1]", "[1,2,3]", "[\"a\",\"b\"]",
+        "[{\"a\":1},{\"a\":2}]",
+        "[[1,2],[2,1]]",
+        "[1,\"1\",true,false,null,[],{}]",
+        "[\"\\u0041\",\"B\"]",
+    };
+    for (size_t i = 0; i < sizeof uniq / sizeof *uniq; i++) {
+        WITH(uniq[i], d);
+        char before[64];
+        memcpy(before, input, strlen(uniq[i]) + 1);
+        CHECK(schemac__unique_items(&d));
+        CHECK(d.p == input); // the cursor did not move
+        CHECK(memcmp(before, input, strlen(uniq[i])) == 0);
+        schemac__skip(&d);
+        schemac__dec_finish(&d);
+    }
+
+    static const char *const dup[] = {
+        "[1,1]", "[1, 1.000]", "[3,2,1,2]",
+        "[\"a\",\"b\",\"\\u0061\"]",
+        "[{\"a\":1,\"b\":2},{\"b\":2,\"a\":1}]",
+        "[[1,[2]],[1.0,[2e0]]]",
+        "[null,null]",
+    };
+    for (size_t i = 0; i < sizeof dup / sizeof *dup; i++) {
+        WITH(dup[i], d);
+        CHECK(!schemac__unique_items(&d));
+        CHECK(d.p == input);
+    }
+}
+
 int main(void)
 {
     test_the_scan_runs_only_where_it_is_asked_to();
@@ -715,6 +806,8 @@ int main(void)
     test_accepts_just_under_the_depth_limit();
     test_the_typed_readers_check_what_they_read();
     test_rejects();
+    test_json_eq();
+    test_unique_items_leaves_the_input_alone();
 
     return check_report();
 }

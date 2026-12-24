@@ -753,6 +753,301 @@ SCHEMAC__API bool schemac__multiple_of(double v, double m)
 }
 //#end
 
+//#opt schemac__json_eq
+// --- JSON equality -----------------------------------------------------------
+// Compare values as JSON rather than as text, so that 1.0 equals 1.00 and
+// {"a":1,"b":2} equals {"b":2,"a":1}. uniqueItems runs ahead of the decode,
+// over input the decoders have yet to unescape, so nothing here writes to it.
+
+static bool schemac__eq(const char *a, const char *ae,
+                        const char *b, const char *be);
+
+static bool schemac__space(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+// A number as sign, significant digits and a power of ten: the value is the
+// digits read as an integer, scaled by 10^exp. Leading and trailing zeros are
+// gone, so equal values agree in every field, and zero keeps no digits at all.
+// Decimal throughout, so no rounding to double can merge two distinct values.
+struct Schemac__Num {
+    const char *p, *end; // digits, which may straddle the decimal point
+    int64_t     exp;
+    bool        neg;
+};
+
+static struct Schemac__Num schemac__num_split(const char *p, const char *end)
+{
+    bool neg = p < end && *p == '-';
+    p += neg;
+
+    const char *first = p, *dot = NULL;
+    for (; p < end && ((*p >= '0' && *p <= '9') || *p == '.'); p++)
+        if (*p == '.') dot = p;
+    const char *last = p;
+
+    int64_t exp = 0;
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        p++;
+        int64_t sign = 1;
+        if (p < end && (*p == '+' || *p == '-')) sign = *p++ == '-' ? -1 : 1;
+        // Saturate an absurd exponent. Two that saturate alike then compare
+        // equal, which can reject an array but never let a duplicate through.
+        for (; p < end && *p >= '0' && *p <= '9'; p++)
+            if (exp < INT64_C(1) << 40) exp = exp * 10 + (*p - '0');
+        exp *= sign;
+    }
+    if (dot) exp -= last - dot - 1;
+
+    while (first < last && (*first == '0' || *first == '.')) first++;
+    while (last > first && (last[-1] == '0' || last[-1] == '.')) {
+        exp += last[-1] == '0';
+        last--;
+    }
+    return (struct Schemac__Num){first, last, exp, neg};
+}
+
+static bool schemac__digits_eq(struct Schemac__Num x, struct Schemac__Num y)
+{
+    const char *a = x.p, *b = y.p;
+    for (;;) {
+        while (a < x.end && *a == '.') a++;
+        while (b < y.end && *b == '.') b++;
+        if (a == x.end || b == y.end) return a == x.end && b == y.end;
+        if (*a++ != *b++) return false;
+    }
+}
+
+static bool schemac__num_eq(const char *a, const char *ae,
+                            const char *b, const char *be)
+{
+    struct Schemac__Num x = schemac__num_split(a, ae);
+    struct Schemac__Num y = schemac__num_split(b, be);
+    // Zero has no digits to compare, and -0 is the same quantity as 0.
+    if (x.p == x.end || y.p == y.end) return x.p == x.end && y.p == y.end;
+    return x.neg == y.neg && x.exp == y.exp && schemac__digits_eq(x, y);
+}
+
+// Unescaped bytes of a string body, served one at a time; -1 past the end.
+// An escape expands into buf, leaving the input as it was found.
+struct Schemac__StrIt {
+    const char *p, *end;
+    char        buf[4];
+    uint8_t     n, i;
+};
+
+static int schemac__str_next(struct Schemac__StrIt *it)
+{
+    if (it->i < it->n) return (unsigned char)it->buf[it->i++];
+    if (it->p >= it->end) return -1;
+    if (*it->p != '\\') return (unsigned char)*it->p++;
+
+    char c = it->p[1];
+    it->p += 2;
+    switch (c) {
+    case 'b': return '\b';
+    case 'f': return '\f';
+    case 'n': return '\n';
+    case 'r': return '\r';
+    case 't': return '\t';
+    case 'u': break;
+    default:  return (unsigned char)c; // ", \ and / stand for themselves
+    }
+
+    uint32_t cp = schemac__hex4(it->p);
+    it->p += 4;
+    if (cp >= 0xD800 && cp <= 0xDBFF) { // a pair denotes one code point
+        cp = 0x10000 + ((cp - 0xD800) << 10) + (schemac__hex4(it->p + 2) - 0xDC00);
+        it->p += 6;
+    }
+    it->n = (uint8_t)(schemac__utf8_put(it->buf, cp) - it->buf);
+    it->i = 1;
+    return (unsigned char)it->buf[0];
+}
+
+// Compare string tokens, quotes included, by the text they denote: UTF-8 is a
+// bijection, so comparing unescaped bytes compares code points.
+static bool schemac__str_eq(const char *a, const char *ae,
+                            const char *b, const char *be)
+{
+    const char *ap = a + 1, *bp = b + 1;
+    ae--, be--; // the closing quotes
+    size_t an = (size_t)(ae - ap), bn = (size_t)(be - bp);
+    if (!memchr(ap, '\\', an) && !memchr(bp, '\\', bn))
+        return an == bn && memcmp(ap, bp, an) == 0;
+
+    struct Schemac__StrIt x = {.p = ap, .end = ae}, y = {.p = bp, .end = be};
+    for (;;) {
+        int cx = schemac__str_next(&x), cy = schemac__str_next(&y);
+        if (cx != cy) return false;
+        if (cx < 0) return true;
+    }
+}
+
+// End of the value at p. A container is measured by matching its brackets,
+// stepping over strings so that punctuation inside them does not count.
+static const char *schemac__value_end(const char *p, const char *end)
+{
+    p = schemac__ws_end((char *)p, (char *)end);
+    if (p >= end) return p;
+
+    switch (*p) {
+    case '"': return schemac__str_end((char *)p, (char *)end);
+    case 't': return schemac__lit_end((char *)p, (char *)end, "true", 4);
+    case 'f': return schemac__lit_end((char *)p, (char *)end, "false", 5);
+    case 'n': return schemac__lit_end((char *)p, (char *)end, "null", 4);
+    case '{': case '[': break;
+    default:  return schemac__num_end((char *)p, (char *)end);
+    }
+
+    for (int32_t depth = 0; p < end; ) {
+        if (*p == '"') {
+            p = schemac__str_end((char *)p, (char *)end);
+            continue;
+        }
+        depth += (*p == '{') + (*p == '[') - (*p == '}') - (*p == ']');
+        p++;
+        if (!depth) return p;
+    }
+    return p;
+}
+
+struct Schemac__Member { const char *k, *ke, *v, *ve; };
+
+// Read the member at *p and leave *p on the next, or return false at the brace.
+static bool schemac__member_at(const char **p, const char *end,
+                               struct Schemac__Member *m)
+{
+    const char *q = schemac__ws_end((char *)*p, (char *)end);
+    if (q >= end || *q != '"') return false;
+
+    m->k  = q;
+    m->ke = schemac__str_end((char *)q, (char *)end);
+    q     = schemac__ws_end((char *)m->ke, (char *)end);
+    m->v  = schemac__ws_end((char *)q + 1, (char *)end); // past the colon
+    m->ve = schemac__value_end(m->v, end);
+
+    q  = schemac__ws_end((char *)m->ve, (char *)end);
+    *p = q + (q < end && *q == ',');
+    return true;
+}
+
+// Members match by key whatever order they arrive in, which costs one pass
+// over b per member of a. Objects large enough to mind that are not the ones
+// uniqueItems appears on.
+static bool schemac__obj_eq(const char *a, const char *ae,
+                            const char *b, const char *be)
+{
+    struct Schemac__Member ma, mb;
+    uint32_t na = 0, nb = 0;
+
+    for (const char *q = b + 1; schemac__member_at(&q, be, &mb); ) nb++;
+
+    for (const char *p = a + 1; schemac__member_at(&p, ae, &ma); na++) {
+        bool found = false;
+        for (const char *q = b + 1; !found && schemac__member_at(&q, be, &mb); )
+            found = schemac__str_eq(ma.k, ma.ke, mb.k, mb.ke) &&
+                    schemac__eq(ma.v, ma.ve, mb.v, mb.ve);
+        if (!found) return false;
+    }
+    return na == nb;
+}
+
+static bool schemac__arr_eq(const char *a, const char *ae,
+                            const char *b, const char *be)
+{
+    const char *p = a + 1, *q = b + 1;
+    for (;;) {
+        p = schemac__ws_end((char *)p, (char *)ae);
+        q = schemac__ws_end((char *)q, (char *)be);
+        bool pdone = p >= ae || *p == ']', qdone = q >= be || *q == ']';
+        if (pdone || qdone) return pdone && qdone;
+
+        const char *pe = schemac__value_end(p, ae);
+        const char *qe = schemac__value_end(q, be);
+        if (!schemac__eq(p, pe, q, qe)) return false;
+
+        p = schemac__ws_end((char *)pe, (char *)ae);
+        q = schemac__ws_end((char *)qe, (char *)be);
+        p += p < ae && *p == ',';
+        q += q < be && *q == ',';
+    }
+}
+
+// Values of unlike shape are never equal, and a number's spelling varies where
+// the other shapes' first bytes already name them.
+static char schemac__eq_shape(char c)
+{
+    return c == '-' || (c >= '0' && c <= '9') ? '0' : c;
+}
+
+static bool schemac__eq(const char *a, const char *ae,
+                        const char *b, const char *be)
+{
+    a = schemac__ws_end((char *)a, (char *)ae);
+    b = schemac__ws_end((char *)b, (char *)be);
+    while (ae > a && schemac__space(ae[-1])) ae--;
+    while (be > b && schemac__space(be[-1])) be--;
+    if (a >= ae || b >= be) return a >= ae && b >= be;
+
+    char shape = schemac__eq_shape(*a);
+    if (shape != schemac__eq_shape(*b)) return false;
+
+    switch (shape) {
+    case '{': return schemac__obj_eq(a, ae, b, be);
+    case '[': return schemac__arr_eq(a, ae, b, be);
+    case '"': return schemac__str_eq(a, ae, b, be);
+    case '0': return schemac__num_eq(a, ae, b, be);
+    default:  return true; // true, false or null, told apart by their shape
+    }
+}
+
+SCHEMAC__API bool schemac__json_eq(const char *a, uint32_t an,
+                                   const char *b, uint32_t bn)
+{
+    return schemac__eq(a, a + an, b, b + bn);
+}
+//#end
+
+//#opt schemac__unique_items
+SCHEMAC__API bool schemac__unique_items(struct Schemac__Dec *d)
+{
+    schemac__ws(d);
+    uint32_t n = schemac__count(d);
+    if (n < 2) return true;
+
+    // Pairwise: a hash table would cost every array to spare the rare long one.
+    // Each sweep of the tail rereads the scan's tables, which only ever move
+    // forwards, so the marks are what let the cursor go back.
+    struct Schemac__Mark whole = schemac__mark(d);
+    bool uniq = true;
+    d->p++; // past '['
+
+    for (uint32_t i = 0; uniq && i + 1 < n; i++) {
+        schemac__ws(d);
+        const char *a = d->p;
+        schemac__skip(d);
+        uint32_t an = (uint32_t)(d->p - a);
+
+        struct Schemac__Mark tail = schemac__mark(d);
+        for (uint32_t j = i + 1; uniq && j < n; j++) {
+            schemac__ws(d);
+            schemac__byte(d, ',');
+            schemac__ws(d);
+            const char *b = d->p;
+            schemac__skip(d);
+            uniq = !schemac__json_eq(a, an, b, (uint32_t)(d->p - b));
+        }
+        schemac__release(d, tail);
+        schemac__ws(d);
+        schemac__byte(d, ',');
+    }
+    schemac__release(d, whole);
+    return uniq;
+}
+//#end
+
 //#opt schemac__enter
 SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
                                 uint32_t key_n)

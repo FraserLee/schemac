@@ -31,6 +31,6 @@ enum SchemacErr {
     SCHEMAC_ERR_SPACE, // the arena ran out
 //#end
 //#opt SCHEMAC_ERR_DUPLICATE
-    SCHEMAC_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
+    SCHEMAC_ERR_DUPLICATE, // a member or a uniqueItems element given twice
 //#end
 };

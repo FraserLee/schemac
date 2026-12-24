@@ -189,6 +189,19 @@ SCHEMAC__API uint32_t schemac__cp_count(const char *p, uint32_t n, uint32_t cap)
 // Whether v divided by m is an integer, for multipleOf.
 SCHEMAC__API bool schemac__multiple_of(double v, double m);
 //#end
+//#opt schemac__json_eq
+// Whether two JSON texts denote the same value. Whitespace between tokens is
+// insignificant, numbers compare by value rather than spelling, object members
+// compare by key whatever order they arrive in, and strings compare by their
+// unescaped text. Neither span is written to.
+SCHEMAC__API bool schemac__json_eq(const char *a, uint32_t an,
+                                   const char *b, uint32_t bn);
+//#end
+//#opt schemac__unique_items
+// Whether every element of the array at the cursor is distinct under JSON
+// equality, for uniqueItems. The cursor does not move.
+SCHEMAC__API bool schemac__unique_items(struct Schemac__Dec *d);
+//#end
 //#opt schemac__bits
 // How many of these bits are set, for ranking branches by the keys they
 // declare. No builtin: the generated header stays portable C.
