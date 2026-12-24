@@ -862,16 +862,10 @@ SCHEMAC__API struct SchemacBytes schemac__bytes(struct Schemac__Dec *d) {
 
 #ifndef SCHEMAC_PRETTY
 
-SCHEMAC__API void schemac__enc_open(struct Schemac__Enc *e, char open)
-{ schemac__putc(e, open); }
-SCHEMAC__API void schemac__enc_close(struct Schemac__Enc *e, char close)
-{ schemac__putc(e, close); }
-SCHEMAC__API void schemac__enc_colon(struct Schemac__Enc *e)
-{ schemac__putc(e, ':'); }
-
-SCHEMAC__API void schemac__enc_next(struct Schemac__Enc *e, int first) {
-    if (!first) schemac__putc(e, ',');
-}
+SCHEMAC__API void schemac__enc_open(struct Schemac__Enc *e, char open)   { schemac__putc(e, open); }
+SCHEMAC__API void schemac__enc_close(struct Schemac__Enc *e, char close) { schemac__putc(e, close); }
+SCHEMAC__API void schemac__enc_colon(struct Schemac__Enc *e)             { schemac__putc(e, ':'); }
+SCHEMAC__API void schemac__enc_next(struct Schemac__Enc *e, int first)   { if (!first) schemac__putc(e, ','); }
 
 #else
 

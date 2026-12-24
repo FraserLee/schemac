@@ -324,7 +324,8 @@ static inline void *schemac__js_alloc(
     return p;
 }
 
-#define SCHEMAC__JS_NEW(a, T, n) ((T *)schemac__js_alloc((a), sizeof(T), alignof(T), (n)))
+#define SCHEMAC__JS_NEW(a, T, n) \
+    ((T *)schemac__js_alloc((a), sizeof(T), alignof(T), (n)))
 
 // --- decoding ----------------------------------------------------------------
 // Validation rejects duplicate declared members.
@@ -332,10 +333,10 @@ static inline void *schemac__js_alloc(
 // members of open objects retain duplicates.
 
 // Track a declared member using word w and bit b in seen; at points to its key.
-#define SCHEMAC__JS_ONCE(seen, w, b, at) do {                                    \
-        if ((seen)[(w)] & (UINT64_C(1) << (b)))                               \
-            SCHEMAC__JS_FAIL((at), JS_ERR_DUPLICATE);                       \
-        (seen)[(w)] |= UINT64_C(1) << (b);                                    \
+#define SCHEMAC__JS_ONCE(seen, w, b, at) do { \
+        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+            SCHEMAC__JS_FAIL((at), JS_ERR_DUPLICATE); \
+        (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
 // Container bounds and member count, indexed by input offset.
@@ -353,15 +354,19 @@ struct Schemac__JsOpen {
 };
 
 struct Schemac__JsDec {
-    char                  *p, *end;
-    char                  *base; // counts are offsets from here
-    struct JsArena   *perm, *scratch;
+    char *p, *end;
+    char *base; // counts are offsets from here
+    struct JsArena *perm, *scratch;
 
     // Container counts and extents, scanned on demand, and the scan's stack.
     struct Schemac__JsCount *counts;
-    uint32_t               count_n, count_cap, count_at;
-    struct Schemac__JsOpen  *open;
-    uint32_t               open_cap;
+    uint32_t count_n, count_cap, count_at;
+    struct Schemac__JsOpen *open;
+    uint32_t open_cap;
+
+    // The innermost object being decoded, which a chooser reads siblings from.
+    // Only headers with a union to choose keep it up to date.
+    struct JsRaw      obj;
 };
 
 // buf is modified during decoding and must outlive all decoded values.
@@ -666,20 +671,31 @@ static char *schemac__js_lit_end(
     return p + n;
 }
 
-// Double a full scanner table in scratch. Old storage remains until the arena
-// resets; all reads use the current pointers in d.
+// Double a full scanner table in scratch. A table is normally the newest thing
+// in the arena, so doubling takes the bytes that follow it and the entries stay
+// put; otherwise the table moves and all reads use the current pointers in d.
 static void *schemac__js_grow_table(
-    struct JsArena *a, const void *old, uint32_t *cap, size_t size, size_t align
+    struct JsArena *a, void *old, uint32_t *cap, size_t size, size_t align
 ) {
-    uint32_t n = *cap ? *cap * 2 : 16; // ordinary traffic never grows past 16
-    void    *p = schemac__js_alloc(a, size, align, n);
-    if (*cap) memcpy(p, old, *cap * size);
+    uint32_t n    = *cap ? *cap * 2 : 16;
+    size_t   have = (size_t)*cap * size;
+
+    // sizeof is a multiple of alignof, so the second half needs no padding.
+    if (have && (char *)old + have == a->beg
+        && have <= (size_t)(a->end - a->beg)) {
+        a->beg += have;
+        *cap = n;
+        return old;
+    }
+
+    void *p = schemac__js_alloc(a, size, align, n);
+    if (have) memcpy(p, old, have);
     *cap = n;
     return p;
 }
 
 // Explicit cast for generated C++ headers.
-#define SCHEMAC__JS_GROW_TABLE(d, T, v, cap)                                      \
+#define SCHEMAC__JS_GROW_TABLE(d, T, v, cap) \
     ((T *)schemac__js_grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
 
 // Scan the value at the cursor without moving it, recording the extent and
@@ -716,11 +732,11 @@ static void schemac__js_scan(struct Schemac__JsDec *d) {
         case '[': {
             if (depth >= SCHEMAC_MAX_DEPTH) SCHEMAC__JS_FAIL(p, JS_ERR_DEPTH);
             if (d->count_n == d->count_cap)
-                d->counts = SCHEMAC__JS_GROW_TABLE(d, struct Schemac__JsCount,
-                                                d->counts, d->count_cap);
+                d->counts = SCHEMAC__JS_GROW_TABLE(
+                    d, struct Schemac__JsCount, d->counts, d->count_cap);
             if ((uint32_t)depth == d->open_cap)
-                d->open = SCHEMAC__JS_GROW_TABLE(d, struct Schemac__JsOpen, d->open,
-                                              d->open_cap);
+                d->open = SCHEMAC__JS_GROW_TABLE(
+                    d, struct Schemac__JsOpen, d->open, d->open_cap);
             d->counts[d->count_n].at = (uint32_t)(p - d->base);
             d->open[depth++] = (struct Schemac__JsOpen){
                 .slot = d->count_n++, .obj = *p == '{'};
@@ -1067,18 +1083,10 @@ static const double schemac__js_pow10_exact[] = {
 
 #ifndef SCHEMAC_PRETTY
 
-[[maybe_unused]] static void schemac__js_enc_open(struct Schemac__JsEnc *e, char open)
-{ schemac__js_putc(e, open); }
-[[maybe_unused]] static void schemac__js_enc_close(struct Schemac__JsEnc *e, char close)
-{ schemac__js_putc(e, close); }
-[[maybe_unused]] static void schemac__js_enc_colon(struct Schemac__JsEnc *e)
-{ schemac__js_putc(e, ':'); }
-
-[[maybe_unused]] static void schemac__js_enc_next(
-    struct Schemac__JsEnc *e, int first
-) {
-    if (!first) schemac__js_putc(e, ',');
-}
+[[maybe_unused]] static void schemac__js_enc_open(struct Schemac__JsEnc *e, char open)   { schemac__js_putc(e, open); }
+[[maybe_unused]] static void schemac__js_enc_close(struct Schemac__JsEnc *e, char close) { schemac__js_putc(e, close); }
+[[maybe_unused]] static void schemac__js_enc_colon(struct Schemac__JsEnc *e)             { schemac__js_putc(e, ':'); }
+[[maybe_unused]] static void schemac__js_enc_next(struct Schemac__JsEnc *e, int first)   { if (!first) schemac__js_putc(e, ','); }
 
 #else
 
