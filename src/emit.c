@@ -984,9 +984,9 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
 
     sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
-    sb_cstr(&e.b, "#ifdef SCHEMAC_DEFAULTS\n" EXTERN_C_BEGIN "\n");
+    sb_cstr(&e.b, "#ifdef SCHEMAC_DEFAULTS\n");
     emit_runtime(&e.b, defaults_h, &nm, opts, 0);
-    sb_cstr(&e.b, "\n" EXTERN_C_END "#endif\n\n");
+    sb_cstr(&e.b, "#endif\n\n");
 
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n\n", e.screaming);
     emit_runtime(&e.b, runtime_c, &nm, opts, n_opt);
