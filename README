@@ -122,10 +122,10 @@ response. Where the difference comes from:
     cold column is largely that work, moved into the generator.
   - They parse into a generic representation -- JS objects, a serde DOM, a
     RapidJSON DOM, Python dicts -- and then walk that to validate. schemac
-    validates while decoding straight into the final struct. It reads the
-    input twice, a structural scan then the parse, and the scan is 38% of
-    decode time on real traffic; what it never does is build a tree. The scan
-    sizes arrays exactly and makes skipping a container a lookup.
+    validates while decoding straight into the final struct and builds nothing
+    besides. Where the schema needs an array's size or a container's extent it
+    scans that container from the cursor, once for the whole subtree; a
+    document read straight through is never scanned at all.
   - No boxed values, no per-object hash map, no refcounting; strings unescape
     in place, the arena bumps, and a key dispatches on its length and one byte
     rather than a hash.
