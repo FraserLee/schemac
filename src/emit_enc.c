@@ -177,11 +177,25 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->fn);
-    // Include keep_raw members in comma tracking.
-    bool track_first = t->st.keep_raw;
-    for (int32_t i = 0; i < t->st.n; i++)
-        track_first |= !t->st.fields[i].required;
-    if (track_first) sb_fmt(n->b, "%sint first = 1;\n", ind);
+
+    // Whether a member is the first written is known until an optional member
+    // leaves it open; from there on `first` tracks it, and so do the extras.
+    // Only writes some later read sees are kept. The retained members read it
+    // last, and take a constant when nothing else needs tracking.
+    enum { FIRST, LATER, OPEN };
+    uint8_t *state = New(n->a, uint8_t, t->st.n + 1);
+    bool     extras = t->st.extra != NO_TYPE;
+    int32_t  last   = -1; // the last field or tail (t->st.n) to read `first`
+    state[0] = FIRST;
+    for (int32_t i = 0; i < t->st.n; i++) {
+        if (state[i] == OPEN) last = i;
+        state[i + 1] = t->st.fields[i].required ? LATER
+                     : state[i] == FIRST         ? OPEN : state[i];
+    }
+    if (extras && state[t->st.n] != LATER) last = t->st.n;
+    bool tracked = last >= 0;
+    if (tracked && t->st.keep_raw) last = t->st.n;
+    if (tracked) sb_fmt(n->b, "%sint first = 1;\n", ind);
 
     for (int32_t i = 0; i < t->st.n; i++) {
         Field      *f     = &t->st.fields[i];
@@ -209,12 +223,11 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             sb_fmt(n->b, "%Q\", %S_ERR_MISSING);\n", f->json, n->screaming);
         }
 
-        if (track_first) {
+        if (state[i] == OPEN)
             sb_fmt(n->b, "%S%S_enc_next(e, first);\n", inner, n->fn);
-            sb_fmt(n->b, "%Sfirst = 0;\n", inner);
-        } else {
-            sb_fmt(n->b, "%S%S_enc_next(e, %d);\n", inner, n->fn, i == 0);
-        }
+        else
+            sb_fmt(n->b, "%S%S_enc_next(e, %d);\n", inner, n->fn, state[i] == FIRST);
+        if (state[i] != LATER && last > i) sb_fmt(n->b, "%Sfirst = 0;\n", inner);
         Str key = schemac_json(n->a, f->json);
         sb_fmt(n->b, "%S%S_put(e, \"\\\"%Q\\\"\", %d);\n", inner, n->fn,
                key, (int)key.n + 2);
@@ -248,11 +261,11 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                    ind, m, t->st.fields[f].json,
                    ind, n->mac, m, n->screaming);
         if (t->st.n) sb_cstr(n->b, "#endif\n");
-        if (track_first) {
+        if (state[t->st.n] == LATER) {
+            sb_fmt(n->b, "%s    %S_putc(e, ',');\n", ind, n->fn);
+        } else {
             sb_fmt(n->b, "%s    if (!first) %S_putc(e, ',');\n", ind, n->fn);
             sb_fmt(n->b, "%s    first = 0;\n", ind);
-        } else if (t->st.n) {
-            sb_fmt(n->b, "%s    %S_putc(e, ',');\n", ind, n->fn);
         }
         sb_fmt(n->b, "%s    %S_enc_cstr(e, %Sextra.v[i].k);\n", ind, n->fn, m);
         sb_fmt(n->b, "%s    %S_enc_colon(e);\n", ind, n->fn);
@@ -271,6 +284,8 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         for (int32_t i = 0; i < t->st.n; i++)
             sb_fmt(n->b, "%s%d", i ? ", " : "", (int)t->st.fields[i].json.n);
         sb_fmt(n->b, "%s};\n", t->st.n ? "" : "0");
+        if (!tracked)
+            sb_fmt(n->b, "%sint first = %d;\n", ind, state[t->st.n] == FIRST);
         sb_fmt(n->b, "%s%S_enc_raw_except(e, %Sraw, declared, declared_n, %d,"
                      " &first);\n",
                ind, n->fn, m, (int)t->st.n);
