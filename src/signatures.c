@@ -9,10 +9,10 @@ enum { COLS = 80, MAX_PARAMS = 64 };
 
 typedef struct {
     Str       head;            // through the '('
-    Str       tail;            // after the ')': ";", " {", or empty before a '{' line
     Str       par[MAX_PARAMS]; // whitespace collapsed
     int32_t   n;
-    ptrdiff_t end;             // the newline ending the ')' line
+    bool      body;            // a definition, whose '{' joins the ')'
+    ptrdiff_t end;             // the newline ending the signature, '{' included
 } Sig;
 
 static bool ident_ch(char c)
@@ -109,10 +109,13 @@ static bool parse(Arena *a, Str s, ptrdiff_t i, Sig *g)
         depth += (c == '(' || c == '[') - (c == ')' || c == ']');
     }
 
-    g->end  = eol(s, at);
-    g->tail = (Str){s.p + at + 1, g->end - at - 1};
-    if (str_eq(g->tail, S(";")) || str_eq(g->tail, S(" {"))) return true;
-    return g->tail.n == 0 && g->end + 1 < s.n && s.p[g->end + 1] == '{';
+    g->end    = eol(s, at);
+    Str tail  = {s.p + at + 1, g->end - at - 1};
+    g->body   = !str_eq(tail, S(";"));
+    if (!g->body || str_eq(tail, S(" {"))) return true;
+    if (tail.n || g->end + 2 >= s.n || s.p[g->end + 1] != '{') return false;
+    g->end += 2;
+    return g->end == s.n || s.p[g->end] == '\n';
 }
 
 static void params(Sb *b, Sig *g, const char *sep)
@@ -121,31 +124,42 @@ static void params(Sb *b, Sig *g, const char *sep)
         if (k) sb_cstr(b, sep);
         sb_str(b, g->par[k]);
     }
-    sb_ch(b, ')');
-    sb_str(b, g->tail);
 }
 
-// One line if it fits; else one parameter per line under the first, if those fit;
-// else each parameter indented on its own line.
+// Take the first layout whose lines all fit: everything on one line; the
+// parameters on one indented line; one per line under the first; one per
+// indented line. Wrapped definitions close with "\n) {", as do declarations
+// that break after the '('.
 static void layout(Sb *b, Arena *a, Sig *g)
 {
-    ptrdiff_t one = g->head.n + 1 + g->tail.n, widest = 0;
+    const char *close = g->body ? " {" : ";";
+    ptrdiff_t   all = 0, widest = 0; // the joined parameters; the widest aligned
     for (int32_t k = 0; k < g->n; k++) {
-        one += g->par[k].n + 2 * (k > 0);
-        ptrdiff_t w = g->par[k].n + 1 + (k == g->n - 1) * g->tail.n;
+        bool      end = k == g->n - 1;
+        ptrdiff_t w   = g->par[k].n + (end ? 2 * !g->body : 1);
+        all += g->par[k].n + 2 * !end;
         if (w > widest) widest = w;
     }
+
     sb_str(b, g->head);
-    if (one <= COLS || g->n == 0) {
+    if (g->head.n + all + 1 + (ptrdiff_t)strlen(close) <= COLS) {
         params(b, g, ", ");
+        sb_ch(b, ')');
+        sb_cstr(b, close);
+    } else if (g->head.n <= COLS && 4 + all <= COLS) {
+        sb_cstr(b, "\n    ");
+        params(b, g, ", ");
+        sb_fmt(b, "\n)%s", close);
     } else if (g->head.n + widest <= COLS) {
         Sb pad = sb_new(a);
         sb_cstr(&pad, ",\n");
         for (ptrdiff_t k = 0; k < g->head.n; k++) sb_ch(&pad, ' ');
         params(b, g, sb_done(&pad, a).p);
+        sb_cstr(b, g->body ? "\n) {" : ");");
     } else {
         sb_cstr(b, "\n    ");
         params(b, g, ",\n    ");
+        sb_fmt(b, "\n)%s", close);
     }
 }
 
