@@ -644,7 +644,7 @@ Str emit_header(Ir *ir, Arena *a)
         "\n"
         "  A release build trusts its input: set %S_VALIDATE to 1 to read\n"
         "  untrusted traffic. An encode checks your own values in every build,\n"
-        "  bar the one that costs a scan: a key you add twice needs VALIDATE.\n"
+        "  bar the one that costs a scan: a key you add twice needs %S_VALIDATE.\n"
         "  Without %S_DEFAULTS you define %S_fail and %S_enc_fail.\n"
         "\n"
         "LICENCE\n"
@@ -676,7 +676,7 @@ Str emit_header(Ir *ir, Arena *a)
         lower, SCHEMAC_VERSION, command,
         e.screaming, lower,
         e.screaming, e.screaming, e.screaming, e.screaming,
-        e.screaming, e.screaming, lower, lower);
+        e.screaming, e.screaming, e.screaming, lower, lower);
 
     // Two prefixes differing only in case share one guard, so the second
     // header would be skipped in silence. The spelling marker makes that a

@@ -81,7 +81,8 @@ in exactly one translation unit before including the header.
 The header documents its own options:
 .Bl -tag -width "<PREFIX>_MAX_DEPTH" -compact
 .It Dv <PREFIX>_VALIDATE
-whether a decode checks what it is given; follows
+whether a decode checks what it is given, and whether an encode checks for a
+duplicated key; follows
 .Dv NDEBUG
 unless set
 .It Dv <PREFIX>_PRETTY
