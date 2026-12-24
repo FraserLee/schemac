@@ -239,11 +239,11 @@ static void schemac__scan(struct Schemac__Dec *d) {
         case '[': {
             if (depth >= SCHEMAC_MAX_DEPTH) SCHEMAC__FAIL(p, SCHEMAC_ERR_DEPTH);
             if (d->count_n == d->count_cap)
-                d->counts = SCHEMAC__GROW_TABLE(d, struct Schemac__Count,
-                                                d->counts, d->count_cap);
+                d->counts = SCHEMAC__GROW_TABLE(
+                    d, struct Schemac__Count, d->counts, d->count_cap);
             if ((uint32_t)depth == d->open_cap)
-                d->open = SCHEMAC__GROW_TABLE(d, struct Schemac__Open, d->open,
-                                              d->open_cap);
+                d->open = SCHEMAC__GROW_TABLE(
+                    d, struct Schemac__Open, d->open, d->open_cap);
             d->counts[d->count_n].at = (uint32_t)(p - d->base);
             d->open[depth++] = (struct Schemac__Open){
                 .slot = d->count_n++, .obj = *p == '{'};
