@@ -1,7 +1,6 @@
 // Lowering: $ref resolution, allOf flattening, dedup, cycles, naming, and the
 // object/map/raw decision.
 #include "ir.h"
-#include "json.h"
 #include "refs.h"
 #include "schema.h"
 
@@ -25,9 +24,9 @@ static Ir lower_text(Arena *a, const char *text)
     char     *buf = New(a, char, n + 1);
     memcpy(buf, text, (size_t)n);
 
-    Json *root = json_parse(a, (Str){buf, n}, "<test>");
-    Ir    ir   = ir_new(a, S("T"), 1 << 12);
-    Refs *refs = New(a, Refs, 1);
+    JsSchema *root = schema_read(a, (Str){buf, n}, "<test>");
+    Ir        ir   = ir_new(a, S("T"));
+    Refs     *refs = New(a, Refs, 1);
     *refs = refs_new(a, 1 << 10);
     refs_index(refs, root, S("file:<test>"));
     schema_lower(&ir, root, S("file:<test>"), refs);

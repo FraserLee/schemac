@@ -1,25 +1,100 @@
+// Schema documents are read through js.h, a header this generator produced from
+// the dialect it accepts; this is that header's one implementation unit. The
+// documents are written by hand, so they are checked rather than trusted.
+#define JS_IMPLEMENTATION
+#define JS_VALIDATE 1
 #include "schema.h"
 
+#include <stdlib.h>
 #include <string.h>
 
-enum { CACHE_SLOTS = 1 << 16 }; // power of two, keyed by Json address
+enum { CACHE_SLOTS = 1 << 16 }; // power of two, keyed by JsSchema address
 
 typedef struct {
     Ir       *ir;
     Arena    *a; // persists for the run
     Arena     scratch; // per-object working space, LIFO
-    Json     *root;
     Refs     *refs;
 
     // Cycle breaking. A node is entered here with a placeholder TypeId before
     // its body is lowered, so a $ref that comes back around finds the id
     // instead of recursing forever.
-    struct { const Json *node; TypeId id; } *cache;
+    struct { const JsSchema *node; TypeId id; } *cache;
 } L;
 
-static TypeId lower(L *l, Json *node, Str path, Str base);
-static void   lower_array(L *l, TypeId id, Json *node, Str path, Str base);
-static void   lower_object(L *l, TypeId id, Json *schema, Str path, Str base);
+static TypeId lower(L *l, JsSchema *node, Str path, Str base);
+static void   lower_array(L *l, TypeId id, const JsObject *o, Str path, Str base);
+static void   lower_object(L *l, TypeId id, JsSchema *schema, Str path, Str base);
+
+// --- the schema reader -------------------------------------------------------
+
+// The document being decoded. A decode either completes or dies, so one at a
+// time is all this ever needs.
+static const char *doc_path;
+static const char *doc_start;
+
+// A malformed schema is the author's mistake, and the generator has nothing to
+// carry on with, so it says where it gave up and stops.
+void js_fail(const char *at, JsErr err)
+{
+    static const char *why[] = {
+        [JS_ERR_SYNTAX]    = "malformed JSON",
+        [JS_ERR_DEPTH]     = "nested too deep",
+        [JS_ERR_UTF8]      = "invalid UTF-8",
+        [JS_ERR_TYPE]      = "a keyword has the wrong type",
+        [JS_ERR_MISSING]   = "a required keyword is missing",
+        [JS_ERR_UNKNOWN]   = "a keyword this dialect does not allow",
+        [JS_ERR_ENUM]      = "a keyword has a value it does not allow",
+        [JS_ERR_RANGE]     = "a number out of range",
+        [JS_ERR_AMBIGUOUS] = "neither an object nor a boolean",
+        [JS_ERR_SPACE]     = "the schema does not fit in memory",
+        [JS_ERR_DUPLICATE] = "a keyword appears twice",
+    };
+    die("%s:%td: %s", doc_path, at - doc_start, why[err]);
+}
+
+// The decoder rewrites `text` in place and points into it, so `text` has to
+// outlive the result. Both its arenas chain onto `a`, which hands out zeroed
+// memory: a decoded struct needs it, because the decoder writes only the
+// keywords a document mentions and leaves the rest as it found them.
+static int arena_grow(JsArena *ja, size_t need)
+{
+    size_t n = need < (1 << 20) ? (1 << 20) : need;
+    ja->beg  = New((Arena *)ja->grow_ctx, char, (ptrdiff_t)n);
+    ja->end  = ja->beg + n;
+    return 1;
+}
+
+JsSchema *schema_read(Arena *a, Str text, const char *path)
+{
+    JsArena   perm    = {.grow = arena_grow, .grow_ctx = a};
+    JsArena   scratch = {.grow = arena_grow, .grow_ctx = a};
+    JsSchema *doc     = New(a, JsSchema, 1);
+
+    doc_path  = path;
+    doc_start = text.p;
+    js_decode_schema(text.p, (size_t)text.n, &perm, &scratch, doc);
+    return doc;
+}
+
+// A `true`/`false` schema holds no keywords, so reading one reads an empty
+// object and the callers below need no second path for it.
+static const JsObject empty;
+
+static const JsObject *keywords(const JsSchema *s)
+{
+    return s->kind == JS_SCHEMA_OBJECT ? s->object : &empty;
+}
+
+// The schema written back out, minified. Measuring first costs a second walk
+// and saves guessing at a buffer size.
+static Str encode(Arena *a, const JsSchema *node)
+{
+    ptrdiff_t n   = (ptrdiff_t)js_encode_schema(node, nullptr, 0);
+    char     *out = New(a, char, n);
+    js_encode_schema(node, out, (size_t)n);
+    return (Str){out, n};
+}
 
 // --- identifiers -------------------------------------------------------------
 
@@ -123,7 +198,7 @@ static Str enum_member_name(Arena *a, Str value)
 
 // --- cache -------------------------------------------------------------------
 
-static TypeId *cache_slot(L *l, const Json *node)
+static TypeId *cache_slot(L *l, const JsSchema *node)
 {
     uint64_t h = (uint64_t)(uintptr_t)node * 0x9E3779B97F4A7C15u;
     int32_t  i = (int32_t)((h >> 32) & (CACHE_SLOTS - 1));
@@ -152,60 +227,138 @@ static Str path_index(L *l, Str path, int32_t i)
     return sb_done(&b, l->a);
 }
 
-static bool type_is(const Json *schema, Str want)
+static bool type_is(const JsObject *o, JsSimpleTypes want)
 {
-    const Json *t = json_get(schema, S("type"));
-    if (!t) return false;
-    if (t->kind == JSON_STR) return str_eq(t->str, want);
-    if (t->kind == JSON_ARR)
-        for (int32_t i = 0; i < t->arr.n; i++)
-            if (t->arr.v[i].kind == JSON_STR && str_eq(t->arr.v[i].str, want))
-                return true;
+    if (o->type.kind == JS_OBJECT_TYPE_SIMPLE_TYPES)
+        return o->type.simple_types == want;
+    if (o->type.kind != JS_OBJECT_TYPE_ARRAY) return false;
+    for (uint32_t i = 0; i < o->type.array.n; i++)
+        if (o->type.array.v[i] == want) return true;
     return false;
 }
 
-static bool schema_is_nullable(const Json *schema)
+// How each member of `type` is spelled, for the paths and branch names a type
+// array turns into. In declaration order, which is the order js.h assigns.
+static Str type_name(JsSimpleTypes t)
 {
-    if (!schema) return false;
-    const Json *n = json_get(schema, S("nullable")); // OpenAPI 3.0
-    if (n && n->kind == JSON_BOOL && n->boolean) return true;
-    if (type_is(schema, S("null"))) return true;
+    static const Str names[] = {
+        S("array"),  S("boolean"), S("integer"), S("null"),
+        S("number"), S("object"),  S("string"),
+    };
+    return names[t];
+}
+
+static bool schema_is_nullable(const JsSchema *schema)
+{
     // A null inside anyOf/oneOf is kept as a branch of the union, so it needs
     // no bit on the field.
-    return false;
+    const JsObject *o = keywords(schema);
+    return o->nullable /* OpenAPI 3.0 */ || type_is(o, JS_SIMPLE_TYPES_NULL);
+}
+
+static uint32_t hex4(const char *p)
+{
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++) {
+        char c = p[i];
+        v = v * 16 + (uint32_t)(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+    }
+    return v;
+}
+
+// UTF-8 for one code point, returning how many bytes it took.
+static ptrdiff_t utf8_put(char *w, uint32_t cp)
+{
+    if (cp < 0x80) {
+        w[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        w[0] = (char)(0xC0 | cp >> 6);
+        w[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        w[0] = (char)(0xE0 | cp >> 12);
+        w[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        w[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    w[0] = (char)(0xF0 | cp >> 18);
+    w[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    w[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    w[3] = (char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+// An `enum` value or a `const` arrives as the bytes of a JSON string: checked
+// by the decoder, but neither unquoted nor unescaped. No escape is shorter than
+// what it stands for, so the text it decodes to fits in the span it came from.
+static Str unquote(Arena *a, JsRaw raw)
+{
+    Str in = {(char *)raw.p + 1, (ptrdiff_t)raw.n - 2};
+    if (!memchr(in.p, '\\', (size_t)in.n)) return in;
+
+    char     *out = New(a, char, in.n);
+    ptrdiff_t w   = 0;
+    for (ptrdiff_t i = 0; i < in.n; i++) {
+        if (in.p[i] != '\\') { out[w++] = in.p[i]; continue; }
+        switch (in.p[++i]) {
+        case 'b': out[w++] = '\b'; break;
+        case 'f': out[w++] = '\f'; break;
+        case 'n': out[w++] = '\n'; break;
+        case 'r': out[w++] = '\r'; break;
+        case 't': out[w++] = '\t'; break;
+        case 'u': {
+            uint32_t cp = hex4(in.p + i + 1);
+            i += 4;
+            if (cp >= 0xD800 && cp <= 0xDBFF) { // surrogate pair
+                cp = 0x10000 + ((cp - 0xD800) << 10)
+                   + (hex4(in.p + i + 3) - 0xDC00);
+                i += 6;
+            }
+            w += utf8_put(out + w, cp);
+            break;
+        }
+        default: out[w++] = in.p[i]; break; // a quote, backslash or solidus
+        }
+    }
+    return (Str){out, w};
+}
+
+// A `const` number, from its bytes: the value, and whether it was written as an
+// integer, which is what decides between a C integer and a double.
+static double const_num(JsRaw raw, bool *is_int)
+{
+    *is_int = true;
+    for (uint32_t i = 0; i < raw.n; i++)
+        if (raw.p[i] == '.' || raw.p[i] == 'e' || raw.p[i] == 'E')
+            *is_int = false;
+    return strtod(raw.p, nullptr);
 }
 
 // OpenAPI spells integer and float widths as `format`, and it is the only
 // trustworthy source for them: 7,500+ occurrences across the GitHub, Stripe and
 // Kubernetes schemas, against which inferring a width from minimum/maximum
 // would silently change struct layout whenever a bound moved.
-static NumRepr num_repr_of(const Json *schema, bool is_integer)
+static NumRepr num_repr_of(const JsObject *o, bool is_integer)
 {
-    const Json *f = json_get(schema, S("format"));
-    if (f && f->kind == JSON_STR) {
-        if (str_eq(f->str, S("int32")))     return NUM_I32;
-        if (str_eq(f->str, S("int64")))     return NUM_I64;
-        if (str_eq(f->str, S("uint32")))    return NUM_U32;
-        if (str_eq(f->str, S("uint64")))    return NUM_U64;
-        if (str_eq(f->str, S("float")))     return NUM_F32;
-        if (str_eq(f->str, S("double")))    return NUM_F64;
-        // Stripe timestamps: seconds since the epoch, and they must not land
-        // in a double.
-        if (str_eq(f->str, S("unix-time"))) return NUM_I64;
-    }
+    Str f = str_of(o->format);
+    if (str_eq(f, S("int32")))     return NUM_I32;
+    if (str_eq(f, S("int64")))     return NUM_I64;
+    if (str_eq(f, S("uint32")))    return NUM_U32;
+    if (str_eq(f, S("uint64")))    return NUM_U64;
+    if (str_eq(f, S("float")))     return NUM_F32;
+    if (str_eq(f, S("double")))    return NUM_F64;
+    // Stripe timestamps: seconds since the epoch, and they must not land in a
+    // double.
+    if (str_eq(f, S("unix-time"))) return NUM_I64;
     return is_integer ? NUM_I64 : NUM_F64;
 }
 
-static bool flag_is_set(const Json *schema, Str key)
+static Str doc_of(const JsSchema *schema)
 {
-    const Json *v = json_get(schema, key);
-    return v && v->kind == JSON_BOOL && v->boolean;
-}
-
-static Str doc_of(const Json *schema)
-{
-    const Json *d = json_get(schema, S("description"));
-    return (d && d->kind == JSON_STR) ? d->str : (Str){0};
+    return str_of(keywords(schema)->description);
 }
 
 // --- object accumulation -----------------------------------------------------
@@ -213,26 +366,25 @@ static Str doc_of(const Json *schema)
 // allOf in the wild is refinement: a $ref to a base plus a narrowing overlay.
 // Flattening it means walking every branch and letting later ones win.
 typedef struct {
-    Json    **prop_schema;
-    Str      *prop_name;
+    JsSchema **prop_schema;
+    Str       *prop_name;
     // The base URI in force where each property was found. A member collected
     // from another document resolves its own references against that
     // document, not against whichever schema pulled it in.
-    Str      *prop_base;
-    int32_t   nprops, cap;
+    Str       *prop_base;
+    int32_t    nprops, cap;
 
-    Str      *required;
-    int32_t   nreq, reqcap;
+    Str       *required;
+    int32_t    nreq, reqcap;
 
-    const Json *additional; // last additionalProperties seen
-    bool        saw_additional;
+    JsSchema  *additional; // last additionalProperties seen
 
-    Json       *pattern_value; // the first patternProperties value schema
-    Str         pattern_base;
-    int32_t     n_patterns;
+    JsSchema  *pattern_value; // the first patternProperties value schema
+    Str        pattern_base;
+    int32_t    n_patterns;
 } Acc;
 
-static void acc_put(Acc *acc, Str name, Json *schema, Str base)
+static void acc_put(Acc *acc, Str name, JsSchema *schema, Str base)
 {
     for (int32_t i = 0; i < acc->nprops; i++) {
         if (!str_eq(acc->prop_name[i], name)) continue;
@@ -257,70 +409,60 @@ static void acc_require(Acc *acc, Str name)
 
 // `conditional` means the members found here belong to a branch that may not
 // apply, so they join as optional however that branch marks them.
-static void collect(L *l, Json *schema, Acc *acc, int depth, Str base,
+static void collect(L *l, JsSchema *schema, Acc *acc, int depth, Str base,
                     bool conditional)
 {
     if (depth > 64) die("subschemas nested too deep");
+    if (schema->kind != JS_SCHEMA_OBJECT) return;
+    const JsObject *o = schema->object;
 
-    Str id = json_get(schema, S("$id")) && json_get(schema, S("$id"))->kind == JSON_STR
-                 ? json_get(schema, S("$id"))->str : (Str){0};
+    Str id = str_of(o->_id);
     if (id.n) base = uri_resolve(l->a, base, id);
 
-    const Json *ref = json_get(schema, S("$ref"));
-    if (ref && ref->kind == JSON_STR) {
-        Str   inner;
-        Json *target = refs_find(l->refs, ref->str, base, &inner);
+    Str ref = str_of(o->_ref);
+    if (ref.n) {
+        Str       inner;
+        JsSchema *target = refs_find(l->refs, ref, base, &inner);
         collect(l, target, acc, depth + 1, inner, conditional);
     }
-    const Json *dref = json_get(schema, S("$dynamicRef"));
-    if (dref && dref->kind == JSON_STR) {
-        Str   inner;
-        Json *target = refs_find_dynamic(l->refs, dref->str, &inner);
+    Str dref = str_of(o->_dynamicRef);
+    if (dref.n) {
+        Str       inner;
+        JsSchema *target = refs_find_dynamic(l->refs, dref, &inner);
         collect(l, target, acc, depth + 1, inner.n ? inner : base, conditional);
     }
 
-    const Json *all = json_get(schema, S("allOf"));
-    if (all && all->kind == JSON_ARR)
-        for (int32_t i = 0; i < all->arr.n; i++)
-            collect(l, &all->arr.v[i], acc, depth + 1, base, conditional);
+    if (o->allOf)
+        for (uint32_t i = 0; i < o->allOf->n; i++)
+            collect(l, o->allOf->v[i], acc, depth + 1, base, conditional);
 
     // then/else and dependentSchemas describe shapes a document may also have.
     // A generated struct cannot be conditional, so their members are merged in
     // as optional -- the condition itself stays a validation matter.
-    for (int pass = 0; pass < 2; pass++) {
-        const Json *branch = json_get(schema, pass ? S("else") : S("then"));
-        if (branch && branch->kind == JSON_OBJ)
-            collect(l, (Json *)branch, acc, depth + 1, base, true);
-    }
-    Json *deps = json_get(schema, S("dependentSchemas"));
-    if (deps && deps->kind == JSON_OBJ)
-        for (int32_t i = 0; i < deps->obj.n; i++)
-            collect(l, &deps->obj.v[i], acc, depth + 1, base, true);
+    if (o->then)  collect(l, o->then,  acc, depth + 1, base, true);
+    if (o->else_) collect(l, o->else_, acc, depth + 1, base, true);
+    if (o->dependentSchemas)
+        for (uint32_t i = 0; i < o->dependentSchemas->n; i++)
+            collect(l, o->dependentSchemas->v[i].v, acc, depth + 1, base, true);
 
-    Json *props = json_get(schema, S("properties"));
-    if (props && props->kind == JSON_OBJ)
-        for (int32_t i = 0; i < props->obj.n; i++)
-            acc_put(acc, props->obj.k[i], &props->obj.v[i], base);
+    if (o->properties)
+        for (uint32_t i = 0; i < o->properties->n; i++)
+            acc_put(acc, str_of(o->properties->v[i].k),
+                    o->properties->v[i].v, base);
 
-    const Json *req = json_get(schema, S("required"));
-    if (req && req->kind == JSON_ARR && !conditional)
-        for (int32_t i = 0; i < req->arr.n; i++)
-            if (req->arr.v[i].kind == JSON_STR) acc_require(acc, req->arr.v[i].str);
+    if (!conditional)
+        for (uint32_t i = 0; i < o->required.n; i++)
+            acc_require(acc, str_of(o->required.v[i]));
 
-    const Json *ap = json_get(schema, S("additionalProperties"));
-    if (ap) {
-        acc->additional = ap;
-        acc->saw_additional = true;
-    }
+    if (o->additionalProperties) acc->additional = o->additionalProperties;
 
     // patternProperties types members the schema does not name individually.
     // Matching the pattern needs a regex, which this does not have, so the
     // members land with the undeclared ones and keep their declared value type.
-    Json *pp = json_get(schema, S("patternProperties"));
-    if (pp && pp->kind == JSON_OBJ && pp->obj.n > 0) {
-        acc->pattern_value = &pp->obj.v[0];
+    if (o->patternProperties && o->patternProperties->n > 0) {
+        acc->pattern_value = o->patternProperties->v[0].v;
         acc->pattern_base  = base;
-        acc->n_patterns   += pp->obj.n;
+        acc->n_patterns   += (int32_t)o->patternProperties->n;
     }
 }
 
@@ -336,23 +478,22 @@ static bool is_required(const Acc *acc, Str name)
 // An enum of strings becomes a C enum. Anything else -- numbers, mixed kinds --
 // leaves the type to `type` and stays a validation matter, because there is no
 // C type whose values are "1, 2 or 3".
-static bool all_strings(const Json *values)
+static bool all_strings(const JsObject *o)
 {
-    for (int32_t i = 0; i < values->arr.n; i++)
-        if (values->arr.v[i].kind != JSON_STR) return false;
+    for (uint32_t i = 0; i < o->enum_.n; i++)
+        if (o->enum_.v[i].p[0] != '"') return false;
     return true;
 }
 
-static void lower_enum(L *l, Type *t, const Json *values)
+static void lower_enum(L *l, Type *t, const JsObject *o)
 {
     t->kind     = T_ENUM;
-    t->en.n     = values->arr.n;
+    t->en.n     = (int32_t)o->enum_.n;
     t->en.names = New(l->a, Str, t->en.n);
     t->en.values= New(l->a, Str, t->en.n);
-    for (int32_t i = 0; i < values->arr.n; i++) {
-        const Json *v = &values->arr.v[i];
-        t->en.values[i] = v->str;
-        t->en.names[i]  = enum_member_name(l->a, v->str);
+    for (int32_t i = 0; i < t->en.n; i++) {
+        t->en.values[i] = unquote(l->a, o->enum_.v[i]);
+        t->en.names[i]  = enum_member_name(l->a, t->en.values[i]);
 
         // Distinct values can reduce to the same identifier, so later ones
         // are numbered.
@@ -377,11 +518,11 @@ static void lower_enum(L *l, Type *t, const Json *values)
     }
 }
 
-static void lower_tuple(L *l, TypeId id, Json *node, Json *prefix, Str path,
-                        Str base)
+static void lower_tuple(L *l, TypeId id, const JsObject *o,
+                        const JsSchemaArray *prefix, Str path, Str base)
 {
-    Field *fields = New(l->a, Field, prefix->arr.n);
-    for (int32_t i = 0; i < prefix->arr.n; i++) {
+    Field *fields = New(l->a, Field, prefix->n);
+    for (int32_t i = 0; i < (int32_t)prefix->n; i++) {
         Sb b = sb_new(l->a);
         sb_ch(&b, '_');
         sb_i64(&b, i);
@@ -389,8 +530,8 @@ static void lower_tuple(L *l, TypeId id, Json *node, Json *prefix, Str path,
         fields[i] = (Field){
             .json     = name,
             .cname    = name,
-            .doc      = doc_of(&prefix->arr.v[i]),
-            .type     = lower(l, &prefix->arr.v[i],
+            .doc      = doc_of(prefix->v[i]),
+            .type     = lower(l, prefix->v[i],
                               path_index(l, path_child(l, path, S("prefixItems")), i),
                               base),
             .required = true,
@@ -399,41 +540,38 @@ static void lower_tuple(L *l, TypeId id, Json *node, Json *prefix, Str path,
 
     // `items` applies to whatever follows the prefix; `false` there means the
     // tuple is exactly this long.
-    Json  *items = json_get(node, S("items"));
-    TypeId rest  = NO_TYPE;
-    if (items && !(items->kind == JSON_BOOL && !items->boolean))
+    JsSchema *items = o->items;
+    TypeId    rest  = NO_TYPE;
+    if (items && !(items->kind == JS_SCHEMA_BOOLEAN && !items->boolean))
         rest = lower(l, items, path_child(l, path, S("items")), base);
 
     Type *t      = ir_at(l->ir, id);
     t->kind      = T_TUPLE;
     t->tup.fields = fields;
-    t->tup.n     = prefix->arr.n;
+    t->tup.n     = (int32_t)prefix->n;
     t->tup.rest  = rest;
 }
 
-static void lower_array(L *l, TypeId id, Json *node, Str path, Str base)
+static void lower_array(L *l, TypeId id, const JsObject *o, Str path, Str base)
 {
-    Json *prefix = json_get(node, S("prefixItems"));
-    if (prefix && prefix->kind == JSON_ARR && prefix->arr.n > 0) {
-        lower_tuple(l, id, node, prefix, path, base);
+    if (o->prefixItems && o->prefixItems->n > 0) {
+        lower_tuple(l, id, o, o->prefixItems, path, base);
         return;
     }
 
-    Json  *items = json_get(node, S("items"));
-    TypeId elem  = items ? lower(l, items, path_child(l, path, S("items")), base)
-                         : NO_TYPE;
+    TypeId elem = o->items
+                      ? lower(l, o->items, path_child(l, path, S("items")), base)
+                      : NO_TYPE;
     if (elem == NO_TYPE) { // untyped array: keep the bytes
         elem = ir_add(l->ir, T_RAW);
         ir_at(l->ir, elem)->path = path_child(l, path, S("items"));
         ir_at(l->ir, elem)->uses = 1;
     }
-    const Json *maxi = json_get(node, S("maxItems"));
-    const Json *mini = json_get(node, S("minItems"));
     Type *t          = ir_at(l->ir, id);
     t->kind          = T_ARRAY;
     t->arr.elem      = elem;
-    t->arr.min_items = mini && mini->kind == JSON_NUM ? mini->num.i : 0;
-    t->arr.max_items = maxi && maxi->kind == JSON_NUM ? maxi->num.i : -1;
+    t->arr.min_items = JS_OBJECT_HAS_MIN_ITEMS(*o) ? o->minItems : 0;
+    t->arr.max_items = JS_OBJECT_HAS_MAX_ITEMS(*o) ? o->maxItems : -1;
 }
 
 // A two-branch union of some type and null, on a member, is better spelled as
@@ -452,7 +590,7 @@ static TypeId without_null(L *l, TypeId id)
     return saw_null ? other : NO_TYPE;
 }
 
-static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
+static void lower_object(L *l, TypeId id, JsSchema *schema, Str path, Str base)
 {
     // Scratch must be its own arena, not a copy of the persistent one: the
     // property walk below allocates types, names and paths that have to
@@ -462,7 +600,7 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
     Acc   acc = {
         .cap          = 256,
         .reqcap       = 256,
-        .prop_schema  = New(&l->scratch, Json *, 256),
+        .prop_schema  = New(&l->scratch, JsSchema *, 256),
         .prop_name    = New(&l->scratch, Str,    256),
         .prop_base    = New(&l->scratch, Str,    256),
         .required     = New(&l->scratch, Str,    256),
@@ -480,12 +618,16 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
                       path_child(l, path, S("patternProperties")),
                       acc.pattern_base);
     }
-    if (acc.saw_additional) {
-        const Json *ap = acc.additional;
-        if (ap->kind == JSON_BOOL)      { open_bag = ap->boolean; closed = !ap->boolean; }
-        else if (ap->kind == JSON_OBJ)  {
-            if (ap->obj.n == 0) open_bag = true;
-            else extra = lower(l, (Json *)ap, path_child(l, path, S("additionalProperties")), base);
+    if (acc.additional) {
+        JsSchema *ap = acc.additional;
+        if (ap->kind == JS_SCHEMA_BOOLEAN) {
+            open_bag = ap->boolean;
+            closed   = !ap->boolean;
+        } else if (!ap->object->present[0] && !ap->object->present[1]) {
+            open_bag = true; // an object with no keywords constrains nothing
+        } else {
+            extra = lower(l, ap, path_child(l, path, S("additionalProperties")),
+                          base);
         }
     }
 
@@ -511,9 +653,9 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
 
     Field *fields = New(l->a, Field, acc.nprops);
     for (int32_t i = 0; i < acc.nprops; i++) {
-        Str   name = acc.prop_name[i];
-        Json *sub  = acc.prop_schema[i];
-        const Json *dflt = json_get(sub, S("default"));
+        Str             name = acc.prop_name[i];
+        JsSchema       *sub  = acc.prop_schema[i];
+        const JsObject *so   = keywords(sub);
         fields[i] = (Field){
             .json         = name,
             .cname        = cname_of(l->a, name),
@@ -522,10 +664,10 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
                                   acc.prop_base[i]),
             .required     = is_required(&acc, name),
             .nullable     = schema_is_nullable(sub),
-            .deprecated   = flag_is_set(sub, S("deprecated")),
-            .read_only    = flag_is_set(sub, S("readOnly")),
-            .write_only   = flag_is_set(sub, S("writeOnly")),
-            .default_json = dflt ? json_canonical(l->a, dflt) : (Str){0},
+            .deprecated   = so->deprecated,
+            .read_only    = so->readOnly,
+            .write_only   = so->writeOnly,
+            .default_json = (Str){(char *)so->default_.p, so->default_.n},
         };
 
         TypeId bare = without_null(l, fields[i].type);
@@ -567,7 +709,8 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
     t->st.closed   = closed;
     // Properties *and* an open bag: keep the whole object so a proxy can echo
     // what it did not understand. Kubernetes says the same thing its own way.
-    t->st.keep_raw = open_bag || flag_is_set(schema, S("x-kubernetes-preserve-unknown-fields"));
+    t->st.keep_raw = open_bag ||
+                     keywords(schema)->x_kubernetes_preserve_unknown_fields;
     l->scratch     = saved;
 }
 
@@ -576,38 +719,38 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
 // from tag value to branch (GitHub). Rare -- about 25 occurrences across the
 // surveyed schemas -- but decisive, because it settles unions that no amount of
 // structural reasoning can.
-static void apply_discriminator(L *l, TypeId id, Json *parent, Str base)
+static void apply_discriminator(L *l, TypeId id, const JsObject *parent, Str base)
 {
-    Json *d = json_get(parent, S("discriminator"));
-    if (!d) return;
+    const JsObject_Discriminator *d = &parent->discriminator;
+    Type                         *t = ir_at(l->ir, id);
 
-    Type *t = ir_at(l->ir, id);
-    if (d->kind == JSON_STR) { t->un.disc_prop = d->str; return; }
-    if (d->kind != JSON_OBJ) return;
+    if (d->kind == JS_OBJECT_DISCRIMINATOR_STRING) {
+        t->un.disc_prop = str_of(d->string);
+        return;
+    }
+    if (d->kind != JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT) return;
 
-    const Json *prop = json_get(d, S("propertyName"));
-    if (prop && prop->kind == JSON_STR) t->un.disc_prop = prop->str;
+    const JsObject_Discriminator_Alt *alt = &d->object_discriminator_alt;
+    if (alt->propertyName.n) t->un.disc_prop = str_of(alt->propertyName);
 
-    Json *mapping = json_get(d, S("mapping"));
-    if (!mapping || mapping->kind != JSON_OBJ) return;
-    for (int32_t i = 0; i < mapping->obj.n; i++) {
-        const Json *target = &mapping->obj.v[i];
-        if (target->kind != JSON_STR) continue;
+    for (uint32_t i = 0; i < alt->mapping.n; i++) {
         Str    mbase;
-        TypeId want = *cache_slot(l, refs_find(l->refs, target->str, base, &mbase));
+        TypeId want = *cache_slot(
+            l, refs_find(l->refs, str_of(alt->mapping.v[i].v), base, &mbase));
         if (want == NO_TYPE) continue;
         for (int32_t v = 0; v < t->un.n; v++)
             if (t->un.variants[v].type == want)
-                t->un.variants[v].disc_value = mapping->obj.k[i];
+                t->un.variants[v].disc_value = str_of(alt->mapping.v[i].k);
     }
 }
 
-static void lower_union(L *l, TypeId id, const Json *alts, Str path, Str base)
+static void lower_union(L *l, TypeId id, const JsSchemaArray *alts, Str path,
+                        Str base)
 {
-    Variant *vs = New(l->a, Variant, alts->arr.n);
+    Variant *vs = New(l->a, Variant, alts->n);
     int32_t  n  = 0;
-    for (int32_t i = 0; i < alts->arr.n; i++) {
-        Json *branch = (Json *)&alts->arr.v[i];
+    for (int32_t i = 0; i < (int32_t)alts->n; i++) {
+        JsSchema *branch = alts->v[i];
         TypeId bt = lower(l, branch, path_index(l, path_child(l, path, S("anyOf")), i), base);
         vs[n++] = (Variant){.type = bt, .doc = doc_of(branch)};
     }
@@ -619,13 +762,13 @@ static void lower_union(L *l, TypeId id, const Json *alts, Str path, Str base)
 
 // A bare `type` array like ["string","integer"] is a union over scalars,
 // discriminated at decode time by the JSON token itself.
-static void lower_type_array(L *l, TypeId id, Json *node, const Json *types,
-                             Str path, Str base)
+static void lower_type_array(L *l, TypeId id, JsSchema *node, Str path, Str base)
 {
-    Variant *vs = New(l->a, Variant, types->arr.n);
-    int32_t  n  = 0;
-    for (int32_t i = 0; i < types->arr.n; i++) {
-        Str ty = types->arr.v[i].str;
+    const JsObject *o = node->object;
+    Variant        *vs = New(l->a, Variant, o->type.array.n);
+    int32_t         n  = 0;
+    for (uint32_t i = 0; i < o->type.array.n; i++) {
+        Str ty = type_name(o->type.array.v[i]);
 
         Str    bpath = path_child(l, path, ty);
         TypeId bt    = ir_add(l->ir, T_RAW);
@@ -635,21 +778,29 @@ static void lower_type_array(L *l, TypeId id, Json *node, const Json *types,
         // "object" and "array" mean this same node read as that kind. The
         // 2020-12 meta-schema says ["object","boolean"]: a schema is either an
         // object with schema members or a bare true/false.
-        if (str_eq(ty, S("object"))) {
+        switch (o->type.array.v[i]) {
+        case JS_SIMPLE_TYPES_OBJECT:
             lower_object(l, bt, node, bpath, base);
-        } else if (str_eq(ty, S("array"))) {
-            lower_array(l, bt, node, bpath, base);
-        } else {
-            TypeKind k;
-            if      (str_eq(ty, S("null")))    k = T_NULL;
-            else if (str_eq(ty, S("string")))  k = T_STR;
-            else if (str_eq(ty, S("integer"))) k = T_INT;
-            else if (str_eq(ty, S("number")))  k = T_NUM;
-            else if (str_eq(ty, S("boolean"))) k = T_BOOL;
-            else die("unknown type %.*s", (int)ty.n, ty.p);
-            ir_at(l->ir, bt)->kind = k;
-            if (k == T_INT || k == T_NUM)
-                ir_at(l->ir, bt)->num.repr = num_repr_of(node, k == T_INT);
+            break;
+        case JS_SIMPLE_TYPES_ARRAY:
+            lower_array(l, bt, o, bpath, base);
+            break;
+        case JS_SIMPLE_TYPES_NULL:
+            ir_at(l->ir, bt)->kind = T_NULL;
+            break;
+        case JS_SIMPLE_TYPES_STRING:
+            ir_at(l->ir, bt)->kind = T_STR;
+            break;
+        case JS_SIMPLE_TYPES_BOOLEAN:
+            ir_at(l->ir, bt)->kind = T_BOOL;
+            break;
+        case JS_SIMPLE_TYPES_INTEGER:
+        case JS_SIMPLE_TYPES_NUMBER: {
+            bool is_int = o->type.array.v[i] == JS_SIMPLE_TYPES_INTEGER;
+            ir_at(l->ir, bt)->kind     = is_int ? T_INT : T_NUM;
+            ir_at(l->ir, bt)->num.repr = num_repr_of(o, is_int);
+            break;
+        }
         }
         vs[n++] = (Variant){.type = bt, .cname = ty};
     }
@@ -673,36 +824,33 @@ static void lower_type_array(L *l, TypeId id, Json *node, const Json *types,
     t->un.n        = n;
 }
 
-static TypeId lower(L *l, Json *node, Str path, Str base)
+static TypeId lower(L *l, JsSchema *node, Str path, Str base)
 {
-    if (node->kind == JSON_BOOL) {
+    if (node->kind == JS_SCHEMA_BOOLEAN) {
         // `true`/`false` as a schema: accept anything / accept nothing.
         TypeId id = ir_add(l->ir, T_RAW);
         ir_at(l->ir, id)->path = path;
         ir_at(l->ir, id)->uses = 1;
         return id;
     }
-    if (node->kind != JSON_OBJ) die("%.*s: schema must be an object or boolean",
-                                    (int)path.n, path.p);
+    const JsObject *o = node->object;
 
-    // Follow a lone $ref to its target so that the def's own identity, name and
-    // cycle membership are what get recorded.
     // An $id here rebases every reference below it.
-    const Json *idn = json_get(node, S("$id"));
-    if (idn && idn->kind == JSON_STR) base = uri_resolve(l->a, base, idn->str);
+    Str self = str_of(o->_id);
+    if (self.n) base = uri_resolve(l->a, base, self);
 
     // A lone reference is followed to its target, so that the target's own
     // identity, name and cycle membership are what get recorded.
     for (int dyn = 0; dyn < 2; dyn++) {
-        const Json *rn = json_get(node, dyn ? S("$dynamicRef") : S("$ref"));
-        if (!rn || rn->kind != JSON_STR) continue;
-        if (json_has(node, S("allOf")) || json_has(node, S("properties"))) break;
+        Str rn = dyn ? str_of(o->_dynamicRef) : str_of(o->_ref);
+        if (!rn.n) continue;
+        if (o->allOf || o->properties) break;
 
-        Str   inner;
-        Json *target = dyn ? refs_find_dynamic(l->refs, rn->str, &inner)
-                           : refs_find(l->refs, rn->str, base, &inner);
+        Str       inner;
+        JsSchema *target = dyn ? refs_find_dynamic(l->refs, rn, &inner)
+                               : refs_find(l->refs, rn, base, &inner);
         if (target == node) break; // a self reference cannot be followed
-        TypeId got = lower(l, target, rn->str, inner.n ? inner : base);
+        TypeId got = lower(l, target, rn, inner.n ? inner : base);
         ir_at(l->ir, got)->uses++;
         return got;
     }
@@ -711,7 +859,9 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
     if (*slot != NO_TYPE) { ir_at(l->ir, *slot)->uses++; return *slot; }
 
     // Structural dedup, so the same inline shape in twenty places is one type.
-    Str canonical = json_canonical(l->a, node);
+    // Re-encoding through the generated encoder keys it on what the dialect
+    // describes, in declaration order, whatever order the document wrote.
+    Str canonical = encode(l->a, node);
     TypeId existing = ir_lookup(l->ir, canonical);
     if (existing != NO_TYPE) {
         *slot = existing;
@@ -732,7 +882,7 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
 
     // Kubernetes marks these two shapes with extensions rather than with
     // schema keywords, and a CRD-derived schema is full of them.
-    if (flag_is_set(node, S("x-kubernetes-int-or-string"))) {
+    if (o->x_kubernetes_int_or_string) {
         Variant *vs = New(l->a, Variant, 2);
         TypeId   si = ir_add(l->ir, T_STR);
         TypeId   ii = ir_add(l->ir, T_INT);
@@ -748,94 +898,91 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
         return id;
     }
 
-    const Json *en    = json_get(node, S("enum"));
-    const Json *cst   = json_get(node, S("const"));
-    const Json *anyof = json_get(node, S("anyOf"));
-    const Json *oneof = json_get(node, S("oneOf"));
-    const Json *ty    = json_get(node, S("type"));
-
-    if (cst) {
+    if (JS_OBJECT_HAS_CONST_(*o)) {
         Type *t = ir_at(l->ir, id);
-        switch (cst->kind) {
-        case JSON_STR:
+        switch (o->const_.p[0]) {
+        case '"':
             // A const string is a one-member enum, which keeps it usable as a
             // discriminator rather than erasing it to a plain string.
             t->kind         = T_ENUM;
             t->en.n         = 1;
             t->en.values    = New(l->a, Str, 1);
             t->en.names     = New(l->a, Str, 1);
-            t->en.values[0] = cst->str;
-            t->en.names[0]  = enum_member_name(l->a, cst->str);
+            t->en.values[0] = unquote(l->a, o->const_);
+            t->en.names[0]  = enum_member_name(l->a, t->en.values[0]);
             return id;
-        case JSON_NUM:
-            t->kind        = cst->is_int ? T_INT : T_NUM;
-            t->num.repr    = num_repr_of(node, cst->is_int);
-            t->num.has_min = t->num.has_max = true;
-            t->num.min = t->num.max = cst->num.f;
-            return id;
-        case JSON_BOOL:
+        case 't':
+        case 'f':
             t->kind = T_BOOL;
             return id;
-        default:
+        case 'n':
+        case '{':
+        case '[':
             // A const object, array or null carries no information worth a
             // field of its own; the bytes are kept so it can be echoed.
             t->kind = T_RAW;
             return id;
+        default: {
+            bool   is_int;
+            double v       = const_num(o->const_, &is_int);
+            t->kind        = is_int ? T_INT : T_NUM;
+            t->num.repr    = num_repr_of(o, is_int);
+            t->num.has_min = t->num.has_max = true;
+            t->num.min = t->num.max = v;
+            return id;
+        }
         }
     }
-    if (en && en->kind == JSON_ARR && en->arr.n > 0 && all_strings(en)) {
-        lower_enum(l, ir_at(l->ir, id), en);
+    if (o->enum_.n > 0 && all_strings(o)) {
+        lower_enum(l, ir_at(l->ir, id), o);
         return id;
     }
-    if (anyof && anyof->kind == JSON_ARR) {
-        lower_union(l, id, anyof, path, base);
-        apply_discriminator(l, id, node, base);
+    if (o->anyOf) {
+        lower_union(l, id, o->anyOf, path, base);
+        apply_discriminator(l, id, o, base);
         return id;
     }
-    if (oneof && oneof->kind == JSON_ARR) {
-        lower_union(l, id, oneof, path, base);
-        apply_discriminator(l, id, node, base);
-        return id;
-    }
-
-    if (ty && ty->kind == JSON_ARR) {
-        lower_type_array(l, id, node, ty, path, base);
+    if (o->oneOf) {
+        lower_union(l, id, o->oneOf, path, base);
+        apply_discriminator(l, id, o, base);
         return id;
     }
 
-    if (json_has(node, S("allOf")) || json_has(node, S("properties")) ||
-        type_is(node, S("object")) || json_has(node, S("additionalProperties"))) {
+    if (o->type.kind == JS_OBJECT_TYPE_ARRAY) {
+        lower_type_array(l, id, node, path, base);
+        return id;
+    }
+
+    if (o->allOf || o->properties || type_is(o, JS_SIMPLE_TYPES_OBJECT) ||
+        o->additionalProperties) {
         lower_object(l, id, node, path, base);
         return id;
     }
 
-    if (type_is(node, S("array")) || json_has(node, S("prefixItems"))) {
-        lower_array(l, id, node, path, base);
+    if (type_is(o, JS_SIMPLE_TYPES_ARRAY) || o->prefixItems) {
+        lower_array(l, id, o, path, base);
         return id;
     }
 
     Type *t = ir_at(l->ir, id);
-    if (type_is(node, S("string"))) {
-        const Json *f = json_get(node, S("format"));
-        t->kind = (f && f->kind == JSON_STR && str_eq(f->str, S("byte")))
-                      ? T_BYTES : T_STR;
+    if (type_is(o, JS_SIMPLE_TYPES_STRING)) {
+        t->kind = str_eq(str_of(o->format), S("byte")) ? T_BYTES : T_STR;
         return id;
     }
-    if (type_is(node, S("integer")) || type_is(node, S("number"))) {
-        bool is_int = type_is(node, S("integer"));
-        t->kind      = is_int ? T_INT : T_NUM;
-        t->num.repr  = num_repr_of(node, is_int);
-        const Json *mn = json_get(node, S("minimum"));
-        const Json *mx = json_get(node, S("maximum"));
-        if (mn && mn->kind == JSON_NUM) { t->num.has_min = true; t->num.min = mn->num.f; }
-        if (mx && mx->kind == JSON_NUM) { t->num.has_max = true; t->num.max = mx->num.f; }
+    if (type_is(o, JS_SIMPLE_TYPES_INTEGER) ||
+        type_is(o, JS_SIMPLE_TYPES_NUMBER)) {
+        bool is_int = type_is(o, JS_SIMPLE_TYPES_INTEGER);
+        t->kind     = is_int ? T_INT : T_NUM;
+        t->num.repr = num_repr_of(o, is_int);
+        if (JS_OBJECT_HAS_MINIMUM(*o)) { t->num.has_min = true; t->num.min = o->minimum; }
+        if (JS_OBJECT_HAS_MAXIMUM(*o)) { t->num.has_max = true; t->num.max = o->maximum; }
         return id;
     }
-    if (type_is(node, S("boolean"))) {
+    if (type_is(o, JS_SIMPLE_TYPES_BOOLEAN)) {
         t->kind = T_BOOL;
         return id;
     }
-    if (type_is(node, S("null"))) {
+    if (type_is(o, JS_SIMPLE_TYPES_NULL)) {
         t->kind = T_NULL;
         return id;
     }
@@ -880,27 +1027,29 @@ static Str def_cname(Arena *a, Str prefix, Str name)
 }
 
 
-void schema_lower(Ir *ir, Json *root, Str base, Refs *refs)
+void schema_lower(Ir *ir, JsSchema *root, Str base, Refs *refs)
 {
     Arena *a = ir->a;
     L l = {
         .ir      = ir,
         .a       = a,
-        .root    = root,
         .refs    = refs,
         .cache   = New(a, typeof(*l.cache), CACHE_SLOTS),
         .scratch = arena_new(1 << 22),
     };
+    const JsObject *o = keywords(root);
 
     // Named definitions first, so they own their names and so later $refs hit
-    // an already-lowered type.
+    // an already-lowered type. $defs and definitions decode to the same two
+    // arrays under two names.
     for (int pass = 0; pass < 2; pass++) {
-        Json *defs = json_get(root, pass ? S("definitions") : S("$defs"));
-        if (!defs || defs->kind != JSON_OBJ) continue;
-        for (int32_t i = 0; i < defs->obj.n; i++) {
-            Str   name = defs->obj.k[i];
+        const JsProperties *defs = pass ? (const JsProperties *)o->definitions
+                                        : (const JsProperties *)o->_defs;
+        if (!defs) continue;
+        for (uint32_t i = 0; i < defs->n; i++) {
+            Str   name = str_of(defs->v[i].k);
             Str   path = str_cat(a, pass ? S("#/definitions/") : S("#/$defs/"), name);
-            TypeId id  = lower(&l, &defs->obj.v[i], path, base);
+            TypeId id  = lower(&l, defs->v[i].v, path, base);
             Type  *t   = ir_at(ir, id);
             t->is_def  = true;
 
@@ -924,8 +1073,8 @@ void schema_lower(Ir *ir, Json *root, Str base, Refs *refs)
 
     // A root schema that is itself a type, named from the last segment of its
     // $id: .../2020-12/schema becomes <prefix>Schema.
-    if (json_has(root, S("type")) || json_has(root, S("properties")) ||
-        json_has(root, S("anyOf")) || json_has(root, S("allOf"))) {
+    if (o->type.kind != JS_OBJECT_TYPE_NONE || o->properties || o->anyOf ||
+        o->allOf) {
         TypeId id = lower(&l, root, S("#"), base);
         Type  *t  = ir_at(ir, id);
         t->is_def = true;
