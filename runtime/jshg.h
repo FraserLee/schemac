@@ -51,19 +51,36 @@ void jshg_fail(const char *at, JshgErr err);
 
 // --- memory ------------------------------------------------------------------
 
-typedef struct {
+typedef struct JshgArena JshgArena;
+struct JshgArena {
     char *beg, *end;
-} JshgArena;
+    // Optional. Called when a request does not fit; should install a fresh
+    // block in beg/end and return 1, or return 0 to fail the decode. Blocks
+    // already handed out are never moved, because decoded values point into
+    // them -- which is why this chains rather than reallocating.
+    int  (*grow)(JshgArena *a, size_t need);
+    void  *grow_ctx;
+};
 
 static inline void *jshg_alloc(JshgArena *a, size_t size, size_t align, size_t n)
 {
+    size_t want = size * n;
+    if (n && want / n != size) { JSHG_FAIL(a->beg, JSHG_ERR_SPACE); return NULL; }
+
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (n > ((size_t)(a->end - a->beg) - pad) / size) {
-        JSHG_FAIL(a->beg, JSHG_ERR_SPACE);
-        return NULL;
+    if (want + pad > (size_t)(a->end - a->beg)) {
+        if (!a->grow || !a->grow(a, want + align)) {
+            JSHG_FAIL(a->beg, JSHG_ERR_SPACE);
+            return NULL;
+        }
+        pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
+        if (want + pad > (size_t)(a->end - a->beg)) {
+            JSHG_FAIL(a->beg, JSHG_ERR_SPACE);
+            return NULL;
+        }
     }
     char *p = a->beg + pad;
-    a->beg += pad + size * n;
+    a->beg += pad + want;
     return p;
 }
 

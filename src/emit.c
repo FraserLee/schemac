@@ -411,6 +411,84 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, runtime_h, e.prefix, jshg_snake(a, ir->prefix), e.screaming);
     sb_ch(&e.b, '\n');
 
+    // Everything needed to decode something without first deciding how memory
+    // and failure are handled. Off by default, because a server usually wants
+    // its own answers to both.
+    sb_fmt(&e.b,
+        "// Define %S_DEFAULTS in exactly one translation unit, before\n"
+        "// including this header, for a heap-backed arena and a failure hook\n"
+        "// that reports and aborts. Leave it undefined to supply your own.\n"
+        "//\n"
+        "//     #define %S_DEFAULTS\n"
+        "//     #include \"%S.h\"\n"
+        "//\n"
+        "//     %SHeap heap = {0};\n"
+        "//     %SArena perm = %S_heap(&heap), scratch = %S_heap(&heap);\n"
+        "//     %S_decode_...(buf, len, &perm, &scratch, &out);\n"
+        "//     %S_heap_free(&heap);\n"
+        "#ifdef %S_DEFAULTS\n"
+        "#include <stdio.h>\n"
+        "#include <stdlib.h>\n"
+        "\n"
+        "// Blocks are chained, never moved: decoded values point into them.\n"
+        "typedef struct %SBlock %SBlock;\n"
+        "struct %SBlock { %SBlock *prev; size_t size; };\n"
+        "typedef struct { %SBlock *last; } %SHeap;\n"
+        "\n"
+        "static int %S_heap_grow(%SArena *a, size_t need)\n"
+        "{\n"
+        "    %SHeap *h = (%SHeap *)a->grow_ctx;\n"
+        "    size_t last = h->last ? h->last->size : (size_t)1 << 16;\n"
+        "    size_t size = last * 2;\n"
+        "    while (size < need + sizeof(%SBlock)) size *= 2;\n"
+        "\n"
+        "    %SBlock *b = (%SBlock *)malloc(size);\n"
+        "    if (!b) return 0;\n"
+        "    b->prev = h->last;\n"
+        "    b->size = size;\n"
+        "    h->last = b;\n"
+        "    a->beg = (char *)(b + 1);\n"
+        "    a->end = (char *)b + size;\n"
+        "    return 1;\n"
+        "}\n"
+        "\n"
+        "// An arena holding nothing yet; the first allocation asks for a block.\n"
+        "static inline %SArena %S_heap(%SHeap *h)\n"
+        "{\n"
+        "    return (%SArena){.grow = %S_heap_grow, .grow_ctx = h};\n"
+        "}\n"
+        "\n"
+        "static inline void %S_heap_free(%SHeap *h)\n"
+        "{\n"
+        "    for (%SBlock *b = h->last; b;) { %SBlock *prev = b->prev; free(b); b = prev; }\n"
+        "    h->last = NULL;\n"
+        "}\n"
+        "\n"
+        "// The hook is not told where the buffer began, so it reports the\n"
+        "// position it was given rather than an offset.\n"
+        "void %S_fail(const char *at, %SErr err)\n"
+        "{\n"
+        "    fprintf(stderr, \"%S: decode failed at %%p, error %%d\\n\",\n"
+        "            (const void *)at, (int)err);\n"
+        "    abort();\n"
+        "}\n"
+        "#endif\n\n",
+        e.screaming, e.screaming, jshg_snake(a, ir->prefix),
+        e.prefix, e.prefix, jshg_snake(a, ir->prefix), jshg_snake(a, ir->prefix),
+        jshg_snake(a, ir->prefix), jshg_snake(a, ir->prefix),
+        e.screaming,
+        e.prefix, e.prefix, e.prefix, e.prefix, e.prefix, e.prefix,
+        jshg_snake(a, ir->prefix), e.prefix,
+        e.prefix, e.prefix,
+        e.prefix,
+        e.prefix, e.prefix,
+        e.prefix, jshg_snake(a, ir->prefix), e.prefix,
+        e.prefix, jshg_snake(a, ir->prefix),
+        jshg_snake(a, ir->prefix), e.prefix,
+        e.prefix, e.prefix,
+        jshg_snake(a, ir->prefix), e.prefix,
+        jshg_snake(a, ir->prefix));
+
     // Enums and opaque spans first: they have no dependencies, and every
     // other definition may need them complete.
     for (TypeId id = 1; id < (TypeId)ir->n; id++)
