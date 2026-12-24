@@ -208,8 +208,7 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
     Slot s;
     for (int i = 0; schema_slot(o, i, &s); i++) {
         switch (s.at) {
-        case AT_NONE:
-            break;
+        case AT_NONE: break;
         case AT_SCHEMA:
             index_node(r, s.v, base);
             break;
@@ -299,8 +298,7 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
         int32_t n_cand = 0;
 
         switch (cur.at) {
-        case AT_NONE:
-            break;
+        case AT_NONE: break;
         // Only some of the vocabulary holds schemas, so a segment here either
         // names one of those and finds it absent, or names something a $ref
         // was never going to reach through. The two read nothing alike.

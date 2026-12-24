@@ -61,13 +61,13 @@ static unsigned tokens_of(Ir *ir, TypeId id, int depth)
     if (depth > 16) return TOK_ANY;
     Type *t = ir_at(ir, id);
     switch (t->kind) {
-    case T_STRUCT: case T_MAP:            return TOK_OBJ;
-    case T_ARRAY: case T_TUPLE:           return TOK_ARR;
-    case T_STR: case T_BYTES: case T_ENUM:return TOK_STR;
-    case T_INT: case T_NUM:               return TOK_NUM;
-    case T_BOOL:                          return TOK_BOOL;
-    case T_NULL:                          return TOK_NULL;
-    case T_RAW:                           return TOK_ANY;
+    case T_STRUCT: case T_MAP:                return TOK_OBJ;
+    case T_ARRAY:  case T_TUPLE:              return TOK_ARR;
+    case T_STR:    case T_BYTES: case T_ENUM: return TOK_STR;
+    case T_INT:    case T_NUM:                return TOK_NUM;
+    case T_BOOL:                              return TOK_BOOL;
+    case T_NULL:                              return TOK_NULL;
+    case T_RAW:                               return TOK_ANY;
     case T_UNION: {
         unsigned all = 0;
         for (int32_t i = 0; i < t->un.n; i++)

@@ -102,7 +102,7 @@ static Walk walk_to(Str text, ptrdiff_t stop)
     ptrdiff_t i    = 0, last = -1, last_n = 0;
     bool      want = true; // a value comes first, at the top level
 
-    for (;;) {
+    while (true) {
         while (i < text.n && (unsigned char)text.p[i] <= ' ') i++;
         if (i >= stop || i >= text.n) break;
 
