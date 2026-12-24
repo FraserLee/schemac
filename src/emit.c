@@ -184,7 +184,8 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
 static void emit_runtime(Sb *b, const char *src, const Names *nm,
                          const Opt *opts, int32_t n_opt)
 {
-    // Quoted includes refer to runtime files embedded separately.
+    // Quoted includes refer to runtime files embedded separately; drop them
+    // with the blank line that sets them apart.
     static const char include[] = "#include \"";
     enum { INCLUDE = sizeof include - 1 };
     // emit_header places these where the header first needs them.
@@ -203,7 +204,10 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
         if (jump) { p = jump; continue; }
         // Omit runtime maintenance notes and markers.
         if (strncmp(p, "//#", 3) == 0)              { p = line_end(p); }
-        else if (strncmp(p, include, INCLUDE) == 0) { while (*p && *p != '\n') p++; }
+        else if (strncmp(p, include, INCLUDE) == 0) {
+            p = line_end(p);
+            if (*p == '\n') p++;
+        }
         else if (!strncmp(p, placed[0], strlen(placed[0])) ||
                  !strncmp(p, placed[1], strlen(placed[1]))) { p = line_end(p); }
         else if (strncmp(p, api, API) == 0 && !ident_char(p[API])) {
@@ -978,7 +982,7 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
 
     sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
-    sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n" EXTERN_C_BEGIN, e.screaming);
+    sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n" EXTERN_C_BEGIN "\n", e.screaming);
     emit_runtime(&e.b, defaults_h, &nm, opts, 0);
     sb_cstr(&e.b, "\n" EXTERN_C_END "#endif\n\n");
 
