@@ -505,6 +505,7 @@ typedef struct {
     struct JsSchema  *additional; // last additionalProperties seen
 
     struct JsSchema  *pattern_value; // the first patternProperties value schema
+    const char       *pattern_at;    // its key, so the caret lands on it
     Str        pattern_base;
     int32_t    n_patterns;
 } Acc;
@@ -586,6 +587,7 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
     // members land with the undeclared ones and keep their declared value type.
     if (o->patternProperties && o->patternProperties->n > 0) {
         acc->pattern_value = o->patternProperties->v[0].v;
+        acc->pattern_at    = o->patternProperties->v[0].k;
         acc->pattern_base  = base;
         acc->n_patterns   += (int32_t)o->patternProperties->n;
     }
@@ -734,9 +736,12 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     TypeId extra  = NO_TYPE;
 
     if (acc.pattern_value) {
-        if (acc.n_patterns > 1)
-            warn("%.*s: %d patternProperties, so undeclared members take the "
-                 "first one's type", (int)path.n, path.p, acc.n_patterns);
+        if (acc.n_patterns > 1) {
+            Sb m = diag_msg();
+            sb_fmt(&m, "%d patternProperties, so undeclared members take this "
+                       "one's type", acc.n_patterns);
+            diag_warn(diag_at(acc.pattern_at), &m, (Str){0});
+        }
         extra = lower(l, acc.pattern_value,
                       path_child(l, path, S("patternProperties")),
                       acc.pattern_base);

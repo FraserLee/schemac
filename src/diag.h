@@ -33,8 +33,11 @@ Where diag_at (const char *at);
 // Messages are built rather than formatted in: every name in one is a Str,
 // which sb_fmt understands and printf does not. `note` goes on a line of its
 // own, for the thing the author probably meant; empty for no note.
+// diag_warn renders exactly as diag_die does, saying "warning:" where the
+// error says nothing, and returns: a warning leaves the exit status alone.
 Sb                diag_msg  (void);
 Str               diag_text (Sb *b); // for a note, which is not the message
+             void diag_warn (Where w, Sb *msg, Str note);
 [[noreturn]] void diag_die  (Where w, Sb *msg, Str note);
 
 // The nearest of `names` to `want` by edit distance, when one is near enough

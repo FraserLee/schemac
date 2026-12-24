@@ -243,13 +243,18 @@ Str diag_text(Sb *b)
 
 enum { QUOTE = 78 }; // columns of the source line; a minified one is thousands
 
-[[noreturn]] void diag_die(Where w, Sb *msg, Str note)
+// `kind` is what stands in front of the message: nothing for an error, so the
+// common case reads as the compiler's own, and "warning: " for the report the
+// run survives.
+static void report(Where w, Str m, Str note, const char *kind)
 {
-    Str m = diag_text(msg);
-    if (w.file.n == 0) die("%.*s", (int)m.n, m.p);
+    if (w.file.n == 0) { // an arena pointer: nowhere to place, so say it plain
+        fprintf(stderr, "schemac: %s%.*s\n", kind, (int)m.n, m.p);
+        return;
+    }
 
-    fprintf(stderr, "schemac: %.*s:%d:%td: %.*s\n", (int)w.file.n, w.file.p,
-            w.line, w.span + 1, (int)m.n, m.p);
+    fprintf(stderr, "schemac: %.*s:%d:%td: %s%.*s\n", (int)w.file.n, w.file.p,
+            w.line, w.span + 1, kind, (int)m.n, m.p);
 
     // A window around the caret, since one line of a minified schema is the
     // whole document.
@@ -280,6 +285,16 @@ enum { QUOTE = 78 }; // columns of the source line; a minified one is thousands
         fprintf(stderr, "  in %.*s\n", (int)w.pointer.n, w.pointer.p);
     if (note.n)
         fprintf(stderr, "  note: %.*s\n", (int)note.n, note.p);
+}
+
+void diag_warn(Where w, Sb *msg, Str note)
+{
+    report(w, diag_text(msg), note, "warning: ");
+}
+
+[[noreturn]] void diag_die(Where w, Sb *msg, Str note)
+{
+    report(w, diag_text(msg), note, "");
     exit(1);
 }
 
