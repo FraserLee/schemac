@@ -74,6 +74,22 @@ parsed value with the input freed.
 Handed already-parsed data, Ajv and the Rust crate validate that 60 KB
 response in 3-5 us.
 
+Against other generators, which like schemac turn the schema into code ahead
+of time: quicktype 26.1.0 to C over cJSON, datamodel-code-generator 0.116 to
+pydantic 2.14, whose models build their validators when the generated module
+is imported, and go-jsonschema 0.24.1 to Go structs.
+
+                         load     222 B    60 KB     kept
+    schemac                 0    0.17 us    38 us   105 KB
+    datamodel-codegen   108 ms    1.8 us   175 us   320 KB
+    quicktype               0     2.1 us   182 us    19 KB
+    go-jsonschema           0     8.2 us  2369 us   198 KB
+
+These rows and the rows above accept and reject the same ten test documents.
+quicktype's C models only the two declared members of a tool's inputSchema, so
+the embedded schemas -- half the response -- are parsed and dropped rather
+than kept.
+
 The input is read twice: a structural scan, then the parse. That is what sizes
 arrays exactly and makes skipping a container a lookup instead of a walk.
 
