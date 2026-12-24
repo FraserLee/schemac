@@ -303,6 +303,20 @@ static void test_root_names(Arena *a)
     CHECK(by_name(&ir, "TShape") != NO_TYPE);
     ir = lower_at(a, obj, S("file:.json"));
     CHECK(by_name(&ir, "TRoot") != NO_TYPE);
+
+    // Any value-shaping keyword makes a root definition, not just type.
+    ir = lower_at(a, "{\"oneOf\":[{\"type\":\"string\"},{\"type\":\"integer\"}]}",
+                  S("file:top.json"));
+    CHECK(ir_at(&ir, by_name(&ir, "TTop"))->kind == T_UNION);
+    CHECK(ir_at(&ir, by_name(&ir, "TTop"))->is_def);
+    ir = lower_at(a, "{\"additionalProperties\":{\"type\":\"string\"}}",
+                  S("file:top.json"));
+    CHECK(ir_at(&ir, by_name(&ir, "TTop"))->kind == T_MAP);
+
+    // A root holding only definitions describes no value of its own.
+    ir = lower_at(a, "{\"$defs\":{\"A\":{\"type\":\"object\"}}}", S("file:top.json"));
+    for (TypeId i = 1; i < (TypeId)ir.n; i++)
+        CHECK(!str_eq(ir.types[i].name, S("TTop")));
 }
 
 static void test_discriminator(Arena *a)

@@ -1103,12 +1103,11 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         }
     }
 
-    // Name root types from the final $id segment, less its extension. A nonzero
-    // type tag indicates a present type keyword.
-    if (o->type.kind || o->properties || o->anyOf ||
-        o->allOf) {
-        TypeId id = lower(&l, root, S("#"), base);
-        Type  *t  = ir_at(ir, id);
+    // Name root types from the final $id segment, less its extension. A root
+    // that holds only definitions accepts any value and is left unnamed.
+    TypeId id = lower(&l, root, S("#"), base);
+    Type  *t  = ir_at(ir, id);
+    if (t->kind != T_RAW || o->type.kind) {
         t->is_def = true;
         if (t->name.n == 0) {
             ptrdiff_t cut = base.n;
