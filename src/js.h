@@ -13,11 +13,12 @@ COMPILE-TIME OPTIONS, all in the implementation unit
 
   JS_VALIDATE 0|1    check the peer's bytes on decode; follows NDEBUG
   JS_PRETTY          lay encoded output out Elm style, not one line
-  JS_DEFAULTS        arena and failure hook; define in exactly one unit
+  JS_DEFAULTS        arena and failure hooks; define in exactly one unit
   JS_MAX_DEPTH 512   how deep a document may nest before refusal
 
-  An encode checks your own values in every build.
-  Without JS_DEFAULTS you define js_fail yourself.
+  A release build trusts its input: set JS_VALIDATE to 1 to read
+  untrusted traffic. An encode checks your own values in every build.
+  Without JS_DEFAULTS you define js_fail and js_enc_fail.
 
 LICENCE
 

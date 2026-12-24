@@ -638,7 +638,8 @@ Str emit_header(Ir *ir, Arena *a)
         "  %S_DEFAULTS        arena and failure hooks; define in exactly one unit\n"
         "  %S_MAX_DEPTH 512   how deep a document may nest before refusal\n"
         "\n"
-        "  An encode checks your own values in every build.\n"
+        "  A release build trusts its input: set %S_VALIDATE to 1 to read\n"
+        "  untrusted traffic. An encode checks your own values in every build.\n"
         "  Without %S_DEFAULTS you define %S_fail and %S_enc_fail.\n"
         "\n"
         "LICENCE\n"
@@ -670,7 +671,7 @@ Str emit_header(Ir *ir, Arena *a)
         lower, SCHEMAC_VERSION, command,
         e.screaming, lower,
         e.screaming, e.screaming, e.screaming, e.screaming,
-        e.screaming, lower, lower);
+        e.screaming, e.screaming, lower, lower);
 
     // Two prefixes differing only in case share one guard, so the second
     // header would be skipped in silence. The spelling marker makes that a
