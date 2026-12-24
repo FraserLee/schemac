@@ -164,7 +164,8 @@ typedef struct {
     struct DedupSlot *slots;
     int32_t   slot_cap;
 
-    Str       prefix; // "Mcp", "mcp_"
+    Str         prefix;
+    const char *source; // the schema it came from, for the header
 } Ir;
 
 Ir      ir_new      (Arena *a, Str prefix, int32_t cap);

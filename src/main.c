@@ -13,7 +13,7 @@ static void usage(void)
 {
     fputs("usage: schemac [options] <schema.json>\n"
           "\n"
-          "  -o <dir>       write <prefix>.h and <prefix>.c here (default .)\n"
+          "  -o <dir>       write <prefix>.h here (default .)\n"
           "  -p <prefix>    symbol and file prefix (default from schema name)\n"
           "  -r <file>      load another schema document, for its $id\n"
           "  --stats        report what the schema contains, generate nothing\n"
@@ -126,6 +126,7 @@ int main(int argc, char **argv)
 
     Ir   ir   = ir_new(&a, str_from(prefix), 1 << 15);
     Refs refs = refs_new(&a, 1 << 12);
+    ir.source = path;
 
     // This schema is indexed first, so that where several documents declare
     // the same $dynamicAnchor -- every 2020-12 meta-schema declares "meta" --
