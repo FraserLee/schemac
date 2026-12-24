@@ -24,6 +24,13 @@
 #  endif
 #endif
 
+// Emitted into a generated header this is `static`, so the compiler sees every
+// decoder and the runtime it calls as one unit and can inline, specialise and
+// dead-strip across the boundary. Built standalone it is empty.
+#ifndef JSHG_API
+#  define JSHG_API
+#endif
+
 #ifndef JSHG_MAX_DEPTH
 #  define JSHG_MAX_DEPTH 512
 #endif
@@ -141,19 +148,19 @@ typedef struct {
 
 // `buf` is mutated by decoding and must outlive every value decoded from it.
 // Nothing is scanned yet: the scan happens as the parse asks for it.
-void jshg_dec_init(JshgDec *d, char *buf, size_t n,
+JSHG_API void jshg_dec_init(JshgDec *d, char *buf, size_t n,
                    JshgArena *perm, JshgArena *scratch);
 
 // Members of the container at the cursor, driving the scanner as far as it
 // takes to know. Objects with declared members do not need this -- they are
 // driven by their keys and ended by '}' -- so the scanner is usually only
 // pulled forward when an array or a map has to be sized.
-uint32_t jshg_count(JshgDec *d);
+JSHG_API uint32_t jshg_count(JshgDec *d);
 
 // Finishes scanning whatever the parse did not need, so that a malformed tail
 // is still caught. Validation only; it is the whole point of the lazy scan
 // that a trusted decode never reads past what it used.
-void jshg_dec_finish(JshgDec *d);
+JSHG_API void jshg_dec_finish(JshgDec *d);
 
 static inline void jshg_ws(JshgDec *d)
 {
@@ -176,28 +183,28 @@ static inline void jshg_byte(JshgDec *d, char c)
 
 // The string body, unescaped in place and NUL-terminated over the closing
 // quote. Every escape shrinks, so the writer never overtakes the reader.
-JshgStr   jshg_str   (JshgDec *d);
-int64_t   jshg_i64   (JshgDec *d);
-uint64_t  jshg_u64   (JshgDec *d);
+JSHG_API JshgStr   jshg_str(JshgDec *d);
+JSHG_API int64_t   jshg_i64(JshgDec *d);
+JSHG_API uint64_t  jshg_u64(JshgDec *d);
 // Bit-exact when the value has at most 17 significant digits and an exponent
 // within +/-22, which covers everything a schema realistically carries; outside
 // that it is within a few ulp. Correct rounding everywhere would mean a
 // 128-bit power table, which is more code than this is worth.
-double    jshg_f64   (JshgDec *d);
-int       jshg_bool  (JshgDec *d);
-void      jshg_null  (JshgDec *d);
+JSHG_API double    jshg_f64(JshgDec *d);
+JSHG_API int       jshg_bool(JshgDec *d);
+JSHG_API void      jshg_null(JshgDec *d);
 // base64, decoded in place: four characters become three bytes, so it fits.
-JshgBytes jshg_bytes (JshgDec *d);
+JSHG_API JshgBytes jshg_bytes(JshgDec *d);
 // The next value's bytes, verbatim and unparsed. Nothing inside is rewritten,
 // so the span stays re-encodable.
-JshgRaw   jshg_raw   (JshgDec *d);
-void      jshg_skip  (JshgDec *d);
+JSHG_API JshgRaw   jshg_raw(JshgDec *d);
+JSHG_API void      jshg_skip(JshgDec *d);
 
 // An object key. Not NUL-terminated and not rewritten in place: a key inside a
 // region that may be handed back raw must survive untouched. A key containing
 // an escape -- legal, and essentially unseen in practice -- is unescaped into
 // scratch instead, so comparisons stay correct either way.
-JshgStr   jshg_key   (JshgDec *d);
+JSHG_API JshgStr   jshg_key(JshgDec *d);
 
 // Walks the keys of the object at the cursor without writing anything and
 // without moving it, so a union can decide which branch it is holding before
@@ -220,8 +227,8 @@ static inline void jshg_release(JshgDec *d, JshgMark m)
     d->count_at = m.count_at;
 }
 
-JshgStr   jshg_peek_tag  (JshgDec *d, const char *key, uint32_t key_n);
-uint64_t  jshg_peek_keys (JshgDec *d, const char *const *keys,
+JSHG_API JshgStr   jshg_peek_tag(JshgDec *d, const char *key, uint32_t key_n);
+JSHG_API uint64_t  jshg_peek_keys(JshgDec *d, const char *const *keys,
                           const uint32_t *lens, uint32_t n);
 
 // True when the next value is literally `null`, having consumed it if so.
@@ -257,12 +264,12 @@ static inline void jshg_putc(JshgEnc *e, char c)
     e->len++;
 }
 
-void jshg_enc_str   (JshgEnc *e, JshgStr s);
-void jshg_enc_chars (JshgEnc *e, const char *s, size_t n);
-void jshg_enc_i64   (JshgEnc *e, int64_t v);
-void jshg_enc_u64   (JshgEnc *e, uint64_t v);
-void jshg_enc_f64   (JshgEnc *e, double v);
-void jshg_enc_bytes (JshgEnc *e, JshgBytes b);
+JSHG_API void jshg_enc_str(JshgEnc *e, JshgStr s);
+JSHG_API void jshg_enc_chars(JshgEnc *e, const char *s, size_t n);
+JSHG_API void jshg_enc_i64(JshgEnc *e, int64_t v);
+JSHG_API void jshg_enc_u64(JshgEnc *e, uint64_t v);
+JSHG_API void jshg_enc_f64(JshgEnc *e, double v);
+JSHG_API void jshg_enc_bytes(JshgEnc *e, JshgBytes b);
 // Splices an undecoded span. Insignificant whitespace is dropped on the way so
 // that a span carrying newlines cannot break a line-delimited transport.
 //
@@ -270,7 +277,7 @@ void jshg_enc_bytes (JshgEnc *e, JshgBytes b);
 // also be built by hand, in which case splicing it would emit invalid JSON.
 // Under validation it is scanned first, and a malformed span goes to the
 // failure hook like anything else malformed.
-void jshg_enc_raw   (JshgEnc *e, JshgRaw r);
+JSHG_API void jshg_enc_raw(JshgEnc *e, JshgRaw r);
 
 // Splices the members of a raw object except those named in `skip`, which are
 // the ones the struct carries in fields of its own and has already written.
@@ -279,7 +286,7 @@ void jshg_enc_raw   (JshgEnc *e, JshgRaw r);
 // This is what makes an open object's kept bytes lossless: the members the
 // schema declared come from the struct, so edits to them are honoured, and
 // everything else survives exactly as it arrived.
-void jshg_enc_raw_except (JshgEnc *e, JshgRaw r, const char *const *skip,
+JSHG_API void jshg_enc_raw_except(JshgEnc *e, JshgRaw r, const char *const *skip,
                           const uint32_t *lens, uint32_t n_skip, int *first);
 
 #endif

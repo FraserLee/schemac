@@ -18,6 +18,40 @@ static void scan_ws(JshgDec *d)
     }
 }
 
+// Word-at-a-time scan for the bytes that end a run of ordinary string content.
+// Strings dominate the scan, and stepping a byte at a time through them was
+// most of its cost.
+//
+// A run ends at a quote, a backslash, a control character, or any byte with
+// the high bit set -- the last because multi-byte UTF-8 needs checking, which
+// the fast path does not do.
+#define JSHG_ONES  UINT64_C(0x0101010101010101)
+#define JSHG_HIGHS UINT64_C(0x8080808080808080)
+
+static inline uint64_t jshg_has_byte(uint64_t v, unsigned char c)
+{
+    uint64_t x = v ^ (JSHG_ONES * c);
+    return (x - JSHG_ONES) & ~x & JSHG_HIGHS;
+}
+
+static inline const char *jshg_run_end(const char *p, const char *end)
+{
+    while (end - p >= 8) {
+        uint64_t v;
+        memcpy(&v, p, 8);
+
+        uint64_t stop = jshg_has_byte(v, '"') | jshg_has_byte(v, '\\');
+#if JSHG_VALIDATE
+        // Below 0x20, and anything non-ASCII, both need looking at.
+        stop |= (v - JSHG_ONES * 0x20) & ~v & JSHG_HIGHS;
+        stop |= v & JSHG_HIGHS;
+#endif
+        if (stop) break;
+        p += 8;
+    }
+    return p;
+}
+
 static void scan_string(JshgDec *d)
 {
     if (d->scan_p >= d->end || *d->scan_p != '"') {
@@ -320,7 +354,7 @@ static void scan_step(JshgDec *d)
     if (d->scan_depth == 0) d->root_done = 1;
 }
 
-void jshg_dec_init(JshgDec *d, char *buf, size_t n,
+JSHG_API void jshg_dec_init(JshgDec *d, char *buf, size_t n,
                    JshgArena *perm, JshgArena *scratch)
 {
     // A container needs at least two bytes, so this bound cannot be exceeded.
@@ -367,7 +401,7 @@ static JshgCount *container_at_cursor(JshgDec *d)
     }
 }
 
-uint32_t jshg_count(JshgDec *d)
+JSHG_API uint32_t jshg_count(JshgDec *d)
 {
     jshg_ws(d);
     JshgCount *c = container_at_cursor(d);
@@ -386,7 +420,7 @@ static void scan_past_cursor(JshgDec *d)
     scan_advance(d, d->p, UINT32_MAX);
 }
 
-void jshg_dec_finish(JshgDec *d)
+JSHG_API void jshg_dec_finish(JshgDec *d)
 {
 #if JSHG_VALIDATE
     scan_advance(d, NULL, UINT32_MAX);
@@ -435,7 +469,7 @@ static uint32_t hex4(JshgDec *d, const char *p)
     return v;
 }
 
-JshgStr jshg_str(JshgDec *d)
+JSHG_API JshgStr jshg_str(JshgDec *d)
 {
     jshg_ws(d);
     scan_past_cursor(d);
@@ -526,7 +560,7 @@ JshgStr jshg_str(JshgDec *d)
 
 // --- scalars -----------------------------------------------------------------
 
-int64_t jshg_i64(JshgDec *d)
+JSHG_API int64_t jshg_i64(JshgDec *d)
 {
     jshg_ws(d);
     int neg = 0;
@@ -567,7 +601,7 @@ int64_t jshg_i64(JshgDec *d)
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
-uint64_t jshg_u64(JshgDec *d)
+JSHG_API uint64_t jshg_u64(JshgDec *d)
 {
     jshg_ws(d);
 #if JSHG_VALIDATE
@@ -606,7 +640,7 @@ static const double pow10_exact[] = {
 
 enum { POW10_EXACT_MAX = 22, MANTISSA_EXACT_DIGITS = 19 };
 
-double jshg_f64(JshgDec *d)
+JSHG_API double jshg_f64(JshgDec *d)
 {
     jshg_ws(d);
     const char *start = d->p;
@@ -708,7 +742,7 @@ double jshg_f64(JshgDec *d)
     return neg ? -v : v;
 }
 
-int jshg_bool(JshgDec *d)
+JSHG_API int jshg_bool(JshgDec *d)
 {
     jshg_ws(d);
     if (d->end - d->p >= 4 && memcmp(d->p, "true", 4) == 0) {
@@ -723,7 +757,7 @@ int jshg_bool(JshgDec *d)
     return 0;
 }
 
-void jshg_null(JshgDec *d)
+JSHG_API void jshg_null(JshgDec *d)
 {
     jshg_ws(d);
 #if JSHG_VALIDATE
@@ -750,7 +784,7 @@ static void skip_string(JshgDec *d)
 }
 
 // Walks one value without writing anything, keeping the count cursor in step.
-void jshg_skip(JshgDec *d)
+JSHG_API void jshg_skip(JshgDec *d)
 {
     jshg_ws(d);
     if (d->p >= d->end) {
@@ -791,7 +825,7 @@ void jshg_skip(JshgDec *d)
     }
 }
 
-JshgStr jshg_key(JshgDec *d)
+JSHG_API JshgStr jshg_key(JshgDec *d)
 {
     jshg_ws(d);
     // The key itself is not rewritten here, but a caller keeping an unknown
@@ -814,7 +848,7 @@ JshgStr jshg_key(JshgDec *d)
     return jshg_str(&tmp);
 }
 
-JshgStr jshg_peek_tag(JshgDec *d, const char *key, uint32_t key_n)
+JSHG_API JshgStr jshg_peek_tag(JshgDec *d, const char *key, uint32_t key_n)
 {
     JshgMark m = jshg_mark(d);
     JshgStr  found = {0};
@@ -845,7 +879,7 @@ JshgStr jshg_peek_tag(JshgDec *d, const char *key, uint32_t key_n)
     return found;
 }
 
-uint64_t jshg_peek_keys(JshgDec *d, const char *const *keys,
+JSHG_API uint64_t jshg_peek_keys(JshgDec *d, const char *const *keys,
                         const uint32_t *lens, uint32_t n_keys)
 {
     JshgMark m = jshg_mark(d);
@@ -878,7 +912,7 @@ uint64_t jshg_peek_keys(JshgDec *d, const char *const *keys,
     return seen;
 }
 
-JshgRaw jshg_raw(JshgDec *d)
+JSHG_API JshgRaw jshg_raw(JshgDec *d)
 {
     jshg_ws(d);
     const char *start = d->p;
@@ -888,7 +922,7 @@ JshgRaw jshg_raw(JshgDec *d)
 
 // --- base64 ------------------------------------------------------------------
 
-JshgBytes jshg_bytes(JshgDec *d)
+JSHG_API JshgBytes jshg_bytes(JshgDec *d)
 {
     jshg_ws(d);
     scan_past_cursor(d);
@@ -938,7 +972,7 @@ static const char esc_table[256] = {
     ['"'] = 1, ['\\'] = 1,
 };
 
-void jshg_enc_chars(JshgEnc *e, const char *s, size_t n)
+JSHG_API void jshg_enc_chars(JshgEnc *e, const char *s, size_t n)
 {
     jshg_putc(e, '"');
     size_t run = 0;
@@ -986,9 +1020,9 @@ void jshg_enc_chars(JshgEnc *e, const char *s, size_t n)
     jshg_putc(e, '"');
 }
 
-void jshg_enc_str(JshgEnc *e, JshgStr s) { jshg_enc_chars(e, s.p, s.n); }
+JSHG_API void jshg_enc_str(JshgEnc *e, JshgStr s) { jshg_enc_chars(e, s.p, s.n); }
 
-void jshg_enc_u64(JshgEnc *e, uint64_t v)
+JSHG_API void jshg_enc_u64(JshgEnc *e, uint64_t v)
 {
     char  tmp[20];
     char *end = tmp + sizeof tmp, *p = end;
@@ -999,7 +1033,7 @@ void jshg_enc_u64(JshgEnc *e, uint64_t v)
     jshg_put(e, p, (size_t)(end - p));
 }
 
-void jshg_enc_i64(JshgEnc *e, int64_t v)
+JSHG_API void jshg_enc_i64(JshgEnc *e, int64_t v)
 {
     if (v < 0) {
         jshg_putc(e, '-');
@@ -1008,7 +1042,7 @@ void jshg_enc_i64(JshgEnc *e, int64_t v)
     else       { jshg_enc_u64(e, (uint64_t)v); }
 }
 
-void jshg_enc_f64(JshgEnc *e, double v)
+JSHG_API void jshg_enc_f64(JshgEnc *e, double v)
 {
     // Integral values are the common case in practice and round-trip exactly.
     if (v == (double)(int64_t)v && v > -1e15 && v < 1e15) {
@@ -1040,7 +1074,7 @@ void jshg_enc_f64(JshgEnc *e, double v)
     jshg_enc_i64(e, exp);
 }
 
-void jshg_enc_bytes(JshgEnc *e, JshgBytes b)
+JSHG_API void jshg_enc_bytes(JshgEnc *e, JshgBytes b)
 {
     static const char b64[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1161,7 +1195,7 @@ static void check_span(JshgRaw r)
 }
 #endif
 
-void jshg_enc_raw_except(JshgEnc *e, JshgRaw r, const char *const *skip,
+JSHG_API void jshg_enc_raw_except(JshgEnc *e, JshgRaw r, const char *const *skip,
                          const uint32_t *lens, uint32_t n_skip, int *first)
 {
     const char *p = r.p, *end = r.p + r.n;
@@ -1226,7 +1260,7 @@ void jshg_enc_raw_except(JshgEnc *e, JshgRaw r, const char *const *skip,
     }
 }
 
-void jshg_enc_raw(JshgEnc *e, JshgRaw r)
+JSHG_API void jshg_enc_raw(JshgEnc *e, JshgRaw r)
 {
 #if JSHG_VALIDATE
     check_span(r);

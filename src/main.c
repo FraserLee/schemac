@@ -152,18 +152,15 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    // <prefix>.h and <prefix>.c, in the output directory.
-    Str lower = jshg_snake(&a, ir.prefix);
-    for (int part = 0; part < 2; part++) {
-        Str  text = part ? emit_source(&ir, &a) : emit_header(&ir, &a);
-        char name[256];
-        snprintf(name, sizeof name, "%s/%.*s.%c", outdir, (int)lower.n, lower.p,
-                 part ? 'c' : 'h');
-        FILE *f = fopen(name, "wb");
-        if (!f) die("cannot write %s", name);
-        fwrite(text.p, 1, (size_t)text.n, f);
-        fclose(f);
-        fprintf(stderr, "wrote %s (%td bytes)\n", name, text.n);
-    }
+    Str  lower  = jshg_snake(&a, ir.prefix);
+    Str  module = emit_header(&ir, &a);
+    char name[256];
+    snprintf(name, sizeof name, "%s/%.*s.h", outdir, (int)lower.n, lower.p);
+
+    FILE *f = fopen(name, "wb");
+    if (!f) die("cannot write %s", name);
+    fwrite(module.p, 1, (size_t)module.n, f);
+    fclose(f);
+    fprintf(stderr, "wrote %s (%td bytes)\n", name, module.n);
     return 0;
 }

@@ -1,4 +1,5 @@
 // End to end: generated MCP decoders against real protocol messages.
+#define MCP_IMPLEMENTATION
 #include "mcp.h"
 
 #include <setjmp.h>

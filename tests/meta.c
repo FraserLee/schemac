@@ -1,6 +1,7 @@
 // The generator against the schema that describes schemas: $id with relative
 // $ref across seven documents, $dynamicRef, deep recursion, and a type array
 // naming "object". If this decodes a real schema, the reference machinery works.
+#define JS_IMPLEMENTATION
 #include "js.h"
 
 #include <setjmp.h>

@@ -1,6 +1,7 @@
 // Paths the MCP spec has no example of: a typed additionalProperties beside
 // declared members, schema bounds, explicit integer widths, and a member that
 // can be absent or null.
+#define EX_IMPLEMENTATION
 #include "ex.h"
 
 #include <setjmp.h>

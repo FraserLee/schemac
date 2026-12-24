@@ -3,8 +3,9 @@
 
 #include "ir.h"
 
+// The whole module: declarations, and the implementation behind
+// <PREFIX>_IMPLEMENTATION.
 Str emit_header (Ir *ir, Arena *a);
-Str emit_source (Ir *ir, Arena *a);
 
 // Shared between the header and body emitters so the names they generate agree.
 Str  jshg_screaming (Arena *a, Str s); // McpTextContent -> MCP_TEXT_CONTENT
