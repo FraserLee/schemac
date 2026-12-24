@@ -76,6 +76,13 @@ gallery: $(GALLERY)
 	@rm -f build/examples/tu build/examples/tu.c
 	@echo "gallery: $(words $(GALLERY)) headers, all compile clean"
 
+# Just the schema's own types, out of any generated header: what the reader
+# came for, without the runtime around it. H=build/mcp.h for the big one.
+H ?= build/examples/point.h
+.PHONY: types
+types: $(H)
+	@sed -n '/^\/\/ --- types/,/^\/\/ --- decode and encode/p' $(H)
+
 build/examples/%.h: schemas/examples/%.json build/schemac
 	@mkdir -p build/examples
 	./build/schemac -p $(shell echo $* | awk '{print toupper(substr($$0,1,1)) substr($$0,2)}') \
