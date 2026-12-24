@@ -124,7 +124,7 @@ schemac -p Mcp -o src schema.json
 struct McpHeap heap = {0};
 struct McpArena perm = mcp_heap(&heap), scratch = mcp_heap(&heap);
 
-struct McpTool tool = {0};
+struct McpTool tool;
 mcp_decode_tool(json, len, &perm, &scratch, &tool);
 if (tool.title) use(tool.title);
 .Ed
