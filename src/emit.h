@@ -14,5 +14,6 @@ bool jshg_indirect  (Ir *ir, TypeId id); // stored as a pointer to close a cycle
 void jshg_emit_ref  (Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent);
 
 void emit_decoders  (Ir *ir, Arena *a, Sb *b, Str lower, Str screaming);
+void emit_encoders  (Ir *ir, Arena *a, Sb *b, Str lower, Str screaming);
 
 #endif

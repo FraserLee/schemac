@@ -1,0 +1,245 @@
+// Emits the encoders. snprintf-style throughout: the length needed is always
+// reported, only what fits is written, and nothing is allocated.
+#include "emit.h"
+
+#include <string.h>
+
+typedef struct {
+    Ir    *ir;
+    Arena *a;
+    Sb    *b;
+    Str    prefix, lower, screaming;
+} N;
+
+static void encode_value(N *n, TypeId id, Str v, const char *ind);
+
+static Str join(N *n, const char *f, Str x, Str y)
+{
+    Sb b = sb_new(n->a);
+    for (const char *p = f; *p; p++) {
+        if (*p == '$')      sb_str(&b, x);
+        else if (*p == '@') sb_str(&b, y);
+        else                sb_ch(&b, *p);
+    }
+    return sb_done(&b, n->a);
+}
+
+static Str enc_fn(N *n, TypeId id)
+{
+    return join(n, "$_enc_@", n->lower, jshg_bare(n->ir, ir_at(n->ir, id)->name));
+}
+
+// --- leaves ------------------------------------------------------------------
+
+static void encode_enum(N *n, TypeId id, Str v, const char *ind)
+{
+    Type *t  = ir_at(n->ir, id);
+    Str   up = jshg_screaming(n->a, jshg_bare(n->ir, t->name));
+
+    sb_fmt(n->b, "%sswitch (%S) {\n", ind, v);
+    for (int32_t i = 0; i < t->en.n; i++)
+        sb_fmt(n->b, "%scase %S_%S_%S: %S_put(e, \"\\\"%S\\\"\", %d); break;\n",
+               ind, n->screaming, up, t->en.names[i], n->lower,
+               t->en.values[i], (int)t->en.values[i].n + 2);
+    sb_fmt(n->b, "%s}\n", ind);
+}
+
+static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
+{
+    Type *t = ir_at(n->ir, id);
+    switch (t->kind) {
+    case T_BOOL:
+        sb_fmt(n->b, "%s%S_put(e, %S ? \"true\" : \"false\", %S ? 4 : 5);\n",
+               ind, n->lower, v, v);
+        return;
+    case T_INT:
+        sb_fmt(n->b, "%s%S_enc_%s(e, %S);\n", ind, n->lower,
+               (t->num.repr == NUM_U32 || t->num.repr == NUM_U64) ? "u64" : "i64", v);
+        return;
+    case T_NUM:   sb_fmt(n->b, "%s%S_enc_f64(e, %S);\n",   ind, n->lower, v); return;
+    case T_STR:   sb_fmt(n->b, "%s%S_enc_str(e, %S);\n",   ind, n->lower, v); return;
+    case T_BYTES: sb_fmt(n->b, "%s%S_enc_bytes(e, %S);\n", ind, n->lower, v); return;
+    case T_RAW:   sb_fmt(n->b, "%s%S_enc_raw(e, %S);\n",   ind, n->lower, v); return;
+    default:      die("not a leaf");
+    }
+}
+
+// --- containers --------------------------------------------------------------
+
+static void encode_array(N *n, TypeId id, Str v, const char *ind)
+{
+    Type *t = ir_at(n->ir, id);
+    Str   deep = join(n, "$        ", str_from(ind), (Str){0});
+
+    sb_fmt(n->b, "%s%S_putc(e, '[');\n", ind, n->lower);
+    sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, v);
+    sb_fmt(n->b, "%s    if (i) %S_putc(e, ',');\n", ind, n->lower);
+    encode_value(n, t->arr.elem, join(n, "$.v[i]", v, (Str){0}), deep.p);
+    sb_fmt(n->b, "%s}\n", ind);
+    sb_fmt(n->b, "%s%S_putc(e, ']');\n", ind, n->lower);
+}
+
+static void encode_map(N *n, TypeId id, Str v, const char *ind)
+{
+    Type *t = ir_at(n->ir, id);
+    Str   deep = join(n, "$        ", str_from(ind), (Str){0});
+
+    sb_fmt(n->b, "%s%S_putc(e, '{');\n", ind, n->lower);
+    sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, v);
+    sb_fmt(n->b, "%s    if (i) %S_putc(e, ',');\n", ind, n->lower);
+    sb_fmt(n->b, "%s    %S_enc_str(e, %S.v[i].k);\n", ind, n->lower, v);
+    sb_fmt(n->b, "%s    %S_putc(e, ':');\n", ind, n->lower);
+    encode_value(n, t->map.val, join(n, "$.v[i].v", v, (Str){0}), deep.p);
+    sb_fmt(n->b, "%s}\n", ind);
+    sb_fmt(n->b, "%s%S_putc(e, '}');\n", ind, n->lower);
+}
+
+static void encode_struct(N *n, TypeId id, Str v, const char *ind)
+{
+    Type *t  = ir_at(n->ir, id);
+    Str   up = jshg_screaming(n->a, jshg_bare(n->ir, t->name));
+    Str   deep = join(n, "$        ", str_from(ind), (Str){0});
+
+    sb_fmt(n->b, "%s%S_putc(e, '{');\n", ind, n->lower);
+    bool any_optional = false;
+    for (int32_t i = 0; i < t->st.n; i++)
+        any_optional |= !t->st.fields[i].required;
+    if (any_optional) sb_fmt(n->b, "%sint first = 1;\n", ind);
+
+    for (int32_t i = 0; i < t->st.n; i++) {
+        Field *f     = &t->st.fields[i];
+        Str    inner = f->required ? str_from(ind) : join(n, "$    ", str_from(ind), (Str){0});
+
+        if (!f->required)
+            sb_fmt(n->b, "%sif (%S.present & %S_%S_HAS_%S) {\n", ind, v,
+                   n->screaming, up, jshg_screaming(n->a, f->cname));
+
+        if (any_optional) {
+            sb_fmt(n->b, "%Sif (!first) %S_putc(e, ',');\n", inner, n->lower);
+            sb_fmt(n->b, "%Sfirst = 0;\n", inner);
+        } else if (i) {
+            sb_fmt(n->b, "%S%S_putc(e, ',');\n", inner, n->lower);
+        }
+        sb_fmt(n->b, "%S%S_put(e, \"\\\"%S\\\":\", %d);\n", inner, n->lower,
+               f->json, (int)f->json.n + 3);
+
+        Str member = join(n, "$.@", v, f->cname);
+        if (f->nullable && !f->required) {
+            sb_fmt(n->b, "%Sif (%S.present & %S_%S_NULL_%S) %S_put(e, \"null\", 4);\n",
+                   inner, v, n->screaming, up, jshg_screaming(n->a, f->cname),
+                   n->lower);
+            sb_fmt(n->b, "%Selse\n", inner);
+            encode_value(n, f->type, member, deep.p);
+        } else {
+            encode_value(n, f->type, member,
+                         join(n, "$", inner, (Str){0}).p);
+        }
+
+        if (!f->required) sb_fmt(n->b, "%s}\n", ind);
+    }
+
+    if (t->st.extra != NO_TYPE) {
+        sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.extra.n; i++) {\n", ind, v);
+        if (any_optional) {
+            sb_fmt(n->b, "%s    if (!first) %S_putc(e, ',');\n", ind, n->lower);
+            sb_fmt(n->b, "%s    first = 0;\n", ind);
+        } else if (t->st.n) {
+            sb_fmt(n->b, "%s    %S_putc(e, ',');\n", ind, n->lower);
+        }
+        sb_fmt(n->b, "%s    %S_enc_str(e, %S.extra.v[i].k);\n", ind, n->lower, v);
+        sb_fmt(n->b, "%s    %S_putc(e, ':');\n", ind, n->lower);
+        encode_value(n, ir_at(n->ir, t->st.extra)->map.val,
+                     join(n, "$.extra.v[i].v", v, (Str){0}), deep.p);
+        sb_fmt(n->b, "%s}\n", ind);
+    }
+
+    sb_fmt(n->b, "%s%S_putc(e, '}');\n", ind, n->lower);
+}
+
+static void encode_union(N *n, TypeId id, Str v, const char *ind)
+{
+    Type *t  = ir_at(n->ir, id);
+    Str   up = jshg_screaming(n->a, jshg_bare(n->ir, t->name));
+    Str   deep = join(n, "$        ", str_from(ind), (Str){0});
+
+    sb_fmt(n->b, "%sswitch (%S.kind) {\n", ind, v);
+    for (int32_t i = 0; i < t->un.n; i++) {
+        Variant *var = &t->un.variants[i];
+        sb_fmt(n->b, "%scase %S_%S_%S:\n", ind, n->screaming, up,
+               jshg_screaming(n->a, var->cname));
+        encode_value(n, var->type,
+                     join(n, "$.@", v, jshg_snake(n->a, var->cname)), deep.p);
+        sb_fmt(n->b, "%s    break;\n", ind);
+    }
+    if (t->un.disc == DISC_NONE)
+        sb_fmt(n->b, "%sdefault: %S_enc_raw(e, %S.undecided); break;\n", ind,
+               n->lower, v);
+    sb_fmt(n->b, "%s}\n", ind);
+}
+
+// --- dispatch ----------------------------------------------------------------
+
+static void encode_body(N *n, TypeId id, Str v, const char *ind)
+{
+    switch (ir_at(n->ir, id)->kind) {
+    case T_ENUM:   encode_enum(n, id, v, ind);   return;
+    case T_ARRAY:  encode_array(n, id, v, ind);  return;
+    case T_MAP:    encode_map(n, id, v, ind);    return;
+    case T_STRUCT: encode_struct(n, id, v, ind); return;
+    case T_UNION:  encode_union(n, id, v, ind);  return;
+    default:       encode_leaf(n, id, v, ind);   return;
+    }
+}
+
+static void encode_value(N *n, TypeId id, Str v, const char *ind)
+{
+    Type *t = ir_at(n->ir, id);
+
+    // A member whose type closes a cycle is a pointer, so it is read through.
+    if (jshg_indirect(n->ir, id)) v = join(n, "(*$)", v, (Str){0});
+
+    if (t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
+                      t->kind == T_MAP || t->kind == T_ARRAY)) {
+        sb_fmt(n->b, "%s%S(e, &%S);\n", ind, enc_fn(n, id), v);
+        return;
+    }
+    encode_body(n, id, v, ind);
+}
+
+static bool has_fn(const Type *t)
+{
+    return t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
+                         t->kind == T_MAP || t->kind == T_ARRAY);
+}
+
+void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
+{
+    N n = {
+        .ir = ir, .a = a, .b = b,
+        .prefix = ir->prefix, .lower = lower, .screaming = screaming,
+    };
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++)
+        if (has_fn(&ir->types[id]))
+            sb_fmt(b, "static void %S(%SEnc *e, const %S *v);\n", enc_fn(&n, id),
+                   ir->prefix, ir->types[id].name);
+    sb_ch(b, '\n');
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!has_fn(t)) continue;
+        sb_fmt(b, "static void %S(%SEnc *e, const %S *v)\n{\n", enc_fn(&n, id),
+               ir->prefix, t->name);
+        encode_body(&n, id, S("(*v)"), "    ");
+        sb_cstr(b, "}\n\n");
+    }
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!t->is_def || !has_fn(t)) continue;
+        sb_fmt(b, "size_t %S_encode_%S(const %S *v, char *out, size_t cap)\n{\n",
+               lower, jshg_snake(a, jshg_bare(ir, t->name)), t->name);
+        sb_fmt(b, "    %SEnc e = {out, cap, 0};\n", ir->prefix);
+        sb_fmt(b, "    %S(&e, v);\n    return e.len;\n}\n\n", enc_fn(&n, id));
+    }
+}

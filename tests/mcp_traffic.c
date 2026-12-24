@@ -226,6 +226,93 @@ static void test_rejects_malformed(void)
     }
 }
 
+// --- round trips -------------------------------------------------------------
+
+static char out[1 << 16];
+static char again[1 << 16];
+
+static void test_roundtrip_tool(void)
+{
+    const char *msg =
+        "{\"name\":\"get_weather\",\"title\":\"Weather\","
+        "\"inputSchema\":{\"type\":\"object\"},"
+        "\"_meta\":{\"trace\":\"a\\nb\"}}";
+    LOAD(msg);
+
+    McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+
+    size_t need = mcp_encode_tool(&tool, out, sizeof out);
+    CHECK(need > 0 && need < sizeof out);
+    out[need] = 0;
+
+    // Re-decoding what we wrote gives back the same values. Byte equality with
+    // the input is not the claim: declared members are written in schema order
+    // and whitespace is gone.
+    McpArena p2 = {perm_mem, perm_mem + sizeof perm_mem};
+    McpArena s2 = {scratch_mem, scratch_mem + sizeof scratch_mem};
+    memcpy(again, out, need + 1);
+    McpTool back = {0};
+    mcp_decode_tool(again, need, &p2, &s2, &back);
+
+    CHECK(streq(back.name, "get_weather"));
+    CHECK(back.present & MCP_TOOL_HAS_TITLE);
+    CHECK(streq(back.title, "Weather"));
+    CHECK(!(back.present & MCP_TOOL_HAS_DESCRIPTION));
+    // The opaque bag survived the round trip intact.
+    CHECK(back.present & MCP_TOOL_HAS_META);
+    CHECK(back._meta.n == 16);
+    CHECK(memcmp(back._meta.p, "{\"trace\":\"a\\nb\"}", 16) == 0);
+}
+
+static void test_roundtrip_union_and_array(void)
+{
+    const char *msg =
+        "{\"resultType\":\"complete\",\"content\":["
+        "{\"type\":\"text\",\"text\":\"one\"},"
+        "{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"aGk=\"}]}";
+    LOAD(msg);
+
+    McpCallToolResult r = {0};
+    mcp_decode_call_tool_result(buf, len, &perm, &scratch, &r);
+
+    size_t need = mcp_encode_call_tool_result(&r, out, sizeof out);
+    out[need] = 0;
+
+    McpArena p2 = {perm_mem, perm_mem + sizeof perm_mem};
+    McpArena s2 = {scratch_mem, scratch_mem + sizeof scratch_mem};
+    memcpy(again, out, need + 1);
+    McpCallToolResult back = {0};
+    mcp_decode_call_tool_result(again, need, &p2, &s2, &back);
+
+    CHECK(back.content.n == 2);
+    CHECK(back.content.v[0].kind == MCP_CONTENT_BLOCK_TEXT_CONTENT);
+    CHECK(streq(back.content.v[0].text_content.text, "one"));
+    CHECK(back.content.v[1].kind == MCP_CONTENT_BLOCK_IMAGE_CONTENT);
+    CHECK(back.content.v[1].image_content.data.n == 2);
+    CHECK(memcmp(back.content.v[1].image_content.data.p, "hi", 2) == 0);
+}
+
+static void test_encoder_reports_length_without_writing(void)
+{
+    const char *msg = "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"}}";
+    LOAD(msg);
+
+    McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+
+    size_t need = mcp_encode_tool(&tool, NULL, 0);
+    CHECK(need > 0);
+
+    // A short buffer reports the same length and writes only what fits.
+    char    small[8];
+    memset(small, 0x7f, sizeof small);
+    size_t  again_need = mcp_encode_tool(&tool, small, sizeof small);
+    CHECK(again_need == need);
+    CHECK(small[0] == '{');
+    CHECK((unsigned char)small[sizeof small - 1] != 0x7f || need <= sizeof small);
+}
+
 int main(void)
 {
     test_initialize_request();
@@ -239,6 +326,9 @@ int main(void)
     test_base64_blob();
     test_unknown_keys_are_skipped();
     test_rejects_malformed();
+    test_roundtrip_tool();
+    test_roundtrip_union_and_array();
+    test_encoder_reports_length_without_writing();
 
     if (failures) {
         fprintf(stderr, "\n%d/%d checks failed\n", failures, checks);

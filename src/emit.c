@@ -455,6 +455,19 @@ Str emit_header(Ir *ir, Arena *a)
                e.prefix, e.prefix, t->name);
     }
 
+    // One encoder per definition, snprintf-style: the length needed is always
+    // returned, and only what fits in `cap` is written.
+    sb_ch(&e.b, '\n');
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!t->is_def || !t->name.n) continue;
+        if (t->kind != T_STRUCT && t->kind != T_UNION &&
+            t->kind != T_MAP && t->kind != T_ARRAY) continue;
+        sb_fmt(&e.b, "size_t %S_encode_%S(const %S *v, char *out, size_t cap);\n",
+               jshg_snake(a, ir->prefix), jshg_snake(a, jshg_bare(ir, t->name)),
+               t->name);
+    }
+
     sb_fmt(&e.b, "\n#endif\n");
     return sb_done(&e.b, a);
 }
@@ -471,5 +484,6 @@ Str emit_source(Ir *ir, Arena *a)
     emit_runtime(&b, runtime_c, ir->prefix, lower, up);
     sb_cstr(&b, "\n");
     emit_decoders(ir, arena, &b, lower, up);
+    emit_encoders(ir, arena, &b, lower, up);
     return sb_done(&b, arena);
 }
