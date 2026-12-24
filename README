@@ -1,0 +1,55 @@
+jshg -- JSON Schema to zero-dependency C23
+
+    make
+    ./build/jshg -p Mcp -o out schemas/mcp/schema.json
+
+writes out/mcp.h and out/mcp.c, which depend on nothing but <stdint.h>,
+<stddef.h> and <string.h>.
+
+    -p <prefix>   symbol and file prefix (default Jshg)
+    -o <dir>      where to write (default .)
+    --dump-ir     print the lowered type table and generate nothing
+    --stats       report what the schema contains and generate nothing
+
+Using the output
+----------------
+
+Define the failure hook. Generated code calls it instead of returning errors,
+so it must not return normally if you want the decode abandoned:
+
+    void mcp_fail(const char *at, McpErr err) { longjmp(unwind, 1); }
+
+Decoding rewrites the buffer in place and allocates from two bump arenas you
+own. Strings point into that buffer, NUL-terminated, so it has to outlive
+every value read from it:
+
+    McpArena perm = {buf1, buf1 + sizeof buf1};
+    McpArena scratch = {buf2, buf2 + sizeof buf2};
+    McpTool tool = {0};
+    mcp_decode_tool(json, len, &perm, &scratch, &tool);
+
+    if (tool.present & MCP_TOOL_HAS_TITLE) use(tool.title);
+
+Encoding is snprintf-style: it returns the length needed, writes only what
+fits, and never allocates.
+
+    size_t n = mcp_encode_tool(&tool, out, sizeof out);
+
+Validation follows NDEBUG, so a release build trusts whatever it is sent, and
+dispatches on the least that separates the keys the schema permits. Build a
+server that reads untrusted traffic with -DMCP_VALIDATE=1, or force it off
+with -DMCP_VALIDATE=0.
+
+Where a schema's unions cannot be told apart from the document alone, no
+decoder guesses. The bytes are kept in an `undecided` span and you call the
+branch decoder your own context names -- for JSON-RPC, once the response id is
+matched to its pending request.
+
+Layout
+------
+
+    src/        the generator
+    runtime/    decode and encode runtime, compiled and tested standalone,
+                embedded into the generated .c with its prefix rewritten
+    tests/      make check
+    schemas/    the MCP spec, used as the test case
