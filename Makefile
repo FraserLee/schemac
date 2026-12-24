@@ -27,8 +27,14 @@ build/test_%: tests/test_%.c $(LIB) | build
 # real memory bug inside a rejection test reads as a correct rejection.
 check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
 check: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
-check: $(TESTBIN)
+check: $(TESTBIN) build/mcp_compiles
 	@for t in $(TESTBIN); do printf '%-28s' "$$t"; ./$$t || exit 1; done
+
+# The generated header has to be valid, warning-free C23 on a real schema.
+build/mcp_compiles: build/jshg schemas/mcp/schema.json
+	./build/jshg -p Mcp schemas/mcp/schema.json > build/mcp.h
+	printf '#include "mcp.h"\nint main(void) { return 0; }\n' > build/mcp_main.c
+	$(CC) $(STD) -Ibuild -o $@ build/mcp_main.c
 
 clean:
 	rm -rf build

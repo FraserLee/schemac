@@ -1,5 +1,6 @@
 // jshg -- JSON Schema to zero-dependency C23 structs, decoders and encoders.
 #include "base.h"
+#include "emit.h"
 #include "ir.h"
 #include "json.h"
 #include "schema.h"
@@ -115,5 +116,7 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    die("code generation not wired up yet; try --dump-ir or --stats");
+    Str header = emit_header(&ir, &a);
+    fwrite(header.p, 1, (size_t)header.n, stdout);
+    return 0;
 }

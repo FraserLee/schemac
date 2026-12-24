@@ -208,14 +208,14 @@ static const char *kind_name(TypeKind k)
 
 static bool wants_name(const Type *t)
 {
-    if (t->is_def || t->in_cycle) return true;
+    if (t->is_def || t->in_cycle || t->must_name) return true;
     // A union carries a tag enum of its own, which has nowhere to live unless
-    // the union is named.
-    if (t->kind == T_UNION) return true;
-    if (t->kind != T_STRUCT && t->kind != T_ENUM) return false;
+    // the union is named. Enum members share one namespace in C, so every enum
+    // is named too and its members are qualified by that name.
+    if (t->kind == T_UNION || t->kind == T_ENUM) return true;
+    if (t->kind != T_STRUCT) return false;
     if (t->uses >= HOIST_USES_ALWAYS) return true;
-    if (t->uses >= 2 && t->kind == T_ENUM) return true;
-    return t->uses >= 2 && t->kind == T_STRUCT && t->st.n >= HOIST_MIN_FIELDS;
+    return t->uses >= 2 && t->st.n >= HOIST_MIN_FIELDS;
 }
 
 // Path segments that say how a subschema was reached rather than what it is.
@@ -331,6 +331,17 @@ static void name_variants(Ir *ir)
 
 void ir_assign_names(Ir *ir)
 {
+    // An element type sits behind a pointer, where nesting its definition
+    // would be legal C and unreadable.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        TypeId elem = t->kind == T_ARRAY ? t->arr.elem
+                    : t->kind == T_MAP   ? t->map.val : NO_TYPE;
+        if (elem == NO_TYPE) continue;
+        TypeKind ek = ir->types[elem].kind;
+        if (ek == T_STRUCT || ek == T_UNION) ir->types[elem].must_name = true;
+    }
+
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!wants_name(t)) { t->name = (Str){0}; continue; }

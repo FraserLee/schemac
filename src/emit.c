@@ -1,0 +1,411 @@
+// Emits the generated header: enums, structs, tagged unions, presence bits.
+#include "emit.h"
+
+#include <string.h>
+
+typedef struct {
+    Ir   *ir;
+    Arena *a;
+    Sb    b;
+    Str   prefix; // Mcp
+    Str   screaming; // MCP
+    bool *done;
+} E;
+
+// --- names -------------------------------------------------------------------
+
+// McpTextContent -> MCP_TEXT_CONTENT, breaking on case transitions and on runs
+// of capitals so that JSONRPCRequest comes out as JSONRPC_REQUEST.
+static Str screaming_of(Arena *a, Str s)
+{
+    Sb   b    = sb_new(a);
+    bool gap  = false; // an underscore is owed before the next character
+    for (ptrdiff_t i = 0; i < s.n; i++) {
+        char c = s.p[i];
+        bool alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                     (c >= '0' && c <= '9');
+        if (!alnum) { gap = b.len > 0; continue; }
+
+        // Break before a capital that starts a word, so that JSONRPCRequest
+        // reads as JSONRPC_REQUEST rather than J_S_O_N_R_P_C_REQUEST.
+        if (c >= 'A' && c <= 'Z' && i > 0) {
+            char prev = s.p[i - 1];
+            bool prev_lower = (prev >= 'a' && prev <= 'z') ||
+                              (prev >= '0' && prev <= '9');
+            bool next_lower = i + 1 < s.n && s.p[i + 1] >= 'a' && s.p[i + 1] <= 'z';
+            if (prev_lower || next_lower) gap = b.len > 0;
+        }
+        if (gap) { sb_ch(&b, '_'); gap = false; }
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        sb_ch(&b, c);
+    }
+    return sb_done(&b, a);
+}
+
+static Str lower_snake_of(Arena *a, Str s)
+{
+    Str up = screaming_of(a, s);
+    for (ptrdiff_t i = 0; i < up.n; i++)
+        if (up.p[i] >= 'A' && up.p[i] <= 'Z') up.p[i] = (char)(up.p[i] - 'A' + 'a');
+    return up;
+}
+
+// Name without the prefix, for building member and tag names.
+static Str bare(E *e, Str name)
+{
+    if (name.n > e->prefix.n &&
+        str_eq((Str){name.p, e->prefix.n}, e->prefix))
+        return str_cut(name, e->prefix.n);
+    return name;
+}
+
+// --- comments ----------------------------------------------------------------
+
+// Schema descriptions are prose, often several paragraphs. Wrap them as line
+// comments so that a `*/` in the text cannot end the comment early.
+static void emit_doc(E *e, Str doc, const char *indent)
+{
+    if (doc.n == 0) return;
+    ptrdiff_t col = 0;
+    bool      fresh = true;
+    for (ptrdiff_t i = 0; i < doc.n; i++) {
+        if (fresh) { sb_fmt(&e->b, "%s// ", indent); col = 0; fresh = false; }
+        char c = doc.p[i];
+        if (c == '\n') { sb_ch(&e->b, '\n'); fresh = true; continue; }
+        if (col > 72 && c == ' ') { sb_ch(&e->b, '\n'); fresh = true; continue; }
+        sb_ch(&e->b, c);
+        col++;
+    }
+    if (!fresh) sb_ch(&e->b, '\n');
+}
+
+// --- type references ---------------------------------------------------------
+
+static const char *num_ctype(NumRepr r)
+{
+    switch (r) {
+    case NUM_I32: return "int32_t";
+    case NUM_U32: return "uint32_t";
+    case NUM_U64: return "uint64_t";
+    case NUM_F64: return "double";
+    case NUM_F32: return "float";
+    case NUM_I64: break;
+    }
+    return "int64_t";
+}
+
+static void emit_def(E *e, TypeId id);
+
+// A member whose type closes a cycle is stored as a pointer; otherwise the two
+// definitions would each need the other complete.
+static bool indirect(Ir *ir, TypeId id)
+{
+    Type *t = ir_at(ir, id);
+    return t->in_cycle && t->name.n > 0;
+}
+
+
+// Writes the type of one member, up to but not including its name.
+static void emit_ref(E *e, TypeId id, const char *indent)
+{
+    Type *t = ir_at(e->ir, id);
+    if (t->name.n) { sb_fmt(&e->b, "%S", t->name); return; }
+
+    switch (t->kind) {
+    case T_BOOL:  sb_cstr(&e->b, "bool");                     return;
+    case T_INT:
+    case T_NUM:   sb_cstr(&e->b, num_ctype(t->num.repr));     return;
+    case T_STR:   sb_fmt(&e->b, "%SStr", e->prefix);          return;
+    case T_BYTES: sb_fmt(&e->b, "%SBytes", e->prefix);        return;
+    case T_RAW:   sb_fmt(&e->b, "%SRaw", e->prefix);          return;
+    case T_ARRAY: {
+        sb_cstr(&e->b, "struct { ");
+        emit_ref(e, t->arr.elem, indent);
+        sb_fmt(&e->b, " %s*v; uint32_t n; }", indirect(e->ir, t->arr.elem) ? "*" : "");
+        return;
+    }
+    case T_MAP: {
+        sb_fmt(&e->b, "struct { struct { %SStr k; ", e->prefix);
+        emit_ref(e, t->map.val, indent);
+        sb_fmt(&e->b, " %sv; } *v; uint32_t n; }",
+               indirect(e->ir, t->map.val) ? "*" : "");
+        return;
+    }
+    case T_STRUCT: {
+        sb_cstr(&e->b, "struct {\n");
+        for (int32_t i = 0; i < t->st.n; i++) {
+            sb_fmt(&e->b, "%s    ", indent);
+            emit_ref(e, t->st.fields[i].type, indent);
+            sb_fmt(&e->b, " %s%S;\n", indirect(e->ir, t->st.fields[i].type) ? "*" : "",
+                   t->st.fields[i].cname);
+        }
+        sb_fmt(&e->b, "%s}", indent);
+        return;
+    }
+    case T_ENUM:
+    case T_UNION:
+        die("%s %.*s should have been named",
+            t->kind == T_ENUM ? "enum" : "union", (int)t->path.n, t->path.p);
+    }
+}
+
+// --- definitions -------------------------------------------------------------
+
+static bool optional_fields(const Type *t)
+{
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (!t->st.fields[i].required) return true;
+    return false;
+}
+
+static bool nullable_fields(const Type *t)
+{
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (t->st.fields[i].nullable && !t->st.fields[i].required) return true;
+    return false;
+}
+
+static int32_t count_optional(const Type *t)
+{
+    int32_t n = 0;
+    for (int32_t i = 0; i < t->st.n; i++) n += !t->st.fields[i].required;
+    return n;
+}
+
+// Null bits live in the top half, so a struct only pays for 64 bits when it
+// actually has a field that can be both absent and null.
+static int presence_width(const Type *t)
+{
+    int32_t n = count_optional(t);
+    if (nullable_fields(t)) {
+        if (n > 32) die("more than 32 optional nullable fields in one object");
+        return 64;
+    }
+    if (n > 64) die("more than 64 optional fields in one object");
+    return n <= 8 ? 8 : n <= 16 ? 16 : n <= 32 ? 32 : 64;
+}
+
+static void emit_struct(E *e, TypeId id)
+{
+    Type *t    = ir_at(e->ir, id);
+    Str   up   = screaming_of(e->a, bare(e, t->name));
+
+    emit_doc(e, t->doc, "");
+    sb_fmt(&e->b, "struct %S {\n", t->name);
+
+    if (optional_fields(t))
+        sb_fmt(&e->b, "    uint%d_t present;\n", presence_width(t));
+    for (int32_t i = 0; i < t->st.n; i++) {
+        Field *f = &t->st.fields[i];
+        if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
+        sb_cstr(&e->b, "    ");
+        emit_ref(e, f->type, "    ");
+        sb_fmt(&e->b, " %s%S;", indirect(e->ir, f->type) ? "*" : "", f->cname);
+        if (f->deprecated) sb_cstr(&e->b, " // deprecated by the schema");
+        sb_ch(&e->b, '\n');
+    }
+    if (t->st.extra != NO_TYPE) {
+        sb_cstr(&e->b, "\n    // additionalProperties\n    ");
+        emit_ref(e, t->st.extra, "    ");
+        sb_cstr(&e->b, " extra;\n");
+    }
+    if (t->st.keep_raw)
+        sb_fmt(&e->b, "\n    // the whole object, for lossless echo\n"
+                      "    %SRaw raw;\n", e->prefix);
+    sb_cstr(&e->b, "};\n");
+
+    if (optional_fields(t)) {
+        sb_ch(&e->b, '\n');
+        int32_t bit = 0;
+        for (int32_t i = 0; i < t->st.n; i++) {
+            if (t->st.fields[i].required) continue;
+            sb_fmt(&e->b, "#define %S_%S_HAS_%S (%s << %d)\n", e->screaming, up,
+                   screaming_of(e->a, t->st.fields[i].cname),
+                   presence_width(t) == 64 ? "UINT64_C(1)" : "1u", bit++);
+        }
+        if (nullable_fields(t)) {
+            bit = 0;
+            for (int32_t i = 0; i < t->st.n; i++) {
+                if (t->st.fields[i].required) continue;
+                if (t->st.fields[i].nullable)
+                    sb_fmt(&e->b, "#define %S_%S_NULL_%S (UINT64_C(1) << %d)\n",
+                           e->screaming, up,
+                           screaming_of(e->a, t->st.fields[i].cname), 32 + bit);
+                bit++;
+            }
+        }
+    }
+    sb_ch(&e->b, '\n');
+}
+
+static void emit_union(E *e, TypeId id)
+{
+    Type *t  = ir_at(e->ir, id);
+    Str   up = screaming_of(e->a, bare(e, t->name));
+
+    emit_doc(e, t->doc, "");
+    sb_fmt(&e->b, "typedef enum : uint8_t {\n");
+    for (int32_t i = 0; i < t->un.n; i++)
+        sb_fmt(&e->b, "    %S_%S_%S,\n", e->screaming, up,
+               screaming_of(e->a, t->un.variants[i].cname));
+    sb_fmt(&e->b, "} %SKind;\n\n", t->name);
+
+    sb_fmt(&e->b, "struct %S {\n    %SKind kind;\n    union {\n", t->name, t->name);
+    for (int32_t i = 0; i < t->un.n; i++) {
+        Variant *v = &t->un.variants[i];
+        sb_cstr(&e->b, "        ");
+        emit_ref(e, v->type, "        ");
+        sb_fmt(&e->b, " %s%S;\n", indirect(e->ir, v->type) ? "*" : "",
+               lower_snake_of(e->a, v->cname));
+    }
+    sb_cstr(&e->b, "    };\n};\n\n");
+}
+
+static void emit_enum(E *e, TypeId id)
+{
+    Type *t  = ir_at(e->ir, id);
+    Str   up = screaming_of(e->a, bare(e, t->name));
+
+    emit_doc(e, t->doc, "");
+    sb_cstr(&e->b, "typedef enum : uint8_t {\n");
+    for (int32_t i = 0; i < t->en.n; i++)
+        sb_fmt(&e->b, "    %S_%S_%S, // \"%S\"\n", e->screaming, up,
+               t->en.names[i], t->en.values[i]);
+    sb_fmt(&e->b, "} %S;\n\n", t->name);
+}
+
+static void emit_slice(E *e, TypeId id)
+{
+    Type *t = ir_at(e->ir, id);
+    emit_doc(e, t->doc, "");
+    sb_fmt(&e->b, "struct %S {\n", t->name);
+    if (t->kind == T_MAP) {
+        sb_fmt(&e->b, "    struct { %SStr k; ", e->prefix);
+        emit_ref(e, t->map.val, "    ");
+        sb_fmt(&e->b, " %sv; } *v;\n", indirect(e->ir, t->map.val) ? "*" : "");
+    } else {
+        sb_cstr(&e->b, "    ");
+        emit_ref(e, t->arr.elem, "    ");
+        sb_fmt(&e->b, " %s*v;\n", indirect(e->ir, t->arr.elem) ? "*" : "");
+    }
+    sb_cstr(&e->b, "    uint32_t n;\n};\n\n");
+}
+
+static void emit_deps(E *e, TypeId id)
+{
+    if (id == NO_TYPE) return;
+    Type *t = ir_at(e->ir, id);
+    if (indirect(e->ir, id)) return;
+    if (t->name.n) { emit_def(e, id); return; }
+
+    switch (t->kind) {
+    case T_STRUCT:
+        for (int32_t i = 0; i < t->st.n; i++) emit_deps(e, t->st.fields[i].type);
+        emit_deps(e, t->st.extra);
+        return;
+    case T_UNION:
+        for (int32_t i = 0; i < t->un.n; i++) emit_deps(e, t->un.variants[i].type);
+        return;
+    case T_ARRAY: emit_deps(e, t->arr.elem); return;
+    case T_MAP:   emit_deps(e, t->map.val);  return;
+    default:      return;
+    }
+}
+
+static void emit_def(E *e, TypeId id)
+{
+    if (id == NO_TYPE || e->done[id]) return;
+    Type *t = ir_at(e->ir, id);
+    if (t->name.n == 0) return;
+    e->done[id] = true;
+
+    switch (t->kind) {
+    case T_ENUM:
+        emit_enum(e, id);
+        return;
+    case T_STRUCT:
+        for (int32_t i = 0; i < t->st.n; i++) emit_deps(e, t->st.fields[i].type);
+        emit_deps(e, t->st.extra);
+        emit_struct(e, id);
+        return;
+    case T_UNION:
+        for (int32_t i = 0; i < t->un.n; i++) emit_deps(e, t->un.variants[i].type);
+        emit_union(e, id);
+        return;
+    case T_MAP:
+        emit_deps(e, t->map.val);
+        emit_slice(e, id);
+        return;
+    case T_ARRAY:
+        emit_deps(e, t->arr.elem);
+        emit_slice(e, id);
+        return;
+    default:
+        return;
+    }
+}
+
+// --- header ------------------------------------------------------------------
+
+Str emit_header(Ir *ir, Arena *a)
+{
+    E e = {
+        .ir        = ir,
+        .a         = a,
+        .b         = sb_new(a),
+        .prefix    = ir->prefix,
+        .screaming = screaming_of(a, ir->prefix),
+        .done      = New(a, bool, ir->n),
+    };
+
+    sb_fmt(&e.b, "// Generated by jshg. Do not edit.\n\n"
+                 "#ifndef %S_H\n#define %S_H\n\n"
+                 "#include <stdint.h>\n#include <stddef.h>\n\n",
+           e.screaming, e.screaming);
+
+    sb_fmt(&e.b,
+        "// Points into the buffer the decoder was given, which it rewrites in\n"
+        "// place; p[n] is always '\\0'.\n"
+        "typedef struct { char *p; uint32_t n; } %SStr;\n"
+        "typedef struct { unsigned char *p; uint32_t n; } %SBytes;\n"
+        "// Undecoded JSON, verbatim, for pass-through and deferred decoding.\n"
+        "typedef struct { const char *p; uint32_t n; } %SRaw;\n\n",
+        e.prefix, e.prefix, e.prefix);
+
+    // Enums and opaque spans first: they have no dependencies, and every
+    // other definition may need them complete.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++)
+        if (ir->types[id].kind == T_ENUM && ir->types[id].name.n)
+            emit_def(&e, id);
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->kind == T_RAW && t->name.n) {
+            emit_doc(&e, t->doc, "");
+            sb_fmt(&e.b, "typedef %SRaw %S;\n", e.prefix, t->name);
+            e.done[id] = true;
+        }
+    }
+    sb_ch(&e.b, '\n');
+
+    // Then a forward typedef for everything else, so that order of definition
+    // stops mattering for pointers and cycles close themselves.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!t->name.n) continue;
+        if (t->kind == T_STRUCT || t->kind == T_UNION ||
+            t->kind == T_MAP || t->kind == T_ARRAY)
+            sb_fmt(&e.b, "typedef struct %S %S;\n", t->name, t->name);
+    }
+    sb_ch(&e.b, '\n');
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) emit_def(&e, id);
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        for (int32_t k = 0; k < t->n_aliases; k++)
+            sb_fmt(&e.b, "typedef %S %S;\n", t->name, t->aliases[k]);
+    }
+
+    sb_fmt(&e.b, "\n#endif\n");
+    return sb_done(&e.b, a);
+}

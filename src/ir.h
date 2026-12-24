@@ -91,6 +91,7 @@ typedef struct {
     bool      is_def; // came from $defs, so always named
     bool      in_cycle; // must be named: cannot nest forever
     bool      deprecated;
+    bool      must_name; // an array element or map value, so never nested
 
     // Definition names that lowered to this same type, emitted as typedefs.
     Str      *aliases;
