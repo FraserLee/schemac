@@ -970,27 +970,18 @@ SCHEMAC__API void schemac__enc_next(struct Schemac__Enc *e, int first)
 
 #else
 
-static uint16_t schemac__column(const struct Schemac__Enc *e)
+// Start a line at the column where container d opened.
+static void schemac__newline(struct Schemac__Enc *e, int d)
 {
-    size_t col = e->len - e->line;
-    return col > UINT16_MAX ? UINT16_MAX : (uint16_t)col;
-}
-
-static void schemac__indent_to(struct Schemac__Enc *e, uint16_t col)
-{
+    size_t col = e->col[d < SCHEMAC__ENC_NEST ? d : SCHEMAC__ENC_NEST - 1];
     schemac__putc(e, '\n');
     e->line = e->len;
-    for (uint16_t i = 0; i < col; i++) schemac__putc(e, ' ');
-}
-
-static uint16_t schemac__level(const struct Schemac__Enc *e, int depth)
-{
-    return e->col[depth < SCHEMAC__ENC_NEST ? depth : SCHEMAC__ENC_NEST - 1];
+    for (size_t i = 0; i < col; i++) schemac__putc(e, ' ');
 }
 
 SCHEMAC__API void schemac__enc_open(struct Schemac__Enc *e, char open)
 {
-    if (e->depth < SCHEMAC__ENC_NEST) e->col[e->depth] = schemac__column(e);
+    if (e->depth < SCHEMAC__ENC_NEST) e->col[e->depth] = e->len - e->line;
     e->depth++;
     schemac__putc(e, open);
     schemac__putc(e, ' ');
@@ -1000,14 +991,13 @@ SCHEMAC__API void schemac__enc_open(struct Schemac__Enc *e, char open)
 SCHEMAC__API void schemac__enc_next(struct Schemac__Enc *e, int first)
 {
     if (first) return;
-    schemac__indent_to(e, schemac__level(e, e->depth - 1));
+    schemac__newline(e, e->depth - 1);
     schemac__put(e, ", ", 2);
 }
 
 SCHEMAC__API void schemac__enc_close(struct Schemac__Enc *e, char close)
 {
-    e->depth--;
-    schemac__indent_to(e, schemac__level(e, e->depth));
+    schemac__newline(e, --e->depth);
     schemac__putc(e, close);
 }
 

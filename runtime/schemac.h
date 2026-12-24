@@ -271,16 +271,19 @@ static inline int schemac__is_null(struct Schemac__Dec *d)
 // Write up to capacity and track the full required length without allocating.
 // Output is compact by default. SCHEMAC_PRETTY enables indented output with
 // leading separators.
-#define SCHEMAC__ENC_NEST 32
+#ifdef SCHEMAC_PRETTY
+#  define SCHEMAC__ENC_NEST 32
+#endif
 
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
-
-    // Container columns for pretty output. Deeper nesting reuses the last column.
-    size_t line;
-    uint16_t col[SCHEMAC__ENC_NEST];
-    int      depth;
+#ifdef SCHEMAC_PRETTY
+    // Where the current line starts, and the column each open container
+    // started at. Deeper nesting reuses the last column.
+    size_t line, col[SCHEMAC__ENC_NEST];
+    int    depth;
+#endif
 };
 
 // Write to out; use null with zero capacity to measure output.
