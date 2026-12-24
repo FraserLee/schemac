@@ -95,6 +95,9 @@ comparable part. The decoder reads one tools/list response and a field of it:
     decoder             50 KB          35 KB
     links against     nothing  libprotobuf-c
 
+schemac's decoder checks const, enum, bounds and required; protobuf-c checks
+nothing, so some of the difference above is work it does not do.
+
 MIT licensed; see LICENSE, and schemac.1 for the manual.
 
 Layout
