@@ -21,9 +21,12 @@ static jmp_buf trap;
 static int     trapped;
 static McpErr  last_err;
 
+const char *current_test = "?";
+
 void mcp_fail(const char *at, McpErr err)
 {
     (void)at;
+    if (!trapped) fprintf(stderr, "\n  in %s: ", current_test);
     last_err = err;
     if (trapped) longjmp(trap, 1);
     fprintf(stderr, "\n  unexpected decode failure, err=%d", (int)err);
@@ -206,12 +209,45 @@ static void test_unknown_keys_are_skipped(void)
 #if MCP_VALIDATE
 static void test_near_miss_key_is_unknown(void)
 {
-    const char *msg = "{\"nQme\":\"x\",\"inputSchema\":{\"type\":\"object\"}}";
-    LOAD(msg);
+    // "nQme" shares a length and a first byte with "name", which is all the
+    // trusted dispatch looks at. Validating, it is skipped as unknown -- and
+    // then `name` is genuinely missing, so the required check rejects it.
+    checks++;
+    trapped = 1;
+    if (setjmp(trap) == 0) {
+        McpArena perm    = {perm_mem, perm_mem + sizeof perm_mem};
+        McpArena scratch = {scratch_mem, scratch_mem + sizeof scratch_mem};
+        const char *msg = "{\"nQme\":\"x\",\"inputSchema\":{\"type\":\"object\"}}";
+        size_t   n = strlen(msg);
+        memcpy(buf, msg, n + 1);
+        McpTool tool = {0};
+        mcp_decode_tool(buf, n, &perm, &scratch, &tool);
+        failures++;
+        fprintf(stderr, "\n  took a near-miss key for `name`");
+    } else {
+        CHECK(last_err == MCP_ERR_MISSING);
+    }
+    trapped = 0;
+}
 
-    McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
-    CHECK(tool.name.n == 0); // skipped as unknown, not taken for `name`
+static void test_missing_required_member(void)
+{
+    checks++;
+    trapped = 1;
+    if (setjmp(trap) == 0) {
+        McpArena perm    = {perm_mem, perm_mem + sizeof perm_mem};
+        McpArena scratch = {scratch_mem, scratch_mem + sizeof scratch_mem};
+        const char *msg = "{\"title\":\"no name or schema here\"}";
+        size_t   n = strlen(msg);
+        memcpy(buf, msg, n + 1);
+        McpTool tool = {0};
+        mcp_decode_tool(buf, n, &perm, &scratch, &tool);
+        failures++;
+        fprintf(stderr, "\n  accepted a message missing required members");
+    } else {
+        CHECK(last_err == MCP_ERR_MISSING);
+    }
+    trapped = 0;
 }
 #endif
 
@@ -331,22 +367,39 @@ static void test_encoder_reports_length_without_writing(void)
 
 int main(void)
 {
+    current_test = "test_initialize_request";
     test_initialize_request();
+    current_test = "test_notification_has_no_id";
     test_notification_has_no_id();
+    current_test = "test_error_response";
     test_error_response();
+    current_test = "test_tool_with_optionals";
     test_tool_with_optionals();
+    current_test = "test_content_block_tag_last";
     test_content_block_tag_last();
+    current_test = "test_call_tool_result_with_content";
     test_call_tool_result_with_content();
+    current_test = "test_escapes_and_unicode";
     test_escapes_and_unicode();
+    current_test = "test_meta_passes_through_verbatim";
     test_meta_passes_through_verbatim();
+    current_test = "test_base64_blob";
     test_base64_blob();
+    current_test = "test_unknown_keys_are_skipped";
     test_unknown_keys_are_skipped();
 #if MCP_VALIDATE
+    current_test = "test_near_miss_key_is_unknown";
     test_near_miss_key_is_unknown();
+    current_test = "test_missing_required_member";
+    test_missing_required_member();
+    current_test = "test_rejects_malformed";
     test_rejects_malformed();
 #endif
+    current_test = "test_roundtrip_tool";
     test_roundtrip_tool();
+    current_test = "test_roundtrip_union_and_array";
     test_roundtrip_union_and_array();
+    current_test = "test_encoder_reports_length_without_writing";
     test_encoder_reports_length_without_writing();
 
     if (failures) {

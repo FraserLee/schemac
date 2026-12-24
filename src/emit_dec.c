@@ -154,7 +154,15 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     Str   up = t->name.n ? jshg_screaming(d->a, jshg_bare(d->ir, t->name)) : (Str){0};
     Str   deeper = fmt(d, "$            ", str_from(ind), (Str){0});
 
+    int32_t n_required = 0;
+    for (int32_t i = 0; i < t->st.n; i++) n_required += t->st.fields[i].required;
+    if (n_required > 64)
+        die("%.*s has more than 64 required members", (int)t->path.n, t->path.p);
+
     sb_fmt(d->b, "%s{\n%s    uint32_t n = %S_count(d);\n", ind, ind, d->lower);
+    if (n_required)
+        sb_fmt(d->b, "%s#if %S_VALIDATE\n%s    uint64_t seen = 0;\n%s#endif\n",
+               ind, d->screaming, ind, ind);
     sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '{');\n", ind, d->lower, d->lower);
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
@@ -212,9 +220,17 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                 decode_into(d, f->type, target, field_ind.p);
             }
 
-            if (!f->required)
+            if (!f->required) {
                 sb_fmt(d->b, "%s                %S.present |= %S_%S_HAS_%S;\n",
                        ind, lv, d->screaming, up, jshg_screaming(d->a, f->cname));
+            } else {
+                int32_t bit = 0;
+                for (int32_t k = 0; k < j; k++) bit += t->st.fields[k].required;
+                sb_fmt(d->b, "%s#if %S_VALIDATE\n"
+                             "%s                seen |= UINT64_C(1) << %d;\n"
+                             "%s#endif\n",
+                       ind, d->screaming, ind, bit, ind);
+            }
             sb_fmt(d->b, "%s                break;\n", ind);
             sb_fmt(d->b, "%s            }\n", ind);
         }
@@ -246,16 +262,17 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    }\n", ind);
     sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '}');\n", ind, d->lower, d->lower);
 
-    // Required members are checked once, at the close, from the same mask the
-    // optional ones set.
-    int32_t required = 0;
-    for (int32_t i = 0; i < t->st.n; i++) required += t->st.fields[i].required;
-    if (required && up.n) {
+    // Required members are checked once, when the object closes.
+    if (n_required) {
+        uint64_t all = n_required == 64 ? ~UINT64_C(0)
+                                        : (UINT64_C(1) << n_required) - 1;
         sb_fmt(d->b, "%s#if %S_VALIDATE\n", ind, d->screaming);
-        sb_fmt(d->b, "%s    /* required: ", ind);
+        sb_fmt(d->b, "%s    /* ", ind);
         for (int32_t i = 0; i < t->st.n; i++)
             if (t->st.fields[i].required) sb_fmt(d->b, "%S ", t->st.fields[i].json);
         sb_cstr(d->b, "*/\n");
+        sb_fmt(d->b, "%s    if (seen != UINT64_C(%l)) %S_FAIL(d->p, %S_ERR_MISSING);\n",
+               ind, (int64_t)all, d->screaming, d->screaming);
         sb_fmt(d->b, "%s#endif\n", ind);
     }
     sb_fmt(d->b, "%s}\n", ind);
