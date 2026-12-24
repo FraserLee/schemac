@@ -36,21 +36,21 @@ void schemac_fail(const char *at, SchemacErr err)
 static char  heap[1 << 20], scratch_mem[1 << 20];
 static char  input[4096];
 
-static SchemacDec open(const char *text, SchemacArena *perm, SchemacArena *scratch)
+static Schemac__Dec open(const char *text, SchemacArena *perm, SchemacArena *scratch)
 {
     size_t n = strlen(text);
     memcpy(input, text, n + 1);
     *perm    = schemac_arena(heap, sizeof heap);
     *scratch = schemac_arena(scratch_mem, sizeof scratch_mem);
 
-    SchemacDec d;
+    Schemac__Dec d;
     schemac_dec_init(&d, input, n, perm, scratch);
     return d;
 }
 
 #define WITH(text, d)                                                          \
     SchemacArena perm, scratch; \
-    SchemacDec d = open((text), &perm, &scratch)
+    Schemac__Dec d = open((text), &perm, &scratch)
 
 // --- cases -------------------------------------------------------------------
 
@@ -138,7 +138,7 @@ static void test_lazy_scan_still_rejects_a_bad_tail(void)
     trapped = 1;
     if (setjmp(trap) == 0) {
         SchemacArena perm, scratch;
-        SchemacDec   d = open("{\"a\":1} trailing", &perm, &scratch);
+        Schemac__Dec   d = open("{\"a\":1} trailing", &perm, &scratch);
         schemac_skip(&d);
         schemac_dec_finish(&d);
         failures++;
@@ -319,12 +319,12 @@ static void test_encoder_reports_length(void)
     // snprintf semantics: the length needed is always reported, whatever fits
     // is written, and nothing is allocated.
     char    out[8];
-    SchemacEnc e = schemac_enc(out, sizeof out);
+    Schemac__Enc e = schemac_enc(out, sizeof out);
     schemac_enc_chars(&e, "hello world", 11);
     CHECK(e.len == 13); // 11 plus two quotes
     CHECK(out[0] == '"' && out[1] == 'h');
 
-    SchemacEnc measure = schemac_enc(NULL, 0);
+    Schemac__Enc measure = schemac_enc(NULL, 0);
     schemac_enc_chars(&measure, "hello world", 11);
     CHECK(measure.len == 13);
 }
@@ -332,7 +332,7 @@ static void test_encoder_reports_length(void)
 static void test_encoder_escapes(void)
 {
     char    out[64];
-    SchemacEnc e = schemac_enc(out, sizeof out);
+    Schemac__Enc e = schemac_enc(out, sizeof out);
     schemac_enc_chars(&e, "a\"b\\c\nd\x01", 8);
     out[e.len] = 0;
     CHECK(strcmp(out, "\"a\\\"b\\\\c\\nd\\u0001\"") == 0);
@@ -341,12 +341,12 @@ static void test_encoder_escapes(void)
 static void test_encoder_numbers(void)
 {
     char    out[64];
-    SchemacEnc e = schemac_enc(out, sizeof out);
+    Schemac__Enc e = schemac_enc(out, sizeof out);
     schemac_enc_i64(&e, -9223372036854775807LL - 1); // INT64_MIN has no positive
     out[e.len] = 0;
     CHECK(strcmp(out, "-9223372036854775808") == 0);
 
-    e = (SchemacEnc){out, sizeof out, 0};
+    e = (Schemac__Enc){out, sizeof out, 0};
     schemac_enc_f64(&e, 42.0);
     out[e.len] = 0;
     CHECK(strcmp(out, "42") == 0);
@@ -356,7 +356,7 @@ static void test_raw_splices_compacted(void)
 {
     // A span carrying newlines must not break a line-delimited transport.
     char    out[64];
-    SchemacEnc e = schemac_enc(out, sizeof out);
+    Schemac__Enc e = schemac_enc(out, sizeof out);
     SchemacRaw r = {"{\n  \"a\" : 1,\n  \"b\" : \"x y\"\n}", 28};
     schemac_enc_raw(&e, r);
     out[e.len] = 0;
@@ -370,7 +370,7 @@ static void test_raw_validation(void)
     // can be built by hand, and splicing a malformed one would emit invalid
     // JSON.
     char    sink[64];
-    SchemacEnc ok = schemac_enc(sink, sizeof sink);
+    Schemac__Enc ok = schemac_enc(sink, sizeof sink);
     schemac_enc_raw(&ok, (SchemacRaw){"{\"a\": [1, 2]}", 13});
     CHECK(ok.len == 11); // whitespace dropped on the way through
 
@@ -379,7 +379,7 @@ static void test_raw_validation(void)
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {
-            SchemacEnc e = schemac_enc(sink, sizeof sink);
+            Schemac__Enc e = schemac_enc(sink, sizeof sink);
             schemac_enc_raw(&e, (SchemacRaw){bad[i], (uint32_t)strlen(bad[i])});
             failures++;
             fprintf(stderr, "\n  spliced a malformed span: %s", bad[i]);
@@ -393,7 +393,7 @@ static void test_bytes_roundtrip(void)
     for (uint32_t n = 0; n <= 6; n++) {
         unsigned char src[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x7F};
         char          out[32];
-        SchemacEnc       e = {out, sizeof out, 0};
+        Schemac__Enc       e = {out, sizeof out, 0};
         schemac_enc_bytes(&e, (SchemacBytes){src, n});
         out[e.len] = 0;
 
@@ -415,7 +415,7 @@ static void test_rejects(void)
         trapped = 1;
         if (setjmp(trap) == 0) {
             SchemacArena perm, scratch;
-            SchemacDec   d = open(bad[i], &perm, &scratch);
+            Schemac__Dec   d = open(bad[i], &perm, &scratch);
             schemac_skip(&d);
             schemac_dec_finish(&d);
             failures++;
@@ -433,7 +433,7 @@ static void test_rejects(void)
         for (int i = 0; i < SCHEMAC_MAX_DEPTH + 2; i++) deep[SCHEMAC_MAX_DEPTH + 2 + i] = ']';
         SchemacArena perm    = schemac_arena(heap, sizeof heap);
         SchemacArena scratch = schemac_arena(scratch_mem, sizeof scratch_mem);
-        SchemacDec   d;
+        Schemac__Dec   d;
         schemac_dec_init(&d, deep, strlen(deep), &perm, &scratch);
         schemac_dec_finish(&d); // the scan is lazy, so make it run
         failures++;

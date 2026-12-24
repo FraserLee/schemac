@@ -192,10 +192,10 @@ void ir_mark_cycles(Ir *ir)
 static const char *kind_name(TypeKind k)
 {
     switch (k) {
-    case T_BOOL:   return "bool";
-    case T_INT:    return "int";
-    case T_NUM:    return "num";
-    case T_STR:    return "str";
+    case T_BOOL:   return "boolean";
+    case T_INT:    return "integer";
+    case T_NUM:    return "number";
+    case T_STR:    return "string";
     case T_BYTES:  return "bytes";
     case T_RAW:    return "raw";
     case T_ENUM:   return "enum";

@@ -135,8 +135,8 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         Str    inner = f->required ? str_from(ind) : join(n, "$    ", str_from(ind), (Str){0});
 
         if (!f->required)
-            sb_fmt(n->b, "%sif (%S.present & %S_%S_HAS_%S) {\n", ind, v,
-                   n->screaming, up, schemac_screaming(n->a, f->cname));
+            sb_fmt(n->b, "%sif (%S_%S_HAS_%S(%S)) {\n", ind,
+                   n->screaming, up, schemac_screaming(n->a, f->cname), v);
 
         if (track_first) {
             sb_fmt(n->b, "%S%S_enc_next(e, first);\n", inner, n->lower);
@@ -150,8 +150,8 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
         Str member = join(n, "$.@", v, f->cname);
         if (f->nullable && !f->required) {
-            sb_fmt(n->b, "%Sif (%S.present & %S_%S_NULL_%S) %S_put(e, \"null\", 4);\n",
-                   inner, v, n->screaming, up, schemac_screaming(n->a, f->cname),
+            sb_fmt(n->b, "%Sif (%S_%S_NULL_%S(%S)) %S_put(e, \"null\", 4);\n",
+                   inner, n->screaming, up, schemac_screaming(n->a, f->cname), v,
                    n->lower);
             sb_fmt(n->b, "%Selse\n", inner);
             encode_value(n, f->type, member, deep.p);
@@ -172,7 +172,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             for (int32_t f = 0; f < t->st.n; f++)
                 sb_fmt(n->b, "%s    if (%S.extra.v[i].k.n == %d &&"
                              " memcmp(%S.extra.v[i].k.p, \"%S\", %d) == 0)\n"
-                             "%s        %S_FAIL(%S.extra.v[i].k.p, %S_ERR_DUPLICATE);\n",
+                             "%s        %S__FAIL(%S.extra.v[i].k.p, %S_ERR_DUPLICATE);\n",
                        ind, v, (int)t->st.fields[f].json.n, v,
                        t->st.fields[f].json, (int)t->st.fields[f].json.n,
                        ind, n->screaming, v, n->screaming);
@@ -278,14 +278,14 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++)
         if (has_fn(&ir->types[id]))
-            sb_fmt(b, "static void %S(%SEnc *e, const %S *v);\n", enc_fn(&n, id),
+            sb_fmt(b, "static void %S(%S__Enc *e, const %S *v);\n", enc_fn(&n, id),
                    ir->prefix, ir->types[id].name);
     sb_ch(b, '\n');
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!has_fn(t)) continue;
-        sb_fmt(b, "static void %S(%SEnc *e, const %S *v)\n{\n", enc_fn(&n, id),
+        sb_fmt(b, "static void %S(%S__Enc *e, const %S *v)\n{\n", enc_fn(&n, id),
                ir->prefix, t->name);
         encode_body(&n, id, S("(*v)"), "    ");
         sb_cstr(b, "}\n\n");
@@ -296,7 +296,7 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
         if (!t->is_def || !has_fn(t)) continue;
         sb_fmt(b, "size_t %S_encode_%S(const %S *v, char *out, size_t cap)\n{\n",
                lower, schemac_snake(a, schemac_bare(ir, t->name)), t->name);
-        sb_fmt(b, "    %SEnc e = %S_enc(out, cap);\n", ir->prefix, lower);
+        sb_fmt(b, "    %S__Enc e = %S_enc(out, cap);\n", ir->prefix, lower);
         sb_fmt(b, "    %S(&e, v);\n    return e.len;\n}\n\n", enc_fn(&n, id));
     }
 }

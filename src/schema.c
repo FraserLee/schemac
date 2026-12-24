@@ -54,6 +54,11 @@ static Str cname_of(Arena *a, Str json)
     if (out.n == 0) return S("_");
     if (out.p[0] >= '0' && out.p[0] <= '9') out = str_cat(a, S("_"), out);
     if (is_c_keyword(out)) out = str_cat(a, out, S("_"));
+
+    // Names a generated struct uses for its own bookkeeping.
+    static const char *taken[] = {"present", "extra", "raw", "rest"};
+    for (size_t i = 0; i < sizeof taken / sizeof *taken; i++)
+        if (str_eq(out, str_from(taken[i]))) return str_cat(a, out, S("_"));
     return out;
 }
 
@@ -463,6 +468,29 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
             .write_only   = flag_is_set(sub, S("writeOnly")),
             .default_json = dflt ? json_canonical(l->a, dflt) : (Str){0},
         };
+    }
+
+    // Two members can sanitise to the same identifier -- GitHub's reaction
+    // counts are called "+1" and "-1" -- so later collisions are numbered.
+    for (int32_t i = 0; i < acc.nprops; i++) {
+        for (int32_t j = 0; j < i; j++) {
+            if (!str_eq(fields[i].cname, fields[j].cname)) continue;
+            for (int32_t suffix = 2;; suffix++) {
+                Sb b = sb_new(l->a);
+                sb_str(&b, fields[i].cname);
+                sb_ch(&b, '_');
+                sb_i64(&b, suffix);
+                Str candidate = sb_done(&b, l->a);
+                bool taken = false;
+                for (int32_t k = 0; k < i; k++)
+                    if (str_eq(fields[k].cname, candidate)) taken = true;
+                if (!taken) {
+                    fields[i].cname = candidate;
+                    break;
+                }
+            }
+            break;
+        }
     }
 
     Type *t = ir_at(l->ir, id);

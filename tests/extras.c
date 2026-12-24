@@ -107,15 +107,15 @@ static void test_absent_null_and_value(void)
         LOAD("{\"score\":1}");
         ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(!(v.present & EX_BOUNDED_HAS_MAYBE));
-        CHECK(!(v.present & EX_BOUNDED_NULL_MAYBE));
+        CHECK(!(EX_BOUNDED_HAS_MAYBE(v)));
+        CHECK(!(EX_BOUNDED_NULL_MAYBE(v)));
     }
     {
         LOAD("{\"score\":1,\"maybe\":null}");
         ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(v.present & EX_BOUNDED_HAS_MAYBE);
-        CHECK(v.present & EX_BOUNDED_NULL_MAYBE);
+        CHECK(EX_BOUNDED_HAS_MAYBE(v));
+        CHECK(EX_BOUNDED_NULL_MAYBE(v));
 
         // And null is written back as null, not dropped.
         size_t need = ex_encode_bounded(&v, out, sizeof out);
@@ -126,8 +126,8 @@ static void test_absent_null_and_value(void)
         LOAD("{\"score\":1,\"maybe\":\"here\"}");
         ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(v.present & EX_BOUNDED_HAS_MAYBE);
-        CHECK(!(v.present & EX_BOUNDED_NULL_MAYBE));
+        CHECK(EX_BOUNDED_HAS_MAYBE(v));
+        CHECK(!(EX_BOUNDED_NULL_MAYBE(v)));
         CHECK(strcmp(v.maybe.p, "here") == 0);
     }
 }
@@ -194,8 +194,8 @@ static void test_conditional_members_are_optional(void)
     ExCond v = {0};
     ex_decode_cond(buf, len, &perm, &scratch, &v);
     CHECK(streq(v.kind, "x"));
-    CHECK(v.present & EX_COND_HAS_XDATA);
-    CHECK(!(v.present & EX_COND_HAS_YDATA));
+    CHECK(EX_COND_HAS_XDATA(v));
+    CHECK(!(EX_COND_HAS_YDATA(v)));
     CHECK(streq(v.xdata, "here"));
 }
 

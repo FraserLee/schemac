@@ -214,17 +214,38 @@ static int32_t count_optional(const Type *t)
     return n;
 }
 
-// Null bits live in the top half, so a struct only pays for 64 bits when it
-// actually has a field that can be both absent and null.
-static int presence_width(const Type *t)
+// One bit per optional member, then one more per member that can also be
+// null. Stored in as many 64-bit words as that needs; GitHub and Stripe both
+// have objects past a single word.
+static int32_t presence_bits(const Type *t)
 {
     int32_t n = count_optional(t);
-    if (nullable_fields(t)) {
-        if (n > 32) die("more than 32 optional nullable fields in one object");
-        return 64;
+    return nullable_fields(t) ? n * 2 : n;
+}
+
+static int32_t presence_words(const Type *t)
+{
+    return (presence_bits(t) + 63) / 64;
+}
+
+// Read and written through a macro so the storage can widen past one word
+// without changing how a caller tests a member.
+static void emit_bit(E *e, Str owner, Str kind, Str member, int32_t bit,
+                     int32_t words)
+{
+    Str m = schemac_screaming(e->a, member);
+    if (words == 1) {
+        sb_fmt(&e->b, "#define %S_%S_%S_%S(v) (((v).present >> %d) & 1)\n",
+               e->screaming, owner, kind, m, bit);
+        sb_fmt(&e->b, "#define %S_%S_SET_%S_%S(v) ((v).present |= UINT64_C(1) << %d)\n",
+               e->screaming, owner, kind, m, bit);
+        return;
     }
-    if (n > 64) die("more than 64 optional fields in one object");
-    return n <= 8 ? 8 : n <= 16 ? 16 : n <= 32 ? 32 : 64;
+    sb_fmt(&e->b, "#define %S_%S_%S_%S(v) (((v).present[%d] >> %d) & 1)\n",
+           e->screaming, owner, kind, m, bit / 64, bit % 64);
+    sb_fmt(&e->b, "#define %S_%S_SET_%S_%S(v)"
+                  " ((v).present[%d] |= UINT64_C(1) << %d)\n",
+           e->screaming, owner, kind, m, bit / 64, bit % 64);
 }
 
 static void emit_struct(E *e, TypeId id)
@@ -235,8 +256,11 @@ static void emit_struct(E *e, TypeId id)
     emit_doc(e, t->doc, "");
     sb_fmt(&e->b, "struct %S {\n", t->name);
 
-    if (optional_fields(t))
-        sb_fmt(&e->b, "    uint%d_t present;\n", presence_width(t));
+    if (optional_fields(t)) {
+        int32_t words = presence_words(t);
+        if (words == 1) sb_cstr(&e->b, "    uint64_t present;\n");
+        else            sb_fmt(&e->b, "    uint64_t present[%d];\n", words);
+    }
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
         if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
@@ -262,22 +286,22 @@ static void emit_struct(E *e, TypeId id)
     sb_cstr(&e->b, "};\n");
 
     if (optional_fields(t)) {
+        int32_t words = presence_words(t);
+        int32_t n_opt = count_optional(t);
         sb_ch(&e->b, '\n');
+
         int32_t bit = 0;
         for (int32_t i = 0; i < t->st.n; i++) {
             if (t->st.fields[i].required) continue;
-            sb_fmt(&e->b, "#define %S_%S_HAS_%S (%s << %d)\n", e->screaming, up,
-                   schemac_screaming(e->a, t->st.fields[i].cname),
-                   presence_width(t) == 64 ? "UINT64_C(1)" : "1u", bit++);
+            emit_bit(e, up, S("HAS"), t->st.fields[i].cname, bit++, words);
         }
         if (nullable_fields(t)) {
             bit = 0;
             for (int32_t i = 0; i < t->st.n; i++) {
                 if (t->st.fields[i].required) continue;
                 if (t->st.fields[i].nullable)
-                    sb_fmt(&e->b, "#define %S_%S_NULL_%S (UINT64_C(1) << %d)\n",
-                           e->screaming, up,
-                           schemac_screaming(e->a, t->st.fields[i].cname), 32 + bit);
+                    emit_bit(e, up, S("NULL"), t->st.fields[i].cname,
+                             n_opt + bit, words);
                 bit++;
             }
         }
@@ -291,7 +315,8 @@ static void emit_union(E *e, TypeId id)
     Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
-    sb_fmt(&e->b, "typedef enum : uint8_t {\n");
+    sb_fmt(&e->b, "typedef enum : uint%d_t {\n",
+           t->un.n <= 256 ? 8 : t->un.n <= 65536 ? 16 : 32);
     for (int32_t i = 0; i < t->un.n; i++)
         sb_fmt(&e->b, "    %S_%S_%S,\n", e->screaming, up,
                schemac_screaming(e->a, t->un.variants[i].cname));
@@ -319,7 +344,10 @@ static void emit_enum(E *e, TypeId id)
     Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
-    sb_cstr(&e->b, "typedef enum : uint8_t {\n");
+    // Wide enough for the members: Stripe has a category list past 256, which
+    // a uint8_t enum wraps silently.
+    sb_fmt(&e->b, "typedef enum : uint%d_t {\n",
+           t->en.n <= 256 ? 8 : t->en.n <= 65536 ? 16 : 32);
     for (int32_t i = 0; i < t->en.n; i++)
         sb_fmt(&e->b, "    %S_%S_%S, // \"%S\"\n", e->screaming, up,
                t->en.names[i], t->en.values[i]);
@@ -524,18 +552,18 @@ Str emit_header(Ir *ir, Arena *a)
         "#include <stdlib.h>\n"
         "\n"
         "// Blocks are chained, never moved: decoded values point into them.\n"
-        "typedef struct %SBlock %SBlock;\n"
-        "struct %SBlock { %SBlock *prev; size_t size; };\n"
-        "typedef struct { %SBlock *last; } %SHeap;\n"
+        "typedef struct %S__Block %S__Block;\n"
+        "struct %S__Block { %S__Block *prev; size_t size; };\n"
+        "typedef struct { %S__Block *last; } %SHeap;\n"
         "\n"
         "static int %S_heap_grow(%SArena *a, size_t need)\n"
         "{\n"
         "    %SHeap *h = (%SHeap *)a->grow_ctx;\n"
         "    size_t last = h->last ? h->last->size : (size_t)1 << 16;\n"
         "    size_t size = last * 2;\n"
-        "    while (size < need + sizeof(%SBlock)) size *= 2;\n"
+        "    while (size < need + sizeof(%S__Block)) size *= 2;\n"
         "\n"
-        "    %SBlock *b = (%SBlock *)malloc(size);\n"
+        "    %S__Block *b = (%S__Block *)malloc(size);\n"
         "    if (!b) return 0;\n"
         "    b->prev = h->last;\n"
         "    b->size = size;\n"
@@ -553,7 +581,7 @@ Str emit_header(Ir *ir, Arena *a)
         "\n"
         "static inline void %S_heap_free(%SHeap *h)\n"
         "{\n"
-        "    for (%SBlock *b = h->last; b;) { %SBlock *prev = b->prev; free(b); b = prev; }\n"
+        "    for (%S__Block *b = h->last; b;) { %S__Block *prev = b->prev; free(b); b = prev; }\n"
         "    h->last = NULL;\n"
         "}\n"
         "\n"
