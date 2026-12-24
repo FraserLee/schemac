@@ -53,7 +53,7 @@ typedef struct {
 // Start with generated code and unconditional runtime text, then follow
 // references transitively. Matching includes comments, so avoid mentioning
 // optional symbols in unconditional comments.
-#define MAX_OPT 64
+#define MAX_OPT 128
 
 typedef struct {
     const char *mark;  // the //#opt line
