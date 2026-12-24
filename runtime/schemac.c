@@ -1269,6 +1269,7 @@ SCHEMAC__API void schemac_enc_bytes(struct Schemac__Enc *e, struct SchemacBytes 
 }
 //#end
 
+//#opt schemac_enc_raw
 #if SCHEMAC_VALIDATE
 // Structural check for a span nobody decoded. It needs no counts and has no
 // arena to keep a stack in, so the nesting rides in two words: one bit per
@@ -1374,6 +1375,36 @@ static void schemac__check_span(struct SchemacRaw r)
 }
 #endif
 
+SCHEMAC__API void schemac_enc_raw(struct Schemac__Enc *e, struct SchemacRaw r)
+{
+#if SCHEMAC_VALIDATE
+    schemac__check_span(r);
+#endif
+
+    // Dropping insignificant whitespace keeps a spliced span from carrying a
+    // newline into a line-delimited transport.
+    int in_string = 0;
+    for (uint32_t i = 0; i < r.n; i++) {
+        char c = r.p[i];
+        if (in_string) {
+            schemac_putc(e, c);
+            if (c == '\\' && i + 1 < r.n) schemac_putc(e, r.p[++i]);
+            else if (c == '"') in_string = 0;
+            continue;
+        }
+        if (c == '"') {
+            in_string = 1;
+            schemac_putc(e, c);
+            continue;
+        }
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') continue;
+        schemac_putc(e, c);
+    }
+}
+
+//#end
+
+//#opt schemac_enc_raw_except
 SCHEMAC__API void schemac_enc_raw_except(struct Schemac__Enc *e,
                                           struct SchemacRaw r,
                                           const char *const *skip,
@@ -1445,30 +1476,4 @@ SCHEMAC__API void schemac_enc_raw_except(struct Schemac__Enc *e,
         return;
     }
 }
-
-SCHEMAC__API void schemac_enc_raw(struct Schemac__Enc *e, struct SchemacRaw r)
-{
-#if SCHEMAC_VALIDATE
-    schemac__check_span(r);
-#endif
-
-    // Dropping insignificant whitespace keeps a spliced span from carrying a
-    // newline into a line-delimited transport.
-    int in_string = 0;
-    for (uint32_t i = 0; i < r.n; i++) {
-        char c = r.p[i];
-        if (in_string) {
-            schemac_putc(e, c);
-            if (c == '\\' && i + 1 < r.n) schemac_putc(e, r.p[++i]);
-            else if (c == '"') in_string = 0;
-            continue;
-        }
-        if (c == '"') {
-            in_string = 1;
-            schemac_putc(e, c);
-            continue;
-        }
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') continue;
-        schemac_putc(e, c);
-    }
-}
+//#end

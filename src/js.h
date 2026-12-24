@@ -540,19 +540,6 @@ JS__API void js_enc_f64(struct Js__Enc *e, double v);
 // failure hook like anything else malformed.
 JS__API void js_enc_raw(struct Js__Enc *e, struct JsRaw r);
 
-// Splices the members of a raw object except those named in `skip`, which are
-// the ones the struct carries in fields of its own and has already written.
-// `first` tracks whether a comma is owed, and is updated.
-//
-// This is what makes an open object's kept bytes lossless: the members the
-// schema declared come from the struct, so edits to them are honoured, and
-// everything else survives exactly as it arrived.
-JS__API void js_enc_raw_except(struct Js__Enc *e,
-                                         struct JsRaw r,
-                                         const char *const *skip,
-                                         const uint32_t *lens,
-                                         uint32_t n_skip, int *first);
-
 #endif
 
 /* Supplied by the caller, like js_fail, and with the same contract:
@@ -1755,78 +1742,6 @@ static void js__check_span(struct JsRaw r)
     }
 }
 #endif
-
-JS__API void js_enc_raw_except(struct Js__Enc *e,
-                                          struct JsRaw r,
-                                          const char *const *skip,
-                                          const uint32_t *lens,
-                                          uint32_t n_skip, int *first)
-{
-    // Nothing kept, so nothing to merge back. Worth saying before `end` is
-    // formed: a struct built by hand leaves this span null, and a null pointer
-    // may not have even a zero added to it.
-    if (!r.n) return;
-    const char *p = r.p, *end = r.p + r.n;
-
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-    if (p >= end || *p != '{') return; // not an object: nothing to merge
-    p++;
-
-    while (1) {
-        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-        if (p >= end || *p == '}') return;
-
-        if (*p != '"') return;
-        const char *key = p + 1;
-        p++;
-        while (p < end && *p != '"') p += (*p == '\\' && p + 1 < end) ? 2 : 1;
-        uint32_t key_n = (uint32_t)(p - key);
-        if (p < end) p++;
-
-        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-        if (p >= end || *p != ':') return;
-        p++;
-        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-
-        // Find this member's extent without decoding it.
-        const char *val = p;
-        int         depth = 0;
-        for (; p < end; p++) {
-            if (*p == '"') {
-                p++;
-                while (p < end && *p != '"') p += (*p == '\\' && p + 1 < end) ? 2 : 1;
-                continue;
-            }
-            if (*p == '{' || *p == '[') depth++;
-            else if (*p == '}' || *p == ']') {
-                if (depth == 0) break;
-                depth--;
-            } else if (*p == ',' && depth == 0) {
-                break;
-            }
-        }
-
-        bool declared = false;
-        for (uint32_t i = 0; i < n_skip; i++)
-            if (key_n == lens[i] && memcmp(key, skip[i], key_n) == 0) declared = true;
-
-        if (!declared) {
-            js_enc_next(e, *first);
-            *first = 0;
-            js_putc(e, '"');
-            js_put(e, key, key_n);
-            js_put(e, "\":", 2);
-            js_enc_raw(e, (struct JsRaw){val, (uint32_t)(p - val)});
-        }
-
-        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-        if (p < end && *p == ',') {
-            p++;
-            continue;
-        }
-        return;
-    }
-}
 
 JS__API void js_enc_raw(struct Js__Enc *e, struct JsRaw r)
 {

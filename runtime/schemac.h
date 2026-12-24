@@ -403,6 +403,7 @@ SCHEMAC__API void schemac_enc_f64(struct Schemac__Enc *e, double v);
 SCHEMAC__API void schemac_enc_bytes(struct Schemac__Enc *e,
                                     struct SchemacBytes b);
 //#end
+//#opt schemac_enc_raw
 // Splices an undecoded span. Insignificant whitespace is dropped on the way so
 // that a span carrying newlines cannot break a line-delimited transport.
 //
@@ -411,7 +412,9 @@ SCHEMAC__API void schemac_enc_bytes(struct Schemac__Enc *e,
 // Under validation it is scanned first, and a malformed span goes to the
 // failure hook like anything else malformed.
 SCHEMAC__API void schemac_enc_raw(struct Schemac__Enc *e, struct SchemacRaw r);
+//#end
 
+//#opt schemac_enc_raw_except
 // Splices the members of a raw object except those named in `skip`, which are
 // the ones the struct carries in fields of its own and has already written.
 // `first` tracks whether a comma is owed, and is updated.
@@ -424,5 +427,6 @@ SCHEMAC__API void schemac_enc_raw_except(struct Schemac__Enc *e,
                                          const char *const *skip,
                                          const uint32_t *lens,
                                          uint32_t n_skip, int *first);
+//#end
 
 #endif
