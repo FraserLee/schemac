@@ -1025,8 +1025,8 @@ SCHEMAC__API void schemac__enc_colon(struct Schemac__Enc *e)
 
 #endif
 
-// Recognize the preserved six-byte \u0000 escape. s starts at a backslash.
-// Counted strings need a length check; C strings stop at their terminator.
+// Recognize the preserved six-byte \u0000 escape. s starts at a backslash,
+// and the comparison stops at a terminator.
 static int schemac__nul_escape(const char *s)
 {
     return s[1] == 'u' && s[2] == '0' && s[3] == '0' && s[4] == '0' &&
@@ -1051,33 +1051,6 @@ static void schemac__esc_one(struct Schemac__Enc *e, char c)
     }
     }
 }
-
-SCHEMAC__API void schemac__enc_chars(struct Schemac__Enc *e, const char *s, size_t n)
-{
-    schemac__putc(e, '"');
-    size_t run = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (!schemac__esc_table[(unsigned char)s[i]]) {
-            run++;
-            continue;
-        }
-        if (s[i] == '\\' && n - i >= 6 && schemac__nul_escape(s + i)) {
-            run += 6;
-            i += 5;
-            continue;
-        }
-        if (run) {
-            schemac__put(e, s + i - run, run);
-            run = 0;
-        }
-        schemac__esc_one(e, s[i]);
-    }
-    if (run) schemac__put(e, s + n - run, run);
-    schemac__putc(e, '"');
-}
-
-SCHEMAC__API void schemac__enc_str(struct Schemac__Enc *e, struct SchemacStr s)
-{ schemac__enc_chars(e, s.p, s.n); }
 
 // The escape scan also finds the NUL terminator.
 SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s)

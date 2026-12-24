@@ -334,12 +334,12 @@ static void test_encoder_reports_length(void)
     // is written, and nothing is allocated.
     char    out[8];
     struct Schemac__Enc e = schemac__enc(out, sizeof out);
-    schemac__enc_chars(&e, "hello world", 11);
+    schemac__enc_cstr(&e, "hello world");
     CHECK(e.len == 13); // 11 plus two quotes
     CHECK(out[0] == '"' && out[1] == 'h');
 
     struct Schemac__Enc measure = schemac__enc(NULL, 0);
-    schemac__enc_chars(&measure, "hello world", 11);
+    schemac__enc_cstr(&measure, "hello world");
     CHECK(measure.len == 13);
 }
 
@@ -347,7 +347,7 @@ static void test_encoder_escapes(void)
 {
     char    out[64];
     struct Schemac__Enc e = schemac__enc(out, sizeof out);
-    schemac__enc_chars(&e, "a\"b\\c\nd\x01", 8);
+    schemac__enc_cstr(&e, "a\"b\\c\nd\x01");
     out[e.len] = 0;
     CHECK(strcmp(out, "\"a\\\"b\\\\c\\nd\\u0001\"") == 0);
 }
