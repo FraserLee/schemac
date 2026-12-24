@@ -41,7 +41,7 @@ static Str fmt(D *d, const char *f, Str x, Str y)
     return sb_done(&b, d->a);
 }
 
-// Format masks as hexadecimal to avoid signed decimal output.
+// Format masks as hexadecimal, whose literals take an unsigned type as needed.
 static Str hex64(D *d, uint64_t v)
 {
     Sb b = sb_new(d->a);
@@ -478,7 +478,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         for (int32_t w = 0; w < seen_words; w++) {
             if (!want[w]) continue;
             Str mask = hex64(d, want[w]);
-            sb_fmt(d->b, "%sif ((seen[%d] & UINT64_C(%S)) != UINT64_C(%S))"
+            sb_fmt(d->b, "%sif ((seen[%d] & %S) != %S)"
                          " %S_FAIL(d->p, %S_ERR_MISSING);\n",
                    ind, w, mask, mask, d->mac, d->screaming);
         }
