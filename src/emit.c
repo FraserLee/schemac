@@ -434,24 +434,22 @@ static void emit_union(E *e, TypeId id)
     Type *t  = ir_at(e->ir, id);
     Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
+    // The description is of the value, not of its tag.
+    emit_doc(e, t->doc, "");
+    emit_aliases(e, t);
+    sb_fmt(&e->b, "struct %S {\n", t->name);
     // Tag 0 is no branch at all, so a zeroed value reads as undecided rather
     // than as the first branch -- which the encoder would then write out by
     // reading a member that was never filled in. Reserved, not named: a decode
     // that succeeds always sets a real branch, so a name for zero would put a
     // case in every caller's switch that cannot occur.
-    sb_fmt(&e->b, "enum %SKind : uint%d_t {\n", t->name,
+    sb_fmt(&e->b, "    enum %SKind : uint%d_t {\n", t->name,
            t->un.n + 1 <= 256 ? 8 : t->un.n + 1 <= 65536 ? 16 : 32);
     for (int32_t i = 0; i < t->un.n; i++)
-        sb_fmt(&e->b, "    %S_%S_%S%s,\n", e->screaming, up,
+        sb_fmt(&e->b, "        %S_%S_%S%s,\n", e->screaming, up,
                schemac_screaming(e->a, t->un.variants[i].cname),
                i ? "" : " = 1");
-    sb_cstr(&e->b, "};\n\n");
-
-    // The description is of the value, not of its tag.
-    emit_doc(e, t->doc, "");
-    emit_aliases(e, t);
-    sb_fmt(&e->b, "struct %S {\n    enum %SKind kind;\n    union {\n",
-           t->name, t->name);
+    sb_cstr(&e->b, "    } kind;\n\n    union {\n");
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
         // A null branch has no payload, so the tag is the whole of it.
@@ -471,6 +469,62 @@ static void emit_union(E *e, TypeId id)
             "        struct %SRaw undecided;\n", e->screaming, up, e->prefix);
     }
     sb_cstr(&e->b, "    };\n};\n\n");
+}
+
+// C++ scopes a nested enum's enumerators to the struct that holds it, so the
+// tag names the declarations above write bare have to be lifted back out. All
+// of them together, after the types rather than beside each one: plumbing set
+// next to every struct is what nesting the enum was meant to be rid of.
+//
+// `using enum` says this in a line and is C++20; under C++17 it compiles with
+// a warning rather than an error, which is no basis for a header, so that case
+// names one constant apiece. Both arms are needed, not just for the caller:
+// the generated decoder writes these names bare too, so without them the
+// implementation itself stops compiling.
+//
+// One spelling no arm gives back is `enum %SKind` as a type, which is how C
+// writes it -- a C++ elaborated specifier may not name an alias. C++ writes
+// `%SKind`.
+static void emit_cxx_tags(E *e)
+{
+    Ir     *ir = e->ir;
+    int32_t n  = 0;
+    for (TypeId id = 1; id < (TypeId)ir->n; id++)
+        n += ir->types[id].kind == T_UNION && ir->types[id].name.n;
+    if (!n) return;
+
+    sb_cstr(&e->b,
+        "\n// Tag names, where C++ would otherwise have lost them to the struct.\n"
+        "#ifdef __cplusplus\n"
+        "#  if __cplusplus >= 202002L\n");
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->kind != T_UNION || !t->name.n) continue;
+        sb_fmt(&e->b, "using enum %S::%SKind;\n", t->name, t->name);
+    }
+
+    sb_cstr(&e->b, "#  else\n");
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->kind != T_UNION || !t->name.n) continue;
+        Str up = schemac_screaming(e->a, schemac_bare(ir, t->name));
+        sb_fmt(&e->b, "static constexpr %S::%SKind\n", t->name, t->name);
+        for (int32_t i = 0; i < t->un.n; i++) {
+            Str v = schemac_screaming(e->a, t->un.variants[i].cname);
+            sb_fmt(&e->b, "    %S_%S_%S = %S::%S_%S_%S%s\n",
+                   e->screaming, up, v, t->name, e->screaming, up, v,
+                   i + 1 < t->un.n ? "," : ";");
+        }
+    }
+    sb_cstr(&e->b, "#  endif\n");
+
+    // The enum's own name, which every C++ version scopes to the struct.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->kind != T_UNION || !t->name.n) continue;
+        sb_fmt(&e->b, "using %SKind = %S::%SKind;\n", t->name, t->name, t->name);
+    }
+    sb_cstr(&e->b, "#endif\n");
 }
 
 static void emit_enum(E *e, TypeId id)
@@ -771,6 +825,8 @@ Str emit_header(Ir *ir, Arena *a)
                lower, schemac_snake(a, schemac_bare(ir, t->name)),
                t->name);
     }
+
+    emit_cxx_tags(&e);
 
     // The encoders' own hook, separate from the decoders'. The two report
     // different things: a decode failure is about bytes a peer sent and points

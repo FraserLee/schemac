@@ -41,16 +41,22 @@ int main()
     mcp_decode_tool(out, need, &perm, &scratch, &again);
     CHECK(strcmp(again.name, tool.name) == 0);
 
-    // A tagged union: the enumerator has to be nameable from C++ and name the
-    // value the decoder wrote, and the enum's own name has to work on its own
-    // rather than only through the member.
+    // A tagged union. The tag enum nests in its struct, so C++ scopes the
+    // enumerators to it and the header lifts them back out -- with `using
+    // enum` at C++20, and one constant apiece below that. Both standards,
+    // because the generated decoder writes these names bare too, so getting
+    // this wrong stops the implementation compiling, not just the caller.
     char id[] = "42";
     McpRequestId rid = {};
     mcp_decode_request_id(id, sizeof id - 1, &perm, &scratch, &rid);
-    CHECK(rid.kind == MCP_REQUEST_ID_INTEGER);
     CHECK(rid.integer == 42);
+    CHECK(rid.kind == MCP_REQUEST_ID_INTEGER);
+
+    // The enum's own name, which both standards take away and the alias gives
+    // back. `enum McpRequestIdKind` is what C would write and is gone for good:
+    // C++ will not let an elaborated specifier name an alias.
     McpRequestIdKind kind = rid.kind;
-    CHECK(kind == MCP_REQUEST_ID_INTEGER);
+    CHECK(kind == rid.kind);
 
     mcp_heap_free(&perm_heap);
     mcp_heap_free(&scratch_heap);

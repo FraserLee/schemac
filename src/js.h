@@ -481,26 +481,24 @@ struct JsObject_Definitions;
 struct JsObject_Dependencies_2;
 struct JsObject_Dependencies;
 
-enum JsSchemaKind : uint8_t {
-    JS_SCHEMA_OBJECT = 1,
-    JS_SCHEMA_BOOLEAN,
-};
-
 struct JsSchema {
-    enum JsSchemaKind kind;
+    enum JsSchemaKind : uint8_t {
+        JS_SCHEMA_OBJECT = 1,
+        JS_SCHEMA_BOOLEAN,
+    } kind;
+
     union {
         struct JsObject *object;
         bool boolean;
     };
 };
 
-enum JsObject_TypeKind : uint8_t {
-    JS_OBJECT_TYPE_SIMPLE_TYPES = 1,
-    JS_OBJECT_TYPE_ARRAY,
-};
-
 struct JsObject_Type {
-    enum JsObject_TypeKind kind;
+    enum JsObject_TypeKind : uint8_t {
+        JS_OBJECT_TYPE_SIMPLE_TYPES = 1,
+        JS_OBJECT_TYPE_ARRAY,
+    } kind;
+
     union {
         enum JsSimpleTypes simple_types;
         struct { enum JsSimpleTypes *v; uint32_t n; } array;
@@ -517,13 +515,12 @@ struct JsObject_Discriminator_Alt {
     struct { struct { const char *k; const char *v; } *v; uint32_t n; } mapping;
 };
 
-enum JsObject_DiscriminatorKind : uint8_t {
-    JS_OBJECT_DISCRIMINATOR_STRING = 1,
-    JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT,
-};
-
 struct JsObject_Discriminator {
-    enum JsObject_DiscriminatorKind kind;
+    enum JsObject_DiscriminatorKind : uint8_t {
+        JS_OBJECT_DISCRIMINATOR_STRING = 1,
+        JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT,
+    } kind;
+
     union {
         const char *string;
         struct JsObject_Discriminator_Alt object_discriminator_alt;
@@ -639,13 +636,12 @@ struct JsObject_Dependencies_2 {
     uint32_t n;
 };
 
-enum JsObject_DependenciesKind : uint8_t {
-    JS_OBJECT_DEPENDENCIES_SCHEMA = 1,
-    JS_OBJECT_DEPENDENCIES_STRING_ARRAY,
-};
-
 struct JsObject_Dependencies {
-    enum JsObject_DependenciesKind kind;
+    enum JsObject_DependenciesKind : uint8_t {
+        JS_OBJECT_DEPENDENCIES_SCHEMA = 1,
+        JS_OBJECT_DEPENDENCIES_STRING_ARRAY,
+    } kind;
+
     union {
         struct JsSchema *schema;
         struct JsStringArray string_array;
@@ -659,6 +655,33 @@ void js_decode_schema(char *buf, size_t n,
 
 size_t js_encode_schema(const struct JsSchema *v, char *out,
         size_t cap);
+
+// Tag names, where C++ would otherwise have lost them to the struct.
+#ifdef __cplusplus
+#  if __cplusplus >= 202002L
+using enum JsSchema::JsSchemaKind;
+using enum JsObject_Type::JsObject_TypeKind;
+using enum JsObject_Dependencies::JsObject_DependenciesKind;
+using enum JsObject_Discriminator::JsObject_DiscriminatorKind;
+#  else
+static constexpr JsSchema::JsSchemaKind
+    JS_SCHEMA_OBJECT = JsSchema::JS_SCHEMA_OBJECT,
+    JS_SCHEMA_BOOLEAN = JsSchema::JS_SCHEMA_BOOLEAN;
+static constexpr JsObject_Type::JsObject_TypeKind
+    JS_OBJECT_TYPE_SIMPLE_TYPES = JsObject_Type::JS_OBJECT_TYPE_SIMPLE_TYPES,
+    JS_OBJECT_TYPE_ARRAY = JsObject_Type::JS_OBJECT_TYPE_ARRAY;
+static constexpr JsObject_Dependencies::JsObject_DependenciesKind
+    JS_OBJECT_DEPENDENCIES_SCHEMA = JsObject_Dependencies::JS_OBJECT_DEPENDENCIES_SCHEMA,
+    JS_OBJECT_DEPENDENCIES_STRING_ARRAY = JsObject_Dependencies::JS_OBJECT_DEPENDENCIES_STRING_ARRAY;
+static constexpr JsObject_Discriminator::JsObject_DiscriminatorKind
+    JS_OBJECT_DISCRIMINATOR_STRING = JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_STRING,
+    JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT = JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT;
+#  endif
+using JsSchemaKind = JsSchema::JsSchemaKind;
+using JsObject_TypeKind = JsObject_Type::JsObject_TypeKind;
+using JsObject_DependenciesKind = JsObject_Dependencies::JsObject_DependenciesKind;
+using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_DiscriminatorKind;
+#endif
 
 /* Supplied by the caller, like js_fail, and with the same contract:
    it may log, longjmp or abort, but must not return normally. Raised
