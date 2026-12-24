@@ -215,18 +215,17 @@ Peak memory is measured during that decode.
 Apple clang 17.0.0; Node 26.5.0; rustc 1.97.1; CPython 3.14.6; Go 1.26.4.
 
 ```text
-                     load time     222 B   60 KB     peak  produces
-schemac                 1.6 ms    140 ns   34 us    36 KB  native C structs
-Ajv (Node)               53 ms    650 ns  110 us    84 KB  JS objects
-jsonschema (Rust)       3.0 ms    670 ns  130 us   400 KB  serde DOM
-datamodel-codegen       110 ms   1800 ns  170 us   320 KB  pydantic models
-quicktype               1.7 ms   2000 ns  180 us   190 KB  C over cJSON
-valijson                2.8 ms   2400 ns  260 us   140 KB  RapidJSON DOM
-fastjsonschema           26 ms   3300 ns  270 us   230 KB  Python dicts
-go-jsonschema           4.6 ms   7600 ns 2200 us  1100 KB  Go structs
-jsonschema (Python)      52 ms  48000 ns 2700 us   230 KB  Python dicts
-
-RapidJSON SAX           6.1 ms   2300 ns  550 us   2.7 KB  n/a (check only)
+                 load time     222 B    60 KB     peak  produces
+schemac             1.6 ms    140 ns    34 us    36 KB  schema-typed | C structs
+Ajv (Node)           53 ms    650 ns   110 us    84 KB       generic | JS objects
+jsonschema (Rust)   3.0 ms    670 ns   130 us   400 KB       generic | serde DOM
+datamodel-codegen   110 ms   1800 ns   170 us   320 KB  schema-typed | pydantic models
+quicktype           1.7 ms   2000 ns   180 us   190 KB        partly | C over cJSON
+valijson            2.8 ms   2400 ns   260 us   140 KB       generic | RapidJSON DOM
+fastjsonschema       26 ms   3300 ns   270 us   230 KB       generic | Python dicts
+go-jsonschema       4.6 ms   7600 ns  2200 us  1100 KB  schema-typed | Go structs
+jsonschema (Python)  52 ms  48000 ns  2700 us   230 KB       generic | Python dicts
+RapidJSON SAX       6.1 ms   2300 ns   550 us   2.7 KB  n/a (check only)
 ```
 
 Ahead-of-time generators: quicktype 26.1.0, datamodel-code-generator 0.116,
@@ -237,33 +236,5 @@ inputSchema objects: 53% of the response cannot be recovered from its model.
 Schemac compiles validation into C and decodes directly into structs.
 Strings unescape in place; allocations use arenas. Containers are scanned
 only when decoding requires their size or extent.
-
-Protobuf comparison
--------------------
-
-protobuf-c 1.5.2, using bufbuild/mcp-proto converted to proto2 because
-protobuf-c does not support proto3 optional. The input is the result object
-from the 60 KB response. This model carries 8% less data than schemac's.
-The JSON path includes parsing, message construction and serialization.
-
-```text
-schemac, from JSON                     35 us
-protobuf-c, from wire bytes            98 us
-protobuf-c, from JSON via a message   756 us
-```
-
-Sizes for a decoder reading one tools/list response and one field:
-
-```text
-                  schemac     protobuf-c
-types                 155             86
-files                   1             42
-generated          912 KB         503 KB
-object, -O2        679 KB         300 KB
-decoder             50 KB          35 KB
-links against     nothing  libprotobuf-c
-```
-
-protobuf-c does not perform schemac's const, enum, bounds or required checks.
 
 MIT license; see LICENSE. Manual: schemac.1.
