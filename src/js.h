@@ -12,8 +12,10 @@
        JS_MAX_DEPTH 512   maximum nesting depth
        JS_DEFAULTS        heap arenas and aborting failure hooks
 
-   Without JS_DEFAULTS, define the failure hooks declared below.
-   The licence is at the foot of this file.
+   Without JS_DEFAULTS, define the failure hooks, which must not return:
+
+       [[noreturn]] void schemac_js_fail_hook(const char *at, enum JsErr err);
+       [[noreturn]] void schemac_js_enc_fail_hook(const char *what, enum JsErr err);
 */
 #ifndef SCHEMAC_JS_H
 #define SCHEMAC_JS_H
@@ -257,8 +259,7 @@ void js_decode_schema(char *buf,
 
 size_t js_encode_schema(const struct JsSchema *v, char *out, size_t cap);
 
-// Caller-supplied failure hooks. Neither may return: longjmp or abort.
-// Decoding passes where it failed; encoding names the invalid value or key.
+// Caller-supplied. at is where decoding failed; what names the value or key.
 [[noreturn]] void schemac_js_fail_hook(const char *at, enum JsErr err);
 [[noreturn]] void schemac_js_enc_fail_hook(const char *what, enum JsErr err);
 
