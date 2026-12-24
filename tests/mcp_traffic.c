@@ -7,16 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int checks = 0, failures = 0;
-
-#define CHECK(cond)                                                            \
-    do {                                                                       \
-        checks++;                                                              \
-        if (!(cond)) {                                                         \
-            failures++;                                                        \
-            fprintf(stderr, "\n  %s:%d: CHECK(%s)", __FILE__, __LINE__, #cond);\
-        }                                                                      \
-    } while (0)
+#include "check.h"
 
 static jmp_buf trap;
 static int     trapped;
@@ -515,10 +506,5 @@ int main(void)
     current_test = "test_encoder_reports_length_without_writing";
     test_encoder_reports_length_without_writing();
 
-    if (failures) {
-        fprintf(stderr, "\n%d/%d checks failed\n", failures, checks);
-        return 1;
-    }
-    printf("%d checks passed\n", checks);
-    return 0;
+    return check_report();
 }

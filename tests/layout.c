@@ -7,16 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int checks = 0, failures = 0;
-
-#define CHECK(cond)                                                            \
-    do {                                                                       \
-        checks++;                                                              \
-        if (!(cond)) {                                                         \
-            failures++;                                                        \
-            fprintf(stderr, "\n  %s:%d: CHECK(%s)", __FILE__, __LINE__, #cond);\
-        }                                                                      \
-    } while (0)
+#include "check.h"
 
 void mcp_fail(const char *at, McpErr err)
 {
@@ -57,10 +48,5 @@ int main(void)
     // Measuring reports the same length as writing.
     CHECK(mcp_encode_tool(&tool, NULL, 0) == need);
 
-    if (failures) {
-        fprintf(stderr, "\n%d/%d checks failed\n", failures, checks);
-        return 1;
-    }
-    printf("%d checks passed\n", checks);
-    return 0;
+    return check_report();
 }
