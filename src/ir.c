@@ -391,6 +391,35 @@ static bool name_taken(const Ir *ir, Str name, TypeId except)
     return false;
 }
 
+// A union branch that is an inline anonymous object derives no name of its own,
+// and its kind is no help: every object branch is "struct", so a union of them
+// reads SHAPE_STRUCT, SHAPE_STRUCT_1 and tells nobody anything. What does tell
+// them apart is the content, which is right here. Restructuring a schema into
+// $defs to get a readable header is not a thing to ask of its author -- real
+// schemas write their branches inline.
+static Str struct_cname(Ir *ir, const Type *t)
+{
+    // A `const` property lowers to a one-value enum, and a union written to be
+    // discriminated is told apart by exactly that, so it is the best name here.
+    for (int32_t i = 0; i < t->st.n; i++) {
+        const Type *ft = &ir->types[t->st.fields[i].type];
+        if (ft->kind == T_ENUM && ft->en.n == 1) return ft->en.values[0];
+    }
+
+    // Failing that, the keys. The required ones are what a decoder recognises
+    // the branch by; where none are required every key is equally a hint. Two
+    // of them tells {width, height} from {width, depth} and still reads.
+    Sb      b     = sb_new(ir->a);
+    int32_t taken = 0;
+    for (int pass = 0; pass < 2 && taken == 0; pass++)
+        for (int32_t i = 0; i < t->st.n && taken < 2; i++) {
+            if (pass == 0 && !t->st.fields[i].required) continue;
+            append_pascal(&b, t->st.fields[i].json);
+            taken++;
+        }
+    return taken ? sb_done(&b, ir->a) : (Str){0};
+}
+
 // A variant's cname is spelled twice: suffixed to the union's own name as an
 // enum member, where anything goes, and bare as a member of the union's inner
 // anonymous union, where it has to be an identifier and has to miss the members
@@ -444,8 +473,13 @@ static void name_variants(Ir *ir)
                         v->cname = str_cut(bn, ir->prefix.n);
                     else if (bn.n)
                         v->cname = bn;
-                    else
-                        v->cname = str_from(kind_name(ir->types[v->type].kind));
+                    else {
+                        const Type *bt = &ir->types[v->type];
+                        Str derived = bt->kind == T_STRUCT ? struct_cname(ir, bt)
+                                                           : (Str){0};
+                        v->cname = derived.n ? derived
+                                             : str_from(kind_name(bt->kind));
+                    }
                 }
             }
             // Every one of them, however it was arrived at: a `type` array
