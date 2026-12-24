@@ -29,6 +29,10 @@ arena and an aborting hook, enough to try it without deciding either:
     McpHeap heap = {0};
     McpArena perm = mcp_heap(&heap), scratch = mcp_heap(&heap);
 
+Or over memory you already have:
+
+    McpArena perm = mcp_arena(buf1, sizeof buf1);
+
 Decoding rewrites the buffer in place and allocates from two bump arenas you
 own. Strings point into that buffer, NUL-terminated, so it has to outlive
 every value read from it:

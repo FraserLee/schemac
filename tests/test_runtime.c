@@ -40,9 +40,8 @@ static JshgDec open(const char *text, JshgArena *perm, JshgArena *scratch)
 {
     size_t n = strlen(text);
     memcpy(input, text, n + 1);
-    *perm    = (JshgArena){.beg = heap, .end = heap + sizeof heap};
-    *scratch = (JshgArena){.beg = scratch_mem,
-                           .end = scratch_mem + sizeof scratch_mem};
+    *perm    = jshg_arena(heap, sizeof heap);
+    *scratch = jshg_arena(scratch_mem, sizeof scratch_mem);
 
     JshgDec d;
     jshg_dec_init(&d, input, n, perm, scratch);
@@ -432,9 +431,8 @@ static void test_rejects(void)
         static char deep[2 * JSHG_MAX_DEPTH + 8];
         for (int i = 0; i < JSHG_MAX_DEPTH + 2; i++) deep[i] = '[';
         for (int i = 0; i < JSHG_MAX_DEPTH + 2; i++) deep[JSHG_MAX_DEPTH + 2 + i] = ']';
-        JshgArena perm    = {.beg = heap, .end = heap + sizeof heap};
-        JshgArena scratch = {.beg = scratch_mem,
-                             .end = scratch_mem + sizeof scratch_mem};
+        JshgArena perm    = jshg_arena(heap, sizeof heap);
+        JshgArena scratch = jshg_arena(scratch_mem, sizeof scratch_mem);
         JshgDec   d;
         jshg_dec_init(&d, deep, strlen(deep), &perm, &scratch);
         jshg_dec_finish(&d); // the scan is lazy, so make it run

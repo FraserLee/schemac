@@ -124,7 +124,11 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     bool any_optional = false;
     for (int32_t i = 0; i < t->st.n; i++)
         any_optional |= !t->st.fields[i].required;
-    if (any_optional) sb_fmt(n->b, "%sint first = 1;\n", ind);
+    // keep_raw merges undeclared members afterwards, so it needs the comma
+    // bookkeeping too.
+    if (any_optional || t->st.keep_raw)
+        sb_fmt(n->b, "%sint first = 1;\n", ind);
+    bool track_first = any_optional || t->st.keep_raw;
 
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f     = &t->st.fields[i];
@@ -134,7 +138,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             sb_fmt(n->b, "%sif (%S.present & %S_%S_HAS_%S) {\n", ind, v,
                    n->screaming, up, jshg_screaming(n->a, f->cname));
 
-        if (any_optional) {
+        if (track_first) {
             sb_fmt(n->b, "%Sif (!first) %S_putc(e, ',');\n", inner, n->lower);
             sb_fmt(n->b, "%Sfirst = 0;\n", inner);
         } else if (i) {
@@ -173,7 +177,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                        ind, n->screaming, v, n->screaming);
             sb_cstr(n->b, "#endif\n");
         }
-        if (any_optional) {
+        if (track_first) {
             sb_fmt(n->b, "%s    if (!first) %S_putc(e, ',');\n", ind, n->lower);
             sb_fmt(n->b, "%s    first = 0;\n", ind);
         } else if (t->st.n) {
@@ -184,6 +188,22 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         encode_value(n, t->st.extra, join(n, "$.extra.v[i].v", v, (Str){0}),
                      deep.p);
         sb_fmt(n->b, "%s}\n", ind);
+    }
+
+    // Whatever the schema did not declare comes back from the kept bytes, so
+    // an open object survives a round trip instead of being stripped.
+    if (t->st.keep_raw) {
+        sb_fmt(n->b, "%sstatic const char *const declared[] = {", ind);
+        for (int32_t i = 0; i < t->st.n; i++)
+            sb_fmt(n->b, "%s\"%S\"", i ? ", " : "", t->st.fields[i].json);
+        sb_fmt(n->b, "%s};\n", t->st.n ? "" : "0");
+        sb_fmt(n->b, "%sstatic const uint32_t declared_n[] = {", ind);
+        for (int32_t i = 0; i < t->st.n; i++)
+            sb_fmt(n->b, "%s%d", i ? ", " : "", (int)t->st.fields[i].json.n);
+        sb_fmt(n->b, "%s};\n", t->st.n ? "" : "0");
+        sb_fmt(n->b, "%s%S_enc_raw_except(e, %S.raw, declared, declared_n, %d,"
+                     " &first);\n",
+               ind, n->lower, v, (int)t->st.n);
     }
 
     sb_fmt(n->b, "%s%S_putc(e, '}');\n", ind, n->lower);

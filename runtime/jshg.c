@@ -866,6 +866,12 @@ uint64_t jshg_peek_keys(JshgDec *d, const char *const *keys,
                 seen |= UINT64_C(1) << j;
         jshg_skip(d);
         jshg_ws(d);
+
+        // Every key is accounted for; the rest cannot change the answer, and
+        // the cursor is restored either way.
+        uint64_t all = n_keys == 64 ? ~UINT64_C(0)
+                                    : (UINT64_C(1) << n_keys) - 1;
+        if (seen == all) break;
         if (i + 1 < n) jshg_byte(d, ',');
     }
     jshg_release(d, m);
@@ -1154,6 +1160,71 @@ static void check_span(JshgRaw r)
     }
 }
 #endif
+
+void jshg_enc_raw_except(JshgEnc *e, JshgRaw r, const char *const *skip,
+                         const uint32_t *lens, uint32_t n_skip, int *first)
+{
+    const char *p = r.p, *end = r.p + r.n;
+
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    if (p >= end || *p != '{') return; // not an object: nothing to merge
+    p++;
+
+    for (;;) {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+        if (p >= end || *p == '}') return;
+
+        if (*p != '"') return;
+        const char *key = p + 1;
+        p++;
+        while (p < end && *p != '"') p += (*p == '\\' && p + 1 < end) ? 2 : 1;
+        uint32_t key_n = (uint32_t)(p - key);
+        if (p < end) p++;
+
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+        if (p >= end || *p != ':') return;
+        p++;
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+
+        // Find this member's extent without decoding it.
+        const char *val = p;
+        int         depth = 0;
+        for (; p < end; p++) {
+            if (*p == '"') {
+                p++;
+                while (p < end && *p != '"') p += (*p == '\\' && p + 1 < end) ? 2 : 1;
+                continue;
+            }
+            if (*p == '{' || *p == '[') depth++;
+            else if (*p == '}' || *p == ']') {
+                if (depth == 0) break;
+                depth--;
+            } else if (*p == ',' && depth == 0) {
+                break;
+            }
+        }
+
+        bool declared = false;
+        for (uint32_t i = 0; i < n_skip; i++)
+            if (key_n == lens[i] && memcmp(key, skip[i], key_n) == 0) declared = true;
+
+        if (!declared) {
+            if (!*first) jshg_putc(e, ',');
+            *first = 0;
+            jshg_putc(e, '"');
+            jshg_put(e, key, key_n);
+            jshg_put(e, "\":", 2);
+            jshg_enc_raw(e, (JshgRaw){val, (uint32_t)(p - val)});
+        }
+
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+        if (p < end && *p == ',') {
+            p++;
+            continue;
+        }
+        return;
+    }
+}
 
 void jshg_enc_raw(JshgEnc *e, JshgRaw r)
 {

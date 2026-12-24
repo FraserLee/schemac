@@ -37,8 +37,8 @@ static char perm_mem[1 << 22], scratch_mem[1 << 22];
 static char buf[1 << 16];
 
 #define LOAD(text)                                                             \
-    McpArena perm    = {perm_mem, perm_mem + sizeof perm_mem};                  \
-    McpArena scratch = {scratch_mem, scratch_mem + sizeof scratch_mem};         \
+    McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);                  \
+    McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);         \
     size_t   len     = strlen(text);                                           \
     memcpy(buf, (text), len + 1)
 
@@ -219,8 +219,8 @@ static void test_near_miss_key_is_unknown(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        McpArena perm    = {perm_mem, perm_mem + sizeof perm_mem};
-        McpArena scratch = {scratch_mem, scratch_mem + sizeof scratch_mem};
+        McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
+        McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
         const char *msg = "{\"nQme\":\"x\",\"inputSchema\":{\"type\":\"object\"}}";
         size_t   n = strlen(msg);
         memcpy(buf, msg, n + 1);
@@ -239,8 +239,8 @@ static void test_missing_required_member(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        McpArena perm    = {perm_mem, perm_mem + sizeof perm_mem};
-        McpArena scratch = {scratch_mem, scratch_mem + sizeof scratch_mem};
+        McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
+        McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
         const char *msg = "{\"title\":\"no name or schema here\"}";
         size_t   n = strlen(msg);
         memcpy(buf, msg, n + 1);
@@ -268,8 +268,8 @@ static void test_rejects_malformed(void)
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {
-            McpArena perm    = {perm_mem, perm_mem + sizeof perm_mem};
-            McpArena scratch = {scratch_mem, scratch_mem + sizeof scratch_mem};
+            McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
+            McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
             size_t   n       = strlen(bad[i]);
             memcpy(buf, bad[i], n + 1);
             McpTool tool = {0};
@@ -327,8 +327,8 @@ static void test_roundtrip_tool(void)
     // Re-decoding what we wrote gives back the same values. Byte equality with
     // the input is not the claim: declared members are written in schema order
     // and whitespace is gone.
-    McpArena p2 = {perm_mem, perm_mem + sizeof perm_mem};
-    McpArena s2 = {scratch_mem, scratch_mem + sizeof scratch_mem};
+    McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
+    McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
     McpTool back = {0};
     mcp_decode_tool(again, need, &p2, &s2, &back);
@@ -340,6 +340,45 @@ static void test_roundtrip_tool(void)
     // The opaque bag survived the round trip intact.
     CHECK(back.present & MCP_TOOL_HAS_META);
     CHECK(raweq(back._meta, "{\"trace\":\"a\\nb\"}"));
+}
+
+static void test_open_object_survives_a_round_trip(void)
+{
+    // An open object's undeclared members have to come back. A proxy that
+    // re-encoded a tools/list response was stripping every tool's parameter
+    // schema, which is the whole point of keeping the bytes.
+    const char *msg =
+        "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\","
+        "\"properties\":{\"loc\":{\"type\":\"string\"}},"
+        "\"required\":[\"loc\"]}}";
+    LOAD(msg);
+
+    McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+
+    size_t need = mcp_encode_tool(&tool, out, sizeof out);
+    out[need] = 0;
+
+    CHECK(strstr(out, "\"properties\"") != NULL);
+    CHECK(strstr(out, "\"loc\"") != NULL);
+    CHECK(strstr(out, "\"required\"") != NULL);
+
+    // The declared member is written once: it comes from the struct, and the
+    // merge skips it in the kept bytes. (A second "type" belongs to the nested
+    // property, which is a different object.)
+    int object_types = 0;
+    for (const char *q = out; (q = strstr(q, "\"type\":\"object\"")); q++)
+        object_types++;
+    CHECK(object_types == 1);
+
+    // What comes back decodes to the same thing.
+    McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
+    McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
+    memcpy(again, out, need + 1);
+    McpTool back = {0};
+    mcp_decode_tool(again, need, &p2, &s2, &back);
+    CHECK(streq(back.name, "t"));
+    CHECK(strstr(back.inputSchema.raw.p, "properties") != NULL);
 }
 
 static void test_roundtrip_union_and_array(void)
@@ -356,8 +395,8 @@ static void test_roundtrip_union_and_array(void)
     size_t need = mcp_encode_call_tool_result(&r, out, sizeof out);
     out[need] = 0;
 
-    McpArena p2 = {perm_mem, perm_mem + sizeof perm_mem};
-    McpArena s2 = {scratch_mem, scratch_mem + sizeof scratch_mem};
+    McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
+    McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
     McpCallToolResult back = {0};
     mcp_decode_call_tool_result(again, need, &p2, &s2, &back);
@@ -424,6 +463,8 @@ int main(void)
     test_open_object_keeps_its_bytes();
     current_test = "test_roundtrip_tool";
     test_roundtrip_tool();
+    current_test = "test_open_object_survives_a_round_trip";
+    test_open_object_survives_a_round_trip();
     current_test = "test_roundtrip_union_and_array";
     test_roundtrip_union_and_array();
     current_test = "test_encoder_reports_length_without_writing";

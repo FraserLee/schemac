@@ -36,8 +36,8 @@ static char perm_mem[1 << 20], scratch_mem[1 << 20];
 static char buf[4096], out[4096];
 
 #define LOAD(text)                                                             \
-    ExArena perm    = {perm_mem, perm_mem + sizeof perm_mem};                   \
-    ExArena scratch = {scratch_mem, scratch_mem + sizeof scratch_mem};          \
+    ExArena perm = ex_arena(perm_mem, sizeof perm_mem);                   \
+    ExArena scratch = ex_arena(scratch_mem, sizeof scratch_mem);          \
     size_t  len     = strlen(text);                                            \
     memcpy(buf, (text), len + 1)
 
@@ -138,6 +138,17 @@ static int streq(ExStr s, const char *want)
     return s.n == strlen(want) && memcmp(s.p, want, s.n) == 0;
 }
 
+static void decode_short_tuple(void)
+{
+    ExArena p2 = ex_arena(perm_mem, sizeof perm_mem);
+    ExArena s2 = ex_arena(scratch_mem, sizeof scratch_mem);
+    const char *text = "[\"head\"]";
+    size_t n = strlen(text);
+    memcpy(buf, text, n + 1);
+    ExTuple bad = {0};
+    ex_decode_tuple(buf, n, &p2, &s2, &bad);
+}
+
 static void test_tuple(void)
 {
     // prefixItems fixes the leading positions; `items` types what follows.
@@ -156,15 +167,7 @@ static void test_tuple(void)
     CHECK(strcmp(out, "[\"head\",7,true,false]") == 0);
 
     // The fixed positions are not optional.
-    REJECTS(({
-        ExArena p2 = {.beg = perm_mem, .end = perm_mem + sizeof perm_mem};
-        ExArena s2 = {.beg = scratch_mem, .end = scratch_mem + sizeof scratch_mem};
-        const char *short_tuple = "[\"head\"]";
-        size_t n = strlen(short_tuple);
-        memcpy(buf, short_tuple, n + 1);
-        ExTuple bad = {0};
-        ex_decode_tuple(buf, n, &p2, &s2, &bad);
-    }));
+    REJECTS(decode_short_tuple());
     CHECK(last_err == EX_ERR_MISSING);
 }
 

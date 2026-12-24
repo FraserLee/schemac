@@ -35,8 +35,8 @@ static char buf[1 << 16];
 
 static JsSchema decode(const char *text)
 {
-    JsArena perm    = {.beg = perm_mem, .end = perm_mem + sizeof perm_mem};
-    JsArena scratch = {.beg = scratch_mem, .end = scratch_mem + sizeof scratch_mem};
+    JsArena perm = js_arena(perm_mem, sizeof perm_mem);
+    JsArena scratch = js_arena(scratch_mem, sizeof scratch_mem);
     size_t  n       = strlen(text);
     memcpy(buf, text, n + 1);
 
@@ -84,9 +84,8 @@ int main(void)
         fclose(f);
         buf[n] = 0;
 
-        JsArena perm    = {.beg = perm_mem, .end = perm_mem + sizeof perm_mem};
-        JsArena scratch = {.beg = scratch_mem,
-                           .end = scratch_mem + sizeof scratch_mem};
+        JsArena perm = js_arena(perm_mem, sizeof perm_mem);
+        JsArena scratch = js_arena(scratch_mem, sizeof scratch_mem);
         JsSchema s = {0};
         js_decode_schema(buf, n, &perm, &scratch, &s);
         CHECK(s.kind == JS_SCHEMA_OBJECT);

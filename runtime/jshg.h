@@ -62,6 +62,13 @@ struct JshgArena {
     void  *grow_ctx;
 };
 
+// An arena over memory you already have. Worth having because the struct grew
+// an optional growth hook, and writing it out positionally now warns.
+static inline JshgArena jshg_arena(void *mem, size_t n)
+{
+    return (JshgArena){.beg = (char *)mem, .end = (char *)mem + n};
+}
+
 static inline void *jshg_alloc(JshgArena *a, size_t size, size_t align, size_t n)
 {
     size_t want = size * n;
@@ -264,5 +271,15 @@ void jshg_enc_bytes (JshgEnc *e, JshgBytes b);
 // Under validation it is scanned first, and a malformed span goes to the
 // failure hook like anything else malformed.
 void jshg_enc_raw   (JshgEnc *e, JshgRaw r);
+
+// Splices the members of a raw object except those named in `skip`, which are
+// the ones the struct carries in fields of its own and has already written.
+// `first` tracks whether a comma is owed, and is updated.
+//
+// This is what makes an open object's kept bytes lossless: the members the
+// schema declared come from the struct, so edits to them are honoured, and
+// everything else survives exactly as it arrived.
+void jshg_enc_raw_except (JshgEnc *e, JshgRaw r, const char *const *skip,
+                          const uint32_t *lens, uint32_t n_skip, int *first);
 
 #endif
