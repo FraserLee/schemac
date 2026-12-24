@@ -1,0 +1,33 @@
+{
+    "$id": "https://example.com/undecided",
+    "title": "Reply",
+    "description": "Branches the document cannot tell apart, so the generator asks the caller to choose rather than guessing.",
+    "type": "object",
+    "properties": {
+        "result": {
+            "oneOf": [
+                {"$ref": "#/$defs/Plain"},
+                {"$ref": "#/$defs/Detailed"}
+            ]
+        }
+    },
+    "required": ["result"],
+    "additionalProperties": false,
+
+    "$defs": {
+        "Plain": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "additionalProperties": false
+        },
+        "Detailed": {
+            "description": "Every member optional and shared with Plain, so {\"text\":\"ok\"} is both.",
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "note": {"type": "string"}
+            },
+            "additionalProperties": false
+        }
+    }
+}
