@@ -22,13 +22,8 @@
 extern "C" {
 #endif
 
-#if defined(JS_H) && !defined(JS_H_Js)
-#error "JS_H is already defined by a header whose name differs only in case"
-#endif
-
-#ifndef JS_H
-#define JS_H
-#define JS_H_Js
+#ifndef SCHEMAC_JS_H
+#define SCHEMAC_JS_H
 
 #include <stdint.h>
 #include <stddef.h>
@@ -509,7 +504,7 @@ void js_enc_fail(const char *what, enum JsErr err);
 #  define JS__ENC_FAIL(what, err) js_enc_fail((what), (err))
 #endif
 
-#endif // JS_H
+#endif // SCHEMAC_JS_H
 
 #ifdef JS_DEFAULTS
 #ifndef JS_DEFAULTS_DECLARED

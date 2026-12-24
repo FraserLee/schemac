@@ -851,13 +851,8 @@ Str emit_header(Ir *ir, Arena *a)
         e.screaming, e.screaming, lower, lower,
         e.screaming, e.screaming, e.screaming, e.screaming);
 
-    // Detect include-guard collisions between names differing only in case.
-    sb_fmt(&e.b, "#if defined(%S_H) && !defined(%S_H_%S)\n", e.screaming,
-           e.screaming, e.module);
-    sb_fmt(&e.b, "#error \"%S_H is already defined by a header whose name "
-                 "differs only in case\"\n#endif\n\n", e.screaming);
-    sb_fmt(&e.b, "#ifndef %S_H\n#define %S_H\n#define %S_H_%S\n\n",
-           e.screaming, e.screaming, e.screaming, e.module);
+    sb_fmt(&e.b, "#ifndef SCHEMAC_%S_H\n#define SCHEMAC_%S_H\n\n",
+           e.screaming, e.screaming);
     sb_fmt(&e.b, "#include <stdint.h>\n#include <stddef.h>\n\n");
 
     // Build public declarations first to find which span types they need.
@@ -934,7 +929,7 @@ Str emit_header(Ir *ir, Arena *a)
                  "#  define %S__ENC_FAIL(what, err) %S_enc_fail((what), (err))\n"
                  "#endif\n", e.screaming, e.screaming, lower);
 
-    sb_fmt(&e.b, "\n#endif // %S_H\n\n", e.screaming);
+    sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
     sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n#ifndef %S_DEFAULTS_DECLARED\n"
                  "#define %S_DEFAULTS_DECLARED\n",
            e.screaming, e.screaming, e.screaming);
