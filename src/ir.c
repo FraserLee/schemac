@@ -19,23 +19,24 @@ typedef struct DedupSlot {
     TypeId   id;
 } DedupSlot;
 
-Ir ir_new(Arena *a, Str prefix, int32_t cap)
+// Big enough for any schema anyone has pointed this at, and a flat 6 MB of a
+// reservation that is already larger -- so it is a constant rather than a knob.
+enum { IR_CAP = 1 << 15, IR_SLOTS = IR_CAP * 4 }; // load factor well under half
+
+Ir ir_new(Arena *a, Str prefix)
 {
-    Ir ir = {
-        .a        = a,
-        .prefix   = prefix,
-        .cap      = cap,
-        .types    = New(a, Type, cap),
-        .slot_cap = cap * 4, // keep the load factor well under half
+    return (Ir){
+        .a      = a,
+        .prefix = prefix,
+        .types  = New(a, Type, IR_CAP),
+        .slots  = New(a, DedupSlot, IR_SLOTS),
+        .n      = 1, // index 0 is NO_TYPE
     };
-    ir.slots = New(a, DedupSlot, ir.slot_cap);
-    ir.n     = 1; // index 0 is NO_TYPE
-    return ir;
 }
 
 TypeId ir_add(Ir *ir, TypeKind kind)
 {
-    if (ir->n >= ir->cap) die("type table full (%d); schema far larger than expected", ir->cap);
+    if (ir->n >= IR_CAP) die("type table full (%d); schema far larger than expected", IR_CAP);
     TypeId id = (TypeId)ir->n++;
     ir->types[id] = (Type){.kind = kind};
     return id;
@@ -51,7 +52,7 @@ Type *ir_at(Ir *ir, TypeId id)
 
 static int32_t slot_of(Ir *ir, Str canonical, uint64_t h)
 {
-    int32_t mask = ir->slot_cap - 1;
+    int32_t mask = IR_SLOTS - 1;
     int32_t i    = (int32_t)(h & (uint64_t)mask);
     for (;;) {
         DedupSlot *s = &ir->slots[i];

@@ -142,19 +142,17 @@ typedef struct {
 // the life of the run.
 typedef struct {
     Type     *types;
-    int32_t   n, cap;
+    int32_t   n;
     Arena    *a;
 
     // Structural dedup: canonical subschema text -> TypeId.
     struct DedupSlot *slots;
-    int32_t   slot_cap;
 
     Str         prefix;
-    const char *source; // the schema it came from
     Str         command; // the argv that produced it, for the header
 } Ir;
 
-Ir      ir_new      (Arena *a, Str prefix, int32_t cap);
+Ir      ir_new      (Arena *a, Str prefix);
 TypeId  ir_add      (Ir *ir, TypeKind kind);
 Type   *ir_at       (Ir *ir, TypeId id);
 
