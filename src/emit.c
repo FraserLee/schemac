@@ -903,8 +903,6 @@ Str emit_header(Ir *ir, Arena *a)
     Sb outer = e.b;
     e.b = sb_new(a);
 
-    emit_banner(&e, "types");
-
     // Forward-declare cycle members; emit_deps orders the remaining definitions.
     bool cycles = false;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
@@ -955,6 +953,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_str(&pub, defs);
     Str  types = sb_done(&pub, a);
     bool ints  = uses_stdint(types);
+    emit_banner(&e, "types");
     if (ints) sb_cstr(&e.b, "#include <stdint.h>\n\n");
     sb_str(&e.b, types);
 
