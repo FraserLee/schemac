@@ -16,14 +16,29 @@ TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_choose build/extras build/meta build/two_headers
 
-.PHONY: all check clean
+.PHONY: all check clean bootstrap
 all: build/schemac
 
 build:
 	@mkdir -p build
 
-build/schemac: $(SRC) $(RUNTIME) | build
+build/schemac: $(SRC) $(RUNTIME) src/js.h | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
+
+# schemac reads a schema through a header it generated itself, from the dialect
+# below: 2020-12 plus the four keywords it understands beyond the spec. src/js.h
+# is tracked because building the generator needs it and generating it needs the
+# generator. This closes the loop -- it regenerates with the binary just built
+# and fails if what is committed has drifted, leaving the new copy in the tree.
+DIALECT := schemas/schemac-dialect.json
+META    := $(wildcard schemas/json-schema-2020-12/*.json)
+
+bootstrap: build/schemac
+	./build/schemac -p Js -o src $(addprefix -r ,$(META)) $(DIALECT)
+	@git diff --quiet -- src/js.h \
+		&& echo "bootstrap: src/js.h reproduces" \
+		|| { echo "bootstrap: src/js.h was stale, and has been regenerated" >&2; \
+		     exit 1; }
 
 build/test_%: tests/test_%.c $(LIB) | build
 	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ $< $(LIB)
@@ -67,16 +82,8 @@ build/ex.h: build/schemac tests/extras.json
 build/extras: tests/extras.c build/ex.h
 	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/extras.c
 
-# The JSON Schema 2020-12 meta-schema: $id, relative $ref across documents,
-# $dynamicRef, recursion, and a type array naming object.
-META := $(wildcard schemas/json-schema-2020-12/meta-*.json)
-
-build/js.h: build/schemac schemas/json-schema-2020-12/schema.json $(META)
-	./build/schemac -p Js -o build $(addprefix -r ,$(META)) \
-		schemas/json-schema-2020-12/schema.json
-
-build/meta: tests/meta.c build/js.h
-	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/meta.c
+build/meta: tests/meta.c src/js.h
+	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ tests/meta.c
 
 # Two generated headers in one translation unit, with nothing of either
 # leaking into it beyond the entry points and the failure hooks.

@@ -1,0 +1,46 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemac.invalid/schema",
+    "$dynamicAnchor": "meta",
+
+    "title": "The dialect schemac compiles",
+    "$comment": "2020-12 plus the four extension keywords schemac reads. Declared here rather than in the vendored meta-schema so those files stay byte-identical to what json-schema.org publishes. This document is indexed first, so its $dynamicAnchor wins and every nested subschema position gets these keywords too.",
+
+    "allOf": [{"$ref": "https://json-schema.org/draft/2020-12/schema"}],
+    "type": ["object", "boolean"],
+
+    "properties": {
+        "nullable": {
+            "$comment": "OpenAPI 3.0. A member may hold null as well as its declared type.",
+            "type": "boolean",
+            "default": false
+        },
+        "discriminator": {
+            "$comment": "OpenAPI 3.0. Names the member that says which branch of a union this is. Written either as that member's name or as the full object.",
+            "anyOf": [
+                {"type": "string"},
+                {
+                    "type": "object",
+                    "properties": {
+                        "propertyName": {"type": "string"},
+                        "mapping": {
+                            "type": "object",
+                            "additionalProperties": {"type": "string"}
+                        }
+                    },
+                    "required": ["propertyName"]
+                }
+            ]
+        },
+        "x-kubernetes-int-or-string": {
+            "$comment": "A CRD-derived schema marks an integer-or-string union with this rather than with anyOf.",
+            "type": "boolean",
+            "default": false
+        },
+        "x-kubernetes-preserve-unknown-fields": {
+            "$comment": "Keep undeclared members verbatim, the way additionalProperties: true would.",
+            "type": "boolean",
+            "default": false
+        }
+    }
+}
