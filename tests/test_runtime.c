@@ -499,6 +499,15 @@ static void test_keep_covers_base64(void)
     CHECK(memcmp(raw.p, text, raw.n) == 0);
 }
 
+static void test_retained_keys_outlive_scratch(void)
+{
+    // An escaped key is unescaped in scratch; a retained one must not stay there.
+    WITH("\"a\\nb\"", d);
+    const char *k = schemac__key_cstr(&d, schemac__key(&d));
+    CHECK(strcmp(k, "a\nb") == 0);
+    CHECK(k < scratch_mem || k >= scratch_mem + sizeof scratch_mem);
+}
+
 static size_t scan_scratch(const char *text)
 {
     WITH(text, d);
@@ -692,6 +701,7 @@ int main(void)
     test_bytes_roundtrip();
     test_keep_decodes_without_rewriting();
     test_keep_covers_base64();
+    test_retained_keys_outlive_scratch();
     test_scratch_is_sized_by_containers();
     test_scratch_is_sized_by_nesting();
     test_accepts_just_under_the_depth_limit();

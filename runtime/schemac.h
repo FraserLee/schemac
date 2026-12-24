@@ -214,14 +214,11 @@ static inline void schemac__keep_end(struct Schemac__Dec *d)
 //#end
 
 //#opt schemac__key_cstr
-// NUL-terminate a key, copying to perm if its input region must be preserved.
+// Copy a key to perm as a C string. Escaped keys live in scratch, and others
+// may lie in a preserved region.
 static inline const char *schemac__key_cstr(struct Schemac__Dec *d,
                                            struct SchemacStr k)
 {
-    if (!d->keep_depth) {
-        k.p[k.n] = '\0';
-        return k.p;
-    }
     char *copy = SCHEMAC__NEW(d->perm, char, k.n + 1);
     memcpy(copy, k.p, k.n);
     copy[k.n] = '\0';
