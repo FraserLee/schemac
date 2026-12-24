@@ -198,6 +198,14 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     }
 
     sb_fmt(d->b, "%s    uint32_t n = %S_count(d);\n", ind, d->lower);
+    if (t->st.extra != NO_TYPE) {
+        // Sized by the object's own member count: an upper bound on the ones
+        // the schema did not name, reached in one pass with nothing to grow.
+        sb_fmt(d->b, "%s    %S.extra.n = 0;\n", ind, lv);
+        sb_fmt(d->b, "%s    %S.extra.v = n ? %S_NEW(d->perm,"
+                     " typeof(*%S.extra.v), n) : NULL;\n",
+               ind, lv, d->screaming, lv);
+    }
     if (n_required)
         sb_fmt(d->b, "#if %S_VALIDATE\n%s    uint64_t seen = 0;\n#endif\n",
                d->screaming, ind);
@@ -281,9 +289,15 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // An unknown key is skipped, not rejected: omitting additionalProperties is
     // the norm rather than a statement about what may appear.
     if (t->st.extra != NO_TYPE) {
-        sb_fmt(d->b, "%s            /* additionalProperties are collected"
-                     " separately */\n", ind);
-        sb_fmt(d->b, "%s            %S_skip(d);\n", ind, d->lower);
+        // jshg_key does not terminate its result, because peeking at a union's
+        // keys must not write to the buffer. Here the member is being kept, so
+        // the closing quote becomes its terminator.
+        sb_fmt(d->b, "%s            k.p[k.n] = '\\0';\n", ind);
+        sb_fmt(d->b, "%s            %S.extra.v[%S.extra.n].k = k;\n", ind, lv, lv);
+        decode_into(d, t->st.extra,
+                    fmt(d, "$.extra.v[@.extra.n].v", lv, lv),
+                    fmt(d, "$            ", str_from(ind), (Str){0}).p);
+        sb_fmt(d->b, "%s            %S.extra.n++;\n", ind, lv);
     } else if (t->st.closed) {
         sb_fmt(d->b, "#if %S_VALIDATE\n"
                      "%s            %S_FAIL(k.p, %S_ERR_UNKNOWN);\n"

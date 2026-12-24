@@ -39,6 +39,7 @@ typedef enum {
     JSHG_ERR_RANGE,
     JSHG_ERR_AMBIGUOUS, // a union whose branch could not be determined
     JSHG_ERR_SPACE, // the arena ran out
+    JSHG_ERR_DUPLICATE, // a member would be written twice
 } JshgErr;
 
 // Supplied by the caller; may log, longjmp, or abort, but must not return
@@ -215,6 +216,11 @@ void jshg_enc_f64   (JshgEnc *e, double v);
 void jshg_enc_bytes (JshgEnc *e, JshgBytes b);
 // Splices an undecoded span. Insignificant whitespace is dropped on the way so
 // that a span carrying newlines cannot break a line-delimited transport.
+//
+// A span that came from a decode is well formed by construction, but one can
+// also be built by hand, in which case splicing it would emit invalid JSON.
+// Under validation it is scanned first, and a malformed span goes to the
+// failure hook like anything else malformed.
 void jshg_enc_raw   (JshgEnc *e, JshgRaw r);
 
 #endif

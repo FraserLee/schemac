@@ -170,7 +170,7 @@ static void scan_value(Scan *s)
 
         // Reserve this container's slot before descending, so the counts come
         // out in the order the parser will ask for them.
-        if (s->n == s->cap) { JSHG_FAIL(s->p, JSHG_ERR_SPACE); return; }
+        if (s->out && s->n == s->cap) { JSHG_FAIL(s->p, JSHG_ERR_SPACE); return; }
         uint32_t slot = s->n++;
         uint32_t len  = 0;
 
@@ -197,7 +197,7 @@ static void scan_value(Scan *s)
                 break;
             }
         }
-        s->out[slot] = len;
+        if (s->out) s->out[slot] = len;
         s->depth--;
         return;
     }
@@ -722,6 +722,13 @@ void jshg_enc_bytes(JshgEnc *e, JshgBytes b)
 
 void jshg_enc_raw(JshgEnc *e, JshgRaw r)
 {
+#if JSHG_VALIDATE
+    Scan check = {.p = r.p, .end = r.p + r.n, .base = r.p};
+    scan_value(&check);
+    scan_ws(&check);
+    if (check.p != check.end) JSHG_FAIL(check.p, JSHG_ERR_SYNTAX);
+#endif
+
     // Dropping insignificant whitespace keeps a spliced span from carrying a
     // newline into a line-delimited transport.
     int in_string = 0;

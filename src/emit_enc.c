@@ -140,6 +140,19 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
     if (t->st.extra != NO_TYPE) {
         sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.extra.n; i++) {\n", ind, v);
+        // An extra key that repeats a declared member would put that member in
+        // the output twice; RFC 8259 leaves the result up to whoever reads it.
+        if (t->st.n) {
+            sb_fmt(n->b, "#if %S_VALIDATE\n", n->screaming);
+            for (int32_t f = 0; f < t->st.n; f++)
+                sb_fmt(n->b, "%s    if (%S.extra.v[i].k.n == %d &&"
+                             " memcmp(%S.extra.v[i].k.p, \"%S\", %d) == 0)\n"
+                             "%s        %S_FAIL(%S.extra.v[i].k.p, %S_ERR_DUPLICATE);\n",
+                       ind, v, (int)t->st.fields[f].json.n, v,
+                       t->st.fields[f].json, (int)t->st.fields[f].json.n,
+                       ind, n->screaming, v, n->screaming);
+            sb_cstr(n->b, "#endif\n");
+        }
         if (any_optional) {
             sb_fmt(n->b, "%s    if (!first) %S_putc(e, ',');\n", ind, n->lower);
             sb_fmt(n->b, "%s    first = 0;\n", ind);
@@ -148,8 +161,8 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         }
         sb_fmt(n->b, "%s    %S_enc_str(e, %S.extra.v[i].k);\n", ind, n->lower, v);
         sb_fmt(n->b, "%s    %S_putc(e, ':');\n", ind, n->lower);
-        encode_value(n, ir_at(n->ir, t->st.extra)->map.val,
-                     join(n, "$.extra.v[i].v", v, (Str){0}), deep.p);
+        encode_value(n, t->st.extra, join(n, "$.extra.v[i].v", v, (Str){0}),
+                     deep.p);
         sb_fmt(n->b, "%s}\n", ind);
     }
 

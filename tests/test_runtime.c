@@ -208,6 +208,30 @@ static void test_raw_splices_compacted(void)
     CHECK(memchr(out, '\n', e.len) == NULL);
 }
 
+static void test_raw_validation(void)
+{
+    // A span that came from a decode is well formed by construction, but one
+    // can be built by hand, and splicing a malformed one would emit invalid
+    // JSON.
+    char    sink[64];
+    JshgEnc ok = {sink, sizeof sink, 0};
+    jshg_enc_raw(&ok, (JshgRaw){"{\"a\": [1, 2]}", 13});
+    CHECK(ok.len == 11); // whitespace dropped on the way through
+
+    const char *bad[] = {"{\"a\":}", "{\"a\":1", "[1,2] junk"};
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        checks++;
+        trapped = 1;
+        if (setjmp(trap) == 0) {
+            JshgEnc e = {sink, sizeof sink, 0};
+            jshg_enc_raw(&e, (JshgRaw){bad[i], (uint32_t)strlen(bad[i])});
+            failures++;
+            fprintf(stderr, "\n  spliced a malformed span: %s", bad[i]);
+        }
+        trapped = 0;
+    }
+}
+
 static void test_bytes_roundtrip(void)
 {
     for (uint32_t n = 0; n <= 6; n++) {
@@ -273,6 +297,7 @@ int main(void)
     test_encoder_escapes();
     test_encoder_numbers();
     test_raw_splices_compacted();
+    test_raw_validation();
     test_bytes_roundtrip();
     test_rejects();
 

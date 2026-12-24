@@ -243,9 +243,11 @@ static void emit_struct(E *e, TypeId id)
         sb_ch(&e->b, '\n');
     }
     if (t->st.extra != NO_TYPE) {
-        sb_cstr(&e->b, "\n    // additionalProperties\n    ");
+        // Members the schema did not name, typed by additionalProperties.
+        sb_fmt(&e->b, "\n    struct { struct { %SStr k; ", e->prefix);
         emit_ref(e, t->st.extra, "    ");
-        sb_cstr(&e->b, " extra;\n");
+        sb_fmt(&e->b, " %sv; } *v; uint32_t n; } extra;\n",
+               jshg_indirect(e->ir, t->st.extra) ? "*" : "");
     }
     if (t->st.keep_raw)
         sb_fmt(&e->b, "\n    // the whole object, for lossless echo\n"

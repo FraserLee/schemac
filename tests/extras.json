@@ -1,0 +1,21 @@
+{"$defs":{
+  "Labelled": {
+    "description": "Declared members alongside a typed additionalProperties, which MCP has no example of.",
+    "type": "object",
+    "properties": {"name": {"type": "string"}},
+    "required": ["name"],
+    "additionalProperties": {"type": "string"}
+  },
+  "Bounded": {
+    "type": "object",
+    "properties": {
+      "score": {"type": "integer", "minimum": 1, "maximum": 10},
+      "tags":  {"type": "array", "items": {"type": "string"},
+                "minItems": 1, "maxItems": 3},
+      "small": {"type": "integer", "format": "int32"},
+      "when":  {"type": "integer", "format": "unix-time"},
+      "maybe": {"type": ["string", "null"]}
+    },
+    "required": ["score"]
+  }
+}}
