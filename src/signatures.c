@@ -128,21 +128,21 @@ static void params(Sb *b, Sig *g, const char *sep)
 
 // Take the first layout whose lines all fit: everything on one line; the
 // parameters on one indented line; one per line under the first; one per
-// indented line. Wrapped definitions close with "\n) {", as do declarations
-// that break after the '('.
+// indented line. The closer gets its own line only when the '(' ends one.
 static void layout(Sb *b, Arena *a, Sig *g)
 {
     const char *close = g->body ? " {" : ";";
+    ptrdiff_t   tail  = 1 + (ptrdiff_t)strlen(close);
     ptrdiff_t   all = 0, widest = 0; // the joined parameters; the widest aligned
     for (int32_t k = 0; k < g->n; k++) {
         bool      end = k == g->n - 1;
-        ptrdiff_t w   = g->par[k].n + (end ? 2 * !g->body : 1);
+        ptrdiff_t w   = g->par[k].n + (end ? tail : 1);
         all += g->par[k].n + 2 * !end;
         if (w > widest) widest = w;
     }
 
     sb_str(b, g->head);
-    if (g->head.n + all + 1 + (ptrdiff_t)strlen(close) <= COLS) {
+    if (g->head.n + all + tail <= COLS) {
         params(b, g, ", ");
         sb_ch(b, ')');
         sb_cstr(b, close);
@@ -155,7 +155,7 @@ static void layout(Sb *b, Arena *a, Sig *g)
         sb_cstr(&pad, ",\n");
         for (ptrdiff_t k = 0; k < g->head.n; k++) sb_ch(&pad, ' ');
         params(b, g, sb_done(&pad, a).p);
-        sb_cstr(b, g->body ? "\n) {" : ");");
+        sb_fmt(b, ")%s", close);
     } else {
         sb_cstr(b, "\n    ");
         params(b, g, ",\n    ");

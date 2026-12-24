@@ -748,8 +748,7 @@ static void schemac__js_scan(struct Schemac__JsDec *d) {
                                                   char *buf,
                                                   size_t n,
                                                   struct JsArena *perm,
-                                                  struct JsArena *scratch
-) {
+                                                  struct JsArena *scratch) {
     *d = (struct Schemac__JsDec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
     };
@@ -2454,8 +2453,7 @@ void js_decode_schema(char *buf,
                       size_t n,
                       struct JsArena *perm,
                       struct JsArena *scratch,
-                      struct JsSchema *out
-) {
+                      struct JsSchema *out) {
     struct Schemac__JsDec d;
     schemac__js_dec_init(&d, buf, n, perm, scratch);
     schemac__js_dec_Schema(&d, out);
