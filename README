@@ -6,12 +6,17 @@ schemac -- JSON Schema to a zero-dependency C23 header
 writes out/mcp.h: structs, decoders and encoders over <stdint.h>, <stddef.h>
 and <string.h> and nothing else. It documents its own compile-time options,
 and `make types H=build/mcp.h` prints the structs and entry points alone --
-4,245 lines of 28,542, the rest the runtime embedded under the prefix.
+4,245 lines of 29,217, the rest the runtime embedded with them.
 
-    -p <prefix>   symbol and file prefix
+    -p <prefix>   prefix every generated name, and name the header
     -o <dir>      where to write
     -r <file>     another schema document, for its $id
     --dump-ir     print the lowered type table
+
+Without -p the header is named after the schema's file -- shape.json writes
+shape.h -- and the schema's own types keep the names it gave them. -p names
+both after the prefix instead: schema.json above needs that much, and two
+generated headers need it to share a translation unit.
 
 JSON Schema 2020-12, including $id, $anchor, $dynamicRef, and $ref across
 documents given with -r. Keywords that constrain a value without changing its
@@ -33,16 +38,16 @@ builds every schema there, one per feature:
         ]
     }
 
-    struct ShapeGeometry {
-        enum ShapeGeometryKind : uint8_t {
-            SHAPE_GEOMETRY_CIRCLE = 1,
-            SHAPE_GEOMETRY_RECT,
-            SHAPE_GEOMETRY_STRING,
+    struct Geometry {
+        enum GeometryKind : uint8_t {
+            GEOMETRY_CIRCLE = 1,
+            GEOMETRY_RECT,
+            GEOMETRY_STRING,
         } kind;
 
         union {
-            struct ShapeCircle circle;
-            struct ShapeRect rect;
+            struct Circle circle;
+            struct Rect rect;
             const char *string;
         };
     };
