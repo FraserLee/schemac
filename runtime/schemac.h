@@ -55,7 +55,7 @@ enum SchemacErr {
     SCHEMAC_ERR_RANGE,
     SCHEMAC_ERR_AMBIGUOUS, // a union whose branch could not be determined
     SCHEMAC_ERR_SPACE, // the arena ran out
-    SCHEMAC_ERR_DUPLICATE, // a member would be written twice
+    SCHEMAC_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
 };
 
 // Supplied by the caller; may log, longjmp, or abort, but must not return
@@ -115,6 +115,15 @@ static inline void *schemac_alloc(struct SchemacArena *a, size_t size,
 #define SCHEMAC__NEW(a, T, n) ((T *)schemac_alloc((a), sizeof(T), alignof(T), (n)))
 
 // --- decoding ----------------------------------------------------------------
+//
+// A member the schema declares may arrive once. Under SCHEMAC_VALIDATE a second
+// copy is refused with SCHEMAC_ERR_DUPLICATE rather than decoded over the first:
+// a struct has one place to put it, so taking the last would let a validating
+// proxy and the consumer behind it disagree about what the document said. Keys
+// the schema does not declare are not tracked -- a map's, and whatever an open
+// object keeps to echo back -- so duplicates there arrive as they were sent and
+// a map holds both entries. Without validation nothing is tracked and the last
+// copy wins, as JavaScript and most parsers do.
 
 // Where a container starts, and how many members it holds once it closes.
 // Keyed by position rather than by sequence, so a decoder that skips a region

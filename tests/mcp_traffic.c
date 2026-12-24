@@ -286,6 +286,40 @@ static void test_truncated_input_stays_in_bounds(void)
     }
 }
 
+// A member the schema declared, arriving twice. The bit that refuses it is the
+// one already tracking whether a required member arrived, so this is a test on
+// a bit the decoder was setting anyway.
+static void test_duplicate_declared_member(void)
+{
+    checks++;
+    trapped = 1;
+    if (setjmp(trap) == 0) {
+        LOAD("{\"name\":\"first\",\"name\":\"second\","
+             "\"inputSchema\":{\"type\":\"object\"}}");
+        struct McpTool tool = {0};
+        mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+        failures++;
+        fprintf(stderr, "\n  took %s from a member written twice", tool.name);
+    } else {
+        CHECK(last_err == MCP_ERR_DUPLICATE);
+    }
+    trapped = 0;
+}
+#else
+// Without validation nothing is tracked, so the second copy decodes over the
+// first and the struct keeps it. Documented at the decode entry points: the
+// trusting build takes the last, as JavaScript and most parsers do.
+static void test_duplicate_declared_member(void)
+{
+    LOAD("{\"name\":\"first\",\"name\":\"second\","
+         "\"inputSchema\":{\"type\":\"object\"}}");
+    struct McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    CHECK(strcmp(tool.name, "second") == 0);
+}
+#endif
+
+#if MCP_VALIDATE
 // An escaped key is unescaped into scratch rather than over the input, and
 // that copy must not drag the scanner across it.
 static void test_escaped_key(void)
@@ -348,6 +382,21 @@ static void test_open_object_keeps_its_bytes(void)
     // And the span is the input, not a second copy of it: keeping these bytes
     // costs the escaped value, not the length of the object.
     CHECK(tool.inputSchema.raw.p >= buf && tool.inputSchema.raw.p < buf + sizeof buf);
+}
+
+// The other half of the duplicate rule. A key the schema never declared has no
+// bit to collide with, so a duplicate of one is neither refused nor merged:
+// both copies stay in the span, in the order they arrived, and go back out that
+// way. The declared member beside them is still only allowed once.
+static void test_duplicate_undeclared_member_is_kept(void)
+{
+    LOAD("{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\","
+         "\"vendorThing\":1,\"vendorThing\":2}}");
+
+    struct McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    CHECK(raweq(tool.inputSchema.raw,
+                "{\"type\":\"object\",\"vendorThing\":1,\"vendorThing\":2}"));
 }
 
 // --- peak memory -------------------------------------------------------------
@@ -606,8 +655,12 @@ int main(void)
     current_test = "test_rejects_malformed";
     test_rejects_malformed();
 #endif
+    current_test = "test_duplicate_declared_member";
+    test_duplicate_declared_member();
     current_test = "test_open_object_keeps_its_bytes";
     test_open_object_keeps_its_bytes();
+    current_test = "test_duplicate_undeclared_member_is_kept";
+    test_duplicate_undeclared_member_is_kept();
     current_test = "test_peak_memory";
     test_peak_memory();
     current_test = "test_roundtrip_tool";

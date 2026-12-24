@@ -30,6 +30,20 @@ static Str fmt(D *d, const char *f, Str x, Str y)
     return sb_done(&b, d->a);
 }
 
+// A member bitmask, which reads as hex and not as the negative decimal that
+// sb_fmt's signed verb would make of anything with the top bit set.
+static Str hex64(D *d, uint64_t v)
+{
+    Sb b = sb_new(d->a);
+    sb_cstr(&b, "0x");
+    for (int32_t shift = 60; shift >= 0; shift -= 4) {
+        uint64_t nibble = (v >> shift) & 15;
+        if (!nibble && shift && b.len == 2) continue; // no leading zeroes
+        sb_ch(&b, "0123456789abcdef"[nibble]);
+    }
+    return sb_done(&b, d->a);
+}
+
 static Str dec_fn(D *d, TypeId id)
 {
     Type *t = ir_at(d->ir, id);
@@ -257,7 +271,9 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 
     int32_t n_required = 0;
     for (int32_t i = 0; i < t->st.n; i++) n_required += t->st.fields[i].required;
-    int32_t req_words = (n_required + 63) / 64;
+    // One bit per declared member, not per required one: the bit that catches a
+    // member arriving twice is the same bit that records it arrived at all.
+    int32_t seen_words = (t->st.n + 63) / 64;
 
     sb_fmt(d->b, "%s{\n", ind);
 
@@ -285,9 +301,9 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                      " __typeof__(*%S.extra.v), extra_cap) : NULL;\n",
                ind, lv, d->screaming, lv);
     }
-    if (n_required)
+    if (t->st.n)
         sb_fmt(d->b, "#if %S_VALIDATE\n%s    uint64_t seen[%d] = {0};\n#endif\n",
-               d->screaming, ind, req_words);
+               d->screaming, ind, seen_words);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s    %S_byte(d, '{');\n", ind, d->lower);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
@@ -321,13 +337,22 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 
             // The dispatch above is the least that separates the keys this
             // schema permits. When the input is not assumed to match, the rest
-            // of the key still has to be confirmed.
+            // of the key still has to be confirmed -- and then that this is the
+            // member's first copy, which the bit it is about to set already
+            // says. The second copy is refused rather than decoded over the
+            // first: a struct has one place to put it, and which copy a reader
+            // got would otherwise depend on which reader it was.
+            sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
             if (t->st.key_byte != -2)
-                sb_fmt(d->b, "#if %S_VALIDATE\n"
-                             "%s                if (memcmp(k.p, \"%Q\", %d) != 0)"
-                             " goto unknown_%d;\n"
-                             "#endif\n",
-                       d->screaming, ind, f->json, (int)len, label);
+                sb_fmt(d->b, "%s                if (memcmp(k.p, \"%Q\", %d) != 0)"
+                             " goto unknown_%d;\n",
+                       ind, f->json, (int)len, label);
+            sb_fmt(d->b, "%s                if (seen[%d] & (UINT64_C(1) << %d))\n"
+                         "%s                    %S__FAIL(k.p, %S_ERR_DUPLICATE);\n"
+                         "%s                seen[%d] |= UINT64_C(1) << %d;\n"
+                         "#endif\n",
+                   ind, j / 64, j % 64, ind, d->screaming, d->screaming,
+                   ind, j / 64, j % 64);
 
             Str   target = fmt(d, "$.@", lv, f->cname);
             Str   field_ind = fmt(d, "$                ", str_from(ind), (Str){0});
@@ -347,17 +372,9 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                 decode_into(d, f->type, target, field_ind.p);
             }
 
-            if (!f->required && !schemac_absent_at(d->ir, f->type)) {
+            if (!f->required && !schemac_absent_at(d->ir, f->type))
                 sb_fmt(d->b, "%s                %S.has.%S = true;\n",
                        ind, lv, f->cname);
-            } else if (f->required) {
-                int32_t bit = 0;
-                for (int32_t k = 0; k < j; k++) bit += t->st.fields[k].required;
-                sb_fmt(d->b, "#if %S_VALIDATE\n"
-                             "%s                seen[%d] |= UINT64_C(1) << %d;\n"
-                             "#endif\n",
-                       d->screaming, ind, bit / 64, bit % 64);
-            }
             sb_fmt(d->b, "%s                break;\n", ind);
             sb_fmt(d->b, "%s            }\n", ind);
         }
@@ -404,8 +421,13 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    }\n", ind);
     sb_fmt(d->b, "%s    %S_byte(d, '}');\n", ind, d->lower);
 
-    // Required members are checked once, when the object closes.
+    // Required members are checked once, when the object closes: the bits that
+    // have been refusing duplicates all along, masked down to the required ones.
     if (n_required) {
+        uint64_t *want = New(d->a, uint64_t, seen_words);
+        for (int32_t i = 0; i < t->st.n; i++)
+            if (t->st.fields[i].required) want[i / 64] |= UINT64_C(1) << (i % 64);
+
         sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
         sb_fmt(d->b, "%s    //", ind);
         for (int32_t i = 0; i < t->st.n; i++) {
@@ -414,12 +436,12 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             schemac_comment(d->b, t->st.fields[i].json);
         }
         sb_ch(d->b, '\n');
-        for (int32_t w = 0; w < req_words; w++) {
-            int32_t bits = n_required - w * 64;
-            uint64_t all = bits >= 64 ? ~UINT64_C(0) : (UINT64_C(1) << bits) - 1;
-            sb_fmt(d->b, "%s    if (seen[%d] != UINT64_C(%l))"
+        for (int32_t w = 0; w < seen_words; w++) {
+            if (!want[w]) continue;
+            Str mask = hex64(d, want[w]);
+            sb_fmt(d->b, "%s    if ((seen[%d] & UINT64_C(%S)) != UINT64_C(%S))"
                          " %S__FAIL(d->p, %S_ERR_MISSING);\n",
-                   ind, w, (int64_t)all, d->screaming, d->screaming);
+                   ind, w, mask, mask, d->screaming, d->screaming);
         }
         sb_cstr(d->b, "#endif\n");
     }
