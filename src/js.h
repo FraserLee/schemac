@@ -21,29 +21,7 @@ COMPILE-TIME OPTIONS, all in the implementation unit
   bar the one that costs a scan: a key you add twice needs JS_VALIDATE.
   Without JS_DEFAULTS you define js_fail and js_enc_fail.
 
-LICENCE
-
-  Copyright (c) 2026 the schemac authors.
-
-  Permission is hereby granted, free of charge, to any person
-  obtaining a copy of this software and associated documentation
-  files (the "Software"), to deal in the Software without
-  restriction, including without limitation the rights to use, copy,
-  modify, merge, publish, distribute, sublicense, and/or sell copies
-  of the Software, and to permit persons to whom the Software is
-  furnished to do so, subject to the following conditions:
-
-  The above copyright notice and this permission notice shall be
-  included in all copies or substantial portions of the Software.
-
-  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-  EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
-  HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-  WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
-  OTHER DEALINGS IN THE SOFTWARE.
+  The licence is at the foot of this file.
 */
 #ifdef __cplusplus
 extern "C" {
@@ -66,6 +44,277 @@ extern "C" {
    schema never reaches. */
 #define JS__API [[maybe_unused]] static
 
+// The spans a decoded value is built out of. Split from the rest of the runtime
+// because the schema's own types are spelled in terms of these, and the
+// generator emits those first -- a reader opens the header for the types.
+#ifndef JS_VALUES_H
+#define JS_VALUES_H
+
+#include <stdint.h>
+
+// Handed to every entry point, and defined with the rest of the runtime, below
+// the schema's types. A pointer to it is all a declaration needs.
+struct JsArena;
+
+// --- values ------------------------------------------------------------------
+//
+// A null pointer means the member was not in the document; a non-null one with
+// nothing behind it means it was there and empty. Every span works this way --
+// a string, a byte array, a raw region, an array, a map -- which is why none of
+// them carries a presence bit. The encoder reads the same invariant back: an
+// optional member with a null pointer is left out, and a required one with a
+// null pointer is a bug rather than an empty value.
+//
+// A decode zeroes every byte of the struct it writes into, padding included, so
+// a struct that holds nothing compares equal to a zeroed one.
+//
+// A JSON string member is a plain `const char *`. The decoder unescapes in
+// place and writes the terminator over the closing quote, so `"add"` goes in as
+// a literal and comes back out as one, with no length to carry. Inside a region
+// kept for a lossless echo it goes to perm instead, because there the input has
+// to survive as it arrived -- see js_keep.
+//
+// That leaves one escape undecoded: \u0000 stays as its six characters. A NUL
+// in the middle of the bytes would end the string early for every reader, so
+// those six pass straight back out instead and the document round-trips.
+// \u0000 is the only route to U+0000 in a JSON string -- a raw control byte is
+// invalid and refused -- so this is the whole of the exception.
+
+// Points into the input buffer, which the decoder rewrote in place. p[n] is
+// always '\0'.
+struct JsStr { char *p; uint32_t n; };
+// Base64 in the document, bytes here. Binary, so it holds NULs legitimately and
+// keeps its length.
+struct JsBytes { unsigned char *p; uint32_t n; };
+// Undecoded JSON, verbatim and not a string. Valid only as long as the input
+// buffer is.
+struct JsRaw { const char *p; uint32_t n; };
+
+#endif
+
+enum JsSimpleTypes : uint8_t {
+    JS_SIMPLE_TYPES_ARRAY = 1, // "array"
+    JS_SIMPLE_TYPES_BOOLEAN, // "boolean"
+    JS_SIMPLE_TYPES_INTEGER, // "integer"
+    JS_SIMPLE_TYPES_NULL, // "null"
+    JS_SIMPLE_TYPES_NUMBER, // "number"
+    JS_SIMPLE_TYPES_OBJECT, // "object"
+    JS_SIMPLE_TYPES_STRING, // "string"
+};
+
+
+struct JsSchema;
+struct JsObject;
+struct JsObject_Defs;
+struct JsSchemaArray;
+struct JsProperties;
+struct JsObject_PatternProperties;
+struct JsObject_Definitions;
+struct JsObject_Dependencies_2;
+struct JsObject_Dependencies;
+
+struct JsSchema {
+    enum JsSchemaKind : uint8_t {
+        JS_SCHEMA_OBJECT = 1,
+        JS_SCHEMA_BOOLEAN,
+    } kind;
+
+    union {
+        struct JsObject *object;
+        bool boolean;
+    };
+};
+
+struct JsObject_Type {
+    enum JsObject_TypeKind : uint8_t {
+        JS_OBJECT_TYPE_SIMPLE_TYPES = 1,
+        JS_OBJECT_TYPE_ARRAY,
+    } kind;
+
+    union {
+        enum JsSimpleTypes simple_types;
+        struct { enum JsSimpleTypes *v; uint32_t n; } array;
+    };
+};
+
+struct JsStringArray {
+    const char **v;
+    uint32_t n;
+};
+
+struct JsObject_Discriminator_Alt {
+    const char *propertyName;
+    struct { struct { const char *k; const char *v; } *v; uint32_t n; } mapping;
+};
+
+struct JsObject_Discriminator {
+    enum JsObject_DiscriminatorKind : uint8_t {
+        JS_OBJECT_DISCRIMINATOR_STRING = 1,
+        JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT,
+    } kind;
+
+    union {
+        const char *string;
+        struct JsObject_Discriminator_Alt object_discriminator_alt;
+    };
+};
+
+struct JsObject {
+    const char *_id;
+    const char *_schema;
+    const char *_ref;
+    const char *_anchor;
+    const char *_dynamicRef;
+    const char *_dynamicAnchor;
+    struct { struct { const char *k; bool v; } *v; uint32_t n; } _vocabulary;
+    const char *_comment;
+    struct JsObject_Defs *_defs;
+    struct JsSchemaArray *prefixItems;
+    struct JsSchema *items;
+    struct JsSchema *contains;
+    struct JsSchema *additionalProperties;
+    struct JsProperties *properties; // default {}
+    struct JsObject_PatternProperties *patternProperties; // default {}
+    struct JsProperties *dependentSchemas; // default {}
+    struct JsSchema *propertyNames;
+    struct JsSchema *if_;
+    struct JsSchema *then;
+    struct JsSchema *else_;
+    struct JsSchemaArray *allOf;
+    struct JsSchemaArray *anyOf;
+    struct JsSchemaArray *oneOf;
+    struct JsSchema *not_;
+    struct JsSchema *unevaluatedItems;
+    struct JsSchema *unevaluatedProperties;
+    struct JsObject_Type type;
+    struct JsRaw const_;
+    struct { struct JsRaw *v; uint32_t n; } enum_;
+    double multipleOf;
+    double maximum;
+    double exclusiveMaximum;
+    double minimum;
+    double exclusiveMinimum;
+    int64_t maxLength;
+    int64_t minLength;
+    const char *pattern;
+    int64_t maxItems;
+    int64_t minItems;
+    bool uniqueItems; // default false
+    int64_t maxContains;
+    int64_t minContains; // default 1
+    int64_t maxProperties;
+    int64_t minProperties;
+    struct JsStringArray required;
+    struct { struct { const char *k; struct JsStringArray v; } *v; uint32_t n; } dependentRequired;
+    const char *title;
+    const char *description;
+    struct JsRaw default_;
+    bool deprecated; // default false
+    bool readOnly; // default false
+    bool writeOnly; // default false
+    struct { struct JsRaw *v; uint32_t n; } examples;
+    const char *format;
+    const char *contentEncoding;
+    const char *contentMediaType;
+    struct JsSchema *contentSchema;
+    struct JsObject_Definitions *definitions; // deprecated // default {}
+    struct JsObject_Dependencies_2 *dependencies; // deprecated // default {}
+    const char *_recursiveAnchor; // deprecated
+    const char *_recursiveRef; // deprecated
+    bool nullable; // default false
+    struct JsObject_Discriminator discriminator;
+    bool x_kubernetes_int_or_string; // default false
+    bool x_kubernetes_preserve_unknown_fields; // default false
+
+    struct { bool type : 1; bool multipleOf : 1; bool maximum : 1;
+             bool exclusiveMaximum : 1; bool minimum : 1;
+             bool exclusiveMinimum : 1; bool maxLength : 1;
+             bool minLength : 1; bool maxItems : 1; bool minItems : 1;
+             bool uniqueItems : 1; bool maxContains : 1; bool minContains : 1;
+             bool maxProperties : 1; bool minProperties : 1;
+             bool deprecated : 1; bool readOnly : 1; bool writeOnly : 1;
+             bool nullable : 1; bool discriminator : 1;
+             bool x_kubernetes_int_or_string : 1;
+             bool x_kubernetes_preserve_unknown_fields : 1; } has;
+};
+
+struct JsObject_Defs {
+    struct { const char *k; struct JsSchema *v; } *v;
+    uint32_t n;
+};
+
+struct JsSchemaArray {
+    struct JsSchema **v;
+    uint32_t n;
+};
+
+struct JsProperties {
+    struct { const char *k; struct JsSchema *v; } *v;
+    uint32_t n;
+};
+
+struct JsObject_PatternProperties {
+    struct { const char *k; struct JsSchema *v; } *v;
+    uint32_t n;
+};
+
+struct JsObject_Definitions {
+    struct { const char *k; struct JsSchema *v; } *v;
+    uint32_t n;
+};
+
+struct JsObject_Dependencies_2 {
+    struct { const char *k; struct JsObject_Dependencies *v; } *v;
+    uint32_t n;
+};
+
+struct JsObject_Dependencies {
+    enum JsObject_DependenciesKind : uint8_t {
+        JS_OBJECT_DEPENDENCIES_SCHEMA = 1,
+        JS_OBJECT_DEPENDENCIES_STRING_ARRAY,
+    } kind;
+
+    union {
+        struct JsSchema *schema;
+        struct JsStringArray string_array;
+    };
+};
+
+
+void js_decode_schema(char *buf, size_t n,
+        struct JsArena *perm, struct JsArena *scratch,
+        struct JsSchema *out);
+
+size_t js_encode_schema(const struct JsSchema *v, char *out,
+        size_t cap);
+
+// Tag names, where C++ would otherwise have lost them to the struct.
+#ifdef __cplusplus
+#  if __cplusplus >= 202002L
+using enum JsSchema::JsSchemaKind;
+using enum JsObject_Type::JsObject_TypeKind;
+using enum JsObject_Dependencies::JsObject_DependenciesKind;
+using enum JsObject_Discriminator::JsObject_DiscriminatorKind;
+#  else
+static constexpr JsSchema::JsSchemaKind
+    JS_SCHEMA_OBJECT = JsSchema::JS_SCHEMA_OBJECT,
+    JS_SCHEMA_BOOLEAN = JsSchema::JS_SCHEMA_BOOLEAN;
+static constexpr JsObject_Type::JsObject_TypeKind
+    JS_OBJECT_TYPE_SIMPLE_TYPES = JsObject_Type::JS_OBJECT_TYPE_SIMPLE_TYPES,
+    JS_OBJECT_TYPE_ARRAY = JsObject_Type::JS_OBJECT_TYPE_ARRAY;
+static constexpr JsObject_Dependencies::JsObject_DependenciesKind
+    JS_OBJECT_DEPENDENCIES_SCHEMA = JsObject_Dependencies::JS_OBJECT_DEPENDENCIES_SCHEMA,
+    JS_OBJECT_DEPENDENCIES_STRING_ARRAY = JsObject_Dependencies::JS_OBJECT_DEPENDENCIES_STRING_ARRAY;
+static constexpr JsObject_Discriminator::JsObject_DiscriminatorKind
+    JS_OBJECT_DISCRIMINATOR_STRING = JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_STRING,
+    JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT = JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT;
+#  endif
+using JsSchemaKind = JsSchema::JsSchemaKind;
+using JsObject_TypeKind = JsObject_Type::JsObject_TypeKind;
+using JsObject_DependenciesKind = JsObject_Dependencies::JsObject_DependenciesKind;
+using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_DiscriminatorKind;
+#endif
+
 // Runtime for generated decoders and encoders. Emitted into the generated
 // header with JS/js_ rewritten to the schema's prefix; also compiles
 // and is tested standalone.
@@ -78,6 +327,8 @@ extern "C" {
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+
+
 
 // Validation is an assertion about the peer, so it follows NDEBUG. Override
 // either way with -DJS_VALIDATE=1 or =0.
@@ -171,40 +422,6 @@ static inline void *js_alloc(struct JsArena *a, size_t size,
 }
 
 #define JS__NEW(a, T, n) ((T *)js_alloc((a), sizeof(T), alignof(T), (n)))
-
-// --- values ------------------------------------------------------------------
-//
-// A null pointer means the member was not in the document; a non-null one with
-// nothing behind it means it was there and empty. Every span works this way --
-// a string, a byte array, a raw region, an array, a map -- which is why none of
-// them carries a presence bit. The encoder reads the same invariant back: an
-// optional member with a null pointer is left out, and a required one with a
-// null pointer is a bug rather than an empty value.
-//
-// A decode zeroes every byte of the struct it writes into, padding included, so
-// a struct that holds nothing compares equal to a zeroed one.
-//
-// A JSON string member is a plain `const char *`. The decoder unescapes in
-// place and writes the terminator over the closing quote, so `"add"` goes in as
-// a literal and comes back out as one, with no length to carry. Inside a region
-// kept for a lossless echo it goes to perm instead, because there the input has
-// to survive as it arrived -- see js_keep.
-//
-// That leaves one escape undecoded: \u0000 stays as its six characters. A NUL
-// in the middle of the bytes would end the string early for every reader, so
-// those six pass straight back out instead and the document round-trips.
-// \u0000 is the only route to U+0000 in a JSON string -- a raw control byte is
-// invalid and refused -- so this is the whole of the exception.
-
-// Points into the input buffer, which the decoder rewrote in place. p[n] is
-// always '\0'.
-struct JsStr { char *p; uint32_t n; };
-// Base64 in the document, bytes here. Binary, so it holds NULs legitimately and
-// keeps its length.
-struct JsBytes { unsigned char *p; uint32_t n; };
-// Undecoded JSON, verbatim and not a string. Valid only as long as the input
-// buffer is.
-struct JsRaw { const char *p; uint32_t n; };
 
 // --- decoding ----------------------------------------------------------------
 
@@ -458,229 +675,6 @@ JS__API void js_enc_raw_except(struct Js__Enc *e,
                                          const uint32_t *lens,
                                          uint32_t n_skip, int *first);
 
-#endif
-
-enum JsSimpleTypes : uint8_t {
-    JS_SIMPLE_TYPES_ARRAY = 1, // "array"
-    JS_SIMPLE_TYPES_BOOLEAN, // "boolean"
-    JS_SIMPLE_TYPES_INTEGER, // "integer"
-    JS_SIMPLE_TYPES_NULL, // "null"
-    JS_SIMPLE_TYPES_NUMBER, // "number"
-    JS_SIMPLE_TYPES_OBJECT, // "object"
-    JS_SIMPLE_TYPES_STRING, // "string"
-};
-
-
-struct JsSchema;
-struct JsObject;
-struct JsObject_Defs;
-struct JsSchemaArray;
-struct JsProperties;
-struct JsObject_PatternProperties;
-struct JsObject_Definitions;
-struct JsObject_Dependencies_2;
-struct JsObject_Dependencies;
-
-struct JsSchema {
-    enum JsSchemaKind : uint8_t {
-        JS_SCHEMA_OBJECT = 1,
-        JS_SCHEMA_BOOLEAN,
-    } kind;
-
-    union {
-        struct JsObject *object;
-        bool boolean;
-    };
-};
-
-struct JsObject_Type {
-    enum JsObject_TypeKind : uint8_t {
-        JS_OBJECT_TYPE_SIMPLE_TYPES = 1,
-        JS_OBJECT_TYPE_ARRAY,
-    } kind;
-
-    union {
-        enum JsSimpleTypes simple_types;
-        struct { enum JsSimpleTypes *v; uint32_t n; } array;
-    };
-};
-
-struct JsStringArray {
-    const char **v;
-    uint32_t n;
-};
-
-struct JsObject_Discriminator_Alt {
-    const char *propertyName;
-    struct { struct { const char *k; const char *v; } *v; uint32_t n; } mapping;
-};
-
-struct JsObject_Discriminator {
-    enum JsObject_DiscriminatorKind : uint8_t {
-        JS_OBJECT_DISCRIMINATOR_STRING = 1,
-        JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT,
-    } kind;
-
-    union {
-        const char *string;
-        struct JsObject_Discriminator_Alt object_discriminator_alt;
-    };
-};
-
-struct JsObject {
-    const char *_id;
-    const char *_schema;
-    const char *_ref;
-    const char *_anchor;
-    const char *_dynamicRef;
-    const char *_dynamicAnchor;
-    struct { struct { const char *k; bool v; } *v; uint32_t n; } _vocabulary;
-    const char *_comment;
-    struct JsObject_Defs *_defs;
-    struct JsSchemaArray *prefixItems;
-    struct JsSchema *items;
-    struct JsSchema *contains;
-    struct JsSchema *additionalProperties;
-    struct JsProperties *properties; // default {}
-    struct JsObject_PatternProperties *patternProperties; // default {}
-    struct JsProperties *dependentSchemas; // default {}
-    struct JsSchema *propertyNames;
-    struct JsSchema *if_;
-    struct JsSchema *then;
-    struct JsSchema *else_;
-    struct JsSchemaArray *allOf;
-    struct JsSchemaArray *anyOf;
-    struct JsSchemaArray *oneOf;
-    struct JsSchema *not_;
-    struct JsSchema *unevaluatedItems;
-    struct JsSchema *unevaluatedProperties;
-    struct JsObject_Type type;
-    struct JsRaw const_;
-    struct { struct JsRaw *v; uint32_t n; } enum_;
-    double multipleOf;
-    double maximum;
-    double exclusiveMaximum;
-    double minimum;
-    double exclusiveMinimum;
-    int64_t maxLength;
-    int64_t minLength;
-    const char *pattern;
-    int64_t maxItems;
-    int64_t minItems;
-    bool uniqueItems; // default false
-    int64_t maxContains;
-    int64_t minContains; // default 1
-    int64_t maxProperties;
-    int64_t minProperties;
-    struct JsStringArray required;
-    struct { struct { const char *k; struct JsStringArray v; } *v; uint32_t n; } dependentRequired;
-    const char *title;
-    const char *description;
-    struct JsRaw default_;
-    bool deprecated; // default false
-    bool readOnly; // default false
-    bool writeOnly; // default false
-    struct { struct JsRaw *v; uint32_t n; } examples;
-    const char *format;
-    const char *contentEncoding;
-    const char *contentMediaType;
-    struct JsSchema *contentSchema;
-    struct JsObject_Definitions *definitions; // deprecated // default {}
-    struct JsObject_Dependencies_2 *dependencies; // deprecated // default {}
-    const char *_recursiveAnchor; // deprecated
-    const char *_recursiveRef; // deprecated
-    bool nullable; // default false
-    struct JsObject_Discriminator discriminator;
-    bool x_kubernetes_int_or_string; // default false
-    bool x_kubernetes_preserve_unknown_fields; // default false
-
-    struct { bool type : 1; bool multipleOf : 1; bool maximum : 1;
-             bool exclusiveMaximum : 1; bool minimum : 1;
-             bool exclusiveMinimum : 1; bool maxLength : 1;
-             bool minLength : 1; bool maxItems : 1; bool minItems : 1;
-             bool uniqueItems : 1; bool maxContains : 1; bool minContains : 1;
-             bool maxProperties : 1; bool minProperties : 1;
-             bool deprecated : 1; bool readOnly : 1; bool writeOnly : 1;
-             bool nullable : 1; bool discriminator : 1;
-             bool x_kubernetes_int_or_string : 1;
-             bool x_kubernetes_preserve_unknown_fields : 1; } has;
-};
-
-struct JsObject_Defs {
-    struct { const char *k; struct JsSchema *v; } *v;
-    uint32_t n;
-};
-
-struct JsSchemaArray {
-    struct JsSchema **v;
-    uint32_t n;
-};
-
-struct JsProperties {
-    struct { const char *k; struct JsSchema *v; } *v;
-    uint32_t n;
-};
-
-struct JsObject_PatternProperties {
-    struct { const char *k; struct JsSchema *v; } *v;
-    uint32_t n;
-};
-
-struct JsObject_Definitions {
-    struct { const char *k; struct JsSchema *v; } *v;
-    uint32_t n;
-};
-
-struct JsObject_Dependencies_2 {
-    struct { const char *k; struct JsObject_Dependencies *v; } *v;
-    uint32_t n;
-};
-
-struct JsObject_Dependencies {
-    enum JsObject_DependenciesKind : uint8_t {
-        JS_OBJECT_DEPENDENCIES_SCHEMA = 1,
-        JS_OBJECT_DEPENDENCIES_STRING_ARRAY,
-    } kind;
-
-    union {
-        struct JsSchema *schema;
-        struct JsStringArray string_array;
-    };
-};
-
-
-void js_decode_schema(char *buf, size_t n,
-        struct JsArena *perm, struct JsArena *scratch,
-        struct JsSchema *out);
-
-size_t js_encode_schema(const struct JsSchema *v, char *out,
-        size_t cap);
-
-// Tag names, where C++ would otherwise have lost them to the struct.
-#ifdef __cplusplus
-#  if __cplusplus >= 202002L
-using enum JsSchema::JsSchemaKind;
-using enum JsObject_Type::JsObject_TypeKind;
-using enum JsObject_Dependencies::JsObject_DependenciesKind;
-using enum JsObject_Discriminator::JsObject_DiscriminatorKind;
-#  else
-static constexpr JsSchema::JsSchemaKind
-    JS_SCHEMA_OBJECT = JsSchema::JS_SCHEMA_OBJECT,
-    JS_SCHEMA_BOOLEAN = JsSchema::JS_SCHEMA_BOOLEAN;
-static constexpr JsObject_Type::JsObject_TypeKind
-    JS_OBJECT_TYPE_SIMPLE_TYPES = JsObject_Type::JS_OBJECT_TYPE_SIMPLE_TYPES,
-    JS_OBJECT_TYPE_ARRAY = JsObject_Type::JS_OBJECT_TYPE_ARRAY;
-static constexpr JsObject_Dependencies::JsObject_DependenciesKind
-    JS_OBJECT_DEPENDENCIES_SCHEMA = JsObject_Dependencies::JS_OBJECT_DEPENDENCIES_SCHEMA,
-    JS_OBJECT_DEPENDENCIES_STRING_ARRAY = JsObject_Dependencies::JS_OBJECT_DEPENDENCIES_STRING_ARRAY;
-static constexpr JsObject_Discriminator::JsObject_DiscriminatorKind
-    JS_OBJECT_DISCRIMINATOR_STRING = JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_STRING,
-    JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT = JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT;
-#  endif
-using JsSchemaKind = JsSchema::JsSchemaKind;
-using JsObject_TypeKind = JsObject_Type::JsObject_TypeKind;
-using JsObject_DependenciesKind = JsObject_Dependencies::JsObject_DependenciesKind;
-using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_DiscriminatorKind;
 #endif
 
 /* Supplied by the caller, like js_fail, and with the same contract:
@@ -3905,3 +3899,28 @@ size_t js_encode_schema(const struct JsSchema *v, char *out,
 #ifdef __cplusplus
 }
 #endif
+
+/* LICENCE
+
+   Copyright (c) 2026 the schemac authors.
+
+   Permission is hereby granted, free of charge, to any person
+   obtaining a copy of this software and associated documentation
+   files (the "Software"), to deal in the Software without
+   restriction, including without limitation the rights to use, copy,
+   modify, merge, publish, distribute, sublicense, and/or sell copies
+   of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be
+   included in all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+   NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+   HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+   OTHER DEALINGS IN THE SOFTWARE.
+*/

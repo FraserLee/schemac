@@ -6,6 +6,10 @@
 // The runtime is kept as ordinary source under runtime/, so that it compiles
 // and is tested standalone, and is pulled in here at compile time rather than
 // being generated.
+static const char values_h[] = {
+#embed "../runtime/values.h"
+    , 0
+};
 static const char runtime_h[] = {
 #embed "../runtime/schemac.h"
     , 0
@@ -704,29 +708,7 @@ Str emit_header(Ir *ir, Arena *a)
         "  bar the one that costs a scan: a key you add twice needs %S_VALIDATE.\n"
         "  Without %S_DEFAULTS you define %S_fail and %S_enc_fail.\n"
         "\n"
-        "LICENCE\n"
-        "\n"
-        "  Copyright (c) 2026 the schemac authors.\n"
-        "\n"
-        "  Permission is hereby granted, free of charge, to any person\n"
-        "  obtaining a copy of this software and associated documentation\n"
-        "  files (the \"Software\"), to deal in the Software without\n"
-        "  restriction, including without limitation the rights to use, copy,\n"
-        "  modify, merge, publish, distribute, sublicense, and/or sell copies\n"
-        "  of the Software, and to permit persons to whom the Software is\n"
-        "  furnished to do so, subject to the following conditions:\n"
-        "\n"
-        "  The above copyright notice and this permission notice shall be\n"
-        "  included in all copies or substantial portions of the Software.\n"
-        "\n"
-        "  THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\n"
-        "  EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\n"
-        "  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND\n"
-        "  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT\n"
-        "  HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,\n"
-        "  WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING\n"
-        "  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR\n"
-        "  OTHER DEALINGS IN THE SOFTWARE.\n"
+        "  The licence is at the foot of this file.\n"
         "*/\n"
         "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
         ,
@@ -752,7 +734,10 @@ Str emit_header(Ir *ir, Arena *a)
         "   schema never reaches. */\n"
         "#define %S__API [[maybe_unused]] static\n\n", e.screaming);
 
-    emit_runtime(&e.b, runtime_h, e.prefix, lower, e.screaming);
+    // Only the spans and the arena's name, which the schema's own types and
+    // entry points are spelled in terms of. The rest of the runtime is declared
+    // below them: a reader opens this for the types.
+    emit_runtime(&e.b, values_h, e.prefix, lower, e.screaming);
     sb_ch(&e.b, '\n');
 
     // Enums and opaque spans first: they have no dependencies, and every
@@ -828,6 +813,12 @@ Str emit_header(Ir *ir, Arena *a)
 
     emit_cxx_tags(&e);
 
+    // Everything else the runtime declares: the arena's body, the error enum,
+    // the decoder and encoder state, and the primitives the implementation
+    // calls. None of it is needed to read the types or to call an entry point.
+    sb_ch(&e.b, '\n');
+    emit_runtime(&e.b, runtime_h, e.prefix, lower, e.screaming);
+
     // The encoders' own hook, separate from the decoders'. The two report
     // different things: a decode failure is about bytes a peer sent and points
     // into them, an encode failure is about a value this program built and
@@ -877,6 +868,34 @@ Str emit_header(Ir *ir, Arena *a)
     sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n"
                  "\n#ifdef __cplusplus\n}\n#endif\n",
            e.screaming, e.screaming);
+
+    // At the foot, stb style: it has to be in the file, and nobody opening one
+    // came to read it first.
+    sb_cstr(&e.b,
+        "\n/* LICENCE\n"
+        "\n"
+        "   Copyright (c) 2026 the schemac authors.\n"
+        "\n"
+        "   Permission is hereby granted, free of charge, to any person\n"
+        "   obtaining a copy of this software and associated documentation\n"
+        "   files (the \"Software\"), to deal in the Software without\n"
+        "   restriction, including without limitation the rights to use, copy,\n"
+        "   modify, merge, publish, distribute, sublicense, and/or sell copies\n"
+        "   of the Software, and to permit persons to whom the Software is\n"
+        "   furnished to do so, subject to the following conditions:\n"
+        "\n"
+        "   The above copyright notice and this permission notice shall be\n"
+        "   included in all copies or substantial portions of the Software.\n"
+        "\n"
+        "   THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\n"
+        "   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\n"
+        "   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND\n"
+        "   NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT\n"
+        "   HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,\n"
+        "   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING\n"
+        "   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR\n"
+        "   OTHER DEALINGS IN THE SOFTWARE.\n"
+        "*/\n");
 
     return sb_done(&e.b, a);
 }
