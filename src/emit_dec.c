@@ -73,13 +73,18 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
     Str   up = jshg_screaming(d->a, jshg_bare(d->ir, t->name));
 
     sb_fmt(d->b, "%s{\n%s    %SStr s = %S_str(d);\n", ind, ind, d->prefix, d->lower);
-    // Enum members are schema constants, so the same length-then-byte dispatch
+
+    // Enum members are schema constants, so the same minimum differentiation
     // that matches object keys matches these.
+    int8_t byte = ir_min_byte(t->en.values, t->en.n);
     for (int32_t i = 0; i < t->en.n; i++) {
         Str v = t->en.values[i];
-        sb_fmt(d->b, "%s    %sif (s.n == %d && memcmp(s.p, \"%S\", %d) == 0)"
-                     " %S = %S_%S_%S;\n",
-               ind, i ? "else " : "", (int)v.n, v, (int)v.n, lv,
+        sb_fmt(d->b, "%s    %sif (", ind, i ? "else " : "");
+        sb_fmt(d->b, "s.n == %d", (int)v.n);
+        if (byte >= 0) sb_fmt(d->b, " && s.p[%d] == '%c'", (int)byte, v.p[byte]);
+        sb_fmt(d->b, "\n%s#if %S_VALIDATE\n%s        && memcmp(s.p, \"%S\", %d) == 0\n"
+                     "%s#endif\n%s       ) %S = %S_%S_%S;\n",
+               ind, d->screaming, ind, v, (int)v.n, ind, ind, lv,
                d->screaming, up, t->en.names[i]);
     }
     sb_fmt(d->b, "%s    else %S_FAIL(s.p, %S_ERR_ENUM);\n%s}\n",
@@ -169,20 +174,24 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             if (f->json.n != len) continue;
             emitted[j] = true;
 
-            const char *lead = "";
-            if (t->st.key_byte >= 0) {
+            if (t->st.key_byte >= 0)
                 sb_fmt(d->b, "%s            if (k.p[%d] == '%c') {\n",
                        ind, (int)t->st.key_byte, f->json.p[t->st.key_byte]);
-                lead = "    ";
-            } else if (t->st.key_byte == -2) {
+            else if (t->st.key_byte == -2)
                 sb_fmt(d->b, "%s            if (memcmp(k.p, \"%S\", %d) == 0) {\n",
                        ind, f->json, (int)len);
-                lead = "    ";
-            } else {
+            else
                 sb_fmt(d->b, "%s            {\n", ind);
-                lead = "    ";
-            }
-            (void)lead;
+
+            // The dispatch above is the least that separates the keys this
+            // schema permits. When the input is not assumed to match, the rest
+            // of the key still has to be confirmed.
+            if (t->st.key_byte != -2)
+                sb_fmt(d->b, "%s#if %S_VALIDATE\n"
+                             "%s                if (memcmp(k.p, \"%S\", %d) != 0)"
+                             " goto unknown_%d;\n"
+                             "%s#endif\n",
+                       ind, d->screaming, ind, f->json, (int)len, (int)id, ind);
 
             Str   target = fmt(d, "$.@", lv, f->cname);
             Str   field_ind = fmt(d, "$                ", str_from(ind), (Str){0});
@@ -296,13 +305,28 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     if (t->un.disc == DISC_TAG) {
         sb_fmt(d->b, "%s%SStr tag = %S_peek_tag(d, \"%S\", %d);\n", ind,
                d->prefix, d->lower, t->un.disc_prop, (int)t->un.disc_prop.n);
+        Str    *tags = New(d->a, Str, t->un.n);
+        int32_t n_tags = 0;
+        for (int32_t i = 0; i < t->un.n; i++)
+            if (t->un.variants[i].tokens == (1u << 0) &&
+                t->un.variants[i].disc_value.n)
+                tags[n_tags++] = t->un.variants[i].disc_value;
+        int8_t tbyte = ir_min_byte(tags, n_tags);
+
         bool first = true;
         for (int32_t i = 0; i < t->un.n; i++) {
             Variant *v = &t->un.variants[i];
             if (v->tokens != (1u << 0) || v->disc_value.n == 0) continue;
-            sb_fmt(d->b, "%s%sif (tag.n == %d && memcmp(tag.p, \"%S\", %d) == 0) {\n",
-                   ind, first ? "" : "else ", (int)v->disc_value.n, v->disc_value,
+            sb_fmt(d->b, "%s%sif (tag.n == %d", ind, first ? "" : "else ",
                    (int)v->disc_value.n);
+            if (tbyte >= 0)
+                sb_fmt(d->b, " && tag.p[%d] == '%c'", (int)tbyte,
+                       v->disc_value.p[tbyte]);
+            sb_fmt(d->b, "\n%s#if %S_VALIDATE\n"
+                         "%s    && memcmp(tag.p, \"%S\", %d) == 0\n"
+                         "%s#endif\n%s   ) {\n",
+                   ind, d->screaming, ind, v->disc_value, (int)v->disc_value.n,
+                   ind, ind);
             decode_branch(d, id, i, lv, deep.p);
             sb_fmt(d->b, "%s}\n", ind);
             first = false;

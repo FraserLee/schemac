@@ -122,6 +122,8 @@ static inline void jshg_byte(JshgDec *d, char c)
 {
 #if JSHG_VALIDATE
     if (d->p >= d->end || *d->p != c) JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
+#else
+    (void)c;
 #endif
     d->p++;
 }

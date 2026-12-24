@@ -389,6 +389,7 @@ double jshg_f64(JshgDec *d)
     if (digits == 0) JSHG_FAIL(start, JSHG_ERR_TYPE);
 #endif
     (void)start;
+    (void)digits;
     if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
         d->p++;
         int esign = 1;

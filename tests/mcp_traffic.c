@@ -201,6 +201,21 @@ static void test_unknown_keys_are_skipped(void)
     CHECK(streq(tool.name, "t"));
 }
 
+// Trusted mode dispatches on the least that separates the keys this schema
+// permits, so a near-miss key is only caught when validation is on.
+#if MCP_VALIDATE
+static void test_near_miss_key_is_unknown(void)
+{
+    const char *msg = "{\"nQme\":\"x\",\"inputSchema\":{\"type\":\"object\"}}";
+    LOAD(msg);
+
+    McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    CHECK(tool.name.n == 0); // skipped as unknown, not taken for `name`
+}
+#endif
+
+#if MCP_VALIDATE
 static void test_rejects_malformed(void)
 {
     const char *bad[] = {
@@ -225,6 +240,7 @@ static void test_rejects_malformed(void)
         trapped = 0;
     }
 }
+#endif
 
 // --- round trips -------------------------------------------------------------
 
@@ -325,7 +341,10 @@ int main(void)
     test_meta_passes_through_verbatim();
     test_base64_blob();
     test_unknown_keys_are_skipped();
+#if MCP_VALIDATE
+    test_near_miss_key_is_unknown();
     test_rejects_malformed();
+#endif
     test_roundtrip_tool();
     test_roundtrip_union_and_array();
     test_encoder_reports_length_without_writing();

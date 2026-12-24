@@ -186,6 +186,11 @@ void    ir_add_alias (Ir *ir, TypeId id, Str name);
 // dispatched. Reports the unions it could not separate.
 void    ir_plan_dispatch (Ir *ir);
 
+// The cheapest test that tells a set of constant strings apart: -1 when their
+// lengths already differ, otherwise the one byte offset that settles the ties,
+// or -2 when they must be compared in full.
+int8_t  ir_min_byte (const Str *values, int32_t n);
+
 void    ir_dump     (Ir *ir, Sb *out);
 
 #endif

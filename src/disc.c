@@ -10,36 +10,42 @@
 
 #include <string.h>
 
+// --- minimum differentiation -------------------------------------------------
+
+int8_t ir_min_byte(const Str *values, int32_t n)
+{
+    if (n < 2) return -1;
+
+    ptrdiff_t shortest = values[0].n;
+    bool      len_ok   = true;
+    for (int32_t i = 0; i < n; i++) {
+        if (values[i].n < shortest) shortest = values[i].n;
+        for (int32_t j = i + 1; j < n; j++)
+            if (values[i].n == values[j].n) len_ok = false;
+    }
+    if (len_ok) return -1;
+
+    for (ptrdiff_t k = 0; k < shortest; k++) {
+        bool ok = true;
+        for (int32_t i = 0; i < n && ok; i++)
+            for (int32_t j = i + 1; j < n && ok; j++)
+                if (values[i].n == values[j].n && values[i].p[k] == values[j].p[k])
+                    ok = false;
+        if (ok) return (int8_t)k;
+    }
+    return -2;
+}
+
 // --- key dispatch ------------------------------------------------------------
 
 // Across the MCP draft, every object's keys are separated by their length
 // alone, or by their length and a single byte. None needs a hash or a full
 // comparison, so dispatch is two compares and no memcmp.
-static void plan_keys(Type *t)
+static void plan_keys(Ir *ir, Type *t)
 {
-    int32_t n = t->st.n;
-    t->st.key_byte = -1;
-    if (n < 2) return;
-
-    ptrdiff_t shortest = t->st.fields[0].json.n;
-    bool      len_ok   = true;
-    for (int32_t i = 0; i < n; i++) {
-        if (t->st.fields[i].json.n < shortest) shortest = t->st.fields[i].json.n;
-        for (int32_t j = i + 1; j < n; j++)
-            if (t->st.fields[i].json.n == t->st.fields[j].json.n) len_ok = false;
-    }
-    if (len_ok) return;
-
-    for (ptrdiff_t k = 0; k < shortest; k++) {
-        bool ok = true;
-        for (int32_t i = 0; i < n && ok; i++)
-            for (int32_t j = i + 1; j < n && ok; j++) {
-                Field *a = &t->st.fields[i], *b = &t->st.fields[j];
-                if (a->json.n == b->json.n && a->json.p[k] == b->json.p[k]) ok = false;
-            }
-        if (ok) { t->st.key_byte = (int8_t)k; return; }
-    }
-    t->st.key_byte = -2;
+    Str *names = New(ir->a, Str, t->st.n ? t->st.n : 1);
+    for (int32_t i = 0; i < t->st.n; i++) names[i] = t->st.fields[i].json;
+    t->st.key_byte = ir_min_byte(names, t->st.n);
 }
 
 // --- union dispatch ----------------------------------------------------------
@@ -211,7 +217,7 @@ void ir_plan_dispatch(Ir *ir)
 {
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->kind == T_STRUCT)     plan_keys(t);
+        if (t->kind == T_STRUCT)     plan_keys(ir, t);
         else if (t->kind == T_UNION) plan_union(ir, t);
     }
 }
