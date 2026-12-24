@@ -29,7 +29,7 @@ static Ir lower_text(Arena *a, const char *text)
     Refs *refs = New(a, Refs, 1);
     *refs = refs_new(a, 1 << 10);
     refs_index(refs, root, S("file:<test>"));
-    schema_lower(&ir, root, S("file:<test>"), refs, (LowerOpts){0});
+    schema_lower(&ir, root, S("file:<test>"), refs);
     return ir;
 }
 

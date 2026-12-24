@@ -9,7 +9,6 @@
 .Op Fl p Ar prefix
 .Op Fl o Ar dir
 .Op Fl r Ar file
-.Op Fl -null-as-absent
 .Ar schema.json
 .Sh DESCRIPTION
 .Nm
@@ -51,7 +50,7 @@ Where a union's branches cannot be told apart from the document alone,
 does not guess: see
 .Sx GENERATED HEADER .
 .Sh OPTIONS
-.Bl -tag -width "--null-as-absent"
+.Bl -tag -width "-r file"
 .It Fl p Ar prefix
 Prefix for every generated symbol, and the name of the output file.
 Defaults to
@@ -69,16 +68,8 @@ so that a
 reaching outside this schema resolves against it.
 May be repeated.
 Nothing is fetched over the network.
-.It Fl -null-as-absent
-Decode JSON
-.Dv null
-as an absent member.
-Lossy where the two differ, as in RFC 7396 merge patch, so it is off by
-default.
 .It Fl -dump-ir
 Print the lowered type table and generate nothing.
-.It Fl -stats
-Report what the schema contains and generate nothing.
 .El
 .Sh GENERATED HEADER
 Define

@@ -10,7 +10,6 @@ typedef struct {
     Arena     scratch; // per-object working space, LIFO
     Json     *root;
     Refs     *refs;
-    LowerOpts opts;
 
     // Cycle breaking. A node is entered here with a placeholder TypeId before
     // its body is lowered, so a $ref that comes back around finds the id
@@ -522,7 +521,7 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
             .type         = lower(l, sub, path_child(l, path_child(l, path, S("properties")), name),
                                   acc.prop_base[i]),
             .required     = is_required(&acc, name),
-            .nullable     = !l->opts.null_as_absent && schema_is_nullable(sub),
+            .nullable     = schema_is_nullable(sub),
             .deprecated   = flag_is_set(sub, S("deprecated")),
             .read_only    = flag_is_set(sub, S("readOnly")),
             .write_only   = flag_is_set(sub, S("writeOnly")),
@@ -530,7 +529,7 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
         };
 
         TypeId bare = without_null(l, fields[i].type);
-        if (bare != NO_TYPE && !l->opts.null_as_absent) {
+        if (bare != NO_TYPE) {
             fields[i].type     = bare;
             fields[i].nullable = true;
             ir_at(l->ir, bare)->uses++;
@@ -881,7 +880,7 @@ static Str def_cname(Arena *a, Str prefix, Str name)
 }
 
 
-void schema_lower(Ir *ir, Json *root, Str base, Refs *refs, LowerOpts opts)
+void schema_lower(Ir *ir, Json *root, Str base, Refs *refs)
 {
     Arena *a = ir->a;
     L l = {
@@ -889,7 +888,6 @@ void schema_lower(Ir *ir, Json *root, Str base, Refs *refs, LowerOpts opts)
         .a       = a,
         .root    = root,
         .refs    = refs,
-        .opts    = opts,
         .cache   = New(a, typeof(*l.cache), CACHE_SLOTS),
         .scratch = arena_new(1 << 22),
     };

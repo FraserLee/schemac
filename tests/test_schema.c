@@ -19,7 +19,7 @@ static int checks = 0, failures = 0;
         }                                                                      \
     } while (0)
 
-static Ir lower_text(Arena *a, const char *text, LowerOpts opts)
+static Ir lower_text(Arena *a, const char *text)
 {
     ptrdiff_t n   = (ptrdiff_t)strlen(text);
     char     *buf = New(a, char, n + 1);
@@ -30,7 +30,7 @@ static Ir lower_text(Arena *a, const char *text, LowerOpts opts)
     Refs *refs = New(a, Refs, 1);
     *refs = refs_new(a, 1 << 10);
     refs_index(refs, root, S("file:<test>"));
-    schema_lower(&ir, root, S("file:<test>"), refs, opts);
+    schema_lower(&ir, root, S("file:<test>"), refs);
     return ir;
 }
 
@@ -68,7 +68,7 @@ static void test_object_shapes(Arena *a)
         "  \"StrMap\":  {\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"}},"
         "  \"Mixed\":   {\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"}},"
         "               \"additionalProperties\":true}"
-        "}}", (LowerOpts){0});
+        "}}");
 
     CHECK(ir_at(&ir, by_name(&ir, "TPlain"))->kind == T_STRUCT);
     // A bare object, however it is spelled, is an opaque span.
@@ -95,7 +95,7 @@ static void test_allof_merge(Arena *a)
         "  \"Narrow\":{\"allOf\":[{\"$ref\":\"#/$defs/Base\"},"
         "             {\"type\":\"object\",\"properties\":{\"code\":{\"const\":-32020,"
         "              \"type\":\"integer\"}},\"required\":[\"code\"]}]}"
-        "}}", (LowerOpts){0});
+        "}}");
 
     TypeId narrow = by_name(&ir, "TNarrow");
     CHECK(ir_at(&ir, narrow)->kind == T_STRUCT);
@@ -117,7 +117,7 @@ static void test_dedup_and_uses(Arena *a)
         "  \"C\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"y\",\"type\":\"string\"}}},"
         // Identical to B in every respect: one type, two names.
         "  \"Bis\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"x\",\"type\":\"string\"}}}"
-        "}}", (LowerOpts){0});
+        "}}");
 
     TypeId ta = field_of(&ir, by_name(&ir, "TA"), "t")->type;
     TypeId tb = field_of(&ir, by_name(&ir, "TB"), "t")->type;
@@ -141,7 +141,7 @@ static void test_cycles(Arena *a)
         "  \"Value\":{\"anyOf\":[{\"$ref\":\"#/$defs/Obj\"},{\"type\":\"string\"}]},"
         "  \"Obj\":{\"type\":\"object\",\"additionalProperties\":{\"$ref\":\"#/$defs/Value\"}},"
         "  \"Leaf\":{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}}}"
-        "}}", (LowerOpts){0});
+        "}}");
 
     CHECK(ir_at(&ir, by_name(&ir, "TValue"))->in_cycle);
     CHECK(ir_at(&ir, by_name(&ir, "TObj"))->in_cycle);
@@ -158,7 +158,7 @@ static void test_pointer_escapes(Arena *a)
         "  \"Use\":{\"type\":\"object\",\"properties\":{"
         "     \"x\":{\"$ref\":\"#/$defs/a~1b\"},"
         "     \"y\":{\"$ref\":\"#/$defs/c~0d\"}}}"
-        "}}", (LowerOpts){0});
+        "}}");
 
     TypeId use = by_name(&ir, "TUse");
     CHECK(ir_at(&ir, field_of(&ir, use, "x")->type)->kind == T_STR);
@@ -174,7 +174,7 @@ static void test_nullable(Arena *a)
         "                 \"c\":{\"type\":[\"string\",\"null\"]}},"
         "  \"required\":[\"c\"]}}}";
 
-    Ir ir = lower_text(a, schema, (LowerOpts){0});
+    Ir ir = lower_text(a, schema);
     TypeId n = by_name(&ir, "TN");
     // ["string","null"] is a nullable string, not a two-branch union.
     CHECK(ir_at(&ir, field_of(&ir, n, "a")->type)->kind == T_STR);
@@ -183,10 +183,6 @@ static void test_nullable(Arena *a)
     CHECK(!field_of(&ir, n, "b")->nullable);
     CHECK(field_of(&ir, n, "c")->nullable && field_of(&ir, n, "c")->required);
 
-    Ir collapsed = lower_text(a, schema, (LowerOpts){.null_as_absent = true});
-    TypeId cn = by_name(&collapsed, "TN");
-    CHECK(!field_of(&collapsed, cn, "a")->nullable);
-    CHECK(!field_of(&collapsed, cn, "c")->nullable);
 }
 
 static void test_identifiers(Arena *a)
@@ -196,7 +192,7 @@ static void test_identifiers(Arena *a)
         "   \"io.modelcontextprotocol/serverInfo\":{\"type\":\"string\"},"
         "   \"enum\":{\"type\":\"string\"},"
         "   \"2fa\":{\"type\":\"string\"},"
-        "   \"ok_name\":{\"type\":\"string\"}}}}}", (LowerOpts){0});
+        "   \"ok_name\":{\"type\":\"string\"}}}}}");
 
     TypeId k = by_name(&ir, "TK");
     CHECK(str_eq(field_of(&ir, k, "io.modelcontextprotocol/serverInfo")->cname,
@@ -215,7 +211,7 @@ static void test_scalars_and_arrays(Arena *a)
         "   \"when\":{\"type\":\"string\",\"format\":\"date-time\"},"
         "   \"list\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"maxItems\":4},"
         "   \"open\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},"
-        "   \"pick\":{\"type\":\"string\",\"enum\":[\"a\",\"b-c\"]}}}}}", (LowerOpts){0});
+        "   \"pick\":{\"type\":\"string\",\"enum\":[\"a\",\"b-c\"]}}}}}");
 
     TypeId s = by_name(&ir, "TS");
     CHECK(ir_at(&ir, field_of(&ir, s, "blob")->type)->kind == T_BYTES);
@@ -244,7 +240,7 @@ static void test_names_are_unique(Arena *a)
         "  \"Y\":{\"type\":\"object\",\"properties\":{\"type\":{\"const\":\"b\",\"type\":\"string\"},"
         "        \"q\":{\"const\":\"b\",\"type\":\"string\"}}},"
         "  \"V\":{\"anyOf\":[{\"$ref\":\"#/$defs/X\"},{\"$ref\":\"#/$defs/Y\"}]}"
-        "}}", (LowerOpts){0});
+        "}}");
 
     for (TypeId i = 1; i < (TypeId)ir.n; i++) {
         if (ir.types[i].name.n == 0) continue;
@@ -278,7 +274,7 @@ static void test_conventions(Arena *a)
         "     \"spec\":{\"type\":\"object\","
         "               \"properties\":{\"a\":{\"type\":\"string\"}},"
         "               \"x-kubernetes-preserve-unknown-fields\":true}}}"
-        "}}", (LowerOpts){0});
+        "}}");
 
     TypeId w = by_name(&ir, "TW");
     CHECK(ir_at(&ir, field_of(&ir, w, "small")->type)->num.repr == NUM_I32);
@@ -319,7 +315,7 @@ static void test_discriminator(Arena *a)
         "          \"mapping\":{\"array\":\"#/$defs/Dir\",\"file\":\"#/$defs/File\"}}},"
         "  \"Legacy\":{\"anyOf\":[{\"$ref\":\"#/$defs/Dir\"},{\"$ref\":\"#/$defs/File\"}],"
         "        \"discriminator\":\"type\"}"
-        "}}", (LowerOpts){0});
+        "}}");
 
     Type *c = ir_at(&ir, by_name(&ir, "TContent"));
     CHECK(c->kind == T_UNION && c->un.n == 2);

@@ -16,8 +16,7 @@ static void usage(void)
           "  -o <dir>       write <prefix>.h here (default .)\n"
           "  -p <prefix>    symbol and file prefix (default from schema name)\n"
           "  -r <file>      load another schema document, for its $id\n"
-          "  --dump-ir      print the lowered type table, generate nothing\n"
-          "  --null-as-absent  decode JSON null as an absent field\n",
+          "  --dump-ir      print the lowered type table, generate nothing\n",
           stderr);
     exit(2);
 }
@@ -41,12 +40,10 @@ int main(int argc, char **argv)
     int         n_also  = 0;
     const char *prefix  = "Schemac";
     bool        dump_ir = false;
-    LowerOpts   opts    = {0};
 
     for (int i = 1; i < argc; i++) {
         Str arg = str_from(argv[i]);
         if (str_eq(arg, S("--dump-ir")))          dump_ir = true;
-        else if (str_eq(arg, S("--null-as-absent")))   opts.null_as_absent = true;
         else if (str_eq(arg, S("-p")) && i + 1 < argc) prefix = argv[++i];
         else if (str_eq(arg, S("-o")) && i + 1 < argc) outdir = argv[++i];
         else if (str_eq(arg, S("-r")) && i + 1 < argc) {
@@ -102,7 +99,7 @@ int main(int argc, char **argv)
         refs_index(&refs, doc, doc_base(&a, doc, also[i]));
     }
 
-    schema_lower(&ir, root, base, &refs, opts);
+    schema_lower(&ir, root, base, &refs);
 
     if (dump_ir) {
         Sb  b   = sb_new(&a);
