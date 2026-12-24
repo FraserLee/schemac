@@ -211,7 +211,7 @@ Performance
 Recorded measurements on Apple M4 Pro: minimum over interleaved rounds.
 Per-document times are CPU time for validation and decoding. Load time is
 wall time for process startup, schema loading, one 60 KB decode and exit.
-Peak memory is measured during that decode.
+Peak memory is what that decode allocates on top of the document.
 
 Apple clang 17.0.0; Node 26.5.0; rustc 1.97.1; CPython 3.14.6; Go 1.26.4.
 
