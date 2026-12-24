@@ -140,8 +140,10 @@ static Str own_name(const Names *nm, const char *p, ptrdiff_t *len)
     return k == 's' ? nm->fn : k == 'S' ? nm->mac : nm->ty;
 }
 
+// Symbols without the placeholder, like DBL_MAX for <float.h>, stay as they are.
 static Str opt_emitted(Arena *a, const Names *nm, Str sym)
 {
+    if (!is_own(sym.p)) return sym;
     ptrdiff_t len;
     Str       own = own_name(nm, sym.p, &len);
     return str_cat(a, own, str_cut(sym, len));

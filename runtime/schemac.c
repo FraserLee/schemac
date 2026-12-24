@@ -1,6 +1,8 @@
 #include "schemac.h"
 
+//#opt DBL_MAX
 #include <float.h>
+//#end
 
 // --- scan --------------------------------------------------------------------
 // Resumable, read-only scan for container counts and JSON validation.
