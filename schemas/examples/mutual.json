@@ -1,0 +1,25 @@
+{
+    "$id": "https://example.com/mutual",
+    "title": "Folder",
+    "description": "Two types that reference each other, so neither can be defined first.",
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/Entry"}}
+    },
+    "required": ["name"],
+    "additionalProperties": false,
+
+    "$defs": {
+        "Entry": {
+            "description": "A leaf, or a folder again -- which is what closes the cycle.",
+            "type": "object",
+            "properties": {
+                "label": {"type": "string"},
+                "folder": {"$ref": "#"}
+            },
+            "required": ["label"],
+            "additionalProperties": false
+        }
+    }
+}
