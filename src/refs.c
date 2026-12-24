@@ -110,64 +110,10 @@ Str uri_resolve(Arena *a, Str base, Str ref)
     return str_cat(a, prefix, remove_dot_segments(a, merged));
 }
 
-// --- schema slots ------------------------------------------------------------
-//
-// Every keyword of an object whose value holds schemas. Both walks below -- one
-// recording anchors, one resolving a JSON Pointer -- need the same list, and a
-// pointer token after a map or array keyword is a key or an index rather than a
-// keyword of its own, so what the slot holds travels with it. The vocabulary is
-// fixed by the specification, and the five schema maps all decode to the same
-// two arrays under five names, so one case serves them.
-
-typedef enum : uint8_t { AT_NONE, AT_SCHEMA, AT_ARRAY, AT_MAP, AT_DEPS } At;
-
-typedef struct {
-    Str   key;
-    At    at;  // AT_NONE when the keyword is absent
-    void *v;
-} Slot;
-
-#define SLOT(key, member, at) {S(key), offsetof(JsObject, member), at}
-
-static bool schema_slot(const JsObject *o, int i, Slot *s)
-{
-    static const struct { Str key; size_t off; At at; } table[] = {
-        SLOT("$defs",                 _defs,                 AT_MAP),
-        SLOT("prefixItems",           prefixItems,           AT_ARRAY),
-        SLOT("items",                 items,                 AT_SCHEMA),
-        SLOT("contains",              contains,              AT_SCHEMA),
-        SLOT("additionalProperties",  additionalProperties,  AT_SCHEMA),
-        SLOT("properties",            properties,            AT_MAP),
-        SLOT("patternProperties",     patternProperties,     AT_MAP),
-        SLOT("dependentSchemas",      dependentSchemas,      AT_MAP),
-        SLOT("propertyNames",         propertyNames,         AT_SCHEMA),
-        SLOT("if",                    if_,                   AT_SCHEMA),
-        SLOT("then",                  then,                  AT_SCHEMA),
-        SLOT("else",                  else_,                 AT_SCHEMA),
-        SLOT("allOf",                 allOf,                 AT_ARRAY),
-        SLOT("anyOf",                 anyOf,                 AT_ARRAY),
-        SLOT("oneOf",                 oneOf,                 AT_ARRAY),
-        SLOT("not",                   not_,                  AT_SCHEMA),
-        SLOT("unevaluatedItems",      unevaluatedItems,      AT_SCHEMA),
-        SLOT("unevaluatedProperties", unevaluatedProperties, AT_SCHEMA),
-        SLOT("contentSchema",         contentSchema,         AT_SCHEMA),
-        SLOT("definitions",           definitions,           AT_MAP),
-        SLOT("dependencies",          dependencies,          AT_DEPS),
-    };
-    if (i >= (int)(sizeof table / sizeof *table)) return false;
-
-    // Every one of them is a pointer, so absence is a null and one read serves.
-    void *v = *(void *const *)((const char *)o + table[i].off);
-    *s = (Slot){table[i].key, v ? table[i].at : AT_NONE, v};
-    return true;
-}
-
-#undef SLOT
-
 // --- indexing ----------------------------------------------------------------
 
 static void record(Refs *r, Target **list, int32_t *n, int32_t cap, Str uri,
-                   JsSchema *node)
+                   Json *node)
 {
     for (int32_t i = 0; i < *n; i++)
         if (str_eq((*list)[i].uri, uri)) return; // first wins
@@ -176,62 +122,47 @@ static void record(Refs *r, Target **list, int32_t *n, int32_t cap, Str uri,
     (void)r;
 }
 
-static void index_node(Refs *r, JsSchema *node, Str base)
+static Str str_of(const Json *v)
 {
-    if (node->kind != JS_SCHEMA_OBJECT) return;
-    const JsObject *o = node->object;
-
-    Str id = str_of(o->_id);
-    if (id.n) {
-        // An $id with a fragment is not a base; only the part before it is.
-        ptrdiff_t hash = find_char(id, '#');
-        Str       bare = hash < 0 ? id : (Str){id.p, hash};
-        base = uri_resolve(r->a, base, bare);
-        record(r, &r->ids, &r->n_ids, r->cap_ids, base, node);
-    }
-
-    Str anchor = str_of(o->_anchor);
-    if (anchor.n)
-        record(r, &r->ids, &r->n_ids, r->cap_ids,
-               str_cat(r->a, str_cat(r->a, base, S("#")), anchor), node);
-
-    Str dyn = str_of(o->_dynamicAnchor);
-    if (dyn.n) {
-        record(r, &r->ids, &r->n_ids, r->cap_ids,
-               str_cat(r->a, str_cat(r->a, base, S("#")), dyn), node);
-        record(r, &r->dynamic, &r->n_dynamic, r->cap_dynamic, dyn, node);
-    }
-
-    Slot s;
-    for (int i = 0; schema_slot(o, i, &s); i++) {
-        switch (s.at) {
-        case AT_NONE:
-            break;
-        case AT_SCHEMA:
-            index_node(r, s.v, base);
-            break;
-        case AT_ARRAY: {
-            const JsSchemaArray *arr = s.v;
-            for (uint32_t k = 0; k < arr->n; k++) index_node(r, arr->v[k], base);
-            break;
-        }
-        case AT_MAP: {
-            const JsProperties *m = s.v;
-            for (uint32_t k = 0; k < m->n; k++) index_node(r, m->v[k].v, base);
-            break;
-        }
-        case AT_DEPS: {
-            const JsObject_Dependencies_2 *m = s.v;
-            for (uint32_t k = 0; k < m->n; k++)
-                if (m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_SCHEMA)
-                    index_node(r, m->v[k].v->schema, base);
-            break;
-        }
-        }
-    }
+    return (v && v->kind == JSON_STR) ? v->str : (Str){0};
 }
 
-void refs_index(Refs *r, JsSchema *root, Str base)
+static void index_node(Refs *r, Json *root, Str base)
+{
+    if (!root) return;
+
+    if (root->kind == JSON_OBJ) {
+        Str id = str_of(json_get(root, S("$id")));
+        if (id.n) {
+            // An $id with a fragment is not a base; only the part before it is.
+            ptrdiff_t hash = find_char(id, '#');
+            Str       bare = hash < 0 ? id : (Str){id.p, hash};
+            base = uri_resolve(r->a, base, bare);
+            record(r, &r->ids, &r->n_ids, r->cap_ids, base, root);
+        }
+
+        Str anchor = str_of(json_get(root, S("$anchor")));
+        if (anchor.n)
+            record(r, &r->ids, &r->n_ids, r->cap_ids,
+                   str_cat(r->a, str_cat(r->a, base, S("#")), anchor), root);
+
+        Str dyn = str_of(json_get(root, S("$dynamicAnchor")));
+        if (dyn.n) {
+            record(r, &r->ids, &r->n_ids, r->cap_ids,
+                   str_cat(r->a, str_cat(r->a, base, S("#")), dyn), root);
+            record(r, &r->dynamic, &r->n_dynamic, r->cap_dynamic, dyn, root);
+        }
+
+        for (int32_t i = 0; i < root->obj.n; i++)
+            index_node(r, &root->obj.v[i], base);
+        return;
+    }
+    if (root->kind == JSON_ARR)
+        for (int32_t i = 0; i < root->arr.n; i++)
+            index_node(r, &root->arr.v[i], base);
+}
+
+void refs_index(Refs *r, Json *root, Str base)
 {
     // The document answers to its base whether or not it declares an $id, so
     // that a same-document reference resolves without one.
@@ -257,11 +188,8 @@ static Str unescape_token(Arena *a, Str tok)
     return sb_done(&b, a);
 }
 
-// A $ref names a schema, so a pointer that stops anywhere else is an error.
-static JsSchema *walk_pointer(Arena *a, JsSchema *root, Str pointer, Str whole)
+static Json *walk_pointer(Arena *a, Json *at, Str pointer, Str whole)
 {
-    Slot cur = {.at = AT_SCHEMA, .v = root};
-
     ptrdiff_t start = 0;
     for (ptrdiff_t i = 0; i <= pointer.n; i++) {
         if (i != pointer.n && pointer.p[i] != '/') continue;
@@ -270,74 +198,37 @@ static JsSchema *walk_pointer(Arena *a, JsSchema *root, Str pointer, Str whole)
         if (tok.n == 0) continue;
         tok = unescape_token(a, tok);
 
-        switch (cur.at) {
-        case AT_NONE:
-            break;
-        case AT_SCHEMA: {
-            const JsSchema *at   = cur.v;
-            Slot            slot = {0};
-            cur = (Slot){0};
-            if (at->kind == JS_SCHEMA_OBJECT)
-                for (int k = 0; schema_slot(at->object, k, &slot); k++) {
-                    if (slot.at == AT_NONE || !str_eq(slot.key, tok)) continue;
-                    cur = slot;
-                    break;
-                }
-            break;
-        }
-        case AT_ARRAY: {
-            const JsSchemaArray *arr = cur.v;
-            uint32_t             idx = 0;
+        if (at->kind == JSON_OBJ) {
+            Json *next = json_get(at, tok);
+            if (!next)
+                die("$ref %.*s: no member %.*s", (int)whole.n, whole.p,
+                    (int)tok.n, tok.p);
+            at = next;
+        } else if (at->kind == JSON_ARR) {
+            int64_t idx = 0;
             for (ptrdiff_t k = 0; k < tok.n; k++) {
                 if (tok.p[k] < '0' || tok.p[k] > '9')
                     die("$ref %.*s: bad array index", (int)whole.n, whole.p);
-                idx = idx * 10 + (uint32_t)(tok.p[k] - '0');
+                idx = idx * 10 + (tok.p[k] - '0');
             }
-            if (idx >= arr->n)
+            if (idx >= at->arr.n)
                 die("$ref %.*s: index past the end", (int)whole.n, whole.p);
-            cur = (Slot){.at = AT_SCHEMA, .v = arr->v[idx]};
-            break;
+            at = &at->arr.v[idx];
+        } else {
+            die("$ref %.*s: pointer runs past a scalar", (int)whole.n, whole.p);
         }
-        case AT_MAP: {
-            const JsProperties *m = cur.v;
-            cur = (Slot){0};
-            for (uint32_t k = 0; k < m->n; k++) {
-                if (!str_eq(str_of(m->v[k].k), tok)) continue;
-                cur = (Slot){.at = AT_SCHEMA, .v = m->v[k].v};
-                break;
-            }
-            break;
-        }
-        case AT_DEPS: {
-            const JsObject_Dependencies_2 *m = cur.v;
-            cur = (Slot){0};
-            for (uint32_t k = 0; k < m->n; k++) {
-                if (!str_eq(str_of(m->v[k].k), tok)) continue;
-                if (m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_SCHEMA)
-                    cur = (Slot){.at = AT_SCHEMA, .v = m->v[k].v->schema};
-                break;
-            }
-            break;
-        }
-        }
-        if (cur.at == AT_NONE)
-            die("$ref %.*s: no member %.*s", (int)whole.n, whole.p,
-                (int)tok.n, tok.p);
     }
-
-    if (cur.at != AT_SCHEMA)
-        die("$ref %.*s: pointer stops short of a schema", (int)whole.n, whole.p);
-    return cur.v;
+    return at;
 }
 
-static JsSchema *find_uri(Refs *r, Str uri)
+static Json *find_uri(Refs *r, Str uri)
 {
     for (int32_t i = 0; i < r->n_ids; i++)
         if (str_eq(r->ids[i].uri, uri)) return r->ids[i].node;
     return nullptr;
 }
 
-JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
+Json *refs_find(Refs *r, Str ref, Str base, Str *base_out)
 {
     Str absolute = uri_resolve(r->a, base, ref);
 
@@ -346,13 +237,13 @@ JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
     Str frag    = hash < 0 ? (Str){0} : str_cut(absolute, hash + 1);
 
     // An exact hit covers a plain $id as well as a named $anchor.
-    JsSchema *exact = find_uri(r, absolute);
+    Json *exact = find_uri(r, absolute);
     if (exact) {
         *base_out = doc_uri;
         return exact;
     }
 
-    JsSchema *doc = find_uri(r, doc_uri);
+    Json *doc = find_uri(r, doc_uri);
     if (!doc)
         die("$ref %.*s: no document with id %.*s -- pass it with -r",
             (int)ref.n, ref.p, (int)doc_uri.n, doc_uri.p);
@@ -364,7 +255,7 @@ JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
     return walk_pointer(r->a, doc, frag, ref);
 }
 
-JsSchema *refs_find_dynamic(Refs *r, Str ref, Str *base_out)
+Json *refs_find_dynamic(Refs *r, Str ref, Str *base_out)
 {
     Str name = (ref.n && ref.p[0] == '#') ? str_cut(ref, 1) : ref;
     for (int32_t i = 0; i < r->n_dynamic; i++) {

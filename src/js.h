@@ -726,6 +726,11 @@ size_t js_encode_schema(const JsSchema *v, char *out, size_t cap);
 #ifdef JS_DEFAULTS
 #ifndef JS_DEFAULTS_DECLARED
 #define JS_DEFAULTS_DECLARED
+
+// A heap-backed arena and a failure hook that aborts, so a generated header
+// works without the caller writing either. Emitted into the header behind
+// JS_DEFAULTS; outside the declaration guard, so defining that macro
+// after a first include still brings these in.
 typedef struct Js__Block Js__Block;
 typedef struct { Js__Block *last; } JsHeap;
 JsArena js_heap(JsHeap *h);
@@ -747,6 +752,26 @@ void js_heap_free(JsHeap *h);
 // One resumable pass recording how many members each container holds, and
 // checking well-formedness on the way. It never writes to the buffer: a region
 // handed back as a raw span must still be the bytes that arrived.
+
+// Four hex digits, as \uXXXX spells a code unit. The caller has already
+// checked that four bytes are there.
+static uint32_t js__hex4(const char *p)
+{
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++) {
+        char     c = p[i];
+        uint32_t x;
+        if      (c >= '0' && c <= '9') x = (uint32_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') x = (uint32_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') x = (uint32_t)(c - 'A' + 10);
+        else {
+            JS__FAIL(p + i, JS_ERR_SYNTAX);
+            return 0;
+        }
+        v = (v << 4) | x;
+    }
+    return v;
+}
 
 static void js__scan_ws(Js__Dec *d)
 {
@@ -838,38 +863,14 @@ static void js__scan_string(Js__Dec *d)
                     JS__FAIL(d->scan_p, JS_ERR_SYNTAX);
                     return;
                 }
-                uint32_t cp = 0;
-                for (int i = 1; i <= 4; i++) {
-                    char h = d->scan_p[i];
-                    uint32_t x;
-                    if      (h >= '0' && h <= '9') x = (uint32_t)(h - '0');
-                    else if (h >= 'a' && h <= 'f') x = (uint32_t)(h - 'a' + 10);
-                    else if (h >= 'A' && h <= 'F') x = (uint32_t)(h - 'A' + 10);
-                    else {
-                        JS__FAIL(d->scan_p + i, JS_ERR_SYNTAX);
-                        return;
-                    }
-                    cp = (cp << 4) | x;
-                }
+                uint32_t cp = js__hex4(d->scan_p + 1);
                 if (cp >= 0xD800 && cp <= 0xDBFF) {
                     if (d->end - d->scan_p < 11 ||
                         d->scan_p[5] != '\\' || d->scan_p[6] != 'u') {
                         JS__FAIL(d->scan_p, JS_ERR_UTF8);
                         return;
                     }
-                    uint32_t lo = 0;
-                    for (int i = 7; i <= 10; i++) {
-                        char h = d->scan_p[i];
-                        uint32_t x;
-                        if      (h >= '0' && h <= '9') x = (uint32_t)(h - '0');
-                        else if (h >= 'a' && h <= 'f') x = (uint32_t)(h - 'a' + 10);
-                        else if (h >= 'A' && h <= 'F') x = (uint32_t)(h - 'A' + 10);
-                        else {
-                            JS__FAIL(d->scan_p + i, JS_ERR_SYNTAX);
-                            return;
-                        }
-                        lo = (lo << 4) | x;
-                    }
+                    uint32_t lo = js__hex4(d->scan_p + 7);
                     if (lo < 0xDC00 || lo > 0xDFFF) {
                         JS__FAIL(d->scan_p, JS_ERR_UTF8);
                         return;
@@ -1198,25 +1199,6 @@ static char *js__utf8_put(char *w, uint32_t cp)
     return w;
 }
 
-static uint32_t js__hex4(Js__Dec *d, const char *p)
-{
-    uint32_t v = 0;
-    for (int i = 0; i < 4; i++) {
-        char     c = p[i];
-        uint32_t x;
-        if      (c >= '0' && c <= '9') x = (uint32_t)(c - '0');
-        else if (c >= 'a' && c <= 'f') x = (uint32_t)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') x = (uint32_t)(c - 'A' + 10);
-        else {
-            JS__FAIL(p, JS_ERR_SYNTAX);
-            return 0;
-        }
-        v = (v << 4) | x;
-    }
-    (void)d;
-    return v;
-}
-
 JS__API JsStr js_str(Js__Dec *d)
 {
     js_ws(d);
@@ -1275,14 +1257,14 @@ JS__API JsStr js_str(Js__Dec *d)
                 JS__FAIL(r, JS_ERR_SYNTAX);
                 return (JsStr){0};
             }
-            uint32_t cp = js__hex4(d, r);
+            uint32_t cp = js__hex4(r);
             r += 4;
             if (cp >= 0xD800 && cp <= 0xDBFF) {
                 if (r + 6 > d->end || r[0] != '\\' || r[1] != 'u') {
                     JS__FAIL(r, JS_ERR_UTF8);
                     return (JsStr){0};
                 }
-                uint32_t lo = js__hex4(d, r + 2);
+                uint32_t lo = js__hex4(r + 2);
                 if (lo < 0xDC00 || lo > 0xDFFF) {
                     JS__FAIL(r, JS_ERR_UTF8);
                     return (JsStr){0};
@@ -2122,6 +2104,9 @@ JS__API void js_enc_raw(Js__Enc *e, JsRaw r)
 }
 
 #ifdef JS_DEFAULTS
+
+
+
 #include <stdio.h>
 #include <stdlib.h>
 

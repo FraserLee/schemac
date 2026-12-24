@@ -122,14 +122,12 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->lower);
-    bool any_optional = false;
-    for (int32_t i = 0; i < t->st.n; i++)
-        any_optional |= !t->st.fields[i].required;
     // keep_raw merges undeclared members afterwards, so it needs the comma
     // bookkeeping too.
-    if (any_optional || t->st.keep_raw)
-        sb_fmt(n->b, "%sint first = 1;\n", ind);
-    bool track_first = any_optional || t->st.keep_raw;
+    bool track_first = t->st.keep_raw;
+    for (int32_t i = 0; i < t->st.n; i++)
+        track_first |= !t->st.fields[i].required;
+    if (track_first) sb_fmt(n->b, "%sint first = 1;\n", ind);
 
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f     = &t->st.fields[i];
@@ -161,8 +159,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             encode_value(n, f->type, member, deep.p);
             sb_fmt(n->b, "%S}\n", inner);
         } else {
-            encode_value(n, f->type, member,
-                         join(n, "$", inner, (Str){0}).p);
+            encode_value(n, f->type, member, inner.p);
         }
 
         if (!f->required) sb_fmt(n->b, "%s}\n", ind);
@@ -270,20 +267,11 @@ static void encode_value(N *n, TypeId id, Str v, const char *ind)
     // A member whose type closes a cycle is a pointer, so it is read through.
     if (schemac_indirect(n->ir, id)) v = join(n, "(*$)", v, (Str){0});
 
-    if (t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
-                      t->kind == T_TUPLE || t->kind == T_MAP ||
-                      t->kind == T_ARRAY)) {
+    if (schemac_has_fn(t)) {
         sb_fmt(n->b, "%s%S(e, &%S);\n", ind, enc_fn(n, id), v);
         return;
     }
     encode_body(n, id, v, ind);
-}
-
-static bool has_fn(const Type *t)
-{
-    return t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
-                         t->kind == T_TUPLE || t->kind == T_MAP ||
-                         t->kind == T_ARRAY);
 }
 
 void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
@@ -294,14 +282,14 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
     };
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++)
-        if (has_fn(&ir->types[id]))
+        if (schemac_has_fn(&ir->types[id]))
             sb_fmt(b, "[[maybe_unused]] static void %S(%S__Enc *e, const %S *v);\n", enc_fn(&n, id),
                    ir->prefix, ir->types[id].name);
     sb_ch(b, '\n');
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!has_fn(t)) continue;
+        if (!schemac_has_fn(t)) continue;
         sb_fmt(b, "[[maybe_unused]] static void %S(%S__Enc *e, const %S *v)\n{\n", enc_fn(&n, id),
                ir->prefix, t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
@@ -312,7 +300,7 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->is_def || !has_fn(t)) continue;
+        if (!t->is_def || !schemac_has_fn(t)) continue;
         sb_fmt(b, "size_t %S_encode_%S(const %S *v, char *out, size_t cap)\n{\n",
                lower, schemac_snake(a, schemac_bare(ir, t->name)), t->name);
         sb_fmt(b, "    %S__Enc e = %S_enc(out, cap);\n", ir->prefix, lower);

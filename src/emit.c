@@ -14,6 +14,14 @@ static const char runtime_c[] = {
 #embed "../runtime/schemac.c"
     , 0
 };
+static const char defaults_h[] = {
+#embed "../runtime/defaults.h"
+    , 0
+};
+static const char defaults_c[] = {
+#embed "../runtime/defaults.c"
+    , 0
+};
 
 typedef struct {
     Ir   *ir;
@@ -31,11 +39,12 @@ static void emit_runtime(Sb *b, const char *src, Str prefix, Str lower,
 {
     static const char own[] = "schemac";
     enum { OWN = sizeof own - 1 };
-    static const char include[] = "#include \"schemac.h\"";
+    // A quoted include names another runtime file, which is emitted here too.
+    static const char include[] = "#include \"";
     enum { INCLUDE = sizeof include - 1 };
 
     for (const char *p = src; *p;) {
-        if (strncmp(p, include, INCLUDE) == 0)      { p += INCLUDE; }
+        if (strncmp(p, include, INCLUDE) == 0)      { while (*p && *p != '\n') p++; }
         else if (strncmp(p, "SCHEMAC", OWN) == 0)   { sb_str(b, screaming); p += OWN; }
         else if (strncmp(p, "Schemac", OWN) == 0)   { sb_str(b, prefix);    p += OWN; }
         else if (strncmp(p, own, OWN) == 0)         { sb_str(b, lower);     p += OWN; }
@@ -184,6 +193,16 @@ static const char *num_ctype(NumRepr r)
 
 static void emit_def(E *e, TypeId id);
 
+// A named composite: it gets a definition of its own, a decoder and an encoder.
+// Everything else is written out inline where it is used, since an anonymous
+// struct can be neither a parameter nor a typedef.
+bool schemac_has_fn(const Type *t)
+{
+    return t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
+                         t->kind == T_TUPLE || t->kind == T_MAP ||
+                         t->kind == T_ARRAY);
+}
+
 // A member whose type closes a cycle is stored as a pointer; otherwise the two
 // definitions would each need the other complete.
 bool schemac_indirect(Ir *ir, TypeId id)
@@ -251,18 +270,11 @@ static void emit_ref(E *e, TypeId id, const char *indent)
 
 // --- definitions -------------------------------------------------------------
 
-static bool optional_fields(const Type *t)
+static int32_t count_optional(const Type *t)
 {
-    for (int32_t i = 0; i < t->st.n; i++)
-        if (!t->st.fields[i].required) return true;
-    return false;
-}
-
-static bool nullable_fields(const Type *t)
-{
-    for (int32_t i = 0; i < t->st.n; i++)
-        if (t->st.fields[i].nullable) return true;
-    return false;
+    int32_t n = 0;
+    for (int32_t i = 0; i < t->st.n; i++) n += !t->st.fields[i].required;
+    return n;
 }
 
 static int32_t count_nullable(const Type *t)
@@ -272,30 +284,12 @@ static int32_t count_nullable(const Type *t)
     return n;
 }
 
-// A required member needs no presence bit but still needs a null bit, so a
-// struct can want bits without having an optional member at all.
-static bool wants_bits(const Type *t)
-{
-    return optional_fields(t) || nullable_fields(t);
-}
-
-static int32_t count_optional(const Type *t)
-{
-    int32_t n = 0;
-    for (int32_t i = 0; i < t->st.n; i++) n += !t->st.fields[i].required;
-    return n;
-}
-
-// One bit per optional member, then one per member that can be null, in as
-// many 64-bit words as that needs.
-static int32_t presence_bits(const Type *t)
-{
-    return count_optional(t) + count_nullable(t);
-}
-
+// One bit per optional member, then one per member that can be null, in as many
+// 64-bit words as that needs. A required member needs no presence bit but still
+// needs a null bit, so a struct can want words without an optional member.
 static int32_t presence_words(const Type *t)
 {
-    return (presence_bits(t) + 63) / 64;
+    return (count_optional(t) + count_nullable(t) + 63) / 64;
 }
 
 // Read and written through a macro so the storage can widen past one word
@@ -326,11 +320,9 @@ static void emit_struct(E *e, TypeId id)
     emit_doc(e, t->doc, "");
     sb_fmt(&e->b, "struct %S {\n", t->name);
 
-    if (wants_bits(t)) {
-        int32_t words = presence_words(t);
-        if (words == 1) sb_cstr(&e->b, "    uint64_t present;\n");
-        else            sb_fmt(&e->b, "    uint64_t present[%d];\n", words);
-    }
+    int32_t words = presence_words(t);
+    if (words == 1)     sb_cstr(&e->b, "    uint64_t present;\n");
+    else if (words > 1) sb_fmt(&e->b, "    uint64_t present[%d];\n", words);
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
         if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
@@ -358,8 +350,7 @@ static void emit_struct(E *e, TypeId id)
                       "    %SRaw raw;\n", e->prefix);
     sb_cstr(&e->b, "};\n");
 
-    if (wants_bits(t)) {
-        int32_t words = presence_words(t);
+    if (words) {
         int32_t n_opt = count_optional(t);
         sb_ch(&e->b, '\n');
 
@@ -408,7 +399,6 @@ static void emit_union(E *e, TypeId id)
                schemac_snake(e->a, v->cname));
     }
     if (t->un.disc == DISC_NONE) {
-        Str up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
         sb_fmt(&e->b,
             "\n        // These branches cannot be told apart from the document\n"
             "        // alone. Define %S_CHOOSE_%S(span) to name one while it is\n"
@@ -563,6 +553,7 @@ Str emit_header(Ir *ir, Arena *a)
         .screaming = schemac_screaming(a, ir->prefix),
         .done      = New(a, bool, ir->n),
     };
+    Str lower = schemac_snake(a, ir->prefix);
 
     // argv reaches the block comment below, and a path can hold anything.
     Sb cmd = sb_new(a);
@@ -633,10 +624,10 @@ Str emit_header(Ir *ir, Arena *a)
         "*/\n"
         "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
         ,
-        schemac_snake(a, ir->prefix), SCHEMAC_VERSION, command,
-        e.screaming, schemac_snake(a, ir->prefix),
+        lower, SCHEMAC_VERSION, command,
+        e.screaming, lower,
         e.screaming, e.screaming, e.screaming, e.screaming,
-        schemac_snake(a, ir->prefix), e.screaming, e.screaming);
+        lower, e.screaming, e.screaming);
 
     // Two prefixes differing only in case share one guard, so the second
     // header would be skipped in silence. The spelling marker makes that a
@@ -655,7 +646,7 @@ Str emit_header(Ir *ir, Arena *a)
         "   schema never reaches. */\n"
         "#define %S__API [[maybe_unused]] static\n\n", e.screaming);
 
-    emit_runtime(&e.b, runtime_h, e.prefix, schemac_snake(a, ir->prefix), e.screaming);
+    emit_runtime(&e.b, runtime_h, e.prefix, lower, e.screaming);
     sb_ch(&e.b, '\n');
 
     // Enums and opaque spans first: they have no dependencies, and every
@@ -691,9 +682,7 @@ Str emit_header(Ir *ir, Arena *a)
     // stops mattering for pointers and cycles close themselves.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->name.n) continue;
-        if (t->kind == T_STRUCT || t->kind == T_UNION || t->kind == T_TUPLE ||
-            t->kind == T_MAP || t->kind == T_ARRAY)
+        if (schemac_has_fn(t))
             sb_fmt(&e.b, "typedef struct %S %S;\n", t->name, t->name);
     }
     sb_ch(&e.b, '\n');
@@ -712,12 +701,10 @@ Str emit_header(Ir *ir, Arena *a)
     sb_ch(&e.b, '\n');
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->is_def || !t->name.n) continue;
-        if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
-            t->kind != T_MAP && t->kind != T_ARRAY) continue;
+        if (!t->is_def || !schemac_has_fn(t)) continue;
         sb_fmt(&e.b, "void %S_decode_%S(char *buf, size_t n,\n"
                      "        %SArena *perm, %SArena *scratch, %S *out);\n",
-               schemac_snake(a, ir->prefix), schemac_snake(a, schemac_bare(ir, t->name)),
+               lower, schemac_snake(a, schemac_bare(ir, t->name)),
                e.prefix, e.prefix, t->name);
     }
 
@@ -726,98 +713,32 @@ Str emit_header(Ir *ir, Arena *a)
     sb_ch(&e.b, '\n');
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->is_def || !t->name.n) continue;
-        if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
-            t->kind != T_MAP && t->kind != T_ARRAY) continue;
+        if (!t->is_def || !schemac_has_fn(t)) continue;
         sb_fmt(&e.b, "size_t %S_encode_%S(const %S *v, char *out, size_t cap);\n",
-               schemac_snake(a, ir->prefix), schemac_snake(a, schemac_bare(ir, t->name)),
+               lower, schemac_snake(a, schemac_bare(ir, t->name)),
                t->name);
     }
 
     sb_fmt(&e.b, "\n#endif // %S_H\n\n", e.screaming);
-    // Outside the declaration guard, so defining %S_DEFAULTS after a first
-    // include still brings these in; defined under IMPLEMENTATION below.
-    sb_fmt(&e.b,
-        "#ifdef %S_DEFAULTS\n#ifndef %S_DEFAULTS_DECLARED\n"
-        "#define %S_DEFAULTS_DECLARED\n"
-        "typedef struct %S__Block %S__Block;\n"
-        "typedef struct { %S__Block *last; } %SHeap;\n"
-        "%SArena %S_heap(%SHeap *h);\n"
-        "void %S_heap_free(%SHeap *h);\n"
-        "#endif\n#endif\n\n",
-        e.screaming, e.screaming, e.screaming, e.prefix, e.prefix, e.prefix, e.prefix,
-        e.prefix, schemac_snake(a, ir->prefix), e.prefix,
-        schemac_snake(a, ir->prefix), e.prefix);
-
+    sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n#ifndef %S_DEFAULTS_DECLARED\n"
+                 "#define %S_DEFAULTS_DECLARED\n",
+           e.screaming, e.screaming, e.screaming);
+    emit_runtime(&e.b, defaults_h, e.prefix, lower, e.screaming);
+    sb_cstr(&e.b, "#endif\n#endif\n\n");
 
     // STB style: one header, with the implementation behind a macro that
     // exactly one translation unit defines.
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n#ifndef %S_IMPLEMENTED\n"
                  "#define %S_IMPLEMENTED\n\n",
            e.screaming, e.screaming, e.screaming);
-    emit_runtime(&e.b, runtime_c, e.prefix, schemac_snake(a, ir->prefix), e.screaming);
+    emit_runtime(&e.b, runtime_c, e.prefix, lower, e.screaming);
     sb_ch(&e.b, '\n');
-    sb_fmt(&e.b,
-        "#ifdef %S_DEFAULTS\n"
-        "#include <stdio.h>\n"
-        "#include <stdlib.h>\n"
-        "\n"
-        "// Blocks are chained, never moved: decoded values point into them.\n"
-        "struct %S__Block { %S__Block *prev; size_t size; };\n"
-        "\n"
-        "static int %S__heap_grow(%SArena *a, size_t need)\n"
-        "{\n"
-        "    %SHeap *h = (%SHeap *)a->grow_ctx;\n"
-        "    size_t size = (h->last ? h->last->size : (size_t)1 << 16) * 2;\n"
-        "    while (size < need + sizeof(%S__Block)) size *= 2;\n"
-        "\n"
-        "    %S__Block *b = (%S__Block *)malloc(size);\n"
-        "    if (!b) return 0;\n"
-        "    b->prev = h->last;\n"
-        "    b->size = size;\n"
-        "    h->last = b;\n"
-        "    a->beg = (char *)(b + 1);\n"
-        "    a->end = (char *)b + size;\n"
-        "    return 1;\n"
-        "}\n"
-        "\n"
-        "%SArena %S_heap(%SHeap *h)\n"
-        "{\n"
-        "    return (%SArena){.grow = %S__heap_grow, .grow_ctx = h};\n"
-        "}\n"
-        "\n"
-        "void %S_heap_free(%SHeap *h)\n"
-        "{\n"
-        "    for (%S__Block *b = h->last; b;) {\n"
-        "        %S__Block *prev = b->prev;\n"
-        "        free(b);\n"
-        "        b = prev;\n"
-        "    }\n"
-        "    h->last = NULL;\n"
-        "}\n"
-        "\n"
-        "void %S_fail(const char *at, %SErr err)\n"
-        "{\n"
-        "    fprintf(stderr, \"%S: decode failed at %%p, error %%d\\n\",\n"
-        "            (const void *)at, (int)err);\n"
-        "    abort();\n"
-        "}\n"
-        "#endif\n\n",
-        e.screaming,
-        e.prefix, e.prefix, // struct Block
-        schemac_snake(a, ir->prefix), e.prefix, // heap_grow(Arena
-        e.prefix, e.prefix, // Heap *h = (Heap *)
-        e.prefix, // sizeof Block
-        e.prefix, e.prefix, // Block *b = (Block *)
-        e.prefix, schemac_snake(a, ir->prefix), e.prefix, // Arena heap(Heap *)
-        e.prefix, schemac_snake(a, ir->prefix), // (Arena){ heap_grow
-        schemac_snake(a, ir->prefix), e.prefix, // heap_free(Heap *)
-        e.prefix, e.prefix, // Block *b, *prev
-        schemac_snake(a, ir->prefix), e.prefix, // fail(at, Err)
-        schemac_snake(a, ir->prefix)); // "prefix: decode"
+    sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n", e.screaming);
+    emit_runtime(&e.b, defaults_c, e.prefix, lower, e.screaming);
+    sb_cstr(&e.b, "#endif\n\n");
 
-    emit_decoders(ir, a, &e.b, schemac_snake(a, ir->prefix), e.screaming);
-    emit_encoders(ir, a, &e.b, schemac_snake(a, ir->prefix), e.screaming);
+    emit_decoders(ir, a, &e.b, lower, e.screaming);
+    emit_encoders(ir, a, &e.b, lower, e.screaming);
     // Nothing below needs these, and a caller should not inherit them.
     sb_fmt(&e.b, "\n#undef %S__API\n#undef %S__NEW\n#undef %S__ONES\n"
                  "#undef %S__HIGHS\n#undef %S__POW10_EXACT_MAX\n"

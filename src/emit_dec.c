@@ -334,7 +334,9 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             Str   target = fmt(d, "$.@", lv, f->cname);
             Str   field_ind = fmt(d, "$                ", str_from(ind), (Str){0});
 
-            if (f->nullable && !f->required) {
+            if (f->nullable) {
+                // A required member records its null too: without the bit a
+                // null is indistinguishable from an empty string or a zero.
                 sb_fmt(d->b, "%s                if (%S_is_null(d)) {\n",
                        ind, d->lower);
                 sb_fmt(d->b, "%s                    %S_%S_SET_NULL_%S(%S);\n",
@@ -342,19 +344,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                 sb_fmt(d->b, "%s                } else {\n", ind);
                 decode_into(d, f->type, target,
                             fmt(d, "$                    ", str_from(ind), (Str){0}).p);
-                sb_fmt(d->b, "%s                }\n", ind);
-            } else if (f->nullable) {
-                // A required member still records its null: without the bit a
-                // null is indistinguishable from an empty string or a zero.
-                sb_fmt(d->b, "%s                if (%S_is_null(d)) {\n",
-                       ind, d->lower);
-                sb_fmt(d->b, "%s                    %S_%S_SET_NULL_%S(%S);\n",
-                       ind, d->screaming, up,
-                       schemac_screaming(d->a, f->cname), lv);
-                sb_fmt(d->b, "%s                } else {\n", ind);
-                decode_into(d, f->type, target,
-                            fmt(d, "$                    ", str_from(ind),
-                                (Str){0}).p);
                 sb_fmt(d->b, "%s                }\n", ind);
             } else {
                 decode_into(d, f->type, target, field_ind.p);
@@ -543,8 +532,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
 
 static void decode_union(D *d, TypeId id, Str lv, const char *ind)
 {
-    Type *t    = ir_at(d->ir, id);
-    Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
+    Type *t = ir_at(d->ir, id);
 
     if (t->un.disc == DISC_NONE) {
         // Nothing in the document separates these branches. Either the caller
@@ -579,6 +567,7 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
         return;
     }
 
+    Str deep = fmt(d, "$    ", str_from(ind), (Str){0});
     sb_fmt(d->b, "%s%S_ws(d);\n", ind, d->lower);
 
     // Branches with a token of their own are picked by it; what remains are the
@@ -646,8 +635,6 @@ static void decode_body(D *d, TypeId id, Str lv, const char *ind)
     }
 }
 
-// A named composite has a function of its own; everything else is written out
-// where it is used, since an anonymous struct cannot be a parameter.
 static void decode_into(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
@@ -660,9 +647,7 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind)
         lv = fmt(d, "(*$)", lv, (Str){0});
     }
 
-    if (t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
-                      t->kind == T_TUPLE || t->kind == T_MAP ||
-                      t->kind == T_ARRAY)) {
+    if (schemac_has_fn(t)) {
         sb_fmt(d->b, "%s%S(d, &%S);\n", ind, dec_fn(d, id), lv);
         return;
     }
@@ -671,7 +656,6 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind)
 
 void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
 {
-    Arena *arena = a;
     D d = {
         .ir = ir, .a = a, .b = b,
         .prefix = ir->prefix, .lower = lower, .screaming = screaming,
@@ -679,9 +663,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->name.n) continue;
-        if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
-            t->kind != T_MAP && t->kind != T_ARRAY) continue;
+        if (!schemac_has_fn(t)) continue;
         sb_fmt(b, "[[maybe_unused]] static void %S(%S__Dec *d, %S *out);\n", dec_fn(&d, id),
                ir->prefix, t->name);
     }
@@ -689,10 +671,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->name.n) continue;
-        if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
-            t->kind != T_MAP && t->kind != T_ARRAY) continue;
-
+        if (!schemac_has_fn(t)) continue;
         sb_fmt(b, "[[maybe_unused]] static void %S(%S__Dec *d, %S *out)\n{\n", dec_fn(&d, id),
                ir->prefix, t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
@@ -705,13 +684,10 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
     // is no return value to forget to check.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->is_def || !t->name.n) continue;
-        if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
-            t->kind != T_MAP && t->kind != T_ARRAY) continue;
-
+        if (!t->is_def || !schemac_has_fn(t)) continue;
         sb_fmt(b, "void %S_decode_%S(char *buf, size_t n,\n"
                   "        %SArena *perm, %SArena *scratch, %S *out)\n{\n",
-               lower, schemac_snake(arena, schemac_bare(ir, t->name)),
+               lower, schemac_snake(a, schemac_bare(ir, t->name)),
                ir->prefix, ir->prefix, t->name);
         sb_fmt(b, "    %S__Dec d;\n    %S_dec_init(&d, buf, n, perm, scratch);\n",
                ir->prefix, lower);

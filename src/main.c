@@ -3,6 +3,7 @@
 #include "refs.h"
 #include "emit.h"
 #include "ir.h"
+#include "json.h"
 #include "schema.h"
 
 #include <stdio.h>
@@ -22,10 +23,10 @@ static void usage(void)
 
 // A document's own $id is its base; without one it is identified by the path it
 // was read from, so that relative references between local files still work.
-static Str doc_base(Arena *a, const JsSchema *doc, const char *path)
+static Str doc_base(Arena *a, const Json *doc, const char *path)
 {
-    Str id = doc->kind == JS_SCHEMA_OBJECT ? str_of(doc->object->_id) : (Str){0};
-    if (id.n) return id;
+    const Json *id = json_get(doc, S("$id"));
+    if (id && id->kind == JSON_STR) return id->str;
     return str_cat(a, S("file:"), str_from(path));
 }
 
@@ -66,9 +67,10 @@ int main(int argc, char **argv)
     if (*prefix >= '0' && *prefix <= '9')
         die("prefix %s starts with a digit", prefix);
 
-    Arena     a    = arena_new((size_t)1 << 30);
-    Str       text = read_file(&a, path);
-    JsSchema *root = schema_read(&a, text, path);
+    Arena a    = arena_new((size_t)1 << 30);
+    Str   text = read_file(&a, path);
+    Json *root = json_parse(&a, text, path);
+
 
     Ir   ir   = ir_new(&a, str_from(prefix), 1 << 15);
     Refs refs = refs_new(&a, 1 << 12);
@@ -92,8 +94,8 @@ int main(int argc, char **argv)
     // reaching outside this schema resolves against something local rather
     // than over the network.
     for (int i = 0; i < n_also; i++) {
-        Str       text = read_file(&a, also[i]);
-        JsSchema *doc  = schema_read(&a, text, also[i]);
+        Str   text = read_file(&a, also[i]);
+        Json *doc  = json_parse(&a, text, also[i]);
         refs_index(&refs, doc, doc_base(&a, doc, also[i]));
     }
 
