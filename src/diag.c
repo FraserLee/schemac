@@ -190,8 +190,10 @@ Where diag_at(const char *at)
 {
     const Doc *d = last_doc;
     while (d && !(at >= d->live.p && at <= d->live.p + d->live.n)) d = d->prev;
-    // An arena pointer, or the null the encoder passes for an infinity: there
-    // is no document to place, and the message stands on its own.
+    // A pointer no document backs: null, for a type the generator named itself
+    // instead of reading the name out of a document -- a root schema takes its
+    // name from its $id. There is nothing to place, so the message stands
+    // alone, and diag_warn's unpositioned warning arrives the same way.
     if (!d) return (Where){0};
 
     Str       t   = d->pristine;
