@@ -28,6 +28,11 @@ const char *schemac_absent_at (Ir *ir, TypeId id);
 // or continues a line.
 void schemac_comment   (Sb *b, Str text);
 
+// Schema text escaped to go inside JSON the encoder writes -- a key, an enum
+// value. Only for text that is written; text compared against decoded input
+// must not be escaped.
+Str  schemac_json      (Arena *a, Str text);
+
 void emit_decoders  (Ir *ir, Arena *a, Sb *b, Str lower, Str screaming);
 void emit_encoders  (Ir *ir, Arena *a, Sb *b, Str lower, Str screaming);
 

@@ -37,10 +37,12 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
     Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
 
     sb_fmt(n->b, "%sswitch (%S) {\n", ind, v);
-    for (int32_t i = 0; i < t->en.n; i++)
+    for (int32_t i = 0; i < t->en.n; i++) {
+        Str json = schemac_json(n->a, t->en.values[i]);
         sb_fmt(n->b, "%scase %S_%S_%S: %S_put(e, \"\\\"%Q\\\"\", %d); break;\n",
                ind, n->screaming, up, t->en.names[i], n->lower,
-               t->en.values[i], (int)t->en.values[i].n + 2);
+               json, (int)json.n + 2);
+    }
     sb_fmt(n->b, "%s}\n", ind);
 }
 
@@ -161,8 +163,9 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         } else {
             sb_fmt(n->b, "%S%S_enc_next(e, %d);\n", inner, n->lower, i == 0);
         }
+        Str key = schemac_json(n->a, f->json);
         sb_fmt(n->b, "%S%S_put(e, \"\\\"%Q\\\"\", %d);\n", inner, n->lower,
-               f->json, (int)f->json.n + 2);
+               key, (int)key.n + 2);
         sb_fmt(n->b, "%S%S_enc_colon(e);\n", inner, n->lower);
 
         Str member = join(n, "$.@", v, f->cname);

@@ -272,6 +272,20 @@ static void test_hostile_schema_text(void)
     // hold raw, so the dispatch on it is where an unescaped one would show.
     CHECK(v.tied == EX_HOSTILE_TIED_Q_X);
 
+    // The way back out. A key is written, not compared, so a quote in one has
+    // to leave as \" -- unescaped it closes the key and the line stops being
+    // JSON. Spelled out rather than compared against the input: the decode
+    // unescaped that in place.
+    {
+        size_t n = ex_encode_hostile(&v, out, sizeof out);
+        CHECK(n < sizeof out);
+        out[n] = 0;
+        CHECK(strcmp(out,
+            "{\"a\\\"b\":\"one\",\"back\\\\slash\":\"two\","
+            "\"a*/ int injected; /*b\":\"three\",\"quoted\":\"nl \\na\","
+            "\"tied\":\"q'x\"}") == 0);
+    }
+
     {
         LOAD("{\"a\\\"b\":\"x\",\"a*/ int injected; /*b\":\"y\","
              "\"tied\":\"q\\\\x\"}");
@@ -281,10 +295,31 @@ static void test_hostile_schema_text(void)
     }
 }
 
+// Built rather than decoded, because the encode direction is the one at issue
+// and this value has no way in: the schema loader reads \u0000 as a NUL byte
+// and the runtime leaves the six characters alone, so the two never meet.
+static void test_hostile_enum_encodes_escaped(void)
+{
+    struct ExHostile v = {
+        .a_b                   = "x",
+        .a___int_injected____b = "y",
+        .has.quoted            = true,
+        .quoted                = EX_HOSTILE_QUOTED_NUL_A,
+    };
+
+    size_t n = ex_encode_hostile(&v, out, sizeof out);
+    CHECK(n < sizeof out);
+    out[n] = 0;
+    CHECK(strlen(out) == n); // a raw NUL would have cut the line short
+    CHECK(strcmp(out, "{\"a\\\"b\":\"x\",\"a*/ int injected; /*b\":\"y\","
+                      "\"quoted\":\"nul \\u0000a\"}") == 0);
+}
+
 int main(void)
 {
     test_null_everywhere();
     test_hostile_schema_text();
+    test_hostile_enum_encodes_escaped();
     test_narrow_integer_does_not_wrap();
     test_null_is_a_branch();
     test_tuple();

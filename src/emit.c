@@ -155,6 +155,42 @@ void schemac_comment(Sb *b, Str text)
     }
 }
 
+// --- JSON text ---------------------------------------------------------------
+//
+// Schema text the encoder writes out as JSON rather than compares against
+// input: a member's key, an enum's value. A quote in a key or a newline in a
+// value is legal schema and illegal JSON unescaped, so it is escaped here,
+// once, at generation time. The result still passes through %Q on its way into
+// a C literal, and the two escapes compose -- a quote becomes \" here and \\\"
+// there.
+//
+// Text that is compared rather than written does not come through here. Those
+// bytes are matched against what the decoder has already unescaped, so
+// escaping them would be the same bug pointing the other way.
+Str schemac_json(Arena *a, Str text)
+{
+    static const char hex[] = "0123456789abcdef";
+    Sb b = sb_new(a);
+    for (ptrdiff_t i = 0; i < text.n; i++) {
+        unsigned char c = (unsigned char)text.p[i];
+        switch (c) {
+        case '"':  sb_cstr(&b, "\\\""); continue;
+        case '\\': sb_cstr(&b, "\\\\"); continue;
+        case '\b': sb_cstr(&b, "\\b");  continue;
+        case '\f': sb_cstr(&b, "\\f");  continue;
+        case '\n': sb_cstr(&b, "\\n");  continue;
+        case '\r': sb_cstr(&b, "\\r");  continue;
+        case '\t': sb_cstr(&b, "\\t");  continue;
+        }
+        // RFC 8259 requires an escape below 0x20 and allows a literal byte
+        // everywhere above it, DEL included. What is above 0x7f is the
+        // schema's own UTF-8 and goes out as it came in.
+        if (c < 0x20) sb_fmt(&b, "\\u00%c%c", hex[c >> 4], hex[c & 15]);
+        else          sb_ch(&b, (char)c);
+    }
+    return sb_done(&b, a);
+}
+
 // Schema descriptions are prose, often several paragraphs. Line comments keep
 // each paragraph a line of its own, and a `*/` in the text ends nothing.
 static void emit_doc(E *e, Str doc, const char *indent)
