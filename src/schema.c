@@ -693,6 +693,9 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
     t->tup.n     = (int32_t)prefix->n;
     t->tup.rest  = rest;
     t->tup.unique = o->has.uniqueItems && o->uniqueItems;
+    t->tup.min_items     = o->has.minItems ? o->minItems : 0;
+    t->tup.has_max_items = o->has.maxItems;
+    t->tup.max_items     = o->maxItems;
 }
 
 static void lower_array(L *l, TypeId id, const struct JsObject *o, Str path, Str base)

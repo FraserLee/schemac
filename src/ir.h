@@ -131,6 +131,10 @@ typedef struct {
             int32_t  n;
             TypeId   rest; // `items` beyond the prefix, or NO_TYPE
             bool     unique; // uniqueItems, which prefixItems does not excuse
+            // minItems and maxItems bound the whole array, tail included, and
+            // so say more than the prefix length alone.
+            int64_t  min_items, max_items;
+            bool     has_max_items;
         } tup;
 
         struct { // T_ARRAY
