@@ -1,0 +1,1 @@
+{"type":"object","properties":{"pod":{"type":"object","properties":{"metadata":{"type":"string"}}},"podSet":{"type":"object","properties":{"metadata":{"type":"integer"}}}}}

@@ -92,9 +92,21 @@ build/examples/%.h: schemas/examples/%.json build/schemac
 # real memory bug inside a rejection test reads as a correct rejection.
 check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
 check: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
-check: $(TESTBIN) $(GENBIN) $(EXAMPLES)
+check: $(TESTBIN) $(GENBIN) $(EXAMPLES) build/schemac
 	@for t in $(TESTBIN) $(GENBIN); do printf '%-28s' "$$t"; ./$$t || exit 1; done
 	@printf '%-28s' "examples"; ./tests/examples.sh build || exit 1
+	@printf '%-28s' "cases"; $(RUNCASES) || exit 1
+
+# One reduced schema per bug found by the corpus runs, in tests/cases, with the
+# outcome each must produce in tests/cases/EXPECT. Most rows there pin
+# behaviour that is wrong today, so that fixing one of these bugs fails the
+# suite and the row gets flipped, rather than the fix going unrecorded.
+RUNCASES := CC='$(CC)' STD='$(STD)' SAN='$(SAN)' \
+            ./tests/cases.sh build/schemac tests/cases
+
+.PHONY: cases
+cases: build/schemac
+	@$(RUNCASES)
 
 # Generated output has to be valid, warning-free C23 on real schemas, and has
 # to decode real messages. Each test defines <PREFIX>_IMPLEMENTATION itself.

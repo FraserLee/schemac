@@ -1,0 +1,1 @@
+{"definitions":{"":{"definitions":{"":{"type":"string"}}}},"properties":{"a":{"$ref":"#/definitions//definitions/"}}}

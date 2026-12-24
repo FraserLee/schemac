@@ -1,0 +1,1 @@
+{"type":"object","properties":{"a":{"type":"object","required":["b"],"properties":{"b":{"type":"object","nullable":true}}}}}

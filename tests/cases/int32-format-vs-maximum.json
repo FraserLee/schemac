@@ -1,0 +1,1 @@
+{"type":"object","properties":{"n":{"type":"integer","format":"int32","minimum":0,"maximum":4294967295}}}
