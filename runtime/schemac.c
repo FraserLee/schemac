@@ -4,10 +4,9 @@
 
 // --- scan --------------------------------------------------------------------
 //
-// One resumable pass that records, for every container, how many members it
-// holds, and checks well-formedness on the way. Nothing is written to the
-// buffer: a region handed back as a raw span must still be the bytes that
-// arrived.
+// One resumable pass recording how many members each container holds, and
+// checking well-formedness on the way. It never writes to the buffer: a region
+// handed back as a raw span must still be the bytes that arrived.
 
 static void scan_ws(SchemacDec *d)
 {
@@ -18,13 +17,9 @@ static void scan_ws(SchemacDec *d)
     }
 }
 
-// Word-at-a-time scan for the bytes that end a run of ordinary string content.
-// Strings dominate the scan, and stepping a byte at a time through them was
-// most of its cost.
-//
-// A run ends at a quote, a backslash, a control character, or any byte with
-// the high bit set -- the last because multi-byte UTF-8 needs checking, which
-// the fast path does not do.
+// A run of ordinary string content ends at a quote, a backslash, a control
+// character, or any byte with the high bit set, since multi-byte UTF-8 needs
+// checking that this does not do. One masked compare finds all four.
 #define SCHEMAC_ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC_HIGHS UINT64_C(0x8080808080808080)
 
@@ -409,12 +404,9 @@ SCHEMAC_API uint32_t schemac_count(SchemacDec *d)
     return c ? c->n : 0;
 }
 
-// Decoding rewrites strings in place, so the scanner has to have read a byte
-// before the parse is allowed to overwrite it.
-//
-// The scanner's position always sits on a member boundary, so a single step
-// consumes the whole member the parse is looking at -- which is what keeps the
-// scanner exactly one member ahead instead of a whole document ahead.
+// Decoding rewrites strings in place, so the scan must have read a byte before
+// the parse overwrites it. The scan sits on a member boundary, so one step
+// consumes the whole member being looked at.
 static void scan_past_cursor(SchemacDec *d)
 {
     if (d->scan_p > d->p) return; // the common case: already ahead
@@ -770,10 +762,8 @@ SCHEMAC_API void schemac_null(SchemacDec *d)
 
 // --- spans -------------------------------------------------------------------
 
-// Walks a string without writing: no unescaping, no terminator. Skipping has
-// to leave the bytes exactly as they arrived, because the region may yet be
-// handed back as a raw span -- and that applies to an object's keys as much as
-// to its values.
+// Walks a string without writing. The region may yet be handed back as a raw
+// span, so skipping must leave the bytes as they arrived -- keys included.
 static void skip_string(SchemacDec *d)
 {
     schemac_byte(d, '"');

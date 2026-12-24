@@ -1,6 +1,6 @@
-// Runtime for generated decoders and encoders. Emitted verbatim into the
-// generated .c, with SCHEMAC/schemac_ rewritten to the schema's prefix, and compiled
-// and tested standalone from runtime/.
+// Runtime for generated decoders and encoders. Emitted into the generated
+// header with SCHEMAC/schemac_ rewritten to the schema's prefix; also compiles
+// and is tested standalone.
 //
 // Nothing here allocates: the caller owns the input buffer, which is rewritten
 // in place, and two bump arenas.
@@ -24,9 +24,8 @@
 #  endif
 #endif
 
-// Emitted into a generated header this is `static`, so the compiler sees every
-// decoder and the runtime it calls as one unit and can inline, specialise and
-// dead-strip across the boundary. Built standalone it is empty.
+// `static` when emitted into a generated header, so the compiler can inline
+// and dead-strip across the boundary. Empty when built standalone.
 #ifndef SCHEMAC_API
 #  define SCHEMAC_API
 #endif
@@ -129,13 +128,9 @@ typedef struct {
     char      *base; // for reporting offsets
     SchemacArena *perm, *scratch;
 
-    // The scanner. It runs ahead of the parser, far enough to have closed
-    // whatever container the parser is about to size, and no further: the
-    // bytes it reads are the ones the parser reads a moment later, so they are
-    // still in cache when it gets there.
-    //
-    // Resumable rather than recursive, because the nesting it has to track
-    // belongs to the input and not to the schema.
+    // Runs ahead of the parse, far enough to have closed whatever container
+    // it is about to size and no further. Resumable rather than recursive:
+    // the nesting it tracks belongs to the input, not to the schema.
     char      *scan_p;
     SchemacCount *counts;
     uint32_t   count_n, count_cap, count_at;
@@ -152,14 +147,12 @@ SCHEMAC_API void schemac_dec_init(SchemacDec *d, char *buf, size_t n,
                    SchemacArena *perm, SchemacArena *scratch);
 
 // Members of the container at the cursor, driving the scanner as far as it
-// takes to know. Objects with declared members do not need this -- they are
-// driven by their keys and ended by '}' -- so the scanner is usually only
-// pulled forward when an array or a map has to be sized.
+// takes to know. Only arrays and maps need this; an object is driven by its
+// keys and ended by '}'.
 SCHEMAC_API uint32_t schemac_count(SchemacDec *d);
 
-// Finishes scanning whatever the parse did not need, so that a malformed tail
-// is still caught. Validation only; it is the whole point of the lazy scan
-// that a trusted decode never reads past what it used.
+// Scans whatever the parse did not reach, so a malformed tail is still
+// caught. Validation only.
 SCHEMAC_API void schemac_dec_finish(SchemacDec *d);
 
 static inline void schemac_ws(SchemacDec *d)

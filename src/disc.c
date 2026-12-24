@@ -1,11 +1,10 @@
-// Works out, per union, the cheapest evidence that tells its branches apart,
-// and per object, the cheapest way to dispatch on a key.
+// How each union's branches are told apart, and how each object's keys are
+// matched.
 //
 // Objects are read closed-world here: a key the schema does not mention is
-// assumed not to appear. That is only ever used to *choose* between branches,
-// never to reject input -- omitting additionalProperties is the norm, not a
-// statement -- but it matters enormously, taking the MCP draft from 12 of 19
-// unions unseparable to 4.
+// assumed not to appear. That is used only to choose between branches, never
+// to reject input, since omitting additionalProperties is the norm rather
+// than a statement.
 #include "ir.h"
 
 #include <string.h>
@@ -38,9 +37,8 @@ int8_t ir_min_byte(const Str *values, int32_t n)
 
 // --- key dispatch ------------------------------------------------------------
 
-// Across the MCP draft, every object's keys are separated by their length
-// alone, or by their length and a single byte. None needs a hash or a full
-// comparison, so dispatch is two compares and no memcmp.
+// Real schemas separate their keys by length, or by length and one byte, so
+// dispatch is two compares and no hash.
 static void plan_keys(Ir *ir, Type *t)
 {
     Str *names = New(ir->a, Str, t->st.n ? t->st.n : 1);
@@ -87,8 +85,8 @@ static bool declares(Ir *ir, TypeId id, Str key)
     return false;
 }
 
-// A const-valued property lowers to a one-member enum, which is what makes it
-// usable as a tag.
+// A const-valued property lowers to a one-member enum, which is what makes a
+// tag recognisable here.
 static Str const_value(Ir *ir, TypeId id, Str key)
 {
     Type *t = ir_at(ir, id);
@@ -114,10 +112,10 @@ static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n, Str 
     return true;
 }
 
-// Describe each branch as the keys it must have and the keys it cannot, then
-// check that no two descriptions can be satisfied at once. A single
-// distinguishing key cannot express a notification being a request without an
-// id; a pair of masks can, and the satisfiability test is two ANDs.
+// Each branch is the keys it must have and the keys it cannot; two branches
+// are separable when no document satisfies both. One distinguishing key
+// cannot express "a request without an id", a pair of masks can, and the
+// test is an AND in each direction.
 static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
 {
     Str    *keys   = New(ir->a, Str, 64);

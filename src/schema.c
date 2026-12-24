@@ -811,9 +811,8 @@ void schema_lower(Ir *ir, Json *root, Str base, Refs *refs, LowerOpts opts)
         }
     }
 
-    // A root schema that is itself a type, rather than a bag of definitions.
-    // Its name comes from the last segment of its $id, which is what a reader
-    // would call it: .../2020-12/schema becomes <prefix>Schema.
+    // A root schema that is itself a type, named from the last segment of its
+    // $id: .../2020-12/schema becomes <prefix>Schema.
     if (json_has(root, S("type")) || json_has(root, S("properties")) ||
         json_has(root, S("anyOf")) || json_has(root, S("allOf"))) {
         TypeId id = lower(&l, root, S("#"), base);

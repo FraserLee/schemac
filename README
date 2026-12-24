@@ -1,149 +1,65 @@
-schemac -- JSON Schema to zero-dependency C23
+schemac -- JSON Schema to a zero-dependency C23 header
 
     make
     ./build/schemac -p Mcp -o out schemas/mcp/schema.json
 
-writes out/mcp.h and out/mcp.c, which depend on nothing but <stdint.h>,
-<stddef.h> and <string.h>.
+writes out/mcp.h: structs, decoders and encoders depending on nothing but
+<stdint.h>, <stddef.h> and <string.h>. The generated header documents its own
+compile-time options; read the top of it.
 
-    -p <prefix>   symbol and file prefix (default Schemac)
-    -o <dir>      where to write (default .)
-    -r <file>     load another schema document, for its $id
-    --dump-ir     print the lowered type table and generate nothing
-    --stats       report what the schema contains and generate nothing
+    -p <prefix>   symbol and file prefix
+    -o <dir>      where to write
+    -r <file>     another schema document, for its $id
+    --dump-ir     print the lowered type table
+    --stats       report what a schema contains
 
 Using the output
 ----------------
 
-Define the failure hook. Generated code calls it instead of returning errors,
-so it must not return normally if you want the decode abandoned:
-
-    void mcp_fail(const char *at, McpErr err) { longjmp(unwind, 1); }
-
-Or define <PREFIX>_DEFAULTS in one translation unit and get a heap-backed
-arena and an aborting hook, enough to try it without deciding either:
-
-    #define MCP_DEFAULTS
+    #define MCP_IMPLEMENTATION
+    #define MCP_DEFAULTS          // or define mcp_fail yourself
     #include "mcp.h"
 
     McpHeap heap = {0};
     McpArena perm = mcp_heap(&heap), scratch = mcp_heap(&heap);
 
-Or over memory you already have:
-
-    McpArena perm = mcp_arena(buf1, sizeof buf1);
-
-Decoding rewrites the buffer in place and allocates from two bump arenas you
-own. Strings point into that buffer, NUL-terminated, so it has to outlive
-every value read from it:
-
     McpTool tool = {0};
     mcp_decode_tool(json, len, &perm, &scratch, &tool);
-
     if (tool.present & MCP_TOOL_HAS_TITLE) use(tool.title);
 
-Encoding is snprintf-style: it returns the length needed, writes only what
-fits, and never allocates.
+    size_t n = mcp_encode_tool(&tool, out, sizeof out);   // snprintf-style
 
-    size_t n = mcp_encode_tool(&tool, out, sizeof out);
+Decoding rewrites the buffer in place and allocates only from the arenas you
+pass, so the buffer must outlive every value read from it. Strings and base64
+are decoded where they sit; open objects kept for pass-through are copied.
 
-Validation follows NDEBUG, so a release build trusts whatever it is sent, and
-dispatches on the least that separates the keys the schema permits. Build a
-server that reads untrusted traffic with -DMCP_VALIDATE=1, or force it off
-with -DMCP_VALIDATE=0.
+Where a schema's unions cannot be told apart from the document alone, nothing
+guesses: the bytes are kept in an `undecided` span for you to hand to the
+branch decoder your own context names.
 
-Where a schema's unions cannot be told apart from the document alone, no
-decoder guesses. The bytes are kept in an `undecided` span and you call the
-branch decoder your own context names -- for JSON-RPC, once the response id is
-matched to its pending request.
+Scope
+-----
 
-Conformance
------------
-
-Tested against the JSON Schema 2020-12 meta-schema, which it generates for and
-then decodes: seven documents, relative $ref against $id, $dynamicRef, and a
-schema whose members are schemas.
-
-$ref resolves against the $id in force where it appears (RFC 3986), including
-$anchor and pointers (RFC 6901). Referenced documents are supplied with -r; a
-build tool has no business fetching URLs.
-
-$dynamicRef resolves to the outermost $dynamicAnchor of that name. Dynamic
-scope is a validation-time notion and a generator is never in the middle of a
-validation, so the static reading is the only one available.
-
-These keywords affect validation but cannot change a C type, and are checked
-where that is cheap and ignored otherwise: not, contains, minContains,
-maxContains, propertyNames, uniqueItems, unevaluatedProperties,
-unevaluatedItems, pattern, multipleOf, dependentRequired, exclusiveMinimum,
-exclusiveMaximum, minLength, maxLength, minProperties, maxProperties. Pattern
-matching would need a regex engine, which this does not have.
-
-if/then/else and dependentSchemas cannot make a struct conditional, so their
-members join it as optional and the condition stays a validation matter.
+JSON Schema 2020-12, including $id, $anchor, $dynamicRef, and $ref across
+documents given with -r. Keywords that constrain a value without changing its
+type are checked where that is cheap; `pattern` is not, for want of a regex
+engine. Generating for the 2020-12 meta-schema and decoding it is part of
+make check.
 
 Performance
 -----------
 
-Apple M4 Pro, clang 17, -O2 -DNDEBUG. Decoding into typed, schema-checked
-structs, against libraries filling comparable fields. Minimum per decode over
-1000 interleaved rounds measuring process CPU time, two full runs.
-
-    filling comparable fields     225 B, ns    64.6 KB, us
-    ours, validating                    257           63.5
-    ours, trusted                       214           53.5
-    yyjson in-situ + struct              73           23.5
-    simdjson On-Demand + struct           88           18.9
-    cJSON + struct                      511            145
-
-So: 2.7x slower than yyjson on a large document and 3.5x on a small one,
-3x slower than simdjson On-Demand, and about 2x faster than cJSON. Turning
-validation off saves 16-18%; it skips checks, not a walk.
-
-The gap is that the input is read twice, a byte at a time -- a structural scan
-and then the parse -- in both builds. The scan exists so arrays are sized
-exactly once, with no growth and no reallocation; the alternative trades that
-walk for copies. It is a design choice, and the per-byte speed of each walk is
-a separate implementation matter: the scan is around 59% of a validating
-decode, where yyjson validates and builds an entire DOM in 18 us.
-
-The one thing not worth hand-optimising was key matching. Dispatch is on the
-least that separates the keys a schema permits -- a length and one byte, which
-suffices for every object in the MCP spec -- and when validation is on, the
-rest of the key is confirmed with memcmp against a literal, which clang folds
-into a single load and compare with no call.
-
-What is actually in place is strings and base64, which are unescaped and
-decoded inside the caller's buffer with no copies. Open objects kept for
-pass-through are copied to the arena, because the rewriting around them would
-otherwise reach into the bytes they preserve.
-
-Compared with jsmn
-------------------
-
-jsmn is the closest thing in spirit and worth reading: zero dependencies, no
-allocation, no recursion, strictness behind a compile-time flag, and a
-per-token child count that is the same idea as this scanner's per-container
-count, arrived at independently.
-
-It solves a smaller problem, and the difference is the point. jsmn records
-type, offsets and a child count over a `const` input. It does not unescape,
-terminate strings, convert numbers, match keys, or check that required members
-are there -- so its timing is the floor for a jsmn-based decoder rather than a
-comparable result. Its input staying `const` is a real advantage this does not
-have: rewriting in place rules out decoding straight out of a read-only
-mapping.
-
-Two of its decisions are better than the equivalents here. Sizing is the
-caller's: parse returns the token count needed, or NOMEM so you can grow and
-retry, where this bounds the scratch arena by the input length instead. And it
-suspends on incomplete input, which makes streaming possible; this does not.
+Apple M4 Pro, clang 17 -O2, against libraries filling comparable fields: a
+225-byte message decodes in 257 ns, a 64 KB one in 63 us. That is 2.7x slower
+than yyjson, 3x slower than simdjson On-Demand, and 2x faster than cJSON. The
+input is read twice -- a structural scan, then the parse -- which is what
+sizes arrays exactly and makes skipping a lookup.
 
 Layout
 ------
 
     src/        the generator
-    runtime/    decode and encode runtime, compiled and tested standalone,
-                embedded into the generated .c with its prefix rewritten
+    runtime/    decode and encode runtime, tested standalone and embedded
+                into the generated header with its prefix rewritten
     tests/      make check
     schemas/    the MCP spec and the JSON Schema meta-schema, as test cases

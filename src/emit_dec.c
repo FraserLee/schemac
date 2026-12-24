@@ -209,9 +209,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 
 // --- objects -----------------------------------------------------------------
 
-// Dispatches on key length, then on the one byte that settles the ties -- which
-// across the MCP draft is every object, with no comparison of the key itself
-// needed when validation is off.
+// Dispatches on key length, then on the one byte that settles the ties.
 static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t  = ir_at(d->ir, id);

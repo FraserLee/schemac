@@ -1,10 +1,7 @@
 // The type IR: what a schema means, stripped of how it was spelled.
 //
-// Every type lives in one flat table and is referred to by index, never by
-// pointer. Recursion is then just a TypeId that happens to point backwards, so
-// cycles need no special representation and no back-patching; structural dedup
-// is a hash lookup returning an existing index; and the whole table dumps as
-// text for inspection without a graph walk.
+// Types live in one flat table addressed by index, so recursion is a TypeId
+// pointing backwards and needs no special case, and dedup is a hash lookup.
 #ifndef SCHEMAC_IR_H
 #define SCHEMAC_IR_H
 
@@ -29,9 +26,8 @@ typedef enum : uint8_t {
     T_UNION, // anyOf
 } TypeKind;
 
-// How a number is carried in C. Taken only from an explicit `format`, never
-// inferred from minimum/maximum: a schema that happens to bound a field today
-// should not silently change the width of a struct field tomorrow.
+// Taken from an explicit `format` only: a bound that moves should not change
+// a struct's layout.
 typedef enum : uint8_t {
     NUM_I64, // the default for `integer`
     NUM_I32,
