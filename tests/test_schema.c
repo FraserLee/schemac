@@ -2,6 +2,7 @@
 // object/map/raw decision.
 #include "ir.h"
 #include "json.h"
+#include "refs.h"
 #include "schema.h"
 
 #include <stdio.h>
@@ -26,7 +27,10 @@ static Ir lower_text(Arena *a, const char *text, LowerOpts opts)
 
     Json *root = json_parse(a, (Str){buf, n}, "<test>");
     Ir    ir   = ir_new(a, S("T"), 1 << 12);
-    schema_lower(&ir, root, opts);
+    Refs *refs = New(a, Refs, 1);
+    *refs = refs_new(a, 1 << 10);
+    refs_index(refs, root, S("file:<test>"));
+    schema_lower(&ir, root, S("file:<test>"), refs, opts);
     return ir;
 }
 

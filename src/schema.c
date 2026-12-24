@@ -9,6 +9,7 @@ typedef struct {
     Arena    *a; // persists for the run
     Arena     scratch; // per-object working space, LIFO
     Json     *root;
+    Refs     *refs;
     LowerOpts opts;
 
     // Cycle breaking. A node is entered here with a placeholder TypeId before
@@ -17,7 +18,7 @@ typedef struct {
     struct { const Json *node; TypeId id; } *cache;
 } L;
 
-static TypeId lower(L *l, Json *node, Str path);
+static TypeId lower(L *l, Json *node, Str path, Str base);
 
 // --- identifiers -------------------------------------------------------------
 
@@ -73,61 +74,6 @@ static Str enum_member_name(Arena *a, Str value)
 }
 
 // --- $ref --------------------------------------------------------------------
-
-// RFC 6901: "~1" is '/', "~0" is '~', in that order.
-static Str unescape_pointer_token(Arena *a, Str tok)
-{
-    bool needs = false;
-    for (ptrdiff_t i = 0; i < tok.n; i++) if (tok.p[i] == '~') needs = true;
-    if (!needs) return tok;
-
-    Sb b = sb_new(a);
-    for (ptrdiff_t i = 0; i < tok.n; i++) {
-        if (tok.p[i] == '~' && i + 1 < tok.n) {
-            if (tok.p[i + 1] == '1') { sb_ch(&b, '/'); i++; continue; }
-            if (tok.p[i + 1] == '0') { sb_ch(&b, '~'); i++; continue; }
-        }
-        sb_ch(&b, tok.p[i]);
-    }
-    return sb_done(&b, a);
-}
-
-static Json *resolve_pointer(L *l, Str ref)
-{
-    if (ref.n == 0 || ref.p[0] != '#')
-        die("$ref %.*s: only same-document pointers are supported",
-            (int)ref.n, ref.p);
-
-    Json     *at    = l->root;
-    ptrdiff_t start = 1;
-    for (ptrdiff_t i = 1; i <= ref.n; i++) {
-        if (i != ref.n && ref.p[i] != '/') continue;
-        Str tok = {ref.p + start, i - start};
-        start   = i + 1;
-        if (tok.n == 0) continue;
-        tok = unescape_pointer_token(l->a, tok);
-
-        if (at->kind == JSON_OBJ) {
-            Json *next = json_get(at, tok);
-            if (!next) die("$ref %.*s: no such member %.*s",
-                           (int)ref.n, ref.p, (int)tok.n, tok.p);
-            at = next;
-        } else if (at->kind == JSON_ARR) {
-            int64_t idx = 0;
-            for (ptrdiff_t k = 0; k < tok.n; k++) {
-                if (tok.p[k] < '0' || tok.p[k] > '9')
-                    die("$ref %.*s: bad array index", (int)ref.n, ref.p);
-                idx = idx * 10 + (tok.p[k] - '0');
-            }
-            if (idx >= at->arr.n) die("$ref %.*s: index out of range",
-                                      (int)ref.n, ref.p);
-            at = &at->arr.v[idx];
-        } else {
-            die("$ref %.*s: pointer runs past a scalar", (int)ref.n, ref.p);
-        }
-    }
-    return at;
-}
 
 // --- cache -------------------------------------------------------------------
 
@@ -266,18 +212,44 @@ static void acc_require(Acc *acc, Str name)
     acc->required[acc->nreq++] = name;
 }
 
-static void collect(L *l, Json *schema, Acc *acc, int depth)
+static void collect(L *l, Json *schema, Acc *acc, int depth, Str base)
 {
-    if (depth > 32) die("allOf nested too deep");
+    if (depth > 64) die("subschemas nested too deep");
+
+    Str id = json_get(schema, S("$id")) && json_get(schema, S("$id"))->kind == JSON_STR
+                 ? json_get(schema, S("$id"))->str : (Str){0};
+    if (id.n) base = uri_resolve(l->a, base, id);
 
     const Json *ref = json_get(schema, S("$ref"));
-    if (ref && ref->kind == JSON_STR)
-        collect(l, resolve_pointer(l, ref->str), acc, depth + 1);
+    if (ref && ref->kind == JSON_STR) {
+        Str   inner;
+        Json *target = refs_find(l->refs, ref->str, base, &inner);
+        collect(l, target, acc, depth + 1, inner);
+    }
+    const Json *dref = json_get(schema, S("$dynamicRef"));
+    if (dref && dref->kind == JSON_STR) {
+        Str   inner;
+        Json *target = refs_find_dynamic(l->refs, dref->str, &inner);
+        collect(l, target, acc, depth + 1, inner.n ? inner : base);
+    }
 
     const Json *all = json_get(schema, S("allOf"));
     if (all && all->kind == JSON_ARR)
         for (int32_t i = 0; i < all->arr.n; i++)
-            collect(l, &all->arr.v[i], acc, depth + 1);
+            collect(l, &all->arr.v[i], acc, depth + 1, base);
+
+    // then/else and dependentSchemas describe shapes a document may also have.
+    // A generated struct cannot be conditional, so their members are merged in
+    // as optional -- the condition itself stays a validation matter.
+    for (int pass = 0; pass < 2; pass++) {
+        const Json *branch = json_get(schema, pass ? S("else") : S("then"));
+        if (branch && branch->kind == JSON_OBJ)
+            collect(l, (Json *)branch, acc, depth + 1, base);
+    }
+    Json *deps = json_get(schema, S("dependentSchemas"));
+    if (deps && deps->kind == JSON_OBJ)
+        for (int32_t i = 0; i < deps->obj.n; i++)
+            collect(l, &deps->obj.v[i], acc, depth + 1, base);
 
     Json *props = json_get(schema, S("properties"));
     if (props && props->kind == JSON_OBJ)
@@ -316,7 +288,7 @@ static void lower_enum(L *l, Type *t, const Json *values)
     }
 }
 
-static void lower_object(L *l, TypeId id, Json *schema, Str path)
+static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
 {
     // Scratch must be its own arena, not a copy of the persistent one: the
     // property walk below allocates types, names and paths that have to
@@ -330,7 +302,7 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path)
         .prop_name    = New(&l->scratch, Str,    256),
         .required     = New(&l->scratch, Str,    256),
     };
-    collect(l, schema, &acc, 0);
+    collect(l, schema, &acc, 0, base);
 
     bool open_bag = false, closed = false;
     TypeId extra  = NO_TYPE;
@@ -339,7 +311,7 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path)
         if (ap->kind == JSON_BOOL)      { open_bag = ap->boolean; closed = !ap->boolean; }
         else if (ap->kind == JSON_OBJ)  {
             if (ap->obj.n == 0) open_bag = true;
-            else extra = lower(l, (Json *)ap, path_child(l, path, S("additionalProperties")));
+            else extra = lower(l, (Json *)ap, path_child(l, path, S("additionalProperties")), base);
         }
     }
 
@@ -372,7 +344,7 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path)
             .json         = name,
             .cname        = cname_of(l->a, name),
             .doc          = doc_of(sub),
-            .type         = lower(l, sub, path_child(l, path_child(l, path, S("properties")), name)),
+            .type         = lower(l, sub, path_child(l, path_child(l, path, S("properties")), name), base),
             .required     = is_required(&acc, name),
             .nullable     = !l->opts.null_as_absent && schema_is_nullable(sub),
             .deprecated   = flag_is_set(sub, S("deprecated")),
@@ -399,7 +371,7 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path)
 // from tag value to branch (GitHub). Rare -- about 25 occurrences across the
 // surveyed schemas -- but decisive, because it settles unions that no amount of
 // structural reasoning can.
-static void apply_discriminator(L *l, TypeId id, Json *parent)
+static void apply_discriminator(L *l, TypeId id, Json *parent, Str base)
 {
     Json *d = json_get(parent, S("discriminator"));
     if (!d) return;
@@ -416,7 +388,8 @@ static void apply_discriminator(L *l, TypeId id, Json *parent)
     for (int32_t i = 0; i < mapping->obj.n; i++) {
         const Json *target = &mapping->obj.v[i];
         if (target->kind != JSON_STR) continue;
-        TypeId want = *cache_slot(l, resolve_pointer(l, target->str));
+        Str    mbase;
+        TypeId want = *cache_slot(l, refs_find(l->refs, target->str, base, &mbase));
         if (want == NO_TYPE) continue;
         for (int32_t v = 0; v < t->un.n; v++)
             if (t->un.variants[v].type == want)
@@ -424,7 +397,7 @@ static void apply_discriminator(L *l, TypeId id, Json *parent)
     }
 }
 
-static void lower_union(L *l, TypeId id, const Json *alts, Str path)
+static void lower_union(L *l, TypeId id, const Json *alts, Str path, Str base)
 {
     Variant *vs = New(l->a, Variant, alts->arr.n);
     int32_t  n  = 0;
@@ -432,7 +405,7 @@ static void lower_union(L *l, TypeId id, const Json *alts, Str path)
         Json *branch = (Json *)&alts->arr.v[i];
         // A `null` branch is nullability, recorded on the field, not a variant.
         if (type_is(branch, S("null")) && branch->obj.n == 1) continue;
-        TypeId bt = lower(l, branch, path_index(l, path_child(l, path, S("anyOf")), i));
+        TypeId bt = lower(l, branch, path_index(l, path_child(l, path, S("anyOf")), i), base);
         vs[n++] = (Variant){.type = bt, .doc = doc_of(branch)};
     }
     Type *t = ir_at(l->ir, id);
@@ -443,7 +416,7 @@ static void lower_union(L *l, TypeId id, const Json *alts, Str path)
 
 // A bare `type` array like ["string","integer"] is a union over scalars,
 // discriminated at decode time by the JSON token itself.
-static void lower_type_array(L *l, TypeId id, const Json *types, Str path)
+static void lower_type_array(L *l, TypeId id, const Json *types, Str path, Str base)
 {
     Variant *vs = New(l->a, Variant, types->arr.n);
     int32_t  n  = 0;
@@ -476,7 +449,7 @@ static void lower_type_array(L *l, TypeId id, const Json *types, Str path)
     t->un.n        = n;
 }
 
-static TypeId lower(L *l, Json *node, Str path)
+static TypeId lower(L *l, Json *node, Str path, Str base)
 {
     if (node->kind == JSON_BOOL) {
         // `true`/`false` as a schema: accept anything / accept nothing.
@@ -490,13 +463,24 @@ static TypeId lower(L *l, Json *node, Str path)
 
     // Follow a lone $ref to its target so that the def's own identity, name and
     // cycle membership are what get recorded.
-    const Json *ref = json_get(node, S("$ref"));
-    if (ref && ref->kind == JSON_STR && !json_has(node, S("allOf")) &&
-        !json_has(node, S("properties"))) {
-        Json  *target = resolve_pointer(l, ref->str);
-        TypeId id     = lower(l, target, ref->str);
-        ir_at(l->ir, id)->uses++;
-        return id;
+    // An $id here rebases every reference below it.
+    const Json *idn = json_get(node, S("$id"));
+    if (idn && idn->kind == JSON_STR) base = uri_resolve(l->a, base, idn->str);
+
+    // A lone reference is followed to its target, so that the target's own
+    // identity, name and cycle membership are what get recorded.
+    for (int dyn = 0; dyn < 2; dyn++) {
+        const Json *rn = json_get(node, dyn ? S("$dynamicRef") : S("$ref"));
+        if (!rn || rn->kind != JSON_STR) continue;
+        if (json_has(node, S("allOf")) || json_has(node, S("properties"))) break;
+
+        Str   inner;
+        Json *target = dyn ? refs_find_dynamic(l->refs, rn->str, &inner)
+                           : refs_find(l->refs, rn->str, base, &inner);
+        if (target == node) break; // a self reference cannot be followed
+        TypeId got = lower(l, target, rn->str, inner.n ? inner : base);
+        ir_at(l->ir, got)->uses++;
+        return got;
     }
 
     TypeId *slot = cache_slot(l, node);
@@ -564,27 +548,30 @@ static TypeId lower(L *l, Json *node, Str path)
         return id;
     }
     if (anyof && anyof->kind == JSON_ARR) {
-        lower_union(l, id, anyof, path);
-        apply_discriminator(l, id, node);
+        lower_union(l, id, anyof, path, base);
+        apply_discriminator(l, id, node, base);
         return id;
     }
     if (oneof && oneof->kind == JSON_ARR) {
-        lower_union(l, id, oneof, path);
-        apply_discriminator(l, id, node);
+        lower_union(l, id, oneof, path, base);
+        apply_discriminator(l, id, node, base);
         return id;
     }
 
-    if (ty && ty->kind == JSON_ARR) { lower_type_array(l, id, ty, path); return id; }
+    if (ty && ty->kind == JSON_ARR) {
+        lower_type_array(l, id, ty, path, base);
+        return id;
+    }
 
     if (json_has(node, S("allOf")) || json_has(node, S("properties")) ||
         type_is(node, S("object")) || json_has(node, S("additionalProperties"))) {
-        lower_object(l, id, node, path);
+        lower_object(l, id, node, path, base);
         return id;
     }
 
     if (type_is(node, S("array"))) {
         Json  *items = json_get(node, S("items"));
-        TypeId elem  = items ? lower(l, items, path_child(l, path, S("items")))
+        TypeId elem  = items ? lower(l, items, path_child(l, path, S("items")), base)
                              : NO_TYPE;
         if (elem == NO_TYPE) { // untyped array: keep the bytes
             elem = ir_add(l->ir, T_RAW);
@@ -646,13 +633,14 @@ static Str def_cname(Arena *a, Str prefix, Str name)
 }
 
 
-void schema_lower(Ir *ir, Json *root, LowerOpts opts)
+void schema_lower(Ir *ir, Json *root, Str base, Refs *refs, LowerOpts opts)
 {
     Arena *a = ir->a;
     L l = {
-        .ir    = ir,
-        .a     = a,
-        .root  = root,
+        .ir      = ir,
+        .a       = a,
+        .root    = root,
+        .refs    = refs,
         .opts    = opts,
         .cache   = New(a, typeof(*l.cache), CACHE_SLOTS),
         .scratch = arena_new(1 << 22),
@@ -666,7 +654,7 @@ void schema_lower(Ir *ir, Json *root, LowerOpts opts)
         for (int32_t i = 0; i < defs->obj.n; i++) {
             Str   name = defs->obj.k[i];
             Str   path = str_cat(a, pass ? S("#/definitions/") : S("#/$defs/"), name);
-            TypeId id  = lower(&l, &defs->obj.v[i], path);
+            TypeId id  = lower(&l, &defs->obj.v[i], path, base);
             Type  *t   = ir_at(ir, id);
             t->is_def  = true;
 
@@ -691,7 +679,7 @@ void schema_lower(Ir *ir, Json *root, LowerOpts opts)
     // A root schema that is itself a type, rather than a bag of definitions.
     if (json_has(root, S("type")) || json_has(root, S("properties")) ||
         json_has(root, S("anyOf"))) {
-        TypeId id = lower(&l, root, S("#"));
+        TypeId id = lower(&l, root, S("#"), base);
         ir_at(ir, id)->is_def = true;
     }
 

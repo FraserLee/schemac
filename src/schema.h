@@ -8,6 +8,7 @@
 
 #include "ir.h"
 #include "json.h"
+#include "refs.h"
 
 typedef struct {
     // Collapse JSON null into absence. Lossy for any API that distinguishes
@@ -17,6 +18,7 @@ typedef struct {
     bool null_as_absent;
 } LowerOpts;
 
-void schema_lower (Ir *ir, Json *root, LowerOpts opts);
+// `refs` must already have every document indexed, including `root` itself.
+void schema_lower (Ir *ir, Json *root, Str base, Refs *refs, LowerOpts opts);
 
 #endif

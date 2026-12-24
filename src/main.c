@@ -1,5 +1,6 @@
 // jshg -- JSON Schema to zero-dependency C23 structs, decoders and encoders.
 #include "base.h"
+#include "refs.h"
 #include "emit.h"
 #include "ir.h"
 #include "json.h"
@@ -14,11 +15,21 @@ static void usage(void)
           "\n"
           "  -o <dir>       write <prefix>.h and <prefix>.c here (default .)\n"
           "  -p <prefix>    symbol and file prefix (default from schema name)\n"
+          "  -r <file>      load another schema document, for its $id\n"
           "  --stats        report what the schema contains, generate nothing\n"
           "  --dump-ir      print the lowered type table, generate nothing\n"
           "  --null-as-absent  decode JSON null as an absent field\n",
           stderr);
     exit(2);
+}
+
+// A document's own $id is its base; without one it is identified by the path it
+// was read from, so that relative references between local files still work.
+static Str doc_base(Arena *a, const Json *doc, const char *path)
+{
+    const Json *id = json_get(doc, S("$id"));
+    if (id && id->kind == JSON_STR) return id->str;
+    return str_cat(a, S("file:"), str_from(path));
 }
 
 // --- stats -------------------------------------------------------------------
@@ -68,6 +79,8 @@ int main(int argc, char **argv)
 {
     const char *path    = nullptr;
     const char *outdir  = ".";
+    const char *also[64];
+    int         n_also  = 0;
     const char *prefix  = "Jshg";
     bool        stats   = false;
     bool        dump_ir = false;
@@ -80,6 +93,10 @@ int main(int argc, char **argv)
         else if (str_eq(arg, S("--null-as-absent")))   opts.null_as_absent = true;
         else if (str_eq(arg, S("-p")) && i + 1 < argc) prefix = argv[++i];
         else if (str_eq(arg, S("-o")) && i + 1 < argc) outdir = argv[++i];
+        else if (str_eq(arg, S("-r")) && i + 1 < argc) {
+            if (n_also == 64) die("more than 64 reference documents");
+            also[n_also++] = argv[++i];
+        }
         else if (str_eq(arg, S("-h")) || str_eq(arg, S("--help"))) usage();
         else if (arg.n && arg.p[0] == '-') die("unknown option %s", argv[i]);
         else if (path) die("more than one schema given");
@@ -107,8 +124,21 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    Ir ir = ir_new(&a, str_from(prefix), 1 << 15);
-    schema_lower(&ir, root, opts);
+    Ir   ir   = ir_new(&a, str_from(prefix), 1 << 15);
+    Refs refs = refs_new(&a, 1 << 12);
+
+    // Documents named with -r are loaded for their $id alone, so that a $ref
+    // reaching outside this schema resolves against something local rather
+    // than over the network.
+    for (int i = 0; i < n_also; i++) {
+        Str   text = read_file(&a, also[i]);
+        Json *doc  = json_parse(&a, text, also[i]);
+        refs_index(&refs, doc, doc_base(&a, doc, also[i]));
+    }
+    Str base = doc_base(&a, root, path);
+    refs_index(&refs, root, base);
+
+    schema_lower(&ir, root, base, &refs, opts);
 
     if (dump_ir) {
         Sb  b   = sb_new(&a);
