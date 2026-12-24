@@ -82,24 +82,24 @@ without a prefix the corresponding entry point is
 Define
 .Dv <MODULE>_IMPLEMENTATION
 before inclusion in exactly one translation unit.
-Set its options in that unit:
-.Bl -tag -width "<MODULE>_MAX_DEPTH"
-.It Dv <MODULE>_VALIDATE
+Set its options in that unit; they apply to every generated header there:
+.Bl -tag -width "SCHEMAC_MAX_DEPTH"
+.It Dv SCHEMAC_VALIDATE
 Set to 1 for untrusted input.
 Defaults to 0 under
 .Dv NDEBUG ,
 otherwise 1.
 Controls decode validation and additional encode checks,
 including duplicate keys.
-.It Dv <MODULE>_PRETTY
+.It Dv SCHEMAC_PRETTY
 Enable indented output.
-.It Dv <MODULE>_DEFAULTS
+.It Dv SCHEMAC_DEFAULTS
 Provide heap arenas and aborting failure hooks.
 Define alongside
 .Dv <MODULE>_IMPLEMENTATION
 in one translation unit.
 This option also uses the standard I/O and allocation libraries.
-.It Dv <MODULE>_MAX_DEPTH
+.It Dv SCHEMAC_MAX_DEPTH
 Scanner nesting limit; default 512.
 .El
 .Pp
@@ -138,8 +138,8 @@ Generate a header from the supplied shape example:
 schemac -p Ex -o src schemas/examples/shape.json
 
 #define EX_IMPLEMENTATION
-#define EX_DEFAULTS
-#define EX_VALIDATE 1
+#define SCHEMAC_DEFAULTS
+#define SCHEMAC_VALIDATE 1
 #include "ex.h"
 
 struct ExArena perm = ex_heap(), scratch = ex_heap();

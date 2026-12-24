@@ -94,7 +94,7 @@ Usage
 
 ```c
 #define MCP_IMPLEMENTATION
-#define MCP_DEFAULTS
+#define SCHEMAC_DEFAULTS
 #include "mcp.h"
 
 struct McpArena data = mcp_heap();
@@ -110,7 +110,7 @@ if (tool.has.outputSchema) use_schema(tool);
 size_t n = mcp_encode_tool(&tool, out, sizeof out);
 ```
 
-Define MCP_IMPLEMENTATION in one translation unit. MCP_DEFAULTS supplies
+Define MCP_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS supplies
 heap arenas and aborting failure hooks; omit it to supply your own hooks.
 
 Decoding modifies the input buffer. Keep it and the data arena alive
@@ -128,9 +128,10 @@ It does not append a NUL terminator.
 Decode failures call schemac_mcp_fail_hook; encode failures call
 schemac_mcp_enc_fail_hook.
 
-MCP_VALIDATE defaults to 0 with NDEBUG, 1 otherwise. Set it to 1 for untrusted
+SCHEMAC_VALIDATE defaults to 0 with NDEBUG, 1 otherwise. Set it to 1 for untrusted
 input. Encoding always checks values; duplicate-key checks require validation.
-MCP_PRETTY enables multiline output. MCP_MAX_DEPTH defaults to 512.
+SCHEMAC_PRETTY enables multiline output. SCHEMAC_MAX_DEPTH defaults to 512.
+These options apply to every generated header in the unit.
 
 For ambiguous unions, supply a branch selector or decode the retained
 `undecided` span later. In schemas/examples/undecided.json, omitting

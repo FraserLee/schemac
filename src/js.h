@@ -7,12 +7,13 @@
        #define JS_IMPLEMENTATION
        #include "js.h"
 
-       JS_VALIDATE 0|1    validate decoded input; 0 under NDEBUG, else 1
-       JS_PRETTY          multiline encoded output
-       JS_MAX_DEPTH 512   maximum nesting depth
-       JS_DEFAULTS        heap arenas and aborting failure hooks
+   Options, shared by every schemac header:
 
-   Without JS_DEFAULTS, define the failure hooks, which must not return:
+       SCHEMAC_VALIDATE 0|1  validate decoded input; 0 under NDEBUG, else 1
+       SCHEMAC_PRETTY        multiline encoded output
+       SCHEMAC_DEFAULTS      heap arenas and aborting failure hooks
+
+   Without SCHEMAC_DEFAULTS, define:
 
        [[noreturn]] void schemac_js_fail_hook(const char *at, enum JsErr err);
        [[noreturn]] void schemac_js_enc_fail_hook(const char *what, enum JsErr err);
@@ -274,16 +275,16 @@ struct JsStr { char *p; uint32_t n; };
 
 #include <string.h>
 
-#ifndef JS_VALIDATE
+#ifndef SCHEMAC_VALIDATE
 #  ifdef NDEBUG
-#    define JS_VALIDATE 0
+#    define SCHEMAC_VALIDATE 0
 #  else
-#    define JS_VALIDATE 1
+#    define SCHEMAC_VALIDATE 1
 #  endif
 #endif
 
-#ifndef JS_MAX_DEPTH
-#  define JS_MAX_DEPTH 512
+#ifndef SCHEMAC_MAX_DEPTH
+#  define SCHEMAC_MAX_DEPTH 512
 #endif
 
 #define SCHEMAC__JS_FAIL(at, err) schemac_js_fail_hook((at), (err))
@@ -387,7 +388,7 @@ static inline void schemac__js_ws(struct Schemac__JsDec *d) {
 }
 
 static inline void schemac__js_byte(struct Schemac__JsDec *d, char c) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     if (d->p >= d->end || *d->p != c) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
 #else
     (void)c;
@@ -414,16 +415,16 @@ static inline void schemac__js_byte(struct Schemac__JsDec *d, char c) {
 // --- encoding ----------------------------------------------------------------
 
 // Write up to capacity and track the full required length without allocating.
-// Output is compact by default. JS_PRETTY enables indented output with
+// Output is compact by default. SCHEMAC_PRETTY enables indented output with
 // leading separators.
-#ifdef JS_PRETTY
+#ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__JS_ENC_NEST 32
 #endif
 
 struct Schemac__JsEnc {
     char  *p;
     size_t cap, len;
-#ifdef JS_PRETTY
+#ifdef SCHEMAC_PRETTY
     // Where the current line starts, and the column each open container
     // started at. Deeper nesting reuses the last column.
     size_t line, col[SCHEMAC__JS_ENC_NEST];
@@ -471,7 +472,7 @@ static inline void schemac__js_putc(struct Schemac__JsEnc *e, char c) {
 
 #endif // SCHEMAC_JS_H
 
-#ifdef JS_DEFAULTS
+#ifdef SCHEMAC_DEFAULTS
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -526,7 +527,7 @@ static inline char *schemac__js_run_end(char *p, char *end) {
         memcpy(&v, p, 8);
 
         uint64_t stop = schemac__js_has_byte(v, '"') | schemac__js_has_byte(v, '\\');
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
         // Check control and non-ASCII bytes separately.
         stop |= (v - SCHEMAC__JS_ONES * 0x20) & ~v & SCHEMAC__JS_HIGHS;
         stop |= v & SCHEMAC__JS_HIGHS;
@@ -540,7 +541,7 @@ static inline char *schemac__js_run_end(char *p, char *end) {
     while (p < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\') break;
-        if (JS_VALIDATE && (c < 0x20 || c >= 0x80)) break;
+        if (SCHEMAC_VALIDATE && (c < 0x20 || c >= 0x80)) break;
         p++;
     }
     return p;
@@ -550,7 +551,7 @@ static inline char *schemac__js_run_end(char *p, char *end) {
 // p starts immediately after the backslash.
 static char *schemac__js_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -578,7 +579,7 @@ static char *schemac__js_esc_end(char *p, char *end) {
 
 // Validate one UTF-8 sequence; reject unescaped control bytes.
 static char *schemac__js_utf8_end(char *p, char *end) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -620,7 +621,7 @@ static char *schemac__js_str_end(char *p, char *end) {
 // Validate JSON number syntax and return its end.
 static char *schemac__js_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     if (p >= end) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
     if (*p == '0') {
         p++;
@@ -655,7 +656,7 @@ static char *schemac__js_num_end(char *p, char *end) {
 static char *schemac__js_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
         SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
 #else
@@ -713,7 +714,7 @@ static void schemac__js_scan(struct Schemac__JsDec *d) {
         switch (*p) {
         case '{':
         case '[': {
-            if (depth >= JS_MAX_DEPTH) SCHEMAC__JS_FAIL(p, JS_ERR_DEPTH);
+            if (depth >= SCHEMAC_MAX_DEPTH) SCHEMAC__JS_FAIL(p, JS_ERR_DEPTH);
             if (d->count_n == d->count_cap)
                 d->counts = SCHEMAC__JS_GROW_TABLE(d, struct Schemac__JsCount,
                                                 d->counts, d->count_cap);
@@ -771,7 +772,7 @@ static struct Schemac__JsCount *schemac__js_container(
 
 // Parsing and scanning validated the value; check for trailing data.
 [[maybe_unused]] static void schemac__js_dec_finish(struct Schemac__JsDec *d) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     schemac__js_ws(d);
     if (d->p != d->end) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
 #else
@@ -869,7 +870,7 @@ static char *schemac__js_utf8_put(char *w, uint32_t cp) {
 
 // Reject a missing first digit or a leading zero before scalar conversion.
 static inline void schemac__js_number_head(struct Schemac__JsDec *d) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__JS_FAIL(d->p, JS_ERR_TYPE);
     else if (d->p[0] == '0' && d->end - d->p >= 2 &&
@@ -890,7 +891,7 @@ static uint64_t schemac__js_digits(struct Schemac__JsDec *d) {
         over |= u > (UINT64_MAX - digit) / 10;
         u     = over ? UINT64_MAX : u * 10 + digit;
     }
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     if (over) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
     return u;
@@ -904,7 +905,7 @@ static uint64_t schemac__js_digits(struct Schemac__JsDec *d) {
 
     // Check the magnitude as unsigned: INT64_MIN has no signed positive value.
     uint64_t limit = (uint64_t)INT64_MAX + neg;
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     if (u > limit) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #else
     if (u > limit) u = limit;
@@ -943,7 +944,7 @@ static const double schemac__js_pow10_exact[] = {
     }
     if (d->p < d->end && *d->p == '.') {
         d->p++;
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
         if (d->p >= d->end || *d->p < '0' || *d->p > '9')
             SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
 #endif
@@ -956,7 +957,7 @@ static const double schemac__js_pow10_exact[] = {
             d->p++;
         }
     }
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     if (digits == 0 && mant == 0 && d->p == start + neg)
         SCHEMAC__JS_FAIL(start, JS_ERR_TYPE);
 #endif
@@ -965,7 +966,7 @@ static const double schemac__js_pow10_exact[] = {
         int esign = 1;
         if (d->p < d->end && (*d->p == '+' || *d->p == '-'))
             esign = (*d->p++ == '-') ? -1 : 1;
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
         if (d->p >= d->end || *d->p < '0' || *d->p > '9')
             SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
 #endif
@@ -1013,7 +1014,7 @@ static const double schemac__js_pow10_exact[] = {
         d->p += 4;
         return 1;
     }
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     if (d->end - d->p < 5 || memcmp(d->p, "false", 5) != 0)
         SCHEMAC__JS_FAIL(d->p, JS_ERR_TYPE);
 #endif
@@ -1064,7 +1065,7 @@ static const double schemac__js_pow10_exact[] = {
 
 // --- encoding ----------------------------------------------------------------
 
-#ifndef JS_PRETTY
+#ifndef SCHEMAC_PRETTY
 
 [[maybe_unused]] static void schemac__js_enc_open(struct Schemac__JsEnc *e, char open)
 { schemac__js_putc(e, open); }
@@ -1201,10 +1202,10 @@ static const char *schemac__js_raw_quote(const char *p, const char *end) {
     return p;
 }
 
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
 // Check brackets, separators and strings, though not how scalars are spelled.
 static bool schemac__js_raw_ok(const char *p, const char *end) {
-    char close[JS_MAX_DEPTH]; // the bracket each open container awaits
+    char close[SCHEMAC_MAX_DEPTH]; // the bracket each open container awaits
     int  depth = 0;
     for (;;) {
         p = schemac__js_raw_ws(p, end);
@@ -1222,7 +1223,7 @@ static bool schemac__js_raw_ok(const char *p, const char *end) {
             if (p == end) return false;
             p++;
         } else if (*p == '{' || *p == '[') {
-            if (depth == JS_MAX_DEPTH) return false;
+            if (depth == SCHEMAC_MAX_DEPTH) return false;
             close[depth++] = *p == '{' ? '}' : ']';
             p = schemac__js_raw_ws(p + 1, end);
             if (p == end || *p != close[depth - 1]) continue;
@@ -1249,7 +1250,7 @@ static bool schemac__js_raw_ok(const char *p, const char *end) {
 #endif
 
 static void schemac__js_raw_check(struct JsRaw r) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
     if (!r.n || !schemac__js_raw_ok(r.p, r.p + r.n))
         SCHEMAC__JS_ENC_FAIL("a raw span", JS_ERR_SYNTAX);
 #else
@@ -1286,7 +1287,7 @@ static const char *schemac__js_raw_copy(
     schemac__js_raw_copy(e, r.p, r.p + r.n);
 }
 
-#ifdef JS_DEFAULTS
+#ifdef SCHEMAC_DEFAULTS
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -1405,7 +1406,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
 ) {
     {
         memset(&(*out), 0, sizeof (*out));
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
         uint64_t seen[2] = {0};
 #endif
         schemac__js_ws(d);
@@ -1418,14 +1419,14 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
             switch (k.n) {
             case 3:
                 if (memcmp(k.p, "$id", 3) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 0, k.p);
 #endif
                     (*out)._id = schemac__js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "not", 3) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 23, k.p);
 #endif
                     (*out).not_ = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1435,21 +1436,21 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 7:
                 if (memcmp(k.p, "$schema", 7) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 1, k.p);
 #endif
                     (*out)._schema = schemac__js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "$anchor", 7) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 3, k.p);
 #endif
                     (*out)._anchor = schemac__js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "maximum", 7) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 30, k.p);
 #endif
                     (*out).maximum = (double)schemac__js_f64(d);
@@ -1457,7 +1458,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "minimum", 7) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 32, k.p);
 #endif
                     (*out).minimum = (double)schemac__js_f64(d);
@@ -1465,14 +1466,14 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "pattern", 7) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 36, k.p);
 #endif
                     (*out).pattern = schemac__js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "default", 7) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 48, k.p);
 #endif
                     (*out).default_ = schemac__js_raw(d);
@@ -1481,14 +1482,14 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 4:
                 if (memcmp(k.p, "$ref", 4) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 2, k.p);
 #endif
                     (*out)._ref = schemac__js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "then", 4) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 18, k.p);
 #endif
                     (*out).then = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1496,7 +1497,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "else", 4) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 19, k.p);
 #endif
                     (*out).else_ = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1504,7 +1505,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "type", 4) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 26, k.p);
 #endif
                     schemac__js_dec_Object_Type(d, &(*out).type);
@@ -1512,7 +1513,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "enum", 4) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 28, k.p);
 #endif
                     {
@@ -1534,14 +1535,14 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 11:
                 if (memcmp(k.p, "$dynamicRef", 11) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 4, k.p);
 #endif
                     (*out)._dynamicRef = schemac__js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "$vocabulary", 11) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 6, k.p);
 #endif
                     {
@@ -1564,7 +1565,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "prefixItems", 11) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 9, k.p);
 #endif
                     (*out).prefixItems = SCHEMAC__JS_NEW(d->perm, struct JsSchemaArray, 1);
@@ -1572,7 +1573,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "uniqueItems", 11) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 39, k.p);
 #endif
                     (*out).uniqueItems = schemac__js_bool(d);
@@ -1580,36 +1581,36 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "maxContains", 11) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 40, k.p);
 #endif
                     (*out).maxContains = (int64_t)schemac__js_i64(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                         if ((*out).maxContains < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
                     (*out).has.maxContains = true;
                     break;
                 }
                 if (memcmp(k.p, "minContains", 11) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 41, k.p);
 #endif
                     (*out).minContains = (int64_t)schemac__js_i64(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                         if ((*out).minContains < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
                     (*out).has.minContains = true;
                     break;
                 }
                 if (memcmp(k.p, "description", 11) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 47, k.p);
 #endif
                     (*out).description = schemac__js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "definitions", 11) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 57, k.p);
 #endif
                     (*out).definitions = SCHEMAC__JS_NEW(d->perm, struct JsObject_Definitions, 1);
@@ -1619,7 +1620,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 14:
                 if (memcmp(k.p, "$dynamicAnchor", 14) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 5, k.p);
 #endif
                     (*out)._dynamicAnchor = schemac__js_str(d).p;
@@ -1628,14 +1629,14 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 8:
                 if (memcmp(k.p, "$comment", 8) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 7, k.p);
 #endif
                     (*out)._comment = schemac__js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "contains", 8) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 11, k.p);
 #endif
                     (*out).contains = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1643,36 +1644,36 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "maxItems", 8) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 37, k.p);
 #endif
                     (*out).maxItems = (int64_t)schemac__js_i64(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                         if ((*out).maxItems < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
                     (*out).has.maxItems = true;
                     break;
                 }
                 if (memcmp(k.p, "minItems", 8) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 38, k.p);
 #endif
                     (*out).minItems = (int64_t)schemac__js_i64(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                         if ((*out).minItems < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
                     (*out).has.minItems = true;
                     break;
                 }
                 if (memcmp(k.p, "required", 8) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 44, k.p);
 #endif
                     schemac__js_dec_StringArray(d, &(*out).required);
                     break;
                 }
                 if (memcmp(k.p, "readOnly", 8) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 50, k.p);
 #endif
                     (*out).readOnly = schemac__js_bool(d);
@@ -1680,7 +1681,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "examples", 8) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 52, k.p);
 #endif
                     {
@@ -1700,7 +1701,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "nullable", 8) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 61, k.p);
 #endif
                     (*out).nullable = schemac__js_bool(d);
@@ -1710,7 +1711,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 5:
                 if (memcmp(k.p, "$defs", 5) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 8, k.p);
 #endif
                     (*out)._defs = SCHEMAC__JS_NEW(d->perm, struct JsObject_Defs, 1);
@@ -1718,7 +1719,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "items", 5) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 10, k.p);
 #endif
                     (*out).items = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1726,7 +1727,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "allOf", 5) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 20, k.p);
 #endif
                     (*out).allOf = SCHEMAC__JS_NEW(d->perm, struct JsSchemaArray, 1);
@@ -1734,7 +1735,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "anyOf", 5) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 21, k.p);
 #endif
                     (*out).anyOf = SCHEMAC__JS_NEW(d->perm, struct JsSchemaArray, 1);
@@ -1742,7 +1743,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "oneOf", 5) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 22, k.p);
 #endif
                     (*out).oneOf = SCHEMAC__JS_NEW(d->perm, struct JsSchemaArray, 1);
@@ -1750,14 +1751,14 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "const", 5) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 27, k.p);
 #endif
                     (*out).const_ = schemac__js_raw(d);
                     break;
                 }
                 if (memcmp(k.p, "title", 5) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 46, k.p);
 #endif
                     (*out).title = schemac__js_str(d).p;
@@ -1766,7 +1767,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 20:
                 if (memcmp(k.p, "additionalProperties", 20) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 12, k.p);
 #endif
                     (*out).additionalProperties = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1776,7 +1777,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 10:
                 if (memcmp(k.p, "properties", 10) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 13, k.p);
 #endif
                     (*out).properties = SCHEMAC__JS_NEW(d->perm, struct JsProperties, 1);
@@ -1784,7 +1785,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "multipleOf", 10) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 29, k.p);
 #endif
                     (*out).multipleOf = (double)schemac__js_f64(d);
@@ -1792,7 +1793,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "deprecated", 10) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 49, k.p);
 #endif
                     (*out).deprecated = schemac__js_bool(d);
@@ -1802,7 +1803,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 17:
                 if (memcmp(k.p, "patternProperties", 17) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 14, k.p);
 #endif
                     (*out).patternProperties = SCHEMAC__JS_NEW(d->perm, struct JsObject_PatternProperties, 1);
@@ -1810,7 +1811,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "dependentRequired", 17) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 45, k.p);
 #endif
                     {
@@ -1835,7 +1836,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 16:
                 if (memcmp(k.p, "dependentSchemas", 16) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 15, k.p);
 #endif
                     (*out).dependentSchemas = SCHEMAC__JS_NEW(d->perm, struct JsProperties, 1);
@@ -1843,7 +1844,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "unevaluatedItems", 16) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 24, k.p);
 #endif
                     (*out).unevaluatedItems = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1851,7 +1852,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "exclusiveMaximum", 16) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 31, k.p);
 #endif
                     (*out).exclusiveMaximum = (double)schemac__js_f64(d);
@@ -1859,7 +1860,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "exclusiveMinimum", 16) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 33, k.p);
 #endif
                     (*out).exclusiveMinimum = (double)schemac__js_f64(d);
@@ -1867,14 +1868,14 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "contentMediaType", 16) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 55, k.p);
 #endif
                     (*out).contentMediaType = schemac__js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "$recursiveAnchor", 16) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 59, k.p);
 #endif
                     (*out)._recursiveAnchor = schemac__js_str(d).p;
@@ -1883,7 +1884,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 13:
                 if (memcmp(k.p, "propertyNames", 13) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 16, k.p);
 #endif
                     (*out).propertyNames = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1891,29 +1892,29 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "maxProperties", 13) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 42, k.p);
 #endif
                     (*out).maxProperties = (int64_t)schemac__js_i64(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                         if ((*out).maxProperties < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
                     (*out).has.maxProperties = true;
                     break;
                 }
                 if (memcmp(k.p, "minProperties", 13) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 43, k.p);
 #endif
                     (*out).minProperties = (int64_t)schemac__js_i64(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                         if ((*out).minProperties < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
                     (*out).has.minProperties = true;
                     break;
                 }
                 if (memcmp(k.p, "contentSchema", 13) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 56, k.p);
 #endif
                     (*out).contentSchema = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1921,14 +1922,14 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     break;
                 }
                 if (memcmp(k.p, "$recursiveRef", 13) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 60, k.p);
 #endif
                     (*out)._recursiveRef = schemac__js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "discriminator", 13) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 62, k.p);
 #endif
                     schemac__js_dec_Object_Discriminator(d, &(*out).discriminator);
@@ -1938,7 +1939,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 2:
                 if (memcmp(k.p, "if", 2) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 17, k.p);
 #endif
                     (*out).if_ = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1948,7 +1949,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 21:
                 if (memcmp(k.p, "unevaluatedProperties", 21) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 25, k.p);
 #endif
                     (*out).unevaluatedProperties = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
@@ -1958,29 +1959,29 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 9:
                 if (memcmp(k.p, "maxLength", 9) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 34, k.p);
 #endif
                     (*out).maxLength = (int64_t)schemac__js_i64(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                         if ((*out).maxLength < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
                     (*out).has.maxLength = true;
                     break;
                 }
                 if (memcmp(k.p, "minLength", 9) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 35, k.p);
 #endif
                     (*out).minLength = (int64_t)schemac__js_i64(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                         if ((*out).minLength < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
                     (*out).has.minLength = true;
                     break;
                 }
                 if (memcmp(k.p, "writeOnly", 9) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 51, k.p);
 #endif
                     (*out).writeOnly = schemac__js_bool(d);
@@ -1990,7 +1991,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 6:
                 if (memcmp(k.p, "format", 6) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 53, k.p);
 #endif
                     (*out).format = schemac__js_str(d).p;
@@ -1999,7 +2000,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 15:
                 if (memcmp(k.p, "contentEncoding", 15) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 54, k.p);
 #endif
                     (*out).contentEncoding = schemac__js_str(d).p;
@@ -2008,7 +2009,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 12:
                 if (memcmp(k.p, "dependencies", 12) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 58, k.p);
 #endif
                     (*out).dependencies = SCHEMAC__JS_NEW(d->perm, struct JsObject_Dependencies_2, 1);
@@ -2018,7 +2019,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 26:
                 if (memcmp(k.p, "x-kubernetes-int-or-string", 26) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 63, k.p);
 #endif
                     (*out).x_kubernetes_int_or_string = schemac__js_bool(d);
@@ -2028,7 +2029,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_0;
             case 36:
                 if (memcmp(k.p, "x-kubernetes-preserve-unknown-fields", 36) == 0) {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 1, 0, k.p);
 #endif
                     (*out).x_kubernetes_preserve_unknown_fields = schemac__js_bool(d);
@@ -2045,7 +2046,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
             if (d->p >= d->end || *d->p != ',') break;
             d->p++;
             schemac__js_ws(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
             if (d->p < d->end && *d->p == '}')
                 SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
 #endif
@@ -2082,7 +2083,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
 ) {
     {
         uint32_t n = schemac__js_count(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
         if (n < 1) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
         (*out).n = n;
@@ -2157,37 +2158,37 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
             {
                 struct JsStr s = schemac__js_str(d);
                 if (s.n == 5 && s.p[0] == 'a'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     && memcmp(s.p, "array", 5) == 0
 #endif
                    ) (*out).simple_types = JS_SIMPLE_TYPES_ARRAY;
                 else if (s.n == 7 && s.p[0] == 'b'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     && memcmp(s.p, "boolean", 7) == 0
 #endif
                    ) (*out).simple_types = JS_SIMPLE_TYPES_BOOLEAN;
                 else if (s.n == 7 && s.p[0] == 'i'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     && memcmp(s.p, "integer", 7) == 0
 #endif
                    ) (*out).simple_types = JS_SIMPLE_TYPES_INTEGER;
                 else if (s.n == 4 && s.p[0] == 'n'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     && memcmp(s.p, "null", 4) == 0
 #endif
                    ) (*out).simple_types = JS_SIMPLE_TYPES_NULL;
                 else if (s.n == 6 && s.p[0] == 'n'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     && memcmp(s.p, "number", 6) == 0
 #endif
                    ) (*out).simple_types = JS_SIMPLE_TYPES_NUMBER;
                 else if (s.n == 6 && s.p[0] == 'o'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     && memcmp(s.p, "object", 6) == 0
 #endif
                    ) (*out).simple_types = JS_SIMPLE_TYPES_OBJECT;
                 else if (s.n == 6 && s.p[0] == 's'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     && memcmp(s.p, "string", 6) == 0
 #endif
                    ) (*out).simple_types = JS_SIMPLE_TYPES_STRING;
@@ -2200,7 +2201,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
             (*out).kind = JS_OBJECT_TYPE_ARRAY;
             {
                 uint32_t n = schemac__js_count(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                 if (n < 1) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
                 (*out).array.n = n;
@@ -2211,37 +2212,37 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                     {
                         struct JsStr s = schemac__js_str(d);
                         if (s.n == 5 && s.p[0] == 'a'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                             && memcmp(s.p, "array", 5) == 0
 #endif
                            ) (*out).array.v[i] = JS_SIMPLE_TYPES_ARRAY;
                         else if (s.n == 7 && s.p[0] == 'b'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                             && memcmp(s.p, "boolean", 7) == 0
 #endif
                            ) (*out).array.v[i] = JS_SIMPLE_TYPES_BOOLEAN;
                         else if (s.n == 7 && s.p[0] == 'i'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                             && memcmp(s.p, "integer", 7) == 0
 #endif
                            ) (*out).array.v[i] = JS_SIMPLE_TYPES_INTEGER;
                         else if (s.n == 4 && s.p[0] == 'n'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                             && memcmp(s.p, "null", 4) == 0
 #endif
                            ) (*out).array.v[i] = JS_SIMPLE_TYPES_NULL;
                         else if (s.n == 6 && s.p[0] == 'n'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                             && memcmp(s.p, "number", 6) == 0
 #endif
                            ) (*out).array.v[i] = JS_SIMPLE_TYPES_NUMBER;
                         else if (s.n == 6 && s.p[0] == 'o'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                             && memcmp(s.p, "object", 6) == 0
 #endif
                            ) (*out).array.v[i] = JS_SIMPLE_TYPES_OBJECT;
                         else if (s.n == 6 && s.p[0] == 's'
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                             && memcmp(s.p, "string", 6) == 0
 #endif
                            ) (*out).array.v[i] = JS_SIMPLE_TYPES_STRING;
@@ -2371,7 +2372,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
 ) {
     {
         memset(&(*out), 0, sizeof (*out));
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
         uint64_t seen[1] = {0};
 #endif
         schemac__js_ws(d);
@@ -2384,7 +2385,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
             switch (k.n) {
             case 12:
                 {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     if (memcmp(k.p, "propertyName", 12) != 0) goto unknown_1;
                     SCHEMAC__JS_ONCE(seen, 0, 0, k.p);
 #endif
@@ -2394,7 +2395,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
                 goto unknown_1;
             case 7:
                 {
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
                     if (memcmp(k.p, "mapping", 7) != 0) goto unknown_1;
                     SCHEMAC__JS_ONCE(seen, 0, 1, k.p);
 #endif
@@ -2427,13 +2428,13 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
             if (d->p >= d->end || *d->p != ',') break;
             d->p++;
             schemac__js_ws(d);
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
             if (d->p < d->end && *d->p == '}')
                 SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
 #endif
         }
         schemac__js_byte(d, '}');
-#if JS_VALIDATE
+#if SCHEMAC_VALIDATE
         // propertyName
         if ((seen[0] & UINT64_C(0x1)) != UINT64_C(0x1)) SCHEMAC__JS_FAIL(d->p, JS_ERR_MISSING);
 #endif
