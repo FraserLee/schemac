@@ -7,10 +7,7 @@ CFLAGS ?= -g -O2
 # CFLAGS on the command line stays safe.
 STD    := -std=c23 -Wall -Wextra -Wpedantic
 SAN    := -fsanitize=address,undefined -fno-omit-frame-pointer
-# No -Wmissing-field-initializers: the runtime zero-initialises with
-# `(struct X){0}`, which C++ reads as naming the first member and leaving the
-# rest defaulted. `{}` would suit C23 and C++ both; drop this when it does.
-CXXWARN := -Wall -Wextra -Wno-missing-field-initializers
+CXXWARN := -Wall -Wextra
 
 SRC     := $(wildcard src/*.c)
 # The generator pulls runtime/ in with #embed, so it has to rebuild when those
@@ -123,11 +120,8 @@ build/mcp_choose: tests/choose.c build/mcp.h
 
 # Included from C++, at both standards: C++17 and C++20 differ over enums
 # nested in a struct, so a shim written for one has to be checked on the other.
-# shape.h because it is the gallery's tagged union, and the tag enum is what
-# C++ scopes differently. mcp.h and ex.h cannot stand in for it yet -- the
-# decoder emits typeof, which C++ has no spelling of.
-build/cxx%: tests/cxx.cpp build/examples/shape.h
-	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -Ibuild/examples -Itests -o $@ $<
+build/cxx%: tests/cxx.cpp build/mcp.h
+	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -Ibuild -Itests -o $@ $<
 
 # Paths the MCP spec has no example of: typed extras, bounds, integer widths,
 # tuples, patternProperties, and absent-vs-null-vs-value.
