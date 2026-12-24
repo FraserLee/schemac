@@ -477,6 +477,12 @@ typedef struct {
 
     struct JsSchema  *additional; // last additionalProperties seen
 
+    int64_t    min_props, max_props;
+    bool       has_min_props, has_max_props;
+
+    Dep       *deps;
+    int32_t    ndeps, depcap;
+
     struct JsSchema  *pattern_value; // the first patternProperties value schema
     const char       *pattern_at;    // its key, so the caret lands on it
     Str        pattern_base;
@@ -552,6 +558,33 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
             acc_require(acc, str_of(o->required.v[i]));
 
     if (o->additionalProperties) acc->additional = o->additionalProperties;
+
+    // Compositions intersect, so the tightest bound of any member governs. A
+    // conditional branch's counts and dependencies are conditional too; only
+    // unconditional ones are merged here.
+    if (!conditional && o->has.minProperties &&
+        (!acc->has_min_props || o->minProperties > acc->min_props)) {
+        acc->has_min_props = true;
+        acc->min_props     = o->minProperties;
+    }
+    if (!conditional && o->has.maxProperties &&
+        (!acc->has_max_props || o->maxProperties < acc->max_props)) {
+        acc->has_max_props = true;
+        acc->max_props     = o->maxProperties;
+    }
+    if (!conditional)
+        for (uint32_t i = 0; i < o->dependentRequired.n; i++) {
+            if (acc->ndeps == acc->depcap)
+                die("object with more than %d dependentRequired entries", acc->depcap);
+            struct JsStringArray names = o->dependentRequired.v[i].v;
+            Str *need = New(l->a, Str, names.n ? names.n : 1);
+            for (uint32_t j = 0; j < names.n; j++) need[j] = str_of(names.v[j]);
+            acc->deps[acc->ndeps++] = (Dep){
+                .on     = str_of(o->dependentRequired.v[i].k),
+                .need   = need,
+                .n_need = (int32_t)names.n,
+            };
+        }
 
     // Store patternProperties values with extra members; regex matching is unsupported.
     if (o->patternProperties && o->patternProperties->n > 0) {
@@ -691,6 +724,8 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         .prop_name    = New(&l->scratch, Str,    256),
         .prop_base    = New(&l->scratch, Str,    256),
         .required     = New(&l->scratch, Str,    256),
+        .depcap       = 64,
+        .deps         = New(&l->scratch, Dep,    64),
     };
     collect(l, schema, &acc, 0, base, false);
 
@@ -725,7 +760,13 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     if (acc.nprops == 0 && extra == NO_TYPE) {
         Type *t = ir_at(l->ir, id);
         t->kind = closed ? T_STRUCT : T_RAW;
-        if (closed) t->st.closed = true;
+        if (closed) {
+            t->st.closed        = true;
+            t->st.min_props     = acc.min_props;
+            t->st.max_props     = acc.max_props;
+            t->st.has_min_props = acc.has_min_props;
+            t->st.has_max_props = acc.has_max_props;
+        }
         l->scratch = saved;
         return;
     }
@@ -794,6 +835,15 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     t->st.n        = acc.nprops;
     t->st.extra    = extra;
     t->st.closed   = closed;
+    t->st.min_props     = acc.min_props;
+    t->st.max_props     = acc.max_props;
+    t->st.has_min_props = acc.has_min_props;
+    t->st.has_max_props = acc.has_max_props;
+    t->st.n_deps        = acc.ndeps;
+    if (acc.ndeps) {
+        t->st.deps = New(l->a, Dep, acc.ndeps);
+        for (int32_t i = 0; i < acc.ndeps; i++) t->st.deps[i] = acc.deps[i];
+    }
     // Retain open objects verbatim to preserve undeclared members.
     t->st.keep_raw = open_bag ||
                      keywords(schema)->x_kubernetes_preserve_unknown_fields;

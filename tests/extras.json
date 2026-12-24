@@ -159,6 +159,42 @@
         ]
       }
     },
+    "Limits": {
+      "type": "object",
+      "properties": {
+        "half": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 10,
+          "multipleOf": 0.5
+        },
+        "even": {
+          "type": "integer",
+          "multipleOf": 2
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 5
+        }
+      },
+      "required": [
+        "half",
+        "even",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "Counted": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "minProperties": 2,
+      "maxProperties": 3
+    },
     "Bounds": {
       "type": "number",
       "exclusiveMinimum": 0,

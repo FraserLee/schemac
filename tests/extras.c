@@ -412,6 +412,105 @@ static void test_tag_only_branch(void)
     }
 }
 
+// Keywords that constrain a scalar without changing how it is represented.
+static void test_scalar_bounds(void)
+{
+    {
+        LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\"}");
+        struct ExLimits v = {0};
+        ex_decode_limits(buf, len, &perm, &scratch, &v);
+        CHECK(v.half == 0.5);
+        CHECK(v.even == 4);
+        CHECK(strcmp(v.name, "ab") == 0);
+    }
+    { // Exclusive bounds rule out the endpoints that minimum and maximum admit.
+        LOAD("{\"half\":0,\"even\":4,\"name\":\"ab\"}");
+        struct ExLimits v = {0};
+        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+    }
+    {
+        LOAD("{\"half\":10,\"even\":4,\"name\":\"ab\"}");
+        struct ExLimits v = {0};
+        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+    }
+    {
+        LOAD("{\"half\":0.3,\"even\":4,\"name\":\"ab\"}");
+        struct ExLimits v = {0};
+        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+    }
+    { // multipleOf on an integer divides exactly.
+        LOAD("{\"half\":0.5,\"even\":3,\"name\":\"ab\"}");
+        struct ExLimits v = {0};
+        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+    }
+    {
+        LOAD("{\"half\":0.5,\"even\":4,\"name\":\"a\"}");
+        struct ExLimits v = {0};
+        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+    }
+    {
+        LOAD("{\"half\":0.5,\"even\":4,\"name\":\"abcdef\"}");
+        struct ExLimits v = {0};
+        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+    }
+    { // Length counts code points: two of these are four bytes.
+        LOAD("{\"half\":0.5,\"even\":4,\"name\":\"\\u00e9\\u00e9\"}");
+        struct ExLimits v = {0};
+        ex_decode_limits(buf, len, &perm, &scratch, &v);
+        CHECK(strlen(v.name) == 4);
+    }
+    { // And one of them is short, however many bytes it occupies.
+        LOAD("{\"half\":0.5,\"even\":4,\"name\":\"\\u00e9\"}");
+        struct ExLimits v = {0};
+        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+    }
+    { // Five code points pass where their ten bytes would not.
+        LOAD("{\"half\":0.5,\"even\":4,"
+             "\"name\":\"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\"}");
+        struct ExLimits v = {0};
+        ex_decode_limits(buf, len, &perm, &scratch, &v);
+        CHECK(strlen(v.name) == 10);
+    }
+}
+
+// Member counts and dependentRequired, which both read the object as a whole.
+static void test_object_counts_and_dependencies(void)
+{
+    {
+        LOAD("{\"a\":\"x\",\"b\":\"y\"}");
+        struct ExCounted v = {0};
+        ex_decode_counted(buf, len, &perm, &scratch, &v);
+        CHECK(strcmp(v.a, "x") == 0);
+    }
+    { // Undeclared members count towards the total.
+        LOAD("{\"a\":\"x\"}");
+        struct ExCounted v = {0};
+        REJECTS(ex_decode_counted(buf, len, &perm, &scratch, &v));
+    }
+    {
+        LOAD("{\"a\":\"x\",\"b\":1,\"c\":2,\"d\":3}");
+        struct ExCounted v = {0};
+        REJECTS(ex_decode_counted(buf, len, &perm, &scratch, &v));
+    }
+    {
+        LOAD("{\"a\":\"x\",\"b\":\"y\"}");
+        struct ExDepReq v = {0};
+        ex_decode_dep_req(buf, len, &perm, &scratch, &v);
+        CHECK(strcmp(v.b, "y") == 0);
+    }
+    { // a without b is what the dependency forbids.
+        LOAD("{\"a\":\"x\"}");
+        struct ExDepReq v = {0};
+        REJECTS(ex_decode_dep_req(buf, len, &perm, &scratch, &v));
+    }
+    { // b alone never triggers it.
+        LOAD("{\"b\":\"y\"}");
+        struct ExDepReq v = {0};
+        ex_decode_dep_req(buf, len, &perm, &scratch, &v);
+        CHECK(!v.a);
+    }
+}
+
 int main(void)
 {
     test_pinned_members();
@@ -427,6 +526,8 @@ int main(void)
     test_conditional_members_are_optional();
     test_typed_extras();
     test_bounds_and_widths();
+    test_scalar_bounds();
+    test_object_counts_and_dependencies();
     test_absent_null_and_value();
 
     return check_report();

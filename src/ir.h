@@ -54,6 +54,15 @@ typedef struct {
     Str     default_json; // verbatim JSON of `default`, or empty
 } Field;
 
+// dependentRequired: when `on` is present, every name in `need` must be too.
+// Names are kept as written, because a dependency may name a member the object
+// never declares, which only an undeclared-key check can settle.
+typedef struct {
+    Str      on;
+    Str     *need;
+    int32_t  n_need;
+} Dep;
+
 // How a decoder tells a union's branches apart.
 typedef enum : uint8_t {
     DISC_TOKEN, // by the JSON token that opens the value
@@ -98,6 +107,10 @@ typedef struct {
             TypeId   extra; // typed map tail, or NO_TYPE
             bool     keep_raw; // also keep the whole object verbatim
             bool     closed; // additionalProperties: false
+            int64_t  min_props, max_props;
+            bool     has_min_props, has_max_props;
+            Dep     *deps;
+            int32_t  n_deps;
         } st;
 
         struct { // T_UNION
