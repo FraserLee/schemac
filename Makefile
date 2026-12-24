@@ -11,7 +11,7 @@ CXXWARN := -Wall -Wextra
 
 SRC     := $(wildcard src/*.c)
 # The generator pulls runtime/ in with #embed, so it has to rebuild when those
-# change -- the compiler sees them, make otherwise would not.
+# change.
 RUNTIME := $(wildcard runtime/*.[ch])
 LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
@@ -29,10 +29,9 @@ build/schemac: $(SRC) $(RUNTIME) src/js.h | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
 
 # schemac reads a schema through a header it generated itself, from the dialect
-# below: 2020-12 plus the four keywords it understands beyond the spec. src/js.h
-# is tracked because building the generator needs it and generating it needs the
-# generator. This closes the loop -- it regenerates with the binary just built
-# and fails if what is committed has drifted, leaving the new copy in the tree.
+# below: 2020-12 plus the four keywords it understands beyond the spec.
+# src/js.h is tracked because building the generator needs it and generating
+# it needs the generator; this target closes the loop.
 DIALECT := schemas/schemac-dialect.json
 META    := $(wildcard schemas/json-schema-2020-12/*.json)
 
@@ -51,8 +50,7 @@ build/test_runtime: tests/test_runtime.c runtime/schemac.c | build
 	$(CC) $(STD) -g -O1 $(SAN) -Iruntime -o $@ $^
 
 # Run against each other by tests/examples.sh, over a pipe and a fifo, because
-# building them proved not to be enough: the pair was failing at runtime for
-# several commits while this stayed green. Assigned above `check`, which expands
+# building them proved not to be enough. Assigned above `check`, which expands
 # its prerequisites where it is read.
 EXAMPLES := build/ex_server build/ex_client
 
@@ -60,8 +58,7 @@ build/ex_%: examples/%.c build/mcp.h
 	$(CC) $(STD) $(CFLAGS) -Ibuild -o $@ $<
 
 # One header per example schema, each showing a different part of the type
-# system, so the output can be read beside the schema that produced it. The
-# headers are build output and are not tracked; `make gallery` rebuilds them.
+# system, so the output can be read beside the schema that produced it.
 GALLERY := $(patsubst schemas/examples/%.json,build/examples/%.h,\
                       $(wildcard schemas/examples/*.json))
 
@@ -76,8 +73,8 @@ gallery: $(GALLERY)
 	@rm -f build/examples/tu build/examples/tu.c
 	@echo "gallery: $(words $(GALLERY)) headers, all compile clean"
 
-# Just the schema's own types, out of any generated header: what the reader
-# came for, without the runtime around it. H=build/mcp.h for the big one.
+# Just the schema's own types, out of any generated header, without the runtime
+# around it. H=build/mcp.h for the big one.
 H ?= build/examples/point.h
 .PHONY: types
 types: $(H)
