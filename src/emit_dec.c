@@ -121,6 +121,13 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             if (hi)          sb_fmt(&c, "%S > %f", at, t->num.max);
             else if (hi_lim) sb_fmt(&c, "%S > %s", at, hi_lim);
         }
+        if (t->num.has_emin)
+            sb_fmt(&c, "%s%S <= %f", c.len ? " || " : "", at, t->num.emin);
+        if (t->num.has_emax)
+            sb_fmt(&c, "%s%S >= %f", c.len ? " || " : "", at, t->num.emax);
+        if (t->num.has_mult)
+            sb_fmt(&c, "%s!%S_multiple_of((double)%S, %f)", c.len ? " || " : "",
+                   d->fn, at, t->num.mult);
         if (c.len)
             sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (%S) %S_FAIL(d->p, %S_ERR_RANGE);\n"
                          "#endif\n",
@@ -133,10 +140,31 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         }
         return;
     }
-    case T_STR:
+    case T_STR: {
         // Strings are terminated in place; members store only the pointer.
-        sb_fmt(d->b, "%s%S = %S_str(d).p;\n", ind, lv, d->fn);
+        if (t->str.min_len <= 0 && !t->str.has_max_len) {
+            sb_fmt(d->b, "%s%S = %S_str(d).p;\n", ind, lv, d->fn);
+            return;
+        }
+        // Length is in code points, which the byte count bounds from above: a
+        // span no longer than the maximum needs no scan at all, and a scan for
+        // the minimum stops once it is met.
+        sb_fmt(d->b, "%s{\n%s    struct Str s = %S_str(d);\n", ind, ind, d->fn);
+        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+        if (t->str.min_len > 0)
+            sb_fmt(d->b, "%s    if (s.n < %l || %S_cp_count(s.p, s.n, %l) < %l)"
+                         " %S_FAIL(s.p, %S_ERR_RANGE);\n",
+                   ind, t->str.min_len, d->fn, t->str.min_len, t->str.min_len,
+                   d->mac, d->screaming);
+        if (t->str.has_max_len)
+            sb_fmt(d->b, "%s    if (s.n > %l && %S_cp_count(s.p, s.n, %l) > %l)"
+                         " %S_FAIL(s.p, %S_ERR_RANGE);\n",
+                   ind, t->str.max_len, d->fn, t->str.max_len + 1,
+                   t->str.max_len, d->mac, d->screaming);
+        sb_cstr(d->b, "#endif\n");
+        sb_fmt(d->b, "%s    %S = s.p;\n%s}\n", ind, lv, ind);
         return;
+    }
     case T_BYTES:
         sb_fmt(d->b, "%s%S = %S_bytes(d);\n", ind, lv, d->fn);
         return;

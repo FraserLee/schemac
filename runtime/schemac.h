@@ -179,6 +179,15 @@ SCHEMAC__API struct Raw schemac_member(struct Schemac__Dec *d,
 // through the failure hook, which a caller could catch and carry on from.
 [[noreturn]] SCHEMAC__API void schemac__undecided(void);
 //#end
+//#opt schemac__cp_count
+// Code points in a UTF-8 span, counted no further than `cap`, so a length bound
+// costs time proportional to the bound and not to the string.
+SCHEMAC__API uint32_t schemac__cp_count(const char *p, uint32_t n, uint32_t cap);
+//#end
+//#opt schemac__multiple_of
+// Whether v divided by m is an integer, for multipleOf.
+SCHEMAC__API bool schemac__multiple_of(double v, double m);
+//#end
 //#opt schemac__bits
 // How many of these bits are set, for ranking branches by the keys they
 // declare. No builtin: the generated header stays portable C.

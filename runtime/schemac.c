@@ -727,6 +727,32 @@ SCHEMAC__API uint32_t schemac__bits(uint64_t v)
 }
 //#end
 
+//#opt schemac__cp_count
+// Code points in a UTF-8 span, counted no further than `cap`. minLength and
+// maxLength are in code points, and stopping at the bound keeps the scan
+// proportional to the bound rather than to the string.
+SCHEMAC__API uint32_t schemac__cp_count(const char *p, uint32_t n, uint32_t cap)
+{
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < n && k < cap; i++)
+        k += ((unsigned char)p[i] & 0xc0) != 0x80;
+    return k;
+}
+//#end
+
+//#opt schemac__multiple_of
+// JSON Schema divisibility: the quotient must be an integer. Exact while the
+// quotient is representable; past 2^53 every double is already an integer.
+SCHEMAC__API bool schemac__multiple_of(double v, double m)
+{
+    double q = v / m;
+    if (!(q >= -1.0e308 && q <= 1.0e308)) return false; // NaN, or overflowed
+    if (q >= -9007199254740992.0 && q <= 9007199254740992.0)
+        return (double)(int64_t)q == q;
+    return true;
+}
+//#end
+
 //#opt schemac__enter
 SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
                                 uint32_t key_n)

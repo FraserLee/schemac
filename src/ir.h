@@ -135,10 +135,18 @@ typedef struct {
         } en;
 
         struct { // T_INT, T_NUM
-            double   min, max;
-            bool     has_min, has_max;
+            double   min, max; // inclusive bounds
+            double   emin, emax; // exclusive bounds, which may accompany them
+            double   mult; // multipleOf
+            bool     has_min, has_max, has_emin, has_emax, has_mult;
             NumRepr  repr;
         } num;
+
+        struct { // T_STR, T_BYTES
+            int64_t  min_len, max_len; // code points
+            bool     has_max_len; // zeroed types are unbounded, and 0 is a real bound
+            Str      pattern; // ECMA-262 source, or empty
+        } str;
     };
 } Type;
 

@@ -5,6 +5,7 @@
 
 #include "diag.h"
 
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -424,6 +425,36 @@ static NumRepr num_repr_of(const struct JsObject *o, bool is_integer)
     // Represent epoch timestamps as integers.
     if (str_eq(f, S("unix-time"))) return NUM_I64;
     return is_integer ? NUM_I64 : NUM_F64;
+}
+
+// Attach keywords that constrain a scalar without changing its C representation.
+// JSON Schema permits an inclusive and an exclusive bound together; keep both and
+// let the decoder check whichever bite.
+static void lower_num_bounds(Type *t, const struct JsObject *o)
+{
+    if (o->has.minimum) { t->num.has_min = true; t->num.min = o->minimum; }
+    if (o->has.maximum) { t->num.has_max = true; t->num.max = o->maximum; }
+    if (o->has.exclusiveMinimum) {
+        t->num.has_emin = true;
+        t->num.emin     = o->exclusiveMinimum;
+    }
+    if (o->has.exclusiveMaximum) {
+        t->num.has_emax = true;
+        t->num.emax     = o->exclusiveMaximum;
+    }
+    if (o->has.multipleOf) {
+        assert(o->multipleOf > 0); // the metaschema's exclusiveMinimum
+        t->num.has_mult = true;
+        t->num.mult     = o->multipleOf;
+    }
+}
+
+static void lower_str_bounds(Type *t, const struct JsObject *o)
+{
+    t->str.min_len     = o->has.minLength ? o->minLength : 0;
+    t->str.has_max_len = o->has.maxLength;
+    t->str.max_len     = o->maxLength;
+    t->str.pattern     = str_of(o->pattern);
 }
 
 static Str doc_of(const struct JsSchema *schema)
@@ -1007,6 +1038,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     Type *t = ir_at(l->ir, id);
     if (type_is(o, JS_SIMPLE_TYPES_STRING)) {
         t->kind = str_eq(str_of(o->format), S("byte")) ? T_BYTES : T_STR;
+        lower_str_bounds(t, o);
         return id;
     }
     if (type_is(o, JS_SIMPLE_TYPES_INTEGER) ||
@@ -1014,8 +1046,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         bool is_int = type_is(o, JS_SIMPLE_TYPES_INTEGER);
         t->kind     = is_int ? T_INT : T_NUM;
         t->num.repr = num_repr_of(o, is_int);
-        if (o->has.minimum) { t->num.has_min = true; t->num.min = o->minimum; }
-        if (o->has.maximum) { t->num.has_max = true; t->num.max = o->maximum; }
+        lower_num_bounds(t, o);
         return id;
     }
     if (type_is(o, JS_SIMPLE_TYPES_BOOLEAN)) {
