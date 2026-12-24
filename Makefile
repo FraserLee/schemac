@@ -123,11 +123,13 @@ build/mcp6.h: build/schemac schemas/mcp/2025-06-18/schema.json
 build/mcp_two_versions: tests/mcp_two_versions.c build/mcp.h build/mcp6.h
 	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ $<
 
-build/mcp_traffic: tests/mcp_traffic.c build/mcp.h
+# The peak-memory check pulls the measured document in with #embed, so it is a
+# prerequisite here for the same reason runtime/ is one for the generator.
+build/mcp_traffic: tests/mcp_traffic.c tests/mcp_tools_list.json build/mcp.h
 	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/mcp_traffic.c
 
 # The same messages decoded by the build that assumes they match the schema.
-build/mcp_trusted: tests/mcp_traffic.c build/mcp.h
+build/mcp_trusted: tests/mcp_traffic.c tests/mcp_tools_list.json build/mcp.h
 	$(CC) $(STD) -g -O1 $(SAN) -DMCP_VALIDATE=0 -Ibuild -o $@ tests/mcp_traffic.c
 
 # The Elm layout, which is opt-in.

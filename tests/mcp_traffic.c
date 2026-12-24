@@ -404,56 +404,44 @@ static void test_duplicate_undeclared_member_is_kept(void)
 // What the arenas hold when a decode returns is the peak: nothing is freed on
 // the way, and the one thing that is abandoned -- the scan's count table, which
 // doubles -- is abandoned in place and counted here too. So the high-water is a
-// subtraction, and the README's peak column is a property a test can hold to.
+// subtraction, which is exactly how the README's peak column was measured, and
+// the column stops being a figure someone has to notice has gone stale.
 
-// A tools/list response of about 60 KB, the size that column is measured on.
-// Built here rather than vendored: the figures below are about this document.
-#define PEAK_TOOLS 160
-#define PEAK_BYTES 48832 // measured, both builds; see test_peak_memory
+// The 60 KB tools/list response the README's own table is measured on, vendored
+// out of the benchmark harness, so the bound asserted here and the figure
+// published there are the same number on the same bytes.
+static const char tools_list[] = {
+#embed "mcp_tools_list.json"
+    , 0
+};
 
-static char pristine[1 << 16];
+#define PEAK_TOOLS 53
+#define PEAK_BYTES 35680 // measured, both builds; see test_peak_memory
 
-static size_t make_tools_list(char *p, size_t cap)
+static size_t decode_tools_list(void)
 {
-    size_t len = (size_t)snprintf(p, cap,
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"cacheScope\":\"public\","
-        "\"resultType\":\"complete\",\"ttlMs\":60000,\"tools\":[");
-    for (int i = 0; i < PEAK_TOOLS; i++)
-        len += (size_t)snprintf(p + len, cap - len,
-            "%s{\"name\":\"tool_%03d\",\"title\":\"Tool %03d\","
-            "\"description\":\"Does the %03dth thing, described the way a real "
-            "server describes one: a sentence about what the tool is for, and "
-            "another about when a model should reach for it.\","
-            "\"inputSchema\":{\"type\":\"object\",\"properties\":{"
-            "\"path\":{\"type\":\"string\",\"description\":\"Where to look\"},"
-            "\"depth\":{\"type\":\"integer\",\"description\":\"How far\"}},"
-            "\"required\":[\"path\"]}}",
-            i ? "," : "", i, i, i);
-    return len + (size_t)snprintf(p + len, cap - len, "]}}");
-}
-
-static size_t decode_tools_list(size_t len)
-{
+    size_t len = sizeof tools_list - 1;
     struct McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
     struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
-    memcpy(buf, pristine, len + 1); // a decode rewrites what it is given
+    memcpy(buf, tools_list, len + 1); // a decode rewrites what it is given
 
     struct McpListToolsResultResponse r;
     mcp_decode_list_tools_result_response(buf, len, &perm, &scratch, &r);
     CHECK(r.result.tools.n == PEAK_TOOLS);
-    CHECK(strcmp(r.result.tools.v[PEAK_TOOLS - 1].name, "tool_159") == 0);
+    // Read the far end, so that a peak which stops covering the whole document
+    // cannot pass by decoding less of it.
+    CHECK(strcmp(r.result.tools.v[PEAK_TOOLS - 1].name, "tool_052_workspace") == 0);
 
     return (size_t)(perm.beg - perm_mem) + (size_t)(scratch.beg - scratch_mem);
 }
 
 static void test_peak_memory(void)
 {
-    size_t len = make_tools_list(pristine, sizeof pristine);
-    CHECK(len > 60000 && len < sizeof pristine);
+    CHECK(sizeof tools_list - 1 == 60022);
 
-    size_t peak = decode_tools_list(len);
+    size_t peak = decode_tools_list();
 
-    // 47.7 KB for a 60.1 KB document: 23.8 KB of decoded tools, which is what
+    // 34.8 KB for a 58.6 KB document: 10.9 KB of decoded tools, which is what
     // the caller asked for, and the rest the count table and the copies its
     // doubling left behind. An eighth either way, so that a real change in what
     // a decode holds fails here rather than going out in a README column.
@@ -461,13 +449,13 @@ static void test_peak_memory(void)
     CHECK(peak > PEAK_BYTES - PEAK_BYTES / 8);
     // And under the document itself, which is the shape of the claim: schemac
     // holds the values, not a representation of the bytes around them.
-    CHECK(peak < len);
+    CHECK(peak < sizeof tools_list - 1);
 
     // The same arena, reset and used again, comes back to the same mark. A
     // decode that held anything over would show up here as growth. This runs
     // in the MCP_VALIDATE=0 build too, against the same figure: the build that
     // trusts its input must never allocate more than the one that checks it.
-    for (int i = 0; i < 4; i++) CHECK(decode_tools_list(len) == peak);
+    for (int i = 0; i < 4; i++) CHECK(decode_tools_list() == peak);
 }
 
 // --- round trips -------------------------------------------------------------
