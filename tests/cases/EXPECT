@@ -14,7 +14,7 @@
 #
 # A `bug:` prefix means the row pins behaviour that is wrong. The row exists so
 # that fixing the bug fails the suite loudly: flip the row, do not delete it.
-# Twenty of the twenty-eight rows carry it, which is the point of a corpus run.
+# Nineteen of the twenty-eight rows carry it, which is the point of a corpus run.
 #
 # <evidence> is a substring and never a whole message, so that the position,
 # the source line and the note around it can be reworded without touching the
@@ -33,10 +33,9 @@
 # a schema array is the 2020-12 meta-schema's own rule -- and their rows are
 # here to keep the reason stated. The rest refuse schemas they should accept:
 # five older-draft spellings that #27 is to support, and `maxItems: 2.0`,
-# which 2020-12's own value model makes an integer. The two $ref rows blame the
+# which 2020-12's own value model makes an integer. The $ref row blames the
 # wrong thing: the typed schema reader drops keywords it does not know, so a
-# pointer into one cannot resolve, and an empty pointer segment is reported
-# against the segment before it.
+# pointer into one cannot resolve.
 
 refuse      empty-oneof                       oneOf: needs at least one subschema
 refuse      empty-anyof                       anyOf: needs at least one subschema
@@ -47,8 +46,7 @@ bug:refuse  required-true-draft3              required: this dialect does not ta
 bug:refuse  exclusive-maximum-boolean         exclusiveMaximum: this dialect does not take true
 bug:refuse  integer-keyword-written-as-float  maxItems: this dialect does not take a number
 bug:refuse  dependencies-as-schema            note: dependencies lists property names
-bug:refuse  ref-into-unknown-keyword          no member unknown-keyword
-bug:refuse  ref-empty-pointer-segment         no member definitions
+bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subschemas
 
 # --- the header does not compile, or does not compile quietly ----------------
 # `nullable` is schemac's own OpenAPI-3.0 extension, so the first row is a
@@ -73,10 +71,15 @@ bug:nodec   scalar-root-no-decoder
 # bitfields removed the macros and the collision with them. Both its rows are
 # here because the defect had two faces: a redefinition warning the `clean` row
 # catches, and silent loss only the round trip does.
+#
+# ref-empty-pointer-segment is `$ref: "#/definitions//definitions/"`, two
+# empty-string object keys, which used to blame "no member definitions" and now
+# resolves to the string it names.
 
 clean       has-macro-collision
-rt          has-macro-collision               {"pod":{"metadata":"x"},"podSet":{"metadata":7}} -> {"pod":{"metadata":"x"},"podSet":{"metadata":7}}
+rt          has-macro-collision           {"pod":{"metadata":"x"},"podSet":{"metadata":7}} -> {"pod":{"metadata":"x"},"podSet":{"metadata":7}}
 rt          key-with-newline                  {"foo\nbar":1} -> {"foo\nbar":1}
+rt          ref-empty-pointer-segment         {"a":"x"} -> {"a":"x"}
 bug:rt      addlprops-array-uninitialised     {"a":[1]} -> !ub
 bug:rt      patternprops-duplicated-by-raw    {"a":"1","xy":"2"} -> {"a":"1","xy":"2","xy":"2"}
 bug:rt      open-object-drops-unknown         {"foo":1,"quux":true} -> {"foo":1}
