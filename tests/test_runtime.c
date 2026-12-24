@@ -2,6 +2,7 @@
 // raw spans, base64, and the snprintf-style encoder.
 #include "jshg.h"
 
+#include <limits.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,10 +11,10 @@ static int checks = 0, failures = 0;
 
 #define CHECK(cond)                                                            \
     do {                                                                       \
-        checks++;                                                              \
+        checks++; \
         if (!(cond)) {                                                         \
-            failures++;                                                        \
-            fprintf(stderr, "\n  %s:%d: CHECK(%s)", __FILE__, __LINE__, #cond);\
+            failures++; \
+            fprintf(stderr, "\n  %s:%d: CHECK(%s)", __FILE__, __LINE__, #cond); \
         }                                                                      \
     } while (0)
 
@@ -39,8 +40,9 @@ static JshgDec open(const char *text, JshgArena *perm, JshgArena *scratch)
 {
     size_t n = strlen(text);
     memcpy(input, text, n + 1);
-    *perm    = (JshgArena){heap, heap + sizeof heap};
-    *scratch = (JshgArena){scratch_mem, scratch_mem + sizeof scratch_mem};
+    *perm    = (JshgArena){.beg = heap, .end = heap + sizeof heap};
+    *scratch = (JshgArena){.beg = scratch_mem,
+                           .end = scratch_mem + sizeof scratch_mem};
 
     JshgDec d;
     jshg_dec_init(&d, input, n, perm, scratch);
@@ -48,21 +50,102 @@ static JshgDec open(const char *text, JshgArena *perm, JshgArena *scratch)
 }
 
 #define WITH(text, d)                                                          \
-    JshgArena perm, scratch;                                                   \
+    JshgArena perm, scratch; \
     JshgDec d = open((text), &perm, &scratch)
 
 // --- cases -------------------------------------------------------------------
 
-static void test_counts(void)
+static void test_scanner_is_lazy(void)
 {
-    // Counts arrive in pre-order, one per container, so each array is sized
-    // exactly once.
-    WITH("{\"a\":[1,2,3],\"b\":{\"c\":[]}}", d);
+    // The scanner stays just ahead of the parse rather than running the whole
+    // document first, and it is never behind it -- decoding rewrites strings in
+    // place, so a byte the parse overwrites must already have been read.
+    WITH("{\"a\":[1,2,3],\"b\":{\"c\":[4]},\"tail\":\"x\"}", d);
+    CHECK(d.count_n == 0);
+    CHECK(d.scan_p == d.base);
+
+    jshg_byte(&d, '{');
+    JshgStr k = jshg_key(&d);
+    CHECK(k.n == 1);
+    CHECK(k.p[0] == 'a');
+    CHECK(d.scan_p >= d.p);
+    CHECK(!d.scan_done);
+    jshg_ws(&d);
+    jshg_byte(&d, ':');
+
+    // Sizing the array pulls the scanner to that array's close and no further.
+    CHECK(jshg_count(&d) == 3);
+    CHECK(!d.scan_done);
+    CHECK(d.scan_p < d.end);
+
+    jshg_dec_finish(&d);
+    CHECK(d.scan_done);
+    // Four containers: the outer object, both arrays, and the inner object.
     CHECK(d.count_n == 4);
-    CHECK(d.counts[0] == 2); // the outer object
-    CHECK(d.counts[1] == 3); // [1,2,3]
-    CHECK(d.counts[2] == 1); // {"c": ...}
-    CHECK(d.counts[3] == 0); // []
+}
+
+static void test_string_is_scanned_before_it_is_rewritten(void)
+{
+    // Unescaping writes over the closing quote. If the scanner had not already
+    // read it, the drain at the end would see a NUL where a quote belongs.
+    WITH("{\"s\":\"hello\",\"t\":\"a\\nb\"}", d);
+
+    jshg_byte(&d, '{');
+    jshg_key(&d);
+    jshg_ws(&d);
+    jshg_byte(&d, ':');
+    JshgStr s = jshg_str(&d);
+    CHECK(s.n == 5);
+    CHECK(memcmp(s.p, "hello", 5) == 0);
+
+    jshg_ws(&d);
+    jshg_byte(&d, ',');
+    jshg_key(&d);
+    jshg_ws(&d);
+    jshg_byte(&d, ':');
+    JshgStr e = jshg_str(&d);
+    CHECK(e.n == 3);
+    CHECK(memcmp(e.p, "a\nb", 3) == 0);
+
+    jshg_ws(&d);
+    jshg_byte(&d, '}');
+    jshg_dec_finish(&d);
+    CHECK(d.scan_done);
+}
+
+static void test_counts_are_positional(void)
+{
+    // Counts are keyed by where the container starts, so a decode that skips a
+    // region needs no bookkeeping to stay in step.
+    WITH("{\"skipped\":{\"deep\":[1,2,3,4]},\"wanted\":[9]}", d);
+
+    jshg_byte(&d, '{');
+    jshg_key(&d);
+    jshg_ws(&d);
+    jshg_byte(&d, ':');
+    jshg_skip(&d); // consumes nothing from the count stream
+    jshg_ws(&d);
+    jshg_byte(&d, ',');
+    jshg_key(&d);
+    jshg_ws(&d);
+    jshg_byte(&d, ':');
+
+    CHECK(jshg_count(&d) == 1);
+}
+
+static void test_lazy_scan_still_rejects_a_bad_tail(void)
+{
+    checks++;
+    trapped = 1;
+    if (setjmp(trap) == 0) {
+        JshgArena perm, scratch;
+        JshgDec   d = open("{\"a\":1} trailing", &perm, &scratch);
+        jshg_skip(&d);
+        jshg_dec_finish(&d);
+        failures++;
+        fprintf(stderr, "\n  accepted trailing content after a lazy scan");
+    }
+    trapped = 0;
 }
 
 static void test_unescape_in_place(void)
@@ -119,6 +202,80 @@ static void test_raw_is_untouched(void)
 
 static void test_numbers(void)
 {
+    // Values a double holds exactly must come back bit-exact, and the limits
+    // must not overflow on the way.
+    struct { const char *text; double want; } exact[] = {
+        {"1.5", 1.5},          {"-2.5e3", -2500.0},   {"0.1", 0.1},
+        {"1e-2", 0.01},        {"3.14159", 3.14159},  {"1e22", 1e22},
+        {"-0.0", -0.0},        {"123456789.123", 123456789.123},
+        {"2.2250738585072014e-308", 2.2250738585072014e-308},
+    };
+    for (size_t i = 0; i < sizeof exact / sizeof *exact; i++) {
+        WITH(exact[i].text, d);
+        double got = jshg_f64(&d);
+        CHECK(got == exact[i].want);
+    }
+    {
+        // Past 17 significant digits the scaled path is used, which is within a
+        // few ulp rather than correctly rounded.
+        WITH("1.7976931348623157e308", d);
+        double got = jshg_f64(&d);
+        double want = 1.7976931348623157e308;
+        CHECK(got > want * 0.9999999999999 && got < want * 1.0000000000001);
+    }
+    {
+        WITH("1e400", d);
+        CHECK(jshg_f64(&d) > 1e308); // overflows to infinity, not NaN
+    }
+    {
+        WITH("1e-400", d);
+        CHECK(jshg_f64(&d) == 0.0);
+    }
+    {
+        // An exponent too large for an int must not be accumulated into one.
+        WITH("1e4294967296", d);
+        CHECK(jshg_f64(&d) > 1e308);
+    }
+    {
+        WITH("-9223372036854775808", d); // INT64_MIN, no positive counterpart
+        CHECK(jshg_i64(&d) == INT64_MIN);
+    }
+    {
+        WITH("9223372036854775807", d);
+        CHECK(jshg_i64(&d) == INT64_MAX);
+    }
+    {
+        WITH("18446744073709551615", d);
+        CHECK(jshg_u64(&d) == UINT64_MAX);
+    }
+    // Past the limits is a range error, not a wrapped value.
+    {
+        checks++;
+        trapped = 1;
+        if (setjmp(trap) == 0) {
+            WITH("9223372036854775808", d);
+            jshg_i64(&d);
+            failures++;
+            fprintf(stderr, "\n  accepted an integer past INT64_MAX");
+        } else {
+            CHECK(last_err == JSHG_ERR_RANGE);
+        }
+        trapped = 0;
+    }
+    {
+        checks++;
+        trapped = 1;
+        if (setjmp(trap) == 0) {
+            WITH("18446744073709551616", d);
+            jshg_u64(&d);
+            failures++;
+            fprintf(stderr, "\n  accepted an integer past UINT64_MAX");
+        } else {
+            CHECK(last_err == JSHG_ERR_RANGE);
+        }
+        trapped = 0;
+    }
+
     {
         WITH("-12", d);
         CHECK(jshg_i64(&d) == -12);
@@ -261,6 +418,7 @@ static void test_rejects(void)
             JshgArena perm, scratch;
             JshgDec   d = open(bad[i], &perm, &scratch);
             jshg_skip(&d);
+            jshg_dec_finish(&d);
             failures++;
             fprintf(stderr, "\n  accepted invalid input: %s", bad[i]);
         }
@@ -274,10 +432,12 @@ static void test_rejects(void)
         static char deep[2 * JSHG_MAX_DEPTH + 8];
         for (int i = 0; i < JSHG_MAX_DEPTH + 2; i++) deep[i] = '[';
         for (int i = 0; i < JSHG_MAX_DEPTH + 2; i++) deep[JSHG_MAX_DEPTH + 2 + i] = ']';
-        JshgArena perm    = {heap, heap + sizeof heap};
-        JshgArena scratch = {scratch_mem, scratch_mem + sizeof scratch_mem};
+        JshgArena perm    = {.beg = heap, .end = heap + sizeof heap};
+        JshgArena scratch = {.beg = scratch_mem,
+                             .end = scratch_mem + sizeof scratch_mem};
         JshgDec   d;
         jshg_dec_init(&d, deep, strlen(deep), &perm, &scratch);
+        jshg_dec_finish(&d); // the scan is lazy, so make it run
         failures++;
         fprintf(stderr, "\n  accepted input past the depth limit");
     } else {
@@ -288,7 +448,10 @@ static void test_rejects(void)
 
 int main(void)
 {
-    test_counts();
+    test_scanner_is_lazy();
+    test_string_is_scanned_before_it_is_rewritten();
+    test_counts_are_positional();
+    test_lazy_scan_still_rejects_a_bad_tail();
     test_unescape_in_place();
     test_raw_is_untouched();
     test_numbers();

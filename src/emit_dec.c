@@ -125,7 +125,8 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
         jshg_emit_ref(d->ir, d->b, t->arr.elem, d->prefix, deep.p);
     }
     sb_cstr(d->b, ", n) : NULL;\n");
-    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '[');\n", ind, d->lower, d->lower);
+    sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s    %S_byte(d, '[');\n", ind, d->lower);
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
 
     decode_into(d, t->arr.elem, fmt(d, "$.v[i]", lv, (Str){0}), fmt(d, "$        ", str_from(ind), (Str){0}).p);
@@ -133,8 +134,9 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s        if (i + 1 < n) %S_byte(d, ',');\n", ind, d->lower);
     sb_fmt(d->b, "%s    }\n", ind);
-    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, ']');\n%s}\n",
-           ind, d->lower, d->lower, ind);
+    sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s    %S_byte(d, ']');\n", ind, d->lower);
+    sb_fmt(d->b, "%s}\n", ind);
 }
 
 static void decode_map(D *d, TypeId id, Str lv, const char *ind)
@@ -149,15 +151,17 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s        %S.v[i].k = %S_str(d);\n", ind, lv, d->lower);
-    sb_fmt(d->b, "%s        %S_ws(d); %S_byte(d, ':');\n", ind, d->lower, d->lower);
+    sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s        %S_byte(d, ':');\n", ind, d->lower);
 
     decode_into(d, t->map.val, fmt(d, "$.v[i].v", lv, (Str){0}), fmt(d, "$        ", str_from(ind), (Str){0}).p);
 
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s        if (i + 1 < n) %S_byte(d, ',');\n", ind, d->lower);
     sb_fmt(d->b, "%s    }\n", ind);
-    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '}');\n%s}\n",
-           ind, d->lower, d->lower, ind);
+    sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s    %S_byte(d, '}');\n", ind, d->lower);
+    sb_fmt(d->b, "%s}\n", ind);
 }
 
 // --- objects -----------------------------------------------------------------
@@ -197,23 +201,27 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s    }\n", ind);
     }
 
-    sb_fmt(d->b, "%s    uint32_t n = %S_count(d);\n", ind, d->lower);
     if (t->st.extra != NO_TYPE) {
         // Sized by the object's own member count: an upper bound on the ones
         // the schema did not name, reached in one pass with nothing to grow.
         sb_fmt(d->b, "%s    %S.extra.n = 0;\n", ind, lv);
-        sb_fmt(d->b, "%s    %S.extra.v = n ? %S_NEW(d->perm,"
-                     " typeof(*%S.extra.v), n) : NULL;\n",
+        // An upper bound on the members the schema did not name, which is
+        // the only place a struct needs the scanner at all.
+        sb_fmt(d->b, "%s    uint32_t extra_cap = %S_count(d);\n", ind, d->lower);
+        sb_fmt(d->b, "%s    %S.extra.v = extra_cap ? %S_NEW(d->perm,"
+                     " typeof(*%S.extra.v), extra_cap) : NULL;\n",
                ind, lv, d->screaming, lv);
     }
     if (n_required)
         sb_fmt(d->b, "#if %S_VALIDATE\n%s    uint64_t seen = 0;\n#endif\n",
                d->screaming, ind);
-    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '{');\n", ind, d->lower, d->lower);
-    sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
-    sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s    %S_byte(d, '{');\n", ind, d->lower);
+    sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s    while (d->p < d->end && *d->p != '}') {\n", ind);
     sb_fmt(d->b, "%s        %SStr k = %S_key(d);\n", ind, d->prefix, d->lower);
-    sb_fmt(d->b, "%s        %S_ws(d); %S_byte(d, ':');\n", ind, d->lower, d->lower);
+    sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s        %S_byte(d, ':');\n", ind, d->lower);
 
     // Group the fields by key length so the switch has one arm per length.
     sb_fmt(d->b, "%s        switch (k.n) {\n", ind);
@@ -310,9 +318,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s            break;\n%s        }\n", ind, ind);
 
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
-    sb_fmt(d->b, "%s        if (i + 1 < n) %S_byte(d, ',');\n", ind, d->lower);
+    sb_fmt(d->b, "%s        if (*d->p != ',') break;\n", ind);
+    sb_fmt(d->b, "%s        d->p++;\n", ind);
+    sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s    }\n", ind);
-    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '}');\n", ind, d->lower, d->lower);
+    sb_fmt(d->b, "%s    %S_byte(d, '}');\n", ind, d->lower);
 
     // Required members are checked once, when the object closes.
     if (n_required) {
@@ -368,8 +378,14 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     // One object branch needs no evidence: the opening token already chose it.
     int32_t only = -1, n_objs = 0;
     for (int32_t i = 0; i < t->un.n; i++)
-        if (t->un.variants[i].tokens == (1u << 0)) { only = i; n_objs++; }
-    if (n_objs == 1) { decode_branch(d, id, only, lv, ind); return; }
+        if (t->un.variants[i].tokens == (1u << 0)) {
+            only = i;
+            n_objs++;
+        }
+    if (n_objs == 1) {
+        decode_branch(d, id, only, lv, ind);
+        return;
+    }
 
     if (t->un.disc == DISC_TAG) {
         sb_fmt(d->b, "%s%SStr tag = %S_peek_tag(d, \"%S\", %d);\n", ind,
@@ -489,12 +505,24 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
 static void decode_body(D *d, TypeId id, Str lv, const char *ind)
 {
     switch (ir_at(d->ir, id)->kind) {
-    case T_ENUM:   decode_enum(d, id, lv, ind);        return;
-    case T_ARRAY:  decode_array(d, id, lv, ind);       return;
-    case T_MAP:    decode_map(d, id, lv, ind);         return;
-    case T_STRUCT: decode_struct_body(d, id, lv, ind); return;
-    case T_UNION:  decode_union(d, id, lv, ind);       return;
-    default:       decode_scalar(d, id, lv, ind);      return;
+    case T_ENUM:
+        decode_enum(d, id, lv, ind);
+        return;
+    case T_ARRAY:
+        decode_array(d, id, lv, ind);
+        return;
+    case T_MAP:
+        decode_map(d, id, lv, ind);
+        return;
+    case T_STRUCT:
+        decode_struct_body(d, id, lv, ind);
+        return;
+    case T_UNION:
+        decode_union(d, id, lv, ind);
+        return;
+    default:
+        decode_scalar(d, id, lv, ind);
+        return;
     }
 }
 
@@ -564,6 +592,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
                ir->prefix, ir->prefix, t->name);
         sb_fmt(b, "    %SDec d;\n    %S_dec_init(&d, buf, n, perm, scratch);\n",
                ir->prefix, lower);
-        sb_fmt(b, "    %S(&d, out);\n}\n\n", dec_fn(&d, id));
+        sb_fmt(b, "    %S(&d, out);\n    %S_dec_finish(&d);\n}\n\n",
+               dec_fn(&d, id), lower);
     }
 }
