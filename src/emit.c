@@ -172,10 +172,6 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
 {
     static const char own[] = "schemac";
     enum { OWN = sizeof own - 1 };
-    // The runtime's own name in its three spellings, and a fourth for its
-    // internal types: Schemac__Dec unprefixed would lead with the two
-    // underscores C reserves to the implementation, so those take the module
-    // name, which is never empty.
     Str up = nm->screaming, mod = nm->module, pre = nm->prefix, low = nm->lower;
     // A quoted include names another runtime file, which is emitted here too.
     static const char include[] = "#include \"";
@@ -194,10 +190,15 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
         // among them, and is no business of the header's reader.
         if (strncmp(p, "//#", 3) == 0)              { p = line_end(p); }
         else if (strncmp(p, include, INCLUDE) == 0) { while (*p && *p != '\n') p++; }
-        else if (strncmp(p, "SCHEMAC", OWN) == 0)       { sb_str(b, up);  p += OWN; }
-        else if (strncmp(p, "Schemac__", OWN + 2) == 0) { sb_str(b, mod); p += OWN; }
-        else if (strncmp(p, "Schemac", OWN) == 0)       { sb_str(b, pre); p += OWN; }
-        else if (strncmp(p, own, OWN) == 0)             { sb_str(b, low); p += OWN; }
+        else if (strncmp(p, "SCHEMAC", OWN) == 0)   { sb_str(b, up);  p += OWN; }
+        else if (strncmp(p, own, OWN) == 0)         { sb_str(b, low); p += OWN; }
+        else if (strncmp(p, "Schemac", OWN) == 0) {
+            // Schemac__Dec and its kind take the module name rather than the
+            // prefix: unprefixed they would lead with the two underscores
+            // reserved to the implementation, which nothing may declare.
+            sb_str(b, strncmp(p + OWN, "__", 2) == 0 ? mod : pre);
+            p += OWN;
+        }
         else sb_ch(b, *p++);
     }
 }
