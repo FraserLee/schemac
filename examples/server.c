@@ -8,7 +8,7 @@
 //   mkfifo back && ./build/ex_client < back | ./build/ex_server > back
 
 #define MCP_IMPLEMENTATION
-#define MCP_DEFAULTS
+#define SCHEMAC_DEFAULTS
 #include "mcp.h"
 
 #include <assert.h>

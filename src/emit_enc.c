@@ -1,5 +1,5 @@
 // Emit allocation-free encoders with snprintf-style lengths and truncation. Caller-
-// value checks remain enabled independently of <PREFIX>_VALIDATE.
+// value checks remain enabled independently of SCHEMAC_VALIDATE.
 #include "emit.h"
 
 #include <string.h>
@@ -229,7 +229,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         // Under validation, reject extra keys that duplicate declared keys. This costs
         // O(extras * declared keys); enc_raw_except instead skips declared keys for
         // keep_raw.
-        if (t->st.n) sb_fmt(n->b, "#if %S_VALIDATE\n", n->screaming);
+        if (t->st.n) sb_cstr(n->b, "#if SCHEMAC_VALIDATE\n");
         for (int32_t f = 0; f < t->st.n; f++)
             sb_fmt(n->b, "%s    if (strcmp(%S.extra.v[i].k, \"%Q\") == 0)\n"
                          "%s        %S_ENC_FAIL(%S.extra.v[i].k,"

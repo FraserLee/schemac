@@ -124,6 +124,8 @@ static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
 // Internals add it: schemac__ws, SCHEMAC__FAIL and Schemac__Dec become
 // schemac__mcp_ws, SCHEMAC__MCP_FAIL and Schemac__McpDec. Hooks the caller
 // defines keep the placeholder too: schemac_fail_hook, schemac_mcp_fail_hook.
+// Options the caller defines keep it alone, shared by every header in the
+// unit: SCHEMAC_VALIDATE.
 static bool is_own(const char *p)
 {
     return strncmp(p, "schemac", 7) == 0 || strncmp(p, "SCHEMAC", 7) == 0 ||
@@ -137,11 +139,23 @@ static bool is_hook(const char *p)
     return q - p > 5 && strncmp(q - 5, "_hook", 5) == 0;
 }
 
+static bool is_option(const char *p)
+{
+    static const char *const opt[] = {"VALIDATE", "PRETTY", "DEFAULTS", "MAX_DEPTH"};
+    for (size_t i = 0; i < sizeof opt / sizeof *opt; i++) {
+        size_t n = strlen(opt[i]);
+        if (p[7] == '_' && strncmp(p + 8, opt[i], n) == 0 && !ident_char(p[8 + n]))
+            return true;
+    }
+    return false;
+}
+
 static Str own_name(const Names *nm, const char *p, ptrdiff_t *len)
 {
     char k = p[0] == 's' ? 's' : p[1] == 'C' ? 'S' : 'P';
     *len = 7;
     if (k == 's' && is_hook(p)) return nm->hook;
+    if (k == 'S' && is_option(p)) return S("SCHEMAC");
     if (strncmp(p + 7, "__", 2) != 0)
         return k == 's' ? nm->lower : k == 'S' ? nm->screaming : nm->prefix;
     *len = k == 'P' ? 9 : 8;
@@ -895,18 +909,17 @@ Str emit_header(Ir *ir, Arena *a)
         "       #define %S_IMPLEMENTATION\n"
         "       #include \"%S.h\"\n"
         "\n"
-        "       %S_VALIDATE 0|1    validate decoded input; 0 under NDEBUG, else 1\n"
-        "       %S_PRETTY          multiline encoded output\n"
-        "       %S_MAX_DEPTH 512   maximum nesting depth\n"
-        "       %S_DEFAULTS        heap arenas and aborting failure hooks\n"
+        "       SCHEMAC_VALIDATE 0|1    validate decoded input; 0 under NDEBUG, else 1\n"
+        "       SCHEMAC_PRETTY          multiline encoded output\n"
+        "       SCHEMAC_MAX_DEPTH 512   maximum nesting depth\n"
+        "       SCHEMAC_DEFAULTS        heap arenas and aborting failure hooks\n"
         "\n"
-        "   Without %S_DEFAULTS, define the failure hooks, which must not return:\n"
+        "   Without SCHEMAC_DEFAULTS, define the failure hooks, which must not return:\n"
         "\n"
         "       [[noreturn]] void %S_fail_hook(const char *at, enum %SErr err);\n"
         "       [[noreturn]] void %S_enc_fail_hook(const char *what, enum %SErr err);\n"
         "*/\n",
         lower, SCHEMAC_VERSION, command, e.screaming, lower,
-        e.screaming, e.screaming, e.screaming, e.screaming, e.screaming,
         nm.hook, e.prefix, nm.hook, e.prefix);
 
     sb_fmt(&e.b, "#ifndef SCHEMAC_%S_H\n#define SCHEMAC_%S_H\n\n",
@@ -978,14 +991,14 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
 
     sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
-    sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n" EXTERN_C_BEGIN "\n", e.screaming);
+    sb_cstr(&e.b, "#ifdef SCHEMAC_DEFAULTS\n" EXTERN_C_BEGIN "\n");
     emit_runtime(&e.b, defaults_h, &nm, opts, 0);
     sb_cstr(&e.b, "\n" EXTERN_C_END "#endif\n\n");
 
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n\n", e.screaming);
     emit_runtime(&e.b, runtime_c, &nm, opts, n_opt);
     sb_ch(&e.b, '\n');
-    sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n", e.screaming);
+    sb_cstr(&e.b, "#ifdef SCHEMAC_DEFAULTS\n");
     emit_runtime(&e.b, defaults_c, &nm, opts, n_opt);
     sb_cstr(&e.b, "#endif\n\n");
 

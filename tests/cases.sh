@@ -17,7 +17,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # Compilation diagnostics need only -fsyntax-only.
-printf '#define SC_IMPLEMENTATION\n#define SC_DEFAULTS\n#include "sc.h"\n' \
+printf '#define SC_IMPLEMENTATION\n#define SCHEMAC_DEFAULTS\n#include "sc.h"\n' \
     > "$work/tu.c"
 
 checks=0

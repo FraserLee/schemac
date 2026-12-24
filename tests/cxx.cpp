@@ -1,7 +1,7 @@
 // Compile the MCP implementation as C++17 and C++20. Exercise arrays, maps
 // and union tags, including the different nested-enum scoping rules.
 #define MCP_IMPLEMENTATION
-#define MCP_DEFAULTS
+#define SCHEMAC_DEFAULTS
 #include "mcp.h"
 
 #include <cstdio>

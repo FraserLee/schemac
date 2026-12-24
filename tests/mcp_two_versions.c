@@ -1,11 +1,10 @@
 // Check symbol isolation between two MCP releases. The older version uses
 // initialize and notifications/initialized; the newer uses server/discover.
+#define SCHEMAC_DEFAULTS
 #define MCP_IMPLEMENTATION
-#define MCP_DEFAULTS
 #include "mcp.h"
 
 #define MCP6_IMPLEMENTATION
-#define MCP6_DEFAULTS
 #include "mcp6.h"
 
 #include <stdio.h>

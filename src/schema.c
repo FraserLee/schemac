@@ -1,6 +1,6 @@
 // Implement the generated js.h schema decoder with validation enabled.
 #define JS_IMPLEMENTATION
-#define JS_VALIDATE 1
+#define SCHEMAC_VALIDATE 1
 #include "schema.h"
 
 #include "diag.h"

@@ -204,7 +204,7 @@ static void test_unknown_keys_are_skipped(void)
 }
 
 // Trusted dispatch assumes valid keys; validation rejects near matches.
-#if MCP_VALIDATE
+#if SCHEMAC_VALIDATE
 static void test_near_miss_key_is_unknown(void)
 {
     // Trusted dispatch matches "nQme" to "name" by length and first byte.
@@ -248,7 +248,7 @@ static void test_missing_required_member(void)
 }
 #endif
 
-#if MCP_VALIDATE
+#if SCHEMAC_VALIDATE
 // Allocate exactly the input length to expose over-reads on truncated JSON.
 static void test_truncated_input_stays_in_bounds(void)
 {
@@ -306,7 +306,7 @@ static void test_duplicate_declared_member(void)
 }
 #endif
 
-#if MCP_VALIDATE
+#if SCHEMAC_VALIDATE
 // Unescape keys into scratch without scanning the copy.
 static void test_escaped_key(void)
 {
@@ -611,7 +611,7 @@ int main(void)
     test_base64_blob();
     current_test = "test_unknown_keys_are_skipped";
     test_unknown_keys_are_skipped();
-#if MCP_VALIDATE
+#if SCHEMAC_VALIDATE
     current_test = "test_near_miss_key_is_unknown";
     test_near_miss_key_is_unknown();
     current_test = "test_missing_required_member";

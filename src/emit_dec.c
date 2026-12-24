@@ -68,7 +68,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s{\n", ind);
             sb_fmt(d->b, "%s    %s wide = %S_%s(d);\n", ind,
                    is32 ? "int64_t" : "uint64_t", d->fn, reader);
-            sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
+            sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
             if (is32)
                 sb_fmt(d->b, "%s    if (wide < INT32_MIN || wide > INT32_MAX)"
                              " %S_FAIL(d->p, %S_ERR_RANGE);\n",
@@ -89,7 +89,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         }
 
         if (t->num.has_min || t->num.has_max) {
-            sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
+            sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
             if (t->num.has_min)
                 sb_fmt(d->b, "%s    if (%S < %f) %S_FAIL(d->p, %S_ERR_RANGE);\n",
                        ind, lv, t->num.min, d->mac, d->screaming);
@@ -133,9 +133,9 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "s.n == %d", (int)v.n);
         if (byte >= 0)
             sb_fmt(d->b, " && s.p[%d] == '%Q'", (int)byte, (Str){&v.p[byte], 1});
-        sb_fmt(d->b, "\n#if %S_VALIDATE\n%s        && memcmp(s.p, \"%Q\", %d) == 0\n"
+        sb_fmt(d->b, "\n#if SCHEMAC_VALIDATE\n%s        && memcmp(s.p, \"%Q\", %d) == 0\n"
                      "#endif\n%s       ) %S = %S%S_%S;\n",
-               d->screaming, ind, v, (int)v.n, ind, lv,
+               ind, v, (int)v.n, ind, lv,
                d->tag, up, t->en.names[i]);
     }
     sb_fmt(d->b, "%s    else %S_FAIL(s.p, %S_ERR_ENUM);\n%s}\n",
@@ -151,7 +151,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
 
     sb_fmt(d->b, "%s{\n%s    uint32_t n = %S_count(d);\n", ind, ind, d->fn);
     if (t->arr.min_items > 0 || t->arr.max_items >= 0) {
-        sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
+        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
         if (t->arr.min_items > 0)
             sb_fmt(d->b, "%s    if (n < %l) %S_FAIL(d->p, %S_ERR_RANGE);\n",
                    ind, t->arr.min_items, d->mac, d->screaming);
@@ -193,7 +193,7 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
 
     sb_fmt(d->b, "%s{\n", ind);
     sb_fmt(d->b, "%s    uint32_t n = %S_count(d);\n", ind, d->fn);
-    sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
+    sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
     sb_fmt(d->b, "%s    if (n < %d) %S_FAIL(d->p, %S_ERR_MISSING);\n", ind,
            (int)t->tup.n, d->mac, d->screaming);
     if (t->tup.rest == NO_TYPE)
@@ -286,8 +286,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                ind, lv, d->mac, lv);
     }
     if (t->st.n)
-        sb_fmt(d->b, "#if %S_VALIDATE\n%s    uint64_t seen[%d] = {0};\n#endif\n",
-               d->screaming, ind, seen_words);
+        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    uint64_t seen[%d] = {0};\n#endif\n",
+               ind, seen_words);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s    %S_byte(d, '{');\n", ind, d->fn);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
@@ -321,7 +321,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 
             // Under validation, confirm the full key and reject duplicates using the
             // presence mask.
-            sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
+            sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
             if (t->st.key_byte != -2)
                 sb_fmt(d->b, "%s                if (memcmp(k.p, \"%Q\", %d) != 0)"
                              " goto unknown_%d;\n",
@@ -371,10 +371,10 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                     fmt(d, "$            ", str_from(ind), (Str){0}).p);
         sb_fmt(d->b, "%s            %S.extra.n++;\n", ind, lv);
     } else if (t->st.closed) {
-        sb_fmt(d->b, "#if %S_VALIDATE\n"
+        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
                      "%s            %S_FAIL(k.p, %S_ERR_UNKNOWN);\n"
                      "#endif\n",
-               d->screaming, ind, d->mac, d->screaming);
+               ind, d->mac, d->screaming);
         sb_fmt(d->b, "%s            %S_skip(d);\n", ind, d->fn);
     } else {
         sb_fmt(d->b, "%s            %S_skip(d);\n", ind, d->fn);
@@ -386,11 +386,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s        d->p++;\n", ind);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->fn);
     // Reject trailing commas before the closing brace.
-    sb_fmt(d->b, "#if %S_VALIDATE\n"
+    sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
                  "%s        if (d->p < d->end && *d->p == '}')\n"
                  "%s            %S_FAIL(d->p, %S_ERR_SYNTAX);\n"
                  "#endif\n",
-           d->screaming, ind, ind, d->mac, d->screaming);
+           ind, ind, d->mac, d->screaming);
     sb_fmt(d->b, "%s    }\n", ind);
     sb_fmt(d->b, "%s    %S_byte(d, '}');\n", ind, d->fn);
 
@@ -400,7 +400,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         for (int32_t i = 0; i < t->st.n; i++)
             if (t->st.fields[i].required) want[i / 64] |= UINT64_C(1) << (i % 64);
 
-        sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
+        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
         sb_fmt(d->b, "%s    //", ind);
         for (int32_t i = 0; i < t->st.n; i++) {
             if (!t->st.fields[i].required) continue;
@@ -460,10 +460,10 @@ static void emit_tag_test(D *d, Str val, int8_t tbyte, bool paren,
     if (tbyte >= 0)
         sb_fmt(d->b, " && tag.p[%d] == '%Q'", (int)tbyte,
                (Str){&val.p[tbyte], 1});
-    sb_fmt(d->b, "\n#if %S_VALIDATE\n"
+    sb_fmt(d->b, "\n#if SCHEMAC_VALIDATE\n"
                  "%s         && memcmp(tag.p, \"%Q\", %d) == 0\n"
                  "#endif\n%s        %s",
-           d->screaming, ind, val, (int)val.n, ind, paren ? ")" : "");
+           ind, val, (int)val.n, ind, paren ? ")" : "");
 }
 
 // The object branches, once the opening token has ruled out the others.

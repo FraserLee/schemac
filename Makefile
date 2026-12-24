@@ -58,8 +58,8 @@ GALLERY := $(patsubst schemas/examples/%.json,build/examples/%.h,\
 gallery: $(GALLERY)
 	@for h in $(GALLERY); do \
 	    p=$$(basename $$h .h | tr 'a-z' 'A-Z'); \
-	    printf '#define %s_IMPLEMENTATION\n#define %s_DEFAULTS\n' \
-	        $$p $$p > build/examples/tu.c; \
+	    printf '#define %s_IMPLEMENTATION\n#define SCHEMAC_DEFAULTS\n' \
+	        $$p > build/examples/tu.c; \
 	    printf '#include "%s"\nint main(void){return 0;}\n' \
 	        $$(basename $$h) >> build/examples/tu.c; \
 	    $(CC) $(STD) $(CFLAGS) -Ibuild/examples \
@@ -111,11 +111,11 @@ build/mcp_traffic: tests/mcp_traffic.c tests/mcp_tools_list.json build/mcp.h
 
 # The same messages decoded by the build that assumes they match the schema.
 build/mcp_trusted: tests/mcp_traffic.c tests/mcp_tools_list.json build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -DMCP_VALIDATE=0 -Ibuild -o $@ tests/mcp_traffic.c
+	$(CC) $(STD) -g -O1 $(SAN) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/mcp_traffic.c
 
 # The Elm layout, which is opt-in.
 build/mcp_layout: tests/layout.c build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -DMCP_PRETTY -Ibuild -o $@ tests/layout.c
+	$(CC) $(STD) -g -O1 $(SAN) -DSCHEMAC_PRETTY -Ibuild -o $@ tests/layout.c
 
 # Naming an undecidable union's branch while it is read.
 build/mcp_choose: tests/choose.c build/mcp.h
