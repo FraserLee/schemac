@@ -904,8 +904,6 @@ Str emit_header(Ir *ir, Arena *a)
         "\n"
         "       [[noreturn]] void %S_fail_hook(const char *at, enum %SErr err);\n"
         "       [[noreturn]] void %S_enc_fail_hook(const char *what, enum %SErr err);\n"
-        "\n"
-        "   The licence is at the foot of this file.\n"
         "*/\n",
         lower, SCHEMAC_VERSION, command, e.screaming, lower,
         e.screaming, e.screaming, e.screaming, e.screaming, e.screaming,
