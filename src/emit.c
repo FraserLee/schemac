@@ -30,8 +30,8 @@ typedef struct {
     Sb    b;
     Str   prefix; // the schema's own types, e.g. Mcp or nothing
     Str   tag; // its enumerators, e.g. MCP_ or nothing
-    Str   module; // the runtime's internal types, e.g. Mcp
-    Str   screaming; // the macros, e.g. MCP
+    Str   screaming; // public macros, e.g. MCP
+    Str   mac; // internal macros, e.g. SCHEMAC__MCP
     bool *done;
 } E;
 
@@ -107,13 +107,32 @@ static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
     return n;
 }
 
-// Apply the same symbol renaming as emit_runtime.
+// Spell the placeholder at p, a casing of "schemac", and set *len to the bytes
+// it replaces. Public names take the module: schemac_fail becomes mcp_fail.
+// Internals add it: schemac__ws, SCHEMAC__FAIL and Schemac__Dec become
+// schemac__mcp_ws, SCHEMAC__MCP_FAIL and Schemac__McpDec.
+static bool is_own(const char *p)
+{
+    return strncmp(p, "schemac", 7) == 0 || strncmp(p, "SCHEMAC", 7) == 0 ||
+           strncmp(p, "Schemac", 7) == 0;
+}
+
+static Str own_name(const Names *nm, const char *p, ptrdiff_t *len)
+{
+    char k = p[0] == 's' ? 's' : p[1] == 'C' ? 'S' : 'P';
+    if (strncmp(p + 7, "__", 2) != 0) {
+        *len = 7;
+        return k == 's' ? nm->lower : k == 'S' ? nm->screaming : nm->prefix;
+    }
+    *len = k == 'P' ? 9 : 8;
+    return k == 's' ? nm->fn : k == 'S' ? nm->mac : nm->ty;
+}
+
 static Str opt_emitted(Arena *a, const Names *nm, Str sym)
 {
-    Str lead = nm->lower;                                    // schemac_f64
-    if (sym.p[0] == 'S') lead = sym.p[1] == 'C' ? nm->screaming  // SCHEMAC__ONCE
-                                                : nm->prefix;    // SchemacRaw
-    return str_cat(a, lead, str_cut(sym, S("schemac").n));
+    ptrdiff_t len;
+    Str       own = own_name(nm, sym.p, &len);
+    return str_cat(a, own, str_cut(sym, len));
 }
 
 // Reject unknown block names.
@@ -159,9 +178,6 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
 static void emit_runtime(Sb *b, const char *src, const Names *nm,
                          const Opt *opts, int32_t n_opt)
 {
-    static const char own[] = "schemac";
-    enum { OWN = sizeof own - 1 };
-    Str up = nm->screaming, mod = nm->module, pre = nm->prefix, low = nm->lower;
     // Quoted includes refer to runtime files embedded separately.
     static const char include[] = "#include \"";
     enum { INCLUDE = sizeof include - 1 };
@@ -176,12 +192,10 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
         // Omit runtime maintenance notes and markers.
         if (strncmp(p, "//#", 3) == 0)              { p = line_end(p); }
         else if (strncmp(p, include, INCLUDE) == 0) { while (*p && *p != '\n') p++; }
-        else if (strncmp(p, "SCHEMAC", OWN) == 0)   { sb_str(b, up);  p += OWN; }
-        else if (strncmp(p, own, OWN) == 0)         { sb_str(b, low); p += OWN; }
-        else if (strncmp(p, "Schemac", OWN) == 0) {
-            // Use the module name to avoid reserved leading double underscores.
-            sb_str(b, strncmp(p + OWN, "__", 2) == 0 ? mod : pre);
-            p += OWN;
+        else if (is_own(p)) {
+            ptrdiff_t len;
+            sb_str(b, own_name(nm, p, &len));
+            p += len;
         }
         else sb_ch(b, *p++);
     }
@@ -252,12 +266,16 @@ Str schemac_bare(Ir *ir, Str name)
 Names schemac_names(Ir *ir, Arena *a)
 {
     Str screaming = schemac_screaming(a, ir->module);
+    Str lower     = schemac_snake(a, ir->module);
     return (Names){
         .prefix    = ir->prefix,
         .tag       = ir->prefix.n ? str_cat(a, screaming, S("_")) : (Str){0},
         .module    = ir->module,
-        .lower     = schemac_snake(a, ir->module),
+        .lower     = lower,
         .screaming = screaming,
+        .fn        = str_cat(a, S("schemac__"), lower),
+        .mac       = str_cat(a, S("SCHEMAC__"), screaming),
+        .ty        = str_cat(a, S("Schemac__"), ir->module),
     };
 }
 
@@ -798,8 +816,8 @@ Str emit_header(Ir *ir, Arena *a)
         .b         = sb_new(a),
         .prefix    = nm.prefix,
         .tag       = nm.tag,
-        .module    = nm.module,
         .screaming = nm.screaming,
+        .mac       = nm.mac,
         .done      = New(a, bool, ir->n),
     };
     Str lower = nm.lower;
@@ -915,7 +933,7 @@ Str emit_header(Ir *ir, Arena *a)
         "   implements this: the compiler sees it and the decoders as one\n"
         "   unit, inlines across the boundary, and drops whatever this\n"
         "   schema never reaches. */\n"
-        "#define %S__API [[maybe_unused]] static\n\n", e.screaming);
+        "#define %S_API [[maybe_unused]] static\n\n", e.mac);
     for (int32_t i = 0; i < n_val; i++) opts[i].want = below[i];
     emit_runtime(&e.b, values_h, &nm, opts, n_opt);
     emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
@@ -925,9 +943,9 @@ Str emit_header(Ir *ir, Arena *a)
         "   `what` names the invalid value or key. */\n"
         "void %S_enc_fail(const char *what, enum %SErr err);\n",
         lower, lower, e.prefix);
-    sb_fmt(&e.b, "#ifndef %S__ENC_FAIL\n"
-                 "#  define %S__ENC_FAIL(what, err) %S_enc_fail((what), (err))\n"
-                 "#endif\n", e.screaming, e.screaming, lower);
+    sb_fmt(&e.b, "#ifndef %S_ENC_FAIL\n"
+                 "#  define %S_ENC_FAIL(what, err) %S_enc_fail((what), (err))\n"
+                 "#endif\n", e.mac, e.mac, lower);
 
     sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
     sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n", e.screaming);
@@ -936,7 +954,7 @@ Str emit_header(Ir *ir, Arena *a)
 
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n#ifndef %S_IMPLEMENTED\n"
                  "#define %S_IMPLEMENTED\n\n",
-           e.screaming, e.screaming, e.screaming);
+           e.screaming, e.mac, e.mac);
     emit_runtime(&e.b, runtime_c, &nm, opts, n_opt);
     sb_ch(&e.b, '\n');
     sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n", e.screaming);
@@ -944,18 +962,18 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_str(&e.b, code);
-    sb_fmt(&e.b, "\n#undef %S__API\n#undef %S__NEW\n#undef %S__ONES\n"
-                 "#undef %S__HIGHS\n#undef %S_ENC_NEST\n",
-           e.screaming, e.screaming, e.screaming, e.screaming, e.screaming);
+    sb_fmt(&e.b, "\n#undef %S_API\n#undef %S_NEW\n#undef %S_ONES\n"
+                 "#undef %S_HIGHS\n#undef %S_ENC_NEST\n",
+           e.mac, e.mac, e.mac, e.mac, e.mac);
     if (opt_kept(opts, n_opt, S("SCHEMAC__ONCE")))
-        sb_fmt(&e.b, "#undef %S__ONCE\n", e.screaming);
-    if (opt_kept(opts, n_opt, S("schemac_f64")))
-        sb_fmt(&e.b, "#undef %S__POW10_EXACT_MAX\n"
-                     "#undef %S__MANTISSA_EXACT_DIGITS\n",
-               e.screaming, e.screaming);
+        sb_fmt(&e.b, "#undef %S_ONCE\n", e.mac);
+    if (opt_kept(opts, n_opt, S("schemac__f64")))
+        sb_fmt(&e.b, "#undef %S_POW10_EXACT_MAX\n"
+                     "#undef %S_MANTISSA_EXACT_DIGITS\n",
+               e.mac, e.mac);
     sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n"
                  "\n#ifdef __cplusplus\n}\n#endif\n",
-           e.screaming, e.screaming);
+           e.mac, e.screaming);
 
     sb_cstr(&e.b,
         "\n/* LICENCE\n"

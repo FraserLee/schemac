@@ -10,13 +10,16 @@
 Str emit_header (Ir *ir, Arena *a);
 
 // Schema identifiers use the optional -p prefix; runtime identifiers and macros use the
-// nonempty module name.
+// nonempty module name. Internals also carry schemac, out of the user's way.
 typedef struct {
     Str prefix;    // Mcp, or empty: the schema's types
     Str tag;       // MCP_, or empty: the schema's enumerators
-    Str module;    // Mcp: the runtime's internal types, Mcp__Dec
-    Str lower;     // mcp: the runtime's functions, and the file name
-    Str screaming; // MCP: the macros, which stay unique either way
+    Str module;    // Mcp
+    Str lower;     // mcp: public functions, and the file name
+    Str screaming; // MCP: public macros, which stay unique either way
+    Str fn;        // schemac__mcp: internal functions, schemac__mcp_ws
+    Str mac;       // SCHEMAC__MCP: internal macros, SCHEMAC__MCP_FAIL
+    Str ty;        // Schemac__Mcp: internal types, Schemac__McpDec
 } Names;
 
 Names schemac_names (Ir *ir, Arena *a);
