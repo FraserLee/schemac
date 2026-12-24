@@ -14,7 +14,7 @@ RUNTIME := $(wildcard runtime/*.[ch])
 LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
-           build/extras build/meta
+           build/mcp_choose build/extras build/meta
 
 .PHONY: all check clean
 all: build/schemac
@@ -54,6 +54,10 @@ build/mcp_trusted: tests/mcp_traffic.c build/mcp.h
 # The Elm layout, which is opt-in.
 build/mcp_layout: tests/layout.c build/mcp.h
 	$(CC) $(STD) -g -O1 $(SAN) -DMCP_PRETTY -Ibuild -o $@ tests/layout.c
+
+# Naming an undecidable union's branch while it is read.
+build/mcp_choose: tests/choose.c build/mcp.h
+	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/choose.c
 
 # Paths the MCP spec has no example of: typed extras, bounds, integer widths,
 # tuples, patternProperties, and absent-vs-null-vs-value.

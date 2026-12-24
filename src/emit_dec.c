@@ -505,11 +505,35 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
     if (t->un.disc == DISC_NONE) {
-        // Nothing separates these branches. The bytes are kept so the caller
-        // can decode them with the per-branch entry point its own context
-        // names, rather than this guessing.
+        // Nothing in the document separates these branches. Either the caller
+        // names the branch as it is read -- it has context the document does
+        // not -- or the bytes are kept for it to decode later.
+        Str chooser = fmt(d, "$_CHOOSE_@", d->screaming,
+                          schemac_screaming(d->a, schemac_bare(d->ir, t->name)));
+        Str deep = fmt(d, "$        ", str_from(ind), (Str){0});
+
+        sb_fmt(d->b, "#ifdef %S\n", chooser);
+        sb_fmt(d->b, "%s{\n", ind);
+        sb_fmt(d->b, "%s    %S__Mark here = %S_mark(d);\n", ind, d->prefix,
+               d->lower);
+        sb_fmt(d->b, "%s    %SRaw span = %S_raw(d);\n", ind, d->prefix, d->lower);
+        sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->lower);
+        sb_fmt(d->b, "%s    switch (%S(span)) {\n", ind, chooser);
+        for (int32_t i = 0; i < t->un.n; i++) {
+            sb_fmt(d->b, "%s    case %S_%S_%S:\n", ind, d->screaming,
+                   schemac_screaming(d->a, schemac_bare(d->ir, t->name)),
+                   schemac_screaming(d->a, t->un.variants[i].cname));
+            decode_branch(d, id, i, lv, deep.p);
+            sb_fmt(d->b, "%s        break;\n", ind);
+        }
+        sb_fmt(d->b, "%s    default:\n", ind);
+        sb_fmt(d->b, "%s        %S.kind = (%SKind)0;\n", ind, lv, t->name);
+        sb_fmt(d->b, "%s        %S.undecided = %S_raw(d);\n", ind, lv, d->lower);
+        sb_fmt(d->b, "%s        break;\n%s    }\n%s}\n", ind, ind, ind);
+        sb_cstr(d->b, "#else\n");
         sb_fmt(d->b, "%s%S.kind = (%SKind)0;\n", ind, lv, t->name);
         sb_fmt(d->b, "%s%S.undecided = %S_raw(d);\n", ind, lv, d->lower);
+        sb_cstr(d->b, "#endif\n");
         return;
     }
 

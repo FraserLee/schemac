@@ -348,11 +348,15 @@ static void emit_union(E *e, TypeId id)
         sb_fmt(&e->b, " %s%S;\n", schemac_indirect(e->ir, v->type) ? "*" : "",
                schemac_snake(e->a, v->cname));
     }
-    if (t->un.disc == DISC_NONE)
-        sb_fmt(&e->b, "\n        // The branches cannot be told apart from the\n"
-                      "        // document alone. These are the bytes; decode them\n"
-                      "        // with the branch decoder your context names.\n"
-                      "        %SRaw undecided;\n", e->prefix);
+    if (t->un.disc == DISC_NONE) {
+        Str up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
+        sb_fmt(&e->b,
+            "\n        // These branches cannot be told apart from the document\n"
+            "        // alone. Define %S_CHOOSE_%S(span) to name one while it is\n"
+            "        // read -- your context knows what the document does not --\n"
+            "        // or decode these bytes later with a branch decoder.\n"
+            "        %SRaw undecided;\n", e->screaming, up, e->prefix);
+    }
     sb_cstr(&e->b, "    };\n};\n\n");
 }
 

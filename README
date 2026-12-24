@@ -34,8 +34,14 @@ pass, so the buffer must outlive every value read from it. Strings and base64
 are decoded where they sit; open objects kept for pass-through are copied.
 
 Where a schema's unions cannot be told apart from the document alone, nothing
-guesses: the bytes are kept in an `undecided` span for you to hand to the
-branch decoder your own context names.
+guesses. Either name the branch as it is read, from context the document does
+not carry:
+
+    int which(const char *span, unsigned n);   // declared before the header
+    #define MCP_CHOOSE_SERVER_RESULT(s) which((s).p, (s).n)
+
+or leave it undefined, and the bytes are kept in an `undecided` span to decode
+later with a branch decoder. The header names the macro for each such union.
 
 Scope
 -----
