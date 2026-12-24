@@ -102,7 +102,7 @@ static inline void *schemac_alloc(struct SchemacArena *a, size_t size,
     return p;
 }
 
-#define SCHEMAC__NEW(a, T, n) ((T *)schemac_alloc((a), sizeof(T), _Alignof(T), (n)))
+#define SCHEMAC__NEW(a, T, n) ((T *)schemac_alloc((a), sizeof(T), alignof(T), (n)))
 
 // --- values ------------------------------------------------------------------
 //
@@ -164,16 +164,16 @@ struct Schemac__Dec {
     char                  *base; // for reporting offsets
     struct SchemacArena   *perm, *scratch;
 
-    // Runs ahead of the parse, far enough to have closed whatever container
-    // it is about to size and no further. Resumable rather than recursive:
-    // the nesting it tracks belongs to the input, not to the schema.
+    // Runs over one container at a time, ahead of the parse, when the parse
+    // asks what that container holds or where it ends. Iterative rather than
+    // recursive: the nesting it tracks belongs to the input, not to the schema.
     char                  *scan_p;
     struct Schemac__Count *counts;
     uint32_t               count_n, count_cap, count_at;
     struct Schemac__Open  *open;
     uint32_t               open_cap;
     int                    scan_depth;
-    uint8_t                scan_done, root_done;
+    uint8_t                scan_done;
 
     // Nesting of the kept regions the cursor is inside. Non-zero means the
     // input must survive exactly as it arrived, so the decoders that would
@@ -192,8 +192,7 @@ SCHEMAC__API void schemac_dec_init(struct Schemac__Dec *d, char *buf, size_t n,
 // keys and ended by '}'.
 SCHEMAC__API uint32_t schemac_count(struct Schemac__Dec *d);
 
-// Scans whatever the parse did not reach, so a malformed tail is still
-// caught. Validation only.
+// Checks that nothing follows the value the parse read. Validation only.
 SCHEMAC__API void schemac_dec_finish(struct Schemac__Dec *d);
 
 static inline void schemac_ws(struct Schemac__Dec *d)

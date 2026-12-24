@@ -45,6 +45,7 @@ static void schemac__scan_ws(struct Schemac__Dec *d)
 // One masked compare finds all of them eight bytes at a time, and the result
 // names the stopping byte rather than the word it was found in -- otherwise the
 // caller walks that word again a byte at a time.
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -53,6 +54,7 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c)
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
+#endif
 
 static inline const char *schemac__run_end(const char *p, const char *end,
                                            int validating)
@@ -73,184 +75,201 @@ static inline const char *schemac__run_end(const char *p, const char *end,
         if (stop) return p + (__builtin_ctzll(stop) >> 3);
         p += 8;
     }
-#else
-    (void)validating;
-    (void)end;
 #endif
+    // The last partial word, and the whole string where the word-at-a-time
+    // path is not available. Callers rely on the answer naming a byte that
+    // needs attention, so this cannot be left to them.
+    while (p < end) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '"' || c == '\\') break;
+        if (validating && (c < 0x20 || c >= 0x80)) break;
+        p++;
+    }
     return p;
 }
 
 
-static void schemac__scan_string(struct Schemac__Dec *d)
+// The byte after an escape sequence, its form checked. `p` is at the byte
+// after the backslash. A surrogate pair is one sequence: its low half is
+// checked here rather than left for a second visit to rediscover.
+static char *schemac__esc_end(char *p, char *end)
 {
-    if (d->scan_p >= d->end || *d->scan_p != '"') {
-        SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-        return;
+    if (p >= end) {
+        SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+        return end;
     }
-    d->scan_p++;
-    for (;;) {
-        d->scan_p = (char *)schemac__run_end(d->scan_p, d->end, SCHEMAC_VALIDATE);
-        if (d->scan_p >= d->end) {
-            SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-            return;
-        }
-        unsigned char c = (unsigned char)*d->scan_p;
-        if (c == '"') {
-            d->scan_p++;
-            return;
-        }
-        if (c == '\\') {
-            d->scan_p++;
-            if (d->scan_p >= d->end) {
-                SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-                return;
-            }
 #if SCHEMAC_VALIDATE
-            // Escapes are checked here rather than at decode time, because a
-            // string inside a region that is only ever skipped still has to be
-            // well formed.
-            switch (*d->scan_p) {
-            case '"': case '\\': case '/': case 'b':
-            case 'f': case 'n': case 'r': case 't':
-                break;
-            case 'u': {
-                if (d->end - d->scan_p < 5) {
-                    SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-                    return;
-                }
-                uint32_t cp = schemac__hex4(d->scan_p + 1);
-                if (cp >= 0xD800 && cp <= 0xDBFF) {
-                    if (d->end - d->scan_p < 11 ||
-                        d->scan_p[5] != '\\' || d->scan_p[6] != 'u') {
-                        SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_UTF8);
-                        return;
-                    }
-                    uint32_t lo = schemac__hex4(d->scan_p + 7);
-                    if (lo < 0xDC00 || lo > 0xDFFF) {
-                        SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_UTF8);
-                        return;
-                    }
-                    d->scan_p += 11;
-                    continue;
-                }
-                if (cp >= 0xDC00 && cp <= 0xDFFF) {
-                    SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_UTF8);
-                    return;
-                }
-                break;
-            }
-            default:
-                SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-                return;
-            }
-#endif
-            d->scan_p += (*d->scan_p == 'u') ? 5 : 1;
-            continue;
+    switch (*p) {
+    case '"': case '\\': case '/': case 'b':
+    case 'f': case 'n': case 'r': case 't':
+        return p + 1;
+    case 'u': {
+        if (end - p < 5) {
+            SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+            return end;
         }
-#if SCHEMAC_VALIDATE
-        if (c < 0x20) {
-            SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-            return;
+        uint32_t cp = schemac__hex4(p + 1);
+        if (cp >= 0xD800 && cp <= 0xDBFF) {
+            if (end - p < 11 || p[5] != '\\' || p[6] != 'u') {
+                SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
+                return end;
+            }
+            uint32_t lo = schemac__hex4(p + 7);
+            if (lo < 0xDC00 || lo > 0xDFFF) {
+                SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
+                return end;
+            }
+            return p + 11;
         }
-        if (c >= 0x80) {
-            int      extra;
-            uint32_t cp;
-            if      (c >= 0xC2 && c <= 0xDF) {
-                extra = 1;
-                cp = c & 0x1Fu;
-            }
-            else if (c >= 0xE0 && c <= 0xEF) {
-                extra = 2;
-                cp = c & 0x0Fu;
-            }
-            else if (c >= 0xF0 && c <= 0xF4) {
-                extra = 3;
-                cp = c & 0x07u;
-            }
-            else {
-                SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_UTF8);
-                return;
-            }
-            if (d->scan_p + extra >= d->end) {
-                SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_UTF8);
-                return;
-            }
-            for (int i = 1; i <= extra; i++) {
-                unsigned char cc = (unsigned char)d->scan_p[i];
-                if ((cc & 0xC0) != 0x80) {
-                    SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_UTF8);
-                    return;
-                }
-                cp = (cp << 6) | (cc & 0x3Fu);
-            }
-            if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
-                (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) {
-                SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_UTF8);
-                return;
-            }
-            d->scan_p += extra + 1;
-            continue;
+        if (cp >= 0xDC00 && cp <= 0xDFFF) {
+            SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
+            return end;
         }
-#endif
-        d->scan_p++;
+        return p + 5;
     }
-}
-
-static void schemac__scan_number(struct Schemac__Dec *d)
-{
-    if (d->scan_p < d->end && *d->scan_p == '-') d->scan_p++;
-#if SCHEMAC_VALIDATE
-    if (d->scan_p >= d->end) {
-        SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-        return;
-    }
-    if (*d->scan_p == '0') {
-        d->scan_p++;
-    } else {
-        if (*d->scan_p < '1' || *d->scan_p > '9') {
-            SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-            return;
-        }
-        while (d->scan_p < d->end && *d->scan_p >= '0' && *d->scan_p <= '9') d->scan_p++;
-    }
-    if (d->scan_p < d->end && *d->scan_p == '.') {
-        d->scan_p++;
-        if (d->scan_p >= d->end || *d->scan_p < '0' || *d->scan_p > '9') {
-            SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-            return;
-        }
-        while (d->scan_p < d->end && *d->scan_p >= '0' && *d->scan_p <= '9') d->scan_p++;
-    }
-    if (d->scan_p < d->end && (*d->scan_p == 'e' || *d->scan_p == 'E')) {
-        d->scan_p++;
-        if (d->scan_p < d->end && (*d->scan_p == '+' || *d->scan_p == '-')) d->scan_p++;
-        if (d->scan_p >= d->end || *d->scan_p < '0' || *d->scan_p > '9') {
-            SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-            return;
-        }
-        while (d->scan_p < d->end && *d->scan_p >= '0' && *d->scan_p <= '9') d->scan_p++;
+    default:
+        SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+        return end;
     }
 #else
-    while (d->scan_p < d->end) {
-        char c = *d->scan_p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        d->scan_p++;
-    }
+    return p + (*p == 'u' ? 5 : 1);
 #endif
 }
 
-static void schemac__scan_literal(struct Schemac__Dec *d, const char *lit, size_t n)
+// The byte after one UTF-8 sequence. Reached only for a byte that stopped a
+// validating run: a control character, which JSON forbids unescaped, or the
+// lead byte of a multi-byte sequence, which has to be checked whole.
+static char *schemac__utf8_end(char *p, char *end)
 {
 #if SCHEMAC_VALIDATE
-    if ((size_t)(d->end - d->scan_p) < n || memcmp(d->scan_p, lit, n) != 0) {
-        SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-        return;
+    unsigned char c = (unsigned char)*p;
+    int           extra;
+    uint32_t      cp;
+
+    if (c < 0x20) {
+        SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+        return end;
+    }
+    if      (c >= 0xC2 && c <= 0xDF) { extra = 1; cp = c & 0x1Fu; }
+    else if (c >= 0xE0 && c <= 0xEF) { extra = 2; cp = c & 0x0Fu; }
+    else if (c >= 0xF0 && c <= 0xF4) { extra = 3; cp = c & 0x07u; }
+    else {
+        SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
+        return end;
+    }
+    if (p + extra >= end) {
+        SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
+        return end;
+    }
+    for (int i = 1; i <= extra; i++) {
+        unsigned char cc = (unsigned char)p[i];
+        if ((cc & 0xC0) != 0x80) {
+            SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
+            return end;
+        }
+        cp = (cp << 6) | (cc & 0x3Fu);
+    }
+    if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
+        (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) {
+        SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
+        return end;
+    }
+    return p + extra + 1;
+#else
+    (void)end;
+    return p + 1;
+#endif
+}
+
+// One string, as it stands in the input: escapes and UTF-8 checked, nothing
+// written. Every pass that crosses a string goes through here, so a string is
+// held to the same rules whichever pass reaches it first. `escaped` reports
+// whether an escape was crossed, which a caller would otherwise rediscover by
+// searching the bytes this just walked.
+static char *schemac__str_end(char *p, char *end, bool *escaped)
+{
+    if (p >= end || *p != '"') {
+        SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+        return end;
+    }
+    p++;
+    for (;;) {
+        p = (char *)schemac__run_end(p, end, SCHEMAC_VALIDATE);
+        if (p >= end) {
+            SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+            return end;
+        }
+        unsigned char c = (unsigned char)*p;
+        if (c == '"') return p + 1;
+        if (c == '\\') {
+            if (escaped) *escaped = true;
+            p = schemac__esc_end(p + 1, end);
+            continue;
+        }
+        p = schemac__utf8_end(p, end);
+    }
+}
+
+// The end of a JSON number, held to the grammar: no leading zero, no bare
+// point, an exponent with at least one digit.
+static char *schemac__num_end(char *p, char *end)
+{
+    if (p < end && *p == '-') p++;
+#if SCHEMAC_VALIDATE
+    if (p >= end) {
+        SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+        return end;
+    }
+    if (*p == '0') {
+        p++;
+    } else {
+        if (*p < '1' || *p > '9') {
+            SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+            return end;
+        }
+        while (p < end && *p >= '0' && *p <= '9') p++;
+    }
+    if (p < end && *p == '.') {
+        p++;
+        if (p >= end || *p < '0' || *p > '9') {
+            SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+            return end;
+        }
+        while (p < end && *p >= '0' && *p <= '9') p++;
+    }
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        p++;
+        if (p < end && (*p == '+' || *p == '-')) p++;
+        if (p >= end || *p < '0' || *p > '9') {
+            SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+            return end;
+        }
+        while (p < end && *p >= '0' && *p <= '9') p++;
+    }
+#else
+    while (p < end) {
+        char c = *p;
+        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
+            c != '+' && c != '-') break;
+        p++;
+    }
+#endif
+    return p;
+}
+
+// One of the three bare words, checked.
+static char *schemac__lit_end(char *p, char *end, const char *lit, size_t n)
+{
+#if SCHEMAC_VALIDATE
+    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0) {
+        SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+        return end;
     }
 #else
     (void)lit;
+    (void)end;
 #endif
-    d->scan_p += n;
+    return p + n;
 }
 
 // Both of the scan's tables are sized by what it finds rather than by the
@@ -282,7 +301,7 @@ static void *schemac__regrow(struct SchemacArena *a, const void *old,
 
 // Cast like SCHEMAC__NEW, because a generated header also compiles as C++.
 #define SCHEMAC__REGROW(a, T, p, have, want)                                   \
-    ((T *)schemac__regrow((a), (p), sizeof(T), _Alignof(T), (have), (want)))
+    ((T *)schemac__regrow((a), (p), sizeof(T), alignof(T), (have), (want)))
 
 static void schemac__counts_room(struct Schemac__Dec *d)
 {
@@ -302,37 +321,12 @@ static void schemac__open_room(struct Schemac__Dec *d)
     d->open_cap = cap;
 }
 
-// Advances until the scanner is past `until_past`, or until `until_slot` has
-// closed, whichever was asked for. Suspending between calls is what lets it run
-// exactly as far ahead as the parse needs; running a whole advance in one call
-// is what keeps that from costing a state reload per member.
-static void schemac__scan_step(struct Schemac__Dec *d);
-
-static void schemac__scan_advance(struct Schemac__Dec *d, const char *until_past,
-                                  uint32_t until_slot)
-{
-    while (!d->scan_done) {
-        if (until_past && d->scan_p > until_past) return;
-        if (until_slot != UINT32_MAX && d->counts[until_slot].n != UINT32_MAX) return;
-        schemac__scan_step(d);
-    }
-}
-
 // Advances the scanner by one member or one close, then returns.
 static void schemac__scan_step(struct Schemac__Dec *d)
 {
-    if (d->scan_done) return;
     schemac__scan_ws(d);
 
-    if (d->scan_depth == 0) {
-        if (d->root_done) {
-#if SCHEMAC_VALIDATE
-            if (d->scan_p != d->end) SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
-#endif
-            d->scan_done = 1;
-            return;
-        }
-    } else {
+    if (d->scan_depth > 0) {
         int  top   = d->scan_depth - 1;
         char close = d->open[top].obj ? '}' : ']';
 
@@ -340,7 +334,7 @@ static void schemac__scan_step(struct Schemac__Dec *d)
             d->scan_p++;
             d->counts[d->open[top].slot].end = (uint32_t)(d->scan_p - d->base);
             d->counts[d->open[top].slot].n = d->open[top].len;
-            if (--d->scan_depth == 0) d->root_done = 1;
+            if (--d->scan_depth == 0) d->scan_done = 1;
             return;
         }
         if (d->open[top].len > 0) {
@@ -352,7 +346,7 @@ static void schemac__scan_step(struct Schemac__Dec *d)
             schemac__scan_ws(d);
         }
         if (d->open[top].obj) {
-            schemac__scan_string(d);
+            d->scan_p = schemac__str_end(d->scan_p, d->end, NULL);
             schemac__scan_ws(d);
             if (d->scan_p >= d->end || *d->scan_p != ':') {
                 SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
@@ -389,22 +383,22 @@ static void schemac__scan_step(struct Schemac__Dec *d)
         return;
     }
     case '"':
-        schemac__scan_string(d);
+        d->scan_p = schemac__str_end(d->scan_p, d->end, NULL);
         break;
     case 't':
-        schemac__scan_literal(d, "true", 4);
+        d->scan_p = schemac__lit_end(d->scan_p, d->end, "true", 4);
         break;
     case 'f':
-        schemac__scan_literal(d, "false", 5);
+        d->scan_p = schemac__lit_end(d->scan_p, d->end, "false", 5);
         break;
     case 'n':
-        schemac__scan_literal(d, "null", 4);
+        d->scan_p = schemac__lit_end(d->scan_p, d->end, "null", 4);
         break;
     default:
-        schemac__scan_number(d);
+        d->scan_p = schemac__num_end(d->scan_p, d->end);
         break;
     }
-    if (d->scan_depth == 0) d->root_done = 1;
+    if (d->scan_depth == 0) d->scan_done = 1;
 }
 
 SCHEMAC__API void schemac_dec_init(struct Schemac__Dec *d, char *buf, size_t n,
@@ -418,34 +412,40 @@ SCHEMAC__API void schemac_dec_init(struct Schemac__Dec *d, char *buf, size_t n,
     };
 }
 
-// The entry for the container at the cursor, with the scanner driven far enough
+// Scans the container at the cursor and nothing else: a fresh scan starting
+// there, run until that container closes. Everything nested inside is recorded
+// on the way, so one scan answers for a whole subtree.
+static void schemac__scan_here(struct Schemac__Dec *d)
+{
+    d->scan_p     = d->p;
+    d->scan_depth = 0;
+    d->scan_done  = 0;
+    while (!d->scan_done) schemac__scan_step(d);
+}
+
+// The entry for the container at the cursor, with the scan driven far enough
 // to have closed it. Both the member count and the extent come from here, so
 // skipping a container costs a lookup rather than another walk over its bytes.
 static struct Schemac__Count *schemac__container_at_cursor(struct Schemac__Dec *d)
 {
     uint32_t want = (uint32_t)(d->p - d->base);
 
-    for (;;) {
-        // The cursor only moves forward; entries the parse skipped past are
-        // simply stepped over.
-        while (d->count_at < d->count_n && d->counts[d->count_at].at < want)
-            d->count_at++;
+    // The cursor only moves forward, so entries an earlier scan recorded and
+    // the parse then skipped past are simply stepped over.
+    while (d->count_at < d->count_n && d->counts[d->count_at].at < want)
+        d->count_at++;
+    if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
+        return &d->counts[d->count_at];
 
-        if (d->count_at < d->count_n && d->counts[d->count_at].at == want) {
-            uint32_t slot = d->count_at;
-            schemac__scan_advance(d, NULL, slot);
-            if (d->counts[slot].n == UINT32_MAX) {
-                SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
-                return NULL;
-            }
-            return &d->counts[slot];
-        }
-        if (d->scan_done) {
-            SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
-            return NULL;
-        }
-        schemac__scan_step(d);
+    uint32_t slot = d->count_n;
+    schemac__scan_here(d);
+    if (slot >= d->count_n || d->counts[slot].at != want ||
+        d->counts[slot].n == UINT32_MAX) {
+        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
+        return NULL;
     }
+    d->count_at = slot;
+    return &d->counts[slot];
 }
 
 SCHEMAC__API uint32_t schemac_count(struct Schemac__Dec *d)
@@ -455,19 +455,15 @@ SCHEMAC__API uint32_t schemac_count(struct Schemac__Dec *d)
     return c ? c->n : 0;
 }
 
-// Decoding rewrites strings in place, so the scan must have read a byte before
-// the parse overwrites it. The scan sits on a member boundary, so one step
-// consumes the whole member being looked at.
-static void schemac__scan_past_cursor(struct Schemac__Dec *d)
-{
-    if (d->scan_p > d->p) return; // the common case: already ahead
-    schemac__scan_advance(d, d->p, UINT32_MAX);
-}
-
+// The parse reads every byte it is given, and the scan only ever runs ahead of
+// it, over a container the parse is about to enter or step over -- so by the
+// time the parse is done the whole document has been checked except whatever
+// follows it.
 SCHEMAC__API void schemac_dec_finish(struct Schemac__Dec *d)
 {
 #if SCHEMAC_VALIDATE
-    schemac__scan_advance(d, NULL, UINT32_MAX);
+    schemac_ws(d);
+    if (d->p != d->end) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
 #else
     (void)d;
 #endif
@@ -511,11 +507,8 @@ static struct SchemacStr schemac__str_kept(struct Schemac__Dec *d)
     memcpy(copy, start, n);
 
     struct Schemac__Dec tmp = *d;
-    tmp.p   = copy;
-    tmp.end = copy + n;
-    // The copy is not the input, so the scanner must not be driven across it:
-    // park it at the end so schemac_str finds nothing to wait for.
-    tmp.scan_p     = tmp.end;
+    tmp.p          = copy;
+    tmp.end        = copy + n;
     tmp.keep_depth = 0;
     return schemac_str(&tmp);
 }
@@ -523,7 +516,6 @@ static struct SchemacStr schemac__str_kept(struct Schemac__Dec *d)
 SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
 {
     schemac_ws(d);
-    schemac__scan_past_cursor(d);
     if (d->keep_depth) return schemac__str_kept(d);
     schemac_byte(d, '"');
 
@@ -532,22 +524,27 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
         // Clean runs are the overwhelming majority, so move them in one go and
         // only decode at a backslash.
         char *run = r;
-        r = (char *)schemac__run_end(r, d->end, 0);
-        while (r < d->end && *r != '"' && *r != '\\') r++;
+        for (;;) {
+            r = (char *)schemac__run_end(r, d->end, SCHEMAC_VALIDATE);
+            if (r >= d->end) break;
+            unsigned char c = (unsigned char)*r;
+            if (c == '"' || c == '\\') break;
+            r = schemac__utf8_end(r, d->end); // a control byte, or multi-byte
+        }
         if (r > run) {
             if (w != run) memmove(w, run, (size_t)(r - run));
             w += r - run;
         }
         if (r >= d->end) {
             SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
-            return (struct SchemacStr){0};
+            return (struct SchemacStr){};
         }
         if (*r == '"') break;
 
         r++; // past the backslash
         if (r >= d->end) {
             SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
-            return (struct SchemacStr){0};
+            return (struct SchemacStr){};
         }
         switch (*r++) {
         case '"':
@@ -577,7 +574,7 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
         case 'u': {
             if (r + 4 > d->end) {
                 SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
-                return (struct SchemacStr){0};
+                return (struct SchemacStr){};
             }
             uint32_t cp = schemac__hex4(r);
             r += 4;
@@ -595,25 +592,25 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
             if (cp >= 0xD800 && cp <= 0xDBFF) {
                 if (r + 6 > d->end || r[0] != '\\' || r[1] != 'u') {
                     SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
-                    return (struct SchemacStr){0};
+                    return (struct SchemacStr){};
                 }
                 uint32_t lo = schemac__hex4(r + 2);
                 if (lo < 0xDC00 || lo > 0xDFFF) {
                     SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
-                    return (struct SchemacStr){0};
+                    return (struct SchemacStr){};
                 }
                 cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                 r += 6;
             } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
                 SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
-                return (struct SchemacStr){0};
+                return (struct SchemacStr){};
             }
             w = schemac__utf8_put(w, cp);
             break;
         }
         default:
             SCHEMAC__FAIL(r - 1, SCHEMAC_ERR_SYNTAX);
-            return (struct SchemacStr){0};
+            return (struct SchemacStr){};
         }
     }
 
@@ -624,6 +621,23 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
 
 // --- scalars -----------------------------------------------------------------
 
+// After its sign, a JSON number starts with a digit, and a leading zero stands
+// alone. Neither is enforced by what the readers below accept -- ".5" would
+// read as 5 and "01" as 1 -- so it is enforced here, where the walk is the
+// only pass over the number.
+static inline void schemac__number_head(struct Schemac__Dec *d)
+{
+#if SCHEMAC_VALIDATE
+    if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
+        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_TYPE);
+    else if (d->p[0] == '0' && d->end - d->p >= 2 &&
+             d->p[1] >= '0' && d->p[1] <= '9')
+        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
+#else
+    (void)d;
+#endif
+}
+
 SCHEMAC__API int64_t schemac_i64(struct Schemac__Dec *d)
 {
     schemac_ws(d);
@@ -632,12 +646,7 @@ SCHEMAC__API int64_t schemac_i64(struct Schemac__Dec *d)
         neg = 1;
         d->p++;
     }
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p < '0' || *d->p > '9') {
-        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_TYPE);
-        return 0;
-    }
-#endif
+    schemac__number_head(d);
     uint64_t u = 0;
     int      over = 0;
     while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
@@ -668,12 +677,7 @@ SCHEMAC__API int64_t schemac_i64(struct Schemac__Dec *d)
 SCHEMAC__API uint64_t schemac_u64(struct Schemac__Dec *d)
 {
     schemac_ws(d);
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p < '0' || *d->p > '9') {
-        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_TYPE);
-        return 0;
-    }
-#endif
+    schemac__number_head(d);
     uint64_t u = 0;
     int      over = 0;
     while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
@@ -722,6 +726,7 @@ SCHEMAC__API double schemac_f64(struct Schemac__Dec *d)
     // The mantissa is accumulated as an integer; digits past what a uint64 can
     // hold only move the exponent, since they cannot change the value by more
     // than the rounding already applied.
+    schemac__number_head(d);
     uint64_t mant = 0;
     int      digits = 0, exp = 0;
     while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
@@ -844,18 +849,7 @@ SCHEMAC__API void schemac_null(struct Schemac__Dec *d)
 static bool schemac__skip_string(struct Schemac__Dec *d)
 {
     bool escaped = false;
-    schemac_byte(d, '"');
-    for (;;) {
-        d->p = (char *)schemac__run_end(d->p, d->end, 0);
-        if (d->p >= d->end || *d->p == '"') break;
-        if (*d->p == '\\') {
-            escaped = true;
-            d->p += (d->p + 1 < d->end && d->p[1] == 'u') ? 6 : 2;
-        } else {
-            d->p++;
-        }
-    }
-    schemac_byte(d, '"');
+    d->p = schemac__str_end(d->p, d->end, &escaped);
     return escaped;
 }
 
@@ -881,32 +875,23 @@ SCHEMAC__API void schemac_skip(struct Schemac__Dec *d)
         schemac__skip_string(d);
         return;
     case 't':
-        d->p += 4;
+        d->p = schemac__lit_end(d->p, d->end, "true", 4);
         return;
     case 'f':
-        d->p += 5;
+        d->p = schemac__lit_end(d->p, d->end, "false", 5);
         return;
     case 'n':
-        d->p += 4;
+        d->p = schemac__lit_end(d->p, d->end, "null", 4);
         return;
-    default: {
-        while (d->p < d->end) {
-            char c = *d->p;
-            if ((c < '0' || c > '9') && c != '-' && c != '+' && c != '.' &&
-                c != 'e' && c != 'E') break;
-            d->p++;
-        }
+    default:
+        d->p = schemac__num_end(d->p, d->end);
         return;
-    }
     }
 }
 
 SCHEMAC__API struct SchemacStr schemac_key(struct Schemac__Dec *d)
 {
     schemac_ws(d);
-    // The key itself is not rewritten here, but a caller keeping an unknown
-    // member terminates it in place, so the scanner has to be past it too.
-    schemac__scan_past_cursor(d);
     char    *start   = d->p;
     bool     escaped = schemac__skip_string(d);
     char    *body    = start + 1;
@@ -921,9 +906,6 @@ SCHEMAC__API struct SchemacStr schemac_key(struct Schemac__Dec *d)
     struct Schemac__Dec tmp = *d;
     tmp.p   = copy;
     tmp.end = copy + n + 2;
-    // The copy is not the input, so the scanner must not be driven across it:
-    // park it at the end so schemac_str finds nothing to wait for.
-    tmp.scan_p = tmp.end;
     return schemac_str(&tmp);
 }
 
@@ -931,7 +913,7 @@ SCHEMAC__API struct SchemacStr schemac_peek_tag(struct Schemac__Dec *d,
                                                 const char *key, uint32_t key_n)
 {
     struct Schemac__Mark m = schemac_mark(d);
-    struct SchemacStr  found = {0};
+    struct SchemacStr  found = {};
 
     schemac_ws(d);
     if (d->p >= d->end || *d->p != '{') { schemac_release(d, m); return found;
@@ -1015,7 +997,6 @@ SCHEMAC__API struct SchemacRaw schemac_keep(struct Schemac__Dec *d)
 SCHEMAC__API struct SchemacBytes schemac_bytes(struct Schemac__Dec *d)
 {
     schemac_ws(d);
-    schemac__scan_past_cursor(d);
     schemac_byte(d, '"');
 
     // RFC 4648: four characters become three bytes, so the decode fits inside

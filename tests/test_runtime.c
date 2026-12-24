@@ -46,11 +46,11 @@ static struct Schemac__Dec open(const char *text, struct SchemacArena *perm,
 
 // --- cases -------------------------------------------------------------------
 
-static void test_scanner_is_lazy(void)
+static void test_the_scan_runs_only_where_it_is_asked_to(void)
 {
-    // The scanner stays just ahead of the parse rather than running the whole
-    // document first, and it is never behind it -- decoding rewrites strings in
-    // place, so a byte the parse overwrites must already have been read.
+    // The scan is not a first pass over the document. It runs over one
+    // container, when the parse asks what that container holds or where it
+    // ends, and over nothing else.
     WITH("{\"a\":[1,2,3],\"b\":{\"c\":[4]},\"tail\":\"x\"}", d);
     CHECK(d.count_n == 0);
     CHECK(d.scan_p == d.base);
@@ -59,26 +59,45 @@ static void test_scanner_is_lazy(void)
     struct SchemacStr k = schemac_key(&d);
     CHECK(k.n == 1);
     CHECK(k.p[0] == 'a');
-    CHECK(d.scan_p >= d.p);
-    CHECK(!d.scan_done);
+    // Walking the key drove no scan: an object is paced by its own keys.
+    CHECK(d.count_n == 0);
     schemac_ws(&d);
     schemac_byte(&d, ':');
 
-    // Sizing the array pulls the scanner to that array's close and no further.
+    // Sizing the array scans that array, and stops at its close.
     CHECK(schemac_count(&d) == 3);
-    CHECK(!d.scan_done);
-    CHECK(d.scan_p < d.end);
+    CHECK(d.count_n == 1);
+    CHECK(d.scan_p == d.base + 12); // one past the ']'
+    schemac_skip(&d);               // the extent is already known
 
+    // Stepping over the next member scans it, and the array nested in it, so
+    // one scan answers for the whole subtree.
+    schemac_ws(&d);
+    schemac_byte(&d, ',');
+    schemac_key(&d);
+    schemac_ws(&d);
+    schemac_byte(&d, ':');
+    schemac_skip(&d);
+    CHECK(d.count_n == 3);
+
+    // The tail is read by the parse, and no scan goes near it.
+    schemac_ws(&d);
+    schemac_byte(&d, ',');
+    schemac_key(&d);
+    schemac_ws(&d);
+    schemac_byte(&d, ':');
+    CHECK(schemac_str(&d).n == 1);
+    schemac_ws(&d);
+    schemac_byte(&d, '}');
     schemac_dec_finish(&d);
-    CHECK(d.scan_done);
-    // Four containers: the outer object, both arrays, and the inner object.
-    CHECK(d.count_n == 4);
+    CHECK(d.count_n == 3);
 }
 
 static void test_string_is_scanned_before_it_is_rewritten(void)
 {
-    // Unescaping writes over the closing quote. If the scanner had not already
-    // read it, the drain at the end would see a NUL where a quote belongs.
+    // Unescaping writes over the closing quote, so nothing may read those
+    // bytes afterwards. The scan only ever runs ahead of the cursor, which is
+    // what makes that safe.
     WITH("{\"s\":\"hello\",\"t\":\"a\\nb\"}", d);
 
     schemac_byte(&d, '{');
@@ -101,7 +120,6 @@ static void test_string_is_scanned_before_it_is_rewritten(void)
     schemac_ws(&d);
     schemac_byte(&d, '}');
     schemac_dec_finish(&d);
-    CHECK(d.scan_done);
 }
 
 static void test_counts_are_positional(void)
@@ -124,7 +142,7 @@ static void test_counts_are_positional(void)
     CHECK(schemac_count(&d) == 1);
 }
 
-static void test_lazy_scan_still_rejects_a_bad_tail(void)
+static void test_the_scan_still_rejects_a_bad_tail(void)
 {
     checks++;
     trapped = 1;
@@ -134,7 +152,7 @@ static void test_lazy_scan_still_rejects_a_bad_tail(void)
         schemac_skip(&d);
         schemac_dec_finish(&d);
         failures++;
-        fprintf(stderr, "\n  accepted trailing content after a lazy scan");
+        fprintf(stderr, "\n  accepted trailing content after the value");
     }
     trapped = 0;
 }
@@ -446,7 +464,8 @@ static void test_keep_covers_base64(void)
 static size_t scan_scratch(const char *text)
 {
     WITH(text, d);
-    schemac_dec_finish(&d); // the scan is lazy, so make it run
+    schemac_skip(&d); // stepping over the outer container scans it all
+    schemac_dec_finish(&d);
     return (size_t)(scratch.beg - scratch_mem);
 }
 
@@ -519,6 +538,66 @@ static void test_accepts_just_under_the_depth_limit(void)
     CHECK(true); // reaching here without the hook firing is the assertion
 }
 
+// The walk is the only pass over most of a document now, so every check the
+// scan used to make has to hold on the typed readers too -- test_rejects
+// covers the same ground through schemac_skip.
+static void test_the_typed_readers_check_what_they_read(void)
+{
+    const char *bad_strings[] = {
+        "\"\xc0\x80\"",         // overlong two-byte
+        "\"\xe0\x80\x80\"",     // overlong three-byte
+        "\"\xed\xa0\x80\"",     // a surrogate, which UTF-8 cannot encode
+        "\"\xf5\x80\x80\x80\"", // above U+10FFFF
+        "\"\xc3\"",             // truncated
+        "\"a\x01z\"",           // a control character, which JSON escapes
+        "\"\\q\"",              // not an escape
+        "\"\\ud83d\"",          // a lone high surrogate
+    };
+    for (size_t i = 0; i < sizeof bad_strings / sizeof *bad_strings; i++) {
+        checks++;
+        trapped = 1;
+        if (setjmp(trap) == 0) {
+            WITH(bad_strings[i], d);
+            schemac_str(&d);
+            failures++;
+            fprintf(stderr, "\n  schemac_str accepted invalid UTF-8 or escape");
+        }
+        trapped = 0;
+    }
+
+    // ".5" would read as 5 and "01" as 1, so the head of a number is checked
+    // whichever reader takes it.
+    const struct { const char *text; int which; } bad_numbers[] = {
+        {"01", 0}, {".5", 0}, {"-.5", 0},
+        {"00", 1}, {".5", 1},
+        {"01.5", 2}, {".5", 2}, {"-.724", 2},
+    };
+    for (size_t i = 0; i < sizeof bad_numbers / sizeof *bad_numbers; i++) {
+        checks++;
+        trapped = 1;
+        if (setjmp(trap) == 0) {
+            WITH(bad_numbers[i].text, d);
+            switch (bad_numbers[i].which) {
+            case 0: schemac_i64(&d); break;
+            case 1: schemac_u64(&d); break;
+            default: schemac_f64(&d); break;
+            }
+            failures++;
+            fprintf(stderr, "\n  a number reader accepted %s",
+                    bad_numbers[i].text);
+        }
+        trapped = 0;
+    }
+
+    // Well-formed multi-byte text still comes through untouched.
+    {
+        WITH("\"\xc3\xa9\xe2\x82\xac\xf0\x9f\x92\xa9\"", d);
+        struct SchemacStr s = schemac_str(&d);
+        CHECK(s.n == 9);
+        CHECK(memcmp(s.p, "\xc3\xa9\xe2\x82\xac\xf0\x9f\x92\xa9", 9) == 0);
+    }
+}
+
 static void test_rejects(void)
 {
     const char *bad[] = {
@@ -553,7 +632,7 @@ static void test_rejects(void)
             schemac_arena(scratch_mem, sizeof scratch_mem);
         struct Schemac__Dec   d;
         schemac_dec_init(&d, deep, strlen(deep), &perm, &scratch);
-        schemac_dec_finish(&d); // the scan is lazy, so make it run
+        schemac_skip(&d); // stepping over the outermost array scans it all
         failures++;
         fprintf(stderr, "\n  accepted input past the depth limit");
     } else {
@@ -564,10 +643,10 @@ static void test_rejects(void)
 
 int main(void)
 {
-    test_scanner_is_lazy();
+    test_the_scan_runs_only_where_it_is_asked_to();
     test_string_is_scanned_before_it_is_rewritten();
     test_counts_are_positional();
-    test_lazy_scan_still_rejects_a_bad_tail();
+    test_the_scan_still_rejects_a_bad_tail();
     test_unescape_in_place();
     test_raw_is_untouched();
     test_numbers();
@@ -583,6 +662,7 @@ int main(void)
     test_scratch_is_sized_by_containers();
     test_scratch_is_sized_by_nesting();
     test_accepts_just_under_the_depth_limit();
+    test_the_typed_readers_check_what_they_read();
     test_rejects();
 
     return check_report();
