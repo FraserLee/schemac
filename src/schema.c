@@ -45,6 +45,14 @@ static bool same_ident(Str a, Str b)
 static bool is_c_keyword(Str s)
 {
     static const char *kw[] = {
+        // C++ as well: the header is declared extern "C" and so has to parse
+        // as C++, where these are keywords too.
+        "and", "and_eq", "asm", "bitand", "bitor", "catch", "class", "compl",
+        "const_cast", "decltype", "delete", "dynamic_cast", "explicit",
+        "export", "friend", "mutable", "namespace", "new", "not", "not_eq",
+        "operator", "or", "or_eq", "private", "protected", "public",
+        "reinterpret_cast", "static_cast", "template", "this", "throw", "try",
+        "typeid", "typename", "using", "virtual", "wchar_t", "xor", "xor_eq",
         "alignas","alignof","auto","bool","break","case","char","const",
         "constexpr","continue","default","do","double","else","enum","extern",
         "false","float","for","goto","if","inline","int","long","nullptr",
@@ -70,7 +78,14 @@ static Str cname_of(Arena *a, Str json)
     }
     Str out = sb_done(&b, a);
     if (out.n == 0) return S("_");
-    if (out.p[0] >= '0' && out.p[0] <= '9') out = str_cat(a, S("_"), out);
+    // C reserves __x and _X everywhere, so those need a letter in front. A
+    // single underscore then lowercase is reserved only at file scope, and
+    // these are struct members, so _meta and its like are left alone -- MCP
+    // uses them throughout. A digit cannot lead an identifier at all.
+    bool reserved = out.p[0] == '_' && out.n > 1 &&
+                    (out.p[1] == '_' || (out.p[1] >= 'A' && out.p[1] <= 'Z'));
+    if (reserved) out = str_cat(a, S("m"), out);
+    else if (out.p[0] >= '0' && out.p[0] <= '9') out = str_cat(a, S("_"), out);
     if (is_c_keyword(out)) out = str_cat(a, out, S("_"));
 
     // Names a generated struct uses for its own bookkeeping.
@@ -78,7 +93,9 @@ static Str cname_of(Arena *a, Str json)
     // system header is likely to have claimed.
     static const char *taken[] = {
         "present", "extra", "raw", "rest",
-        "NULL", "EOF", "errno", "stdin", "stdout", "stderr", "I",
+        // And the macro names a system header is most likely to have claimed.
+        "NULL", "EOF", "errno", "stdin", "stdout", "stderr", "I", "complex",
+        "INT_MAX", "INT_MIN", "SEEK_SET", "SEEK_CUR", "SEEK_END", "BUFSIZ",
     };
     for (size_t i = 0; i < sizeof taken / sizeof *taken; i++)
         if (str_eq(out, str_from(taken[i]))) return str_cat(a, out, S("_"));

@@ -70,6 +70,9 @@ Str schemac_screaming(Arena *a, Str s)
         if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
         sb_ch(&b, c);
     }
+    // A name suffixed to get out of the runtime's way keeps that suffix here,
+    // or Err_ screams back to ERR and collides all over again.
+    if (s.n && s.p[s.n - 1] == '_') sb_ch(&b, '_');
     return sb_done(&b, a);
 }
 
@@ -566,18 +569,28 @@ Str emit_header(Ir *ir, Arena *a)
         "  OTHER DEALINGS IN THE SOFTWARE.\n"
         "*/\n"
         "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
-        "#ifndef %S_H\n#define %S_H\n\n"
-        "#include <stdint.h>\n#include <stddef.h>\n\n"
+        ,
+        schemac_snake(a, ir->prefix), SCHEMAC_VERSION, ir->command,
+        e.screaming, schemac_snake(a, ir->prefix),
+        e.screaming, e.screaming, e.screaming, e.screaming,
+        schemac_snake(a, ir->prefix), e.screaming, e.screaming);
+
+    // Two prefixes differing only in case share one guard, so the second
+    // header would be skipped in silence. The spelling marker makes that a
+    // diagnostic instead.
+    sb_fmt(&e.b, "#if defined(%S_H) && !defined(%S_H_%S)\n", e.screaming,
+           e.screaming, e.prefix);
+    sb_fmt(&e.b, "#error \"%S_H is already defined by a header whose prefix "
+                 "differs only in case\"\n#endif\n\n", e.screaming);
+    sb_fmt(&e.b, "#ifndef %S_H\n#define %S_H\n#define %S_H_%S\n\n",
+           e.screaming, e.screaming, e.screaming, e.prefix);
+    sb_fmt(&e.b, "#include <stdint.h>\n#include <stddef.h>\n\n");
+    sb_fmt(&e.b,
         "/* The runtime is internal to whichever translation unit implements\n"
         "   this, so the compiler sees every decoder and the runtime it calls\n"
         "   as one unit: it inlines across the boundary and drops whatever this\n"
         "   schema never reaches. */\n"
-        "#define %S__API [[maybe_unused]] static\n\n",
-        schemac_snake(a, ir->prefix), SCHEMAC_VERSION, ir->command,
-        e.screaming, schemac_snake(a, ir->prefix),
-        e.screaming, e.screaming, e.screaming, e.screaming,
-        schemac_snake(a, ir->prefix), e.screaming, e.screaming, e.screaming,
-        e.screaming);
+        "#define %S__API [[maybe_unused]] static\n\n", e.screaming);
 
     emit_runtime(&e.b, runtime_h, e.prefix, schemac_snake(a, ir->prefix), e.screaming);
     sb_ch(&e.b, '\n');

@@ -83,8 +83,8 @@ build/meta: tests/meta.c build/js.h
 build/two_headers: tests/two_headers.c build/mcp.h build/ex.h
 	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/two_headers.c
 	@nm -g $@ 2>/dev/null | grep ' T ' | awk '{print $$3}' \
-		| grep -E '^_(mcp|ex|Mcp|Ex|MCP|EX)' \
-		| grep -vE '^_(mcp|ex)_(decode|encode)_|^_(mcp|ex)_fail' \
+		| grep -vE '^_(mcp|ex)_(decode|encode)_|^_(mcp|ex)_fail|^_main$$' \
+		| grep -vE '^__mh_execute_header$$' \
 		| sed 's/^/  leaked: /' > build/two_headers.leaks; \
 	if [ -s build/two_headers.leaks ]; then \
 		cat build/two_headers.leaks; \
