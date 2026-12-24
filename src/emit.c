@@ -187,6 +187,9 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
     // Quoted includes refer to runtime files embedded separately.
     static const char include[] = "#include \"";
     enum { INCLUDE = sizeof include - 1 };
+    // emit_header places these where the header first needs them.
+    static const char *const placed[] = {"#include <stddef.h>\n",
+                                         "#include <stdint.h>\n"};
     // The runtime is private to the implementing unit.
     static const char api[] = "SCHEMAC__API";
     enum { API = sizeof api - 1 };
@@ -201,6 +204,8 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
         // Omit runtime maintenance notes and markers.
         if (strncmp(p, "//#", 3) == 0)              { p = line_end(p); }
         else if (strncmp(p, include, INCLUDE) == 0) { while (*p && *p != '\n') p++; }
+        else if (!strncmp(p, placed[0], strlen(placed[0])) ||
+                 !strncmp(p, placed[1], strlen(placed[1]))) { p = line_end(p); }
         else if (strncmp(p, api, API) == 0 && !ident_char(p[API])) {
             sb_cstr(b, "[[maybe_unused]] static");
             p += API;
@@ -808,6 +813,16 @@ static void emit_def(E *e, TypeId id)
 
 // --- header ------------------------------------------------------------------
 
+// Whether the public types need <stdint.h>.
+static bool uses_stdint(Str s)
+{
+    static const char *const ty[] = {"int8_t",  "int16_t",  "int32_t",  "int64_t",
+                                     "uint8_t", "uint16_t", "uint32_t", "uint64_t"};
+    for (size_t i = 0; i < sizeof ty / sizeof *ty; i++)
+        if (find(s.p, s.p + s.n, str_from(ty[i]))) return true;
+    return false;
+}
+
 // Collapse blank lines left by pruned runtime blocks.
 static Str squeeze_blanks(Arena *a, Str s)
 {
@@ -885,7 +900,6 @@ Str emit_header(Ir *ir, Arena *a)
 
     sb_fmt(&e.b, "#ifndef SCHEMAC_%S_H\n#define SCHEMAC_%S_H\n\n",
            e.screaming, e.screaming);
-    sb_fmt(&e.b, "#include <stdint.h>\n\n");
 
     // Build public declarations first to find which span types they need.
     Sb outer = e.b;
@@ -938,8 +952,13 @@ Str emit_header(Ir *ir, Arena *a)
         mid[i]   = want[i] && !opts[i].want && find(protos.p, protos.p + protos.n, s);
         below[i] = want[i] && !opts[i].want && !mid[i];
     }
-    emit_runtime(&e.b, values_h, &nm, opts, n_opt);
-    sb_str(&e.b, defs);
+    Sb pub = sb_new(a);
+    emit_runtime(&pub, values_h, &nm, opts, n_opt);
+    sb_str(&pub, defs);
+    Str  types = sb_done(&pub, a);
+    bool ints  = uses_stdint(types);
+    if (ints) sb_cstr(&e.b, "#include <stdint.h>\n\n");
+    sb_str(&e.b, types);
 
     emit_banner(&e, "decode and encode");
     sb_cstr(&e.b, "#include <stddef.h>\n\n");
@@ -953,6 +972,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "\n" EXTERN_C_END);
 
     emit_banner(&e, "runtime");
+    if (!ints) sb_cstr(&e.b, "#include <stdint.h>\n\n");
     for (int32_t i = 0; i < n_val; i++) opts[i].want = below[i];
     emit_runtime(&e.b, values_h, &nm, opts, n_opt);
     emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
