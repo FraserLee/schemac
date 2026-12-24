@@ -1,7 +1,7 @@
 {
     "$id": "https://example.com/open",
     "title": "Envelope",
-    "description": "additionalProperties: true keeps the undeclared members verbatim, so a proxy can echo what it did not understand.",
+    "description": "additionalProperties: true keeps the undeclared members verbatim.",
     "type": "object",
     "properties": {
         "kind": {"type": "string"},

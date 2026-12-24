@@ -1,7 +1,7 @@
 {
     "$id": "https://example.com/tagged",
     "title": "Frame",
-    "description": "A const tag on every branch, so the decoder picks one on a length and a byte rather than trying each in turn.",
+    "description": "A const tag on every branch, so the decoder picks one on a length and a byte.",
     "type": "object",
     "properties": {
         "id": {"type": "integer"},

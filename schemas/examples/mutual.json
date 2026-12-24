@@ -12,7 +12,7 @@
 
     "$defs": {
         "Entry": {
-            "description": "A leaf, or a folder again -- which is what closes the cycle.",
+            "description": "A leaf, or a folder again.",
             "type": "object",
             "properties": {
                 "label": {"type": "string"},

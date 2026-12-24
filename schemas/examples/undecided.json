@@ -1,7 +1,7 @@
 {
     "$id": "https://example.com/undecided",
     "title": "Reply",
-    "description": "Branches the document cannot tell apart, so the generator asks the caller to choose rather than guessing.",
+    "description": "Branches the document cannot tell apart, so the generator asks the caller to choose.",
     "type": "object",
     "properties": {
         "result": {
