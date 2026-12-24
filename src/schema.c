@@ -159,7 +159,7 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err)
 
 // Decode in place; text must outlive the result. Allocate zeroed structs from arenas
 // chained to a.
-static int arena_grow(struct JsArena *ja, size_t need)
+static int arena_grow(struct Arena *ja, size_t need)
 {
     size_t n = need < (1 << 20) ? (1 << 20) : need;
     ja->beg  = New((Arena *)ja->grow_ctx, char, (ptrdiff_t)n);
@@ -169,8 +169,8 @@ static int arena_grow(struct JsArena *ja, size_t need)
 
 struct JsSchema *schema_read(Arena *a, Str text, const char *path)
 {
-    struct JsArena   perm    = {.grow = arena_grow, .grow_ctx = a};
-    struct JsArena   scratch = {.grow = arena_grow, .grow_ctx = a};
+    struct Arena     perm    = {.grow = arena_grow, .grow_ctx = a};
+    struct Arena     scratch = {.grow = arena_grow, .grow_ctx = a};
     struct JsSchema *doc     = New(a, struct JsSchema, 1);
 
     // Preserve input before in-place unescaping for diagnostics. Offsets remain aligned
@@ -361,7 +361,7 @@ static ptrdiff_t utf8_put(char *w, uint32_t cp)
 
 // Unquote and unescape validated raw JSON strings; decoded text fits within the
 // original span.
-static Str unquote(Arena *a, struct JsRaw raw)
+static Str unquote(Arena *a, struct Raw raw)
 {
     Str in = {(char *)raw.p + 1, (ptrdiff_t)raw.n - 2};
     if (!memchr(in.p, '\\', (size_t)in.n)) return in;
@@ -402,7 +402,7 @@ static Str unquote(Arena *a, struct JsRaw raw)
 
 // Parse numeric const values and retain integer-versus-fractional syntax for C type
 // selection.
-static double const_num(struct JsRaw raw, bool *is_int)
+static double const_num(struct Raw raw, bool *is_int)
 {
     *is_int = true;
     for (uint32_t i = 0; i < raw.n; i++)
