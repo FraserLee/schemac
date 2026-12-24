@@ -39,8 +39,7 @@ static size_t receive(void)
 
 // --- requests ----------------------------------------------------------------
 
-// This version of the protocol negotiates per request rather than once at
-// initialization, so every request repeats the version and who is asking.
+// This version of the protocol negotiates per request, not at initialization.
 static const struct McpRequestMetaObject meta = {
     .io_modelcontextprotocol_protocolVersion = "2025-11-25",
     .has.io_modelcontextprotocol_clientInfo  = true,
@@ -73,7 +72,7 @@ static void ask_tools(void)
 static void ask_add(int64_t a, int64_t b)
 {
     // The tool's arguments are a free-form object in the schema, so there is
-    // no struct to fill: the only way in is to write the JSON.
+    // no struct to fill.
     char args[64];
     int  args_n = snprintf(args, sizeof args, "{\"a\":%lld,\"b\":%lld}",
                            (long long)a, (long long)b);

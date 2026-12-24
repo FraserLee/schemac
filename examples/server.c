@@ -49,8 +49,8 @@ static void reply_discover(struct McpRequestId id)
 
 static void reply_tools(struct McpRequestId id)
 {
-    // inputSchema is an open object: the generated struct carries `type` and
-    // `$schema`, and everything else has to arrive as bytes to be spliced.
+    // inputSchema is an open object: the struct carries `type` and `$schema`,
+    // everything else arrives as bytes.
     static const char schema[] =
         "{\"properties\":{\"a\":{\"type\":\"integer\"}"
                         ",\"b\":{\"type\":\"integer\"}}"
@@ -79,9 +79,8 @@ static void reply_call(const struct McpCallToolRequest *req,
 {
     assert(strcmp(req->params.name, "add") == 0);
 
-    // `arguments` is any JSON object as far as the schema knows, so the two
-    // integers arrive as a generic member list over a span kept verbatim --
-    // and the span is const, while a decoder wants writable bytes.
+    // `arguments` is any JSON object as far as the schema knows, so it arrives
+    // as a verbatim span -- const, while a decoder wants writable bytes.
     struct McpJSONObject args = {0};
     mcp_decode_json_object((char *)req->params.arguments.p,
                            req->params.arguments.n, perm, scratch, &args);
@@ -136,14 +135,11 @@ int main(void)
 
         switch (req.kind) {
         case MCP_CLIENT_REQUEST_DISCOVER_REQUEST:
-            reply_discover(req.discover_request.id);
-            break;
+            reply_discover(req.discover_request.id);             break;
         case MCP_CLIENT_REQUEST_LIST_TOOLS_REQUEST:
-            reply_tools(req.list_tools_request.id);
-            break;
+            reply_tools(req.list_tools_request.id);              break;
         case MCP_CLIENT_REQUEST_CALL_TOOL_REQUEST:
-            reply_call(&req.call_tool_request, &perm, &scratch);
-            break;
+            reply_call(&req.call_tool_request, &perm, &scratch); break;
         default:
             fprintf(stderr, "server: request kind %d unimplemented\n",
                     (int)req.kind);
