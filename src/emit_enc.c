@@ -45,30 +45,69 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
 
     // One line per value, and the bodies line up under each other where the
     // widest of them still leaves the line inside 80 columns -- a switch over
-    // constants reads as the table it is.
-    ptrdiff_t label = 0, body = 0;
+    // constants reads as the table it is. Each body is measured by writing it
+    // out and taking its length: %Q escapes on the way into the header, so a
+    // value holding a quote, a control byte or UTF-8 is wider there than the
+    // schema text it came from, and counting the schema text promised a width
+    // the line did not keep.
+    Str      *body  = New(n->a, Str, t->en.n ? t->en.n : 1);
+    ptrdiff_t label = 0, widest = 0;
     for (int32_t i = 0; i < t->en.n; i++) {
         Str json = schemac_json(n->a, t->en.values[i]);
+        Sb  b    = sb_new(n->a);
+        sb_fmt(&b, "%S_put(e, \"\\\"%Q\\\"\", %d); break;", n->lower, json,
+               (int)json.n + 2);
+        body[i] = sb_done(&b, n->a);
+
         ptrdiff_t w = n->tag.n + up.n + t->en.names[i].n + 2;
-        if (w > label) label = w;
-        if (json.n > body) body = json.n;
+        if (w > label)         label = w;
+        if (body[i].n > widest) widest = body[i].n;
     }
-    bool pad = (ptrdiff_t)strlen(ind) + label + n->lower.n + body + 28 <= 80;
+    // Three forms, chosen for the switch and not case by case, so that what it
+    // reads as does not change halfway down. `lead` is the indent plus `case `;
+    // every form puts at least one space after the colon.
+    //
+    //   pad    the widest label sets a column and the bodies line up in it
+    //   plain  one line each, one space, no column: the widest body does not
+    //          leave room for the widest label
+    //   split  the label on its own line with the body indented under it, the
+    //          way it would be written by hand
+    ptrdiff_t lead = (ptrdiff_t)strlen(ind) + 5;
+    ptrdiff_t own  = 0; // widest line with each label paying only its own width
+    for (int32_t i = 0; i < t->en.n; i++) {
+        ptrdiff_t w = n->tag.n + up.n + t->en.names[i].n + 2 + 1 + body[i].n;
+        if (w > own) own = w;
+    }
+    bool pad   = lead + label + 1 + widest <= 80;
+    bool split = !pad && lead + own > 80;
 
     sb_fmt(n->b, "%sswitch (%S) {\n", ind, v);
     for (int32_t i = 0; i < t->en.n; i++) {
-        Str json = schemac_json(n->a, t->en.values[i]);
-        sb_fmt(n->b, "%scase %S%S_%S:", ind, n->tag, up, t->en.names[i]);
         ptrdiff_t w = n->tag.n + up.n + t->en.names[i].n + 2;
-        for (ptrdiff_t s = pad ? label - w : 0; s >= 0; s--) sb_ch(n->b, ' ');
-        sb_fmt(n->b, "%S_put(e, \"\\\"%Q\\\"\", %d); break;\n", n->lower, json,
-               (int)json.n + 2);
+        sb_fmt(n->b, "%scase %S%S_%S:", ind, n->tag, up, t->en.names[i]);
+        // A label or a body wider than the line on its own stays over: both are
+        // one token, and breaking either is not this emitter's call to make.
+        if (split) sb_fmt(n->b, "\n%s    ", ind);
+        else
+            for (ptrdiff_t s = pad ? label - w : 0; s >= 0; s--)
+                sb_ch(n->b, ' ');
+        sb_fmt(n->b, "%S\n", body[i]);
     }
+
     // NONE, or a value from outside the enum. Writing nothing would leave the
     // key with no value after its colon -- the same malformed output an unset
     // union tag used to produce, reached a different way.
-    sb_fmt(n->b, "%sdefault: %S__ENC_FAIL(\"%Q\", %S_ERR_MISSING); break;\n",
-           ind, n->screaming, schemac_bare(n->ir, t->name), n->screaming);
+    Sb d = sb_new(n->a);
+    sb_fmt(&d, "%S__ENC_FAIL(\"%Q\", %S_ERR_MISSING); break;", n->screaming,
+           schemac_bare(n->ir, t->name), n->screaming);
+    Str fail = sb_done(&d, n->a);
+    sb_fmt(n->b, "%sdefault:", ind);
+    if (split || (ptrdiff_t)strlen(ind) + 9 + fail.n > 80)
+        sb_fmt(n->b, "\n%s    ", ind);
+    else
+        sb_ch(n->b, ' ');
+    sb_fmt(n->b, "%S\n", fail);
+
     sb_fmt(n->b, "%s}\n", ind);
 }
 
