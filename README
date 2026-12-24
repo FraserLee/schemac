@@ -32,14 +32,13 @@ builds every schema there, one per feature:
         ]
     }
 
-    enum ShapeGeometryKind : uint8_t {
-        SHAPE_GEOMETRY_CIRCLE = 1,
-        SHAPE_GEOMETRY_RECT,
-        SHAPE_GEOMETRY_STRING,
-    };
-
     struct ShapeGeometry {
-        enum ShapeGeometryKind kind;
+        enum ShapeGeometryKind : uint8_t {
+            SHAPE_GEOMETRY_CIRCLE = 1,
+            SHAPE_GEOMETRY_RECT,
+            SHAPE_GEOMETRY_STRING,
+        } kind;
+
         union {
             struct ShapeCircle circle;
             struct ShapeRect rect;
