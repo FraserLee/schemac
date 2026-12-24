@@ -780,16 +780,25 @@ SCHEMAC__API void schemac_null(Schemac__Dec *d)
 
 // Walks a string without writing. The region may yet be handed back as a raw
 // span, so skipping must leave the bytes as they arrived -- keys included.
-static void schemac__skip_string(Schemac__Dec *d)
+//
+// Reports whether it crossed an escape, which a caller would otherwise
+// rediscover by searching the bytes this just walked.
+static bool schemac__skip_string(Schemac__Dec *d)
 {
+    bool escaped = false;
     schemac_byte(d, '"');
     for (;;) {
         d->p = (char *)schemac__run_end(d->p, d->end, 0);
         if (d->p >= d->end || *d->p == '"') break;
-        if (*d->p == '\\') d->p += (d->p + 1 < d->end && d->p[1] == 'u') ? 6 : 2;
-        else d->p++;
+        if (*d->p == '\\') {
+            escaped = true;
+            d->p += (d->p + 1 < d->end && d->p[1] == 'u') ? 6 : 2;
+        } else {
+            d->p++;
+        }
     }
     schemac_byte(d, '"');
+    return escaped;
 }
 
 // Walks one value without writing anything, keeping the count cursor in step.
@@ -840,12 +849,12 @@ SCHEMAC__API SchemacStr schemac_key(Schemac__Dec *d)
     // The key itself is not rewritten here, but a caller keeping an unknown
     // member terminates it in place, so the scanner has to be past it too.
     schemac__scan_past_cursor(d);
-    char *start = d->p;
-    schemac__skip_string(d);
-    char    *body = start + 1;
-    uint32_t n    = (uint32_t)(d->p - start - 2);
+    char    *start   = d->p;
+    bool     escaped = schemac__skip_string(d);
+    char    *body    = start + 1;
+    uint32_t n       = (uint32_t)(d->p - start - 2);
 
-    if (memchr(body, '\\', n) == NULL) return (SchemacStr){body, n};
+    if (!escaped) return (SchemacStr){body, n};
 
     // Rare path: unescape a scratch copy, so the escape rules stay in one
     // place and the input is still untouched.
@@ -879,7 +888,7 @@ SCHEMAC__API SchemacStr schemac_peek_tag(Schemac__Dec *d, const char *key, uint3
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
             char *vs = d->p + 1;
-            schemac__skip_string(d);
+            (void)schemac__skip_string(d);
             found = (SchemacStr){vs, (uint32_t)(d->p - vs - 1)};
             break;
         }
