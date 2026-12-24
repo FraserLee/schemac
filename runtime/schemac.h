@@ -125,8 +125,10 @@ SCHEMAC__API void schemac__dec_init(struct Schemac__Dec *d, char *buf, size_t n,
                                    struct SchemacArena *perm,
                                    struct SchemacArena *scratch);
 
+//#opt schemac__count
 // Count the current container's members, scanning as needed.
 SCHEMAC__API uint32_t schemac__count(struct Schemac__Dec *d);
+//#end
 
 // Checks that nothing follows the value the parse read. Validation only.
 SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d);
@@ -156,7 +158,9 @@ static inline void schemac__byte(struct Schemac__Dec *d, char c)
 // Decode and NUL-terminate a string in place, or in perm inside kept regions.
 // The writer never overtakes the reader.
 SCHEMAC__API struct SchemacStr   schemac__str  (struct Schemac__Dec *d);
+//#opt schemac__i64
 SCHEMAC__API int64_t             schemac__i64  (struct Schemac__Dec *d);
+//#end
 //#opt schemac__u64
 SCHEMAC__API uint64_t            schemac__u64  (struct Schemac__Dec *d);
 //#end

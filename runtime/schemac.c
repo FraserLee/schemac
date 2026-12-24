@@ -285,11 +285,13 @@ static struct Schemac__Count *schemac__container(struct Schemac__Dec *d)
     return &d->counts[slot];
 }
 
+//#opt schemac__count
 SCHEMAC__API uint32_t schemac__count(struct Schemac__Dec *d)
 {
     schemac__ws(d);
     return schemac__container(d)->n;
 }
+//#end
 
 // Parsing and scanning validated the value; check for trailing data.
 SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d)
@@ -449,6 +451,7 @@ static uint64_t schemac__digits(struct Schemac__Dec *d)
 }
 //#end
 
+//#opt schemac__i64
 SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d)
 {
     schemac__ws(d);
@@ -465,6 +468,7 @@ SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d)
 #endif
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
+//#end
 
 //#opt schemac__u64
 SCHEMAC__API uint64_t schemac__u64(struct Schemac__Dec *d)
