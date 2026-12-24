@@ -476,53 +476,6 @@ JS__API void                js_skip (struct Js__Dec *d);
 // scratch instead, so comparisons stay correct either way.
 JS__API struct JsStr   js_key  (struct Js__Dec *d);
 
-// A saved position. Restoring one makes everything in between invisible to the
-// walk that follows, which is how a value can be looked at twice.
-struct Js__Mark { char *p; uint32_t count_at; };
-
-static inline struct Js__Mark js_mark(struct Js__Dec *d)
-{
-    return (struct Js__Mark){d->p, d->count_at};
-}
-
-static inline void js_release(struct Js__Dec *d,
-                                   struct Js__Mark m)
-{
-    d->p = m.p;
-    d->count_at = m.count_at;
-}
-
-static inline void js_keep_end(struct Js__Dec *d)
-{
-    d->keep_depth--;
-}
-
-// An undeclared member being kept needs its key terminated. js_key leaves
-// the key alone so that peeking at one cannot write, and inside a kept region
-// the closing quote it would be terminated over has to survive, so there the
-// key is copied instead.
-static inline const char *js_key_cstr(struct Js__Dec *d,
-                                           struct JsStr k)
-{
-    if (!d->keep_depth) {
-        k.p[k.n] = '\0';
-        return k.p;
-    }
-    char *copy = JS__NEW(d->perm, char, k.n + 1);
-    memcpy(copy, k.p, k.n);
-    copy[k.n] = '\0';
-    return copy;
-}
-
-// True when the next value is literally `null`, having consumed it if so.
-static inline int js_is_null(struct Js__Dec *d)
-{
-    js_ws(d);
-    if (d->end - d->p < 4 || memcmp(d->p, "null", 4) != 0) return 0;
-    d->p += 4;
-    return 1;
-}
-
 // --- encoding ----------------------------------------------------------------
 
 // snprintf-style: always reports the length the output needs, writing only

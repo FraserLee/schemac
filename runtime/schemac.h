@@ -255,6 +255,9 @@ SCHEMAC__API void                schemac_skip (struct Schemac__Dec *d);
 // scratch instead, so comparisons stay correct either way.
 SCHEMAC__API struct SchemacStr   schemac_key  (struct Schemac__Dec *d);
 
+//#opt schemac_mark
+//# schemac_release rides with the mark it restores: nothing can call one
+//# without the other, so the two need no block apiece.
 // A saved position. Restoring one makes everything in between invisible to the
 // walk that follows, which is how a value can be looked at twice.
 struct Schemac__Mark { char *p; uint32_t count_at; };
@@ -270,6 +273,7 @@ static inline void schemac_release(struct Schemac__Dec *d,
     d->p = m.p;
     d->count_at = m.count_at;
 }
+//#end
 
 //#opt schemac_keep
 // The bytes of the object at the cursor, for an open object to echo back the
@@ -283,13 +287,14 @@ static inline void schemac_release(struct Schemac__Dec *d,
 // skipped, and skipping writes nothing -- so what that copies is a handful of
 // member values rather than the object.
 SCHEMAC__API struct SchemacRaw schemac_keep(struct Schemac__Dec *d);
-//#end
 
 static inline void schemac_keep_end(struct Schemac__Dec *d)
 {
     d->keep_depth--;
 }
+//#end
 
+//#opt schemac_key_cstr
 // An undeclared member being kept needs its key terminated. schemac_key leaves
 // the key alone so that peeking at one cannot write, and inside a kept region
 // the closing quote it would be terminated over has to survive, so there the
@@ -306,6 +311,7 @@ static inline const char *schemac_key_cstr(struct Schemac__Dec *d,
     copy[k.n] = '\0';
     return copy;
 }
+//#end
 
 //#opt schemac_peek_tag
 // Reads the string at `key` in the object at the cursor without writing
@@ -323,6 +329,7 @@ SCHEMAC__API uint64_t schemac_peek_keys(struct Schemac__Dec *d,
                                         const uint32_t *lens, uint32_t n);
 //#end
 
+//#opt schemac_is_null
 // True when the next value is literally `null`, having consumed it if so.
 static inline int schemac_is_null(struct Schemac__Dec *d)
 {
@@ -331,6 +338,7 @@ static inline int schemac_is_null(struct Schemac__Dec *d)
     d->p += 4;
     return 1;
 }
+//#end
 
 // --- encoding ----------------------------------------------------------------
 
