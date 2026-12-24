@@ -146,7 +146,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         }
         if (t->num.n_allowed) {
             sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-            sb_fmt(d->b, "%s    if (", ind);
+            sb_fmt(d->b, "%sif (", ind);
             for (int32_t i = 0; i < t->num.n_allowed; i++)
                 sb_fmt(d->b, "%s%S != %f", i ? " && " : "", lv,
                        t->num.allowed[i]);
@@ -166,18 +166,18 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         // span no longer than the maximum needs no scan at all, and a scan for
         // the minimum stops once it is met.
         sb_fmt(d->b, "%s{\n%s    struct Str s = %S_str(d);\n", ind, ind, d->fn);
-        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+        Sb c = sb_new(d->a);
         if (t->str.min_len > 0)
-            sb_fmt(d->b, "%s    if (s.n < %l || %S_cp_count(s.p, s.n, %l) < %l)"
-                         " %S_FAIL(s.p, %S_ERR_RANGE);\n",
-                   ind, t->str.min_len, d->fn, t->str.min_len, t->str.min_len,
-                   d->mac, d->screaming);
+            sb_fmt(&c, "s.n < %l || %S_cp_count(s.p, s.n, %l) < %l",
+                   t->str.min_len, d->fn, t->str.min_len, t->str.min_len);
         if (t->str.has_max_len)
-            sb_fmt(d->b, "%s    if (s.n > %l && %S_cp_count(s.p, s.n, %l) > %l)"
-                         " %S_FAIL(s.p, %S_ERR_RANGE);\n",
-                   ind, t->str.max_len, d->fn, t->str.max_len + 1,
-                   t->str.max_len, d->mac, d->screaming);
-        sb_cstr(d->b, "#endif\n");
+            sb_fmt(&c, "%s(s.n > %l && %S_cp_count(s.p, s.n, %l) > %l)",
+                   t->str.min_len > 0 ? " || " : "", t->str.max_len, d->fn,
+                   t->str.max_len + 1, t->str.max_len);
+        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
+                     "%s    if (%S) %S_FAIL(s.p, %S_ERR_RANGE);\n"
+                     "#endif\n",
+               ind, sb_done(&c, d->a), d->mac, d->screaming);
         sb_fmt(d->b, "%s    %S = s.p;\n%s}\n", ind, lv, ind);
         return;
     }
@@ -204,7 +204,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s%S = %S_raw(d);\n", ind, lv, d->fn);
         if (t->raw.n_allowed) {
             sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-            sb_fmt(d->b, "%s    if (", ind);
+            sb_fmt(d->b, "%sif (", ind);
             for (int32_t i = 0; i < t->raw.n_allowed; i++)
                 sb_fmt(d->b, "%s!%S_json_eq(%S.p, %S.n, \"%Q\", %d)",
                        i ? " && " : "", d->fn, lv, lv, t->raw.allowed[i],
@@ -334,14 +334,14 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
                (int)t->tup.n, d->mac, d->screaming);
     // The prefix fixes a floor of its own; minItems can only raise it.
     if (t->tup.min_items > t->tup.n)
-        sb_fmt(d->b, "%s    if (n < %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
+        sb_fmt(d->b, "%sif (n < %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                t->tup.min_items, d->mac, d->screaming);
     if (t->tup.has_max_items && t->tup.rest != NO_TYPE)
-        sb_fmt(d->b, "%s    if (n > %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
+        sb_fmt(d->b, "%sif (n > %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                t->tup.max_items, d->mac, d->screaming);
     if (t->tup.unique)
-        sb_fmt(d->b, "%s    if (!%S_unique_items(d))\n"
-                     "%s        %S_FAIL(d->p, %S_ERR_DUPLICATE);\n",
+        sb_fmt(d->b, "%sif (!%S_unique_items(d))\n"
+                     "%s    %S_FAIL(d->p, %S_ERR_DUPLICATE);\n",
                ind, d->fn, ind, d->mac, d->screaming);
     sb_cstr(d->b, "#endif\n");
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
@@ -656,14 +656,15 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_cstr(d->b, "#endif\n");
     }
     if (t->st.has_min_props || t->st.has_max_props) {
-        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-        if (t->st.has_min_props)
-            sb_fmt(d->b, "%sif (n_props < %l) %S_FAIL(d->p, %S_ERR_RANGE);\n",
-                   ind, t->st.min_props, d->mac, d->screaming);
+        Sb c = sb_new(d->a);
+        if (t->st.has_min_props) sb_fmt(&c, "n_props < %l", t->st.min_props);
         if (t->st.has_max_props)
-            sb_fmt(d->b, "%sif (n_props > %l) %S_FAIL(d->p, %S_ERR_RANGE);\n",
-                   ind, t->st.max_props, d->mac, d->screaming);
-        sb_cstr(d->b, "#endif\n");
+            sb_fmt(&c, "%sn_props > %l", t->st.has_min_props ? " || " : "",
+                   t->st.max_props);
+        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
+                     "%sif (%S) %S_FAIL(d->p, %S_ERR_RANGE);\n"
+                     "#endif\n",
+               ind, sb_done(&c, d->a), d->mac, d->screaming);
     }
 
     // dependentRequired: one guarded block per dependency, naming it in a comment
