@@ -56,17 +56,18 @@ Performance
 
 Apple M4 Pro, CPU time, minimum over interleaved rounds. Apple clang 17.0.0
 (clang-1700.6.3.2, LLVM 19) built the C and C++ rows; the rest ran on Node
-26.5.0, rustc 1.97.1, CPython 3.14.6 and Go 1.26.4. Time per document, memory
-for the 60 KB one, and the one-off cost of ingesting the schema:
+26.5.0, rustc 1.97.1, CPython 3.14.6 and Go 1.26.4. Per-document figures are
+CPU time; cold is the wall time of a process that execs, ingests the schema,
+decodes the 60 KB document and exits, with nothing subtracted:
 
-                         load     222 B    60 KB     kept   produces
-    schemac                 0    0.17 us    38 us   104 KB   typed structs
-    Ajv (Node)           58 ms   0.66 us   108 us    75 KB   JS objects
-    jsonschema (Rust)   1.5 ms   0.67 us   126 us   403 KB   serde DOM
-    valijson            0.7 ms    2.4 us   274 us   131 KB   RapidJSON DOM
-    fastjsonschema       20 ms    3.4 us   277 us   170 KB   Python dicts
-    RapidJSON SAX            -    2.2 us   487 us        0   yes/no only
-    jsonschema (Python) 0.7 ms     48 us  2747 us   180 KB   Python dicts
+                         cold     222 B    60 KB     kept   produces
+    schemac             2.4 ms   0.17 us    38 us   104 KB   typed structs
+    Ajv (Node)           70 ms   0.66 us   108 us    75 KB   JS objects
+    jsonschema (Rust)   4.7 ms   0.67 us   126 us   403 KB   serde DOM
+    valijson            4.0 ms    2.4 us   274 us   131 KB   RapidJSON DOM
+    fastjsonschema       36 ms    3.4 us   277 us   170 KB   Python dicts
+    RapidJSON SAX       8.1 ms    2.2 us   487 us        0   yes/no only
+    jsonschema (Python)  72 ms     48 us  2747 us   180 KB   Python dicts
 
 Kept is what has to stay live to read the document back: for schemac 44 KB of
 structs plus the 60 KB input buffer its strings point into, for the others the
@@ -77,14 +78,13 @@ response in 3-5 us.
 
 Against other generators, which like schemac turn the schema into code ahead
 of time: quicktype 26.1.0 to C over cJSON, datamodel-code-generator 0.116 to
-pydantic 2.14, whose models build their validators when the generated module
-is imported, and go-jsonschema 0.24.1 to Go structs.
+pydantic 2.14, and go-jsonschema 0.24.1 to Go structs.
 
-                         load     222 B    60 KB     kept
-    schemac                 0    0.17 us    38 us   104 KB
-    datamodel-codegen   108 ms    1.8 us   175 us   316 KB
-    quicktype               0     2.1 us   182 us    19 KB
-    go-jsonschema           0     8.2 us  2369 us   198 KB
+                         cold     222 B    60 KB     kept
+    schemac             2.4 ms   0.17 us    38 us   104 KB
+    datamodel-codegen   156 ms    1.8 us   175 us   316 KB
+    quicktype           2.7 ms    2.1 us   182 us    19 KB
+    go-jsonschema       6.6 ms    8.2 us  2369 us   198 KB
 
 These rows and the rows above accept and reject the same ten test documents.
 quicktype's C models only the two declared members of a tool's inputSchema, so
