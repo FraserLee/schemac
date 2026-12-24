@@ -19,6 +19,8 @@ typedef struct {
 } L;
 
 static TypeId lower(L *l, Json *node, Str path, Str base);
+static void   lower_array(L *l, TypeId id, Json *node, Str path, Str base);
+static void   lower_object(L *l, TypeId id, Json *schema, Str path, Str base);
 
 // --- identifiers -------------------------------------------------------------
 
@@ -185,6 +187,10 @@ static Str doc_of(const Json *schema)
 typedef struct {
     Json    **prop_schema;
     Str      *prop_name;
+    // The base URI in force where each property was found. A member collected
+    // from another document resolves its own references against that
+    // document, not against whichever schema pulled it in.
+    Str      *prop_base;
     int32_t   nprops, cap;
 
     Str      *required;
@@ -194,13 +200,18 @@ typedef struct {
     bool        saw_additional;
 } Acc;
 
-static void acc_put(Acc *acc, Str name, Json *schema)
+static void acc_put(Acc *acc, Str name, Json *schema, Str base)
 {
-    for (int32_t i = 0; i < acc->nprops; i++)
-        if (str_eq(acc->prop_name[i], name)) { acc->prop_schema[i] = schema; return; }
+    for (int32_t i = 0; i < acc->nprops; i++) {
+        if (!str_eq(acc->prop_name[i], name)) continue;
+        acc->prop_schema[i] = schema;
+        acc->prop_base[i]   = base;
+        return;
+    }
     if (acc->nprops == acc->cap) die("object with more than %d properties", acc->cap);
     acc->prop_name[acc->nprops]   = name;
     acc->prop_schema[acc->nprops] = schema;
+    acc->prop_base[acc->nprops]   = base;
     acc->nprops++;
 }
 
@@ -254,7 +265,7 @@ static void collect(L *l, Json *schema, Acc *acc, int depth, Str base)
     Json *props = json_get(schema, S("properties"));
     if (props && props->kind == JSON_OBJ)
         for (int32_t i = 0; i < props->obj.n; i++)
-            acc_put(acc, props->obj.k[i], &props->obj.v[i]);
+            acc_put(acc, props->obj.k[i], &props->obj.v[i], base);
 
     const Json *req = json_get(schema, S("required"));
     if (req && req->kind == JSON_ARR)
@@ -288,6 +299,25 @@ static void lower_enum(L *l, Type *t, const Json *values)
     }
 }
 
+static void lower_array(L *l, TypeId id, Json *node, Str path, Str base)
+{
+    Json  *items = json_get(node, S("items"));
+    TypeId elem  = items ? lower(l, items, path_child(l, path, S("items")), base)
+                         : NO_TYPE;
+    if (elem == NO_TYPE) { // untyped array: keep the bytes
+        elem = ir_add(l->ir, T_RAW);
+        ir_at(l->ir, elem)->path = path_child(l, path, S("items"));
+        ir_at(l->ir, elem)->uses = 1;
+    }
+    const Json *maxi = json_get(node, S("maxItems"));
+    const Json *mini = json_get(node, S("minItems"));
+    Type *t          = ir_at(l->ir, id);
+    t->kind          = T_ARRAY;
+    t->arr.elem      = elem;
+    t->arr.min_items = mini && mini->kind == JSON_NUM ? mini->num.i : 0;
+    t->arr.max_items = maxi && maxi->kind == JSON_NUM ? maxi->num.i : -1;
+}
+
 static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
 {
     // Scratch must be its own arena, not a copy of the persistent one: the
@@ -300,6 +330,7 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
         .reqcap       = 256,
         .prop_schema  = New(&l->scratch, Json *, 256),
         .prop_name    = New(&l->scratch, Str,    256),
+        .prop_base    = New(&l->scratch, Str,    256),
         .required     = New(&l->scratch, Str,    256),
     };
     collect(l, schema, &acc, 0, base);
@@ -344,7 +375,8 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
             .json         = name,
             .cname        = cname_of(l->a, name),
             .doc          = doc_of(sub),
-            .type         = lower(l, sub, path_child(l, path_child(l, path, S("properties")), name), base),
+            .type         = lower(l, sub, path_child(l, path_child(l, path, S("properties")), name),
+                                  acc.prop_base[i]),
             .required     = is_required(&acc, name),
             .nullable     = !l->opts.null_as_absent && schema_is_nullable(sub),
             .deprecated   = flag_is_set(sub, S("deprecated")),
@@ -416,31 +448,52 @@ static void lower_union(L *l, TypeId id, const Json *alts, Str path, Str base)
 
 // A bare `type` array like ["string","integer"] is a union over scalars,
 // discriminated at decode time by the JSON token itself.
-static void lower_type_array(L *l, TypeId id, const Json *types, Str path, Str base)
+static void lower_type_array(L *l, TypeId id, Json *node, const Json *types,
+                             Str path, Str base)
 {
     Variant *vs = New(l->a, Variant, types->arr.n);
     int32_t  n  = 0;
     for (int32_t i = 0; i < types->arr.n; i++) {
-        Str      ty = types->arr.v[i].str;
-        TypeKind k;
-        if      (str_eq(ty, S("null")))    continue;
-        else if (str_eq(ty, S("string")))  k = T_STR;
-        else if (str_eq(ty, S("integer"))) k = T_INT;
-        else if (str_eq(ty, S("number")))  k = T_NUM;
-        else if (str_eq(ty, S("boolean"))) k = T_BOOL;
-        else die("type array containing %.*s is not supported", (int)ty.n, ty.p);
+        Str ty = types->arr.v[i].str;
+        if (str_eq(ty, S("null"))) continue; // nullability, not a variant
 
-        TypeId bt = ir_add(l->ir, k);
-        ir_at(l->ir, bt)->path = path;
+        Str    bpath = path_child(l, path, ty);
+        TypeId bt    = ir_add(l->ir, T_RAW);
+        ir_at(l->ir, bt)->path = bpath;
         ir_at(l->ir, bt)->uses = 1;
+
+        // "object" and "array" mean this same node read as that kind. The
+        // 2020-12 meta-schema says ["object","boolean"]: a schema is either an
+        // object with schema members or a bare true/false.
+        if (str_eq(ty, S("object"))) {
+            lower_object(l, bt, node, bpath, base);
+        } else if (str_eq(ty, S("array"))) {
+            lower_array(l, bt, node, bpath, base);
+        } else {
+            TypeKind k;
+            if      (str_eq(ty, S("string")))  k = T_STR;
+            else if (str_eq(ty, S("integer"))) k = T_INT;
+            else if (str_eq(ty, S("number")))  k = T_NUM;
+            else if (str_eq(ty, S("boolean"))) k = T_BOOL;
+            else die("unknown type %.*s", (int)ty.n, ty.p);
+            ir_at(l->ir, bt)->kind = k;
+            if (k == T_INT || k == T_NUM)
+                ir_at(l->ir, bt)->num.repr = num_repr_of(node, k == T_INT);
+        }
         vs[n++] = (Variant){.type = bt, .cname = ty};
     }
-    if (n == 1) { // e.g. ["string","null"]
+    if (n == 1) { // e.g. ["string","null"], or ["object"]
         Type *only = ir_at(l->ir, vs[0].type);
         Type *t    = ir_at(l->ir, id);
-        TypeKind k = only->kind;
-        *t = (Type){.kind = k, .path = t->path, .uses = t->uses,
-                    .is_def = t->is_def, .name = t->name, .doc = t->doc};
+        Type  keep = *t;
+        *t          = *only;
+        t->path     = keep.path;
+        t->uses     = keep.uses;
+        t->is_def   = keep.is_def;
+        t->name     = keep.name;
+        t->doc      = keep.doc;
+        t->aliases  = keep.aliases;
+        t->n_aliases = keep.n_aliases;
         return;
     }
     Type *t        = ir_at(l->ir, id);
@@ -559,7 +612,7 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
     }
 
     if (ty && ty->kind == JSON_ARR) {
-        lower_type_array(l, id, ty, path, base);
+        lower_type_array(l, id, node, ty, path, base);
         return id;
     }
 
@@ -570,21 +623,7 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
     }
 
     if (type_is(node, S("array"))) {
-        Json  *items = json_get(node, S("items"));
-        TypeId elem  = items ? lower(l, items, path_child(l, path, S("items")), base)
-                             : NO_TYPE;
-        if (elem == NO_TYPE) { // untyped array: keep the bytes
-            elem = ir_add(l->ir, T_RAW);
-            ir_at(l->ir, elem)->path = path_child(l, path, S("items"));
-            ir_at(l->ir, elem)->uses = 1;
-        }
-        const Json *maxi = json_get(node, S("maxItems"));
-        const Json *mini = json_get(node, S("minItems"));
-        Type *t          = ir_at(l->ir, id);
-        t->kind          = T_ARRAY;
-        t->arr.elem      = elem;
-        t->arr.min_items = mini && mini->kind == JSON_NUM ? mini->num.i : 0;
-        t->arr.max_items = maxi && maxi->kind == JSON_NUM ? maxi->num.i : -1;
+        lower_array(l, id, node, path, base);
         return id;
     }
 
@@ -677,10 +716,20 @@ void schema_lower(Ir *ir, Json *root, Str base, Refs *refs, LowerOpts opts)
     }
 
     // A root schema that is itself a type, rather than a bag of definitions.
+    // Its name comes from the last segment of its $id, which is what a reader
+    // would call it: .../2020-12/schema becomes <prefix>Schema.
     if (json_has(root, S("type")) || json_has(root, S("properties")) ||
-        json_has(root, S("anyOf"))) {
+        json_has(root, S("anyOf")) || json_has(root, S("allOf"))) {
         TypeId id = lower(&l, root, S("#"), base);
-        ir_at(ir, id)->is_def = true;
+        Type  *t  = ir_at(ir, id);
+        t->is_def = true;
+        if (t->name.n == 0) {
+            ptrdiff_t cut = base.n;
+            while (cut > 0 && base.p[cut - 1] != '/' && base.p[cut - 1] != ':') cut--;
+            Str leaf = str_cut(base, cut);
+            t->name = leaf.n ? def_cname(a, ir->prefix, leaf)
+                             : str_cat(a, ir->prefix, S("Root"));
+        }
     }
 
     ir_mark_cycles(ir);

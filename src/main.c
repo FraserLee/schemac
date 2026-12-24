@@ -127,6 +127,12 @@ int main(int argc, char **argv)
     Ir   ir   = ir_new(&a, str_from(prefix), 1 << 15);
     Refs refs = refs_new(&a, 1 << 12);
 
+    // This schema is indexed first, so that where several documents declare
+    // the same $dynamicAnchor -- every 2020-12 meta-schema declares "meta" --
+    // a $dynamicRef resolves to this one's.
+    Str base = doc_base(&a, root, path);
+    refs_index(&refs, root, base);
+
     // Documents named with -r are loaded for their $id alone, so that a $ref
     // reaching outside this schema resolves against something local rather
     // than over the network.
@@ -135,8 +141,6 @@ int main(int argc, char **argv)
         Json *doc  = json_parse(&a, text, also[i]);
         refs_index(&refs, doc, doc_base(&a, doc, also[i]));
     }
-    Str base = doc_base(&a, root, path);
-    refs_index(&refs, root, base);
 
     schema_lower(&ir, root, base, &refs, opts);
 

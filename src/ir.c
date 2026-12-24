@@ -222,6 +222,16 @@ static bool wants_name(const Type *t)
     return t->uses >= 2 && t->st.n >= HOIST_MIN_FIELDS;
 }
 
+// Keywords whose next path segment is a member name rather than more
+// structure. Without this, a schema that describes JSON Schema itself -- where
+// "$defs" and "properties" appear as member names -- loses every name it has.
+static bool names_its_children(Str seg)
+{
+    return str_eq(seg, S("properties")) || str_eq(seg, S("$defs")) ||
+           str_eq(seg, S("definitions")) || str_eq(seg, S("patternProperties")) ||
+           str_eq(seg, S("dependentSchemas"));
+}
+
 // Path segments that say how a subschema was reached rather than what it is.
 static bool noise(Str seg)
 {
@@ -268,7 +278,15 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
         for (ptrdiff_t i = path.n; i-- > 0;) {
             if (path.p[i] != '/') continue;
             Str seg = {path.p + i + 1, cut - i - 1};
-            if (seg.n && !noise(seg)) {
+            // A segment introduced by a naming keyword is a member name, so it
+            // is kept however much it looks like a keyword itself.
+            bool named = false;
+            for (ptrdiff_t k = i; k-- > 0;) {
+                if (path.p[k] != '/') continue;
+                named = names_its_children((Str){path.p + k + 1, i - k - 1});
+                break;
+            }
+            if (seg.n && (named || !noise(seg))) {
                 append_pascal(&b, seg);
                 return sb_done(&b, ir->a);
             }
@@ -280,15 +298,31 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
     // with an underscore so the owning definition stays readable.
     ptrdiff_t start = 0;
     int32_t   kept  = 0;
+    bool      after_naming_keyword = false;
     for (ptrdiff_t i = 0; i <= path.n; i++) {
         if (i != path.n && path.p[i] != '/') continue;
         Str seg = {path.p + start, i - start};
         start   = i + 1;
         if (seg.n == 0 || str_eq(seg, S("#"))) continue;
-        if (str_eq(seg, S("items")))      { sb_cstr(&b, "_Item"); kept++; continue; }
-        if (str_eq(seg, S("anyOf")) ||
-            str_eq(seg, S("oneOf")))      { sb_cstr(&b, "_Alt");  kept++; continue; }
-        if (noise(seg)) continue;
+        if (!after_naming_keyword) {
+            if (str_eq(seg, S("items"))) {
+                sb_cstr(&b, "_Item");
+                kept++;
+                after_naming_keyword = false;
+                continue;
+            }
+            if (str_eq(seg, S("anyOf")) || str_eq(seg, S("oneOf"))) {
+                sb_cstr(&b, "_Alt");
+                kept++;
+                after_naming_keyword = false;
+                continue;
+            }
+            if (noise(seg)) {
+                after_naming_keyword = names_its_children(seg);
+                continue;
+            }
+        }
+        after_naming_keyword = names_its_children(seg);
 
         if (kept == 1) sb_ch(&b, '_');
         append_pascal(&b, seg);

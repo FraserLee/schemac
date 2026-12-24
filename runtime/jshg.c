@@ -610,6 +610,7 @@ double jshg_f64(JshgDec *d)
 {
     jshg_ws(d);
     const char *start = d->p;
+    (void)start; // only the validating build reports on it
 
     int neg = 0;
     if (d->p < d->end && *d->p == '-') {

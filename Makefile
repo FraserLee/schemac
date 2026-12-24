@@ -34,8 +34,8 @@ build/test_runtime: tests/test_runtime.c runtime/jshg.c | build
 # real memory bug inside a rejection test reads as a correct rejection.
 check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
 check: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
-check: $(TESTBIN) build/mcp_traffic build/mcp_trusted build/extras
-	@for t in $(TESTBIN) build/mcp_traffic build/mcp_trusted build/extras; do \
+check: $(TESTBIN) build/mcp_traffic build/mcp_trusted build/extras build/meta
+	@for t in $(TESTBIN) build/mcp_traffic build/mcp_trusted build/extras build/meta; do \
 		printf '%-28s' "$$t"; ./$$t || exit 1; done
 
 # The generated code has to be valid, warning-free C23 on a real schema, and it
@@ -48,6 +48,17 @@ build/mcp_traffic: tests/mcp_traffic.c build/mcp.c build/mcp.h
 
 build/ex.c build/ex.h: build/jshg tests/extras.json
 	./build/jshg -p Ex -o build tests/extras.json
+
+# The JSON Schema 2020-12 meta-schema: $id, relative $ref across documents,
+# $dynamicRef, recursion, and a type array naming object.
+META := $(wildcard schemas/json-schema-2020-12/meta-*.json)
+
+build/js.c build/js.h: build/jshg schemas/json-schema-2020-12/schema.json $(META)
+	./build/jshg -p Js -o build $(addprefix -r ,$(META)) \
+		schemas/json-schema-2020-12/schema.json
+
+build/meta: tests/meta.c build/js.c build/js.h
+	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/meta.c build/js.c
 
 build/extras: tests/extras.c build/ex.c build/ex.h
 	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/extras.c build/ex.c
