@@ -23,6 +23,7 @@ typedef enum : uint8_t {
     T_RAW, // opaque JSON, kept as a byte span
     T_ENUM, // closed set of string values
     T_ARRAY,
+    T_TUPLE, // prefixItems: fixed positions, then an optional tail
     T_MAP, // additionalProperties: {schema}
     T_STRUCT,
     T_UNION, // anyOf
@@ -121,6 +122,12 @@ typedef struct {
             Str     *keys; // the branches' combined key universe
             int32_t  n_keys;
         } un;
+
+        struct { // T_TUPLE
+            Field   *fields; // one per prefixItems entry, positional
+            int32_t  n;
+            TypeId   rest; // `items` beyond the prefix, or NO_TYPE
+        } tup;
 
         struct { // T_ARRAY
             TypeId   elem;

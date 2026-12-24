@@ -95,6 +95,7 @@ static int32_t child_count(Ir *ir, TypeId id)
     Type *t = ir_at(ir, id);
     switch (t->kind) {
     case T_STRUCT: return t->st.n + (t->st.extra != NO_TYPE ? 1 : 0);
+    case T_TUPLE:  return t->tup.n + (t->tup.rest != NO_TYPE ? 1 : 0);
     case T_UNION:  return t->un.n;
     case T_ARRAY:  return 1;
     case T_MAP:    return 1;
@@ -107,6 +108,7 @@ static TypeId child_at(Ir *ir, TypeId id, int32_t i)
     Type *t = ir_at(ir, id);
     switch (t->kind) {
     case T_STRUCT: return i < t->st.n ? t->st.fields[i].type : t->st.extra;
+    case T_TUPLE:  return i < t->tup.n ? t->tup.fields[i].type : t->tup.rest;
     case T_UNION:  return t->un.variants[i].type;
     case T_ARRAY:  return t->arr.elem;
     case T_MAP:    return t->map.val;
@@ -198,6 +200,7 @@ static const char *kind_name(TypeKind k)
     case T_RAW:    return "raw";
     case T_ENUM:   return "enum";
     case T_ARRAY:  return "array";
+    case T_TUPLE:  return "tuple";
     case T_MAP:    return "map";
     case T_STRUCT: return "struct";
     case T_UNION:  return "union";
@@ -212,7 +215,9 @@ static bool wants_name(const Type *t)
     // A union carries a tag enum of its own, which has nowhere to live unless
     // the union is named. Enum members share one namespace in C, so every enum
     // is named too and its members are qualified by that name.
-    if (t->kind == T_UNION || t->kind == T_ENUM) return true;
+    // A tuple is a struct in all but syntax, and it needs a name for the same
+    // reason an object with optional members does.
+    if (t->kind == T_UNION || t->kind == T_ENUM || t->kind == T_TUPLE) return true;
     if (t->kind != T_STRUCT) return false;
     // Optional fields need a presence mask, and its bits need names, which an
     // anonymous struct has no way to qualify.
@@ -490,6 +495,18 @@ void ir_dump(Ir *ir, Sb *b)
             }
             break;
         }
+        case T_TUPLE:
+            for (int32_t i = 0; i < t->tup.n; i++) {
+                sb_fmt(b, "      [%d]: ", i);
+                dump_ref(ir, b, t->tup.fields[i].type);
+                sb_ch(b, '\n');
+            }
+            if (t->tup.rest != NO_TYPE) {
+                sb_cstr(b, "      rest: ");
+                dump_ref(ir, b, t->tup.rest);
+                sb_ch(b, '\n');
+            }
+            break;
         case T_ARRAY:
             sb_cstr(b, "      elem: ");
             dump_ref(ir, b, t->arr.elem);

@@ -94,6 +94,26 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
     sb_fmt(n->b, "%s%S_putc(e, '}');\n", ind, n->lower);
 }
 
+static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
+{
+    Type *t    = ir_at(n->ir, id);
+    Str   deep = join(n, "$        ", str_from(ind), (Str){0});
+
+    sb_fmt(n->b, "%s%S_putc(e, '[');\n", ind, n->lower);
+    for (int32_t i = 0; i < t->tup.n; i++) {
+        if (i) sb_fmt(n->b, "%s%S_putc(e, ',');\n", ind, n->lower);
+        encode_value(n, t->tup.fields[i].type,
+                     join(n, "$.@", v, t->tup.fields[i].cname), ind);
+    }
+    if (t->tup.rest != NO_TYPE) {
+        sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.rest.n; i++) {\n", ind, v);
+        sb_fmt(n->b, "%s    %S_putc(e, ',');\n", ind, n->lower);
+        encode_value(n, t->tup.rest, join(n, "$.rest.v[i]", v, (Str){0}), deep.p);
+        sb_fmt(n->b, "%s}\n", ind);
+    }
+    sb_fmt(n->b, "%s%S_putc(e, ']');\n", ind, n->lower);
+}
+
 static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t  = ir_at(n->ir, id);
@@ -198,6 +218,7 @@ static void encode_body(N *n, TypeId id, Str v, const char *ind)
     case T_ENUM:   encode_enum(n, id, v, ind);   return;
     case T_ARRAY:  encode_array(n, id, v, ind);  return;
     case T_MAP:    encode_map(n, id, v, ind);    return;
+    case T_TUPLE:  encode_tuple(n, id, v, ind);  return;
     case T_STRUCT: encode_struct(n, id, v, ind); return;
     case T_UNION:  encode_union(n, id, v, ind);  return;
     default:       encode_leaf(n, id, v, ind);   return;
@@ -212,7 +233,8 @@ static void encode_value(N *n, TypeId id, Str v, const char *ind)
     if (jshg_indirect(n->ir, id)) v = join(n, "(*$)", v, (Str){0});
 
     if (t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
-                      t->kind == T_MAP || t->kind == T_ARRAY)) {
+                      t->kind == T_TUPLE || t->kind == T_MAP ||
+                      t->kind == T_ARRAY)) {
         sb_fmt(n->b, "%s%S(e, &%S);\n", ind, enc_fn(n, id), v);
         return;
     }
@@ -222,7 +244,8 @@ static void encode_value(N *n, TypeId id, Str v, const char *ind)
 static bool has_fn(const Type *t)
 {
     return t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
-                         t->kind == T_MAP || t->kind == T_ARRAY);
+                         t->kind == T_TUPLE || t->kind == T_MAP ||
+                         t->kind == T_ARRAY);
 }
 
 void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)

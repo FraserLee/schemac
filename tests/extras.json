@@ -1,21 +1,212 @@
-{"$defs":{
-  "Labelled": {
-    "description": "Declared members alongside a typed additionalProperties, which MCP has no example of.",
-    "type": "object",
-    "properties": {"name": {"type": "string"}},
-    "required": ["name"],
-    "additionalProperties": {"type": "string"}
-  },
-  "Bounded": {
-    "type": "object",
-    "properties": {
-      "score": {"type": "integer", "minimum": 1, "maximum": 10},
-      "tags":  {"type": "array", "items": {"type": "string"},
-                "minItems": 1, "maxItems": 3},
-      "small": {"type": "integer", "format": "int32"},
-      "when":  {"type": "integer", "format": "unix-time"},
-      "maybe": {"type": ["string", "null"]}
+{
+  "$defs": {
+    "Labelled": {
+      "description": "Declared members alongside a typed additionalProperties, which MCP has no example of.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": {
+        "type": "string"
+      }
     },
-    "required": ["score"]
+    "Bounded": {
+      "type": "object",
+      "properties": {
+        "score": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 3
+        },
+        "small": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "when": {
+          "type": "integer",
+          "format": "unix-time"
+        },
+        "maybe": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "score"
+      ]
+    },
+    "Tuple": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        }
+      ],
+      "items": {
+        "type": "boolean"
+      }
+    },
+    "Patterns": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "patternProperties": {
+        "^x-": {
+          "type": "string"
+        }
+      }
+    },
+    "Negated": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "not": {
+        "required": [
+          "a"
+        ]
+      }
+    },
+    "Contains": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "contains": {
+        "minimum": 5
+      },
+      "minContains": 1,
+      "maxContains": 3
+    },
+    "PropNames": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z]+$"
+      },
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "Uneval": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "NumEnum": {
+      "type": "integer",
+      "enum": [
+        1,
+        2,
+        3
+      ]
+    },
+    "MixedEnum": {
+      "enum": [
+        "a",
+        1,
+        true,
+        null
+      ]
+    },
+    "ConstNum": {
+      "const": 42
+    },
+    "ConstObj": {
+      "const": {
+        "a": 1
+      }
+    },
+    "DepReq": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        }
+      },
+      "dependentRequired": {
+        "a": [
+          "b"
+        ]
+      }
+    },
+    "Bounds": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 10,
+      "multipleOf": 0.5
+    },
+    "Strs": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8,
+      "pattern": "^a"
+    },
+    "Content": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "contentMediaType": "image/png"
+    },
+    "Cond": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "x"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "xdata": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "xdata"
+        ]
+      },
+      "else": {
+        "properties": {
+          "ydata": {
+            "type": "integer"
+          }
+        }
+      }
+    }
   }
-}}
+}

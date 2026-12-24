@@ -131,8 +131,75 @@ static void test_absent_null_and_value(void)
     }
 }
 
+// --- 2020-12 keywords --------------------------------------------------------
+
+static int streq(ExStr s, const char *want)
+{
+    return s.n == strlen(want) && memcmp(s.p, want, s.n) == 0;
+}
+
+static void test_tuple(void)
+{
+    // prefixItems fixes the leading positions; `items` types what follows.
+    LOAD("[\"head\",7,true,false]");
+
+    ExTuple v = {0};
+    ex_decode_tuple(buf, len, &perm, &scratch, &v);
+    CHECK(streq(v._0, "head"));
+    CHECK(v._1 == 7);
+    CHECK(v.rest.n == 2);
+    CHECK(v.rest.v[0] == 1);
+    CHECK(v.rest.v[1] == 0);
+
+    size_t need = ex_encode_tuple(&v, out, sizeof out);
+    out[need] = 0;
+    CHECK(strcmp(out, "[\"head\",7,true,false]") == 0);
+
+    // The fixed positions are not optional.
+    REJECTS(({
+        ExArena p2 = {.beg = perm_mem, .end = perm_mem + sizeof perm_mem};
+        ExArena s2 = {.beg = scratch_mem, .end = scratch_mem + sizeof scratch_mem};
+        const char *short_tuple = "[\"head\"]";
+        size_t n = strlen(short_tuple);
+        memcpy(buf, short_tuple, n + 1);
+        ExTuple bad = {0};
+        ex_decode_tuple(buf, n, &p2, &s2, &bad);
+    }));
+    CHECK(last_err == EX_ERR_MISSING);
+}
+
+static void test_pattern_properties(void)
+{
+    // patternProperties types members the schema does not name one by one.
+    LOAD("{\"id\":\"a\",\"x-trace\":\"t\"}");
+
+    ExPatterns v = {0};
+    ex_decode_patterns(buf, len, &perm, &scratch, &v);
+    CHECK(streq(v.id, "a"));
+    CHECK(v.extra.n == 1);
+    CHECK(strcmp(v.extra.v[0].k.p, "x-trace") == 0);
+    CHECK(strcmp(v.extra.v[0].v.p, "t") == 0);
+}
+
+static void test_conditional_members_are_optional(void)
+{
+    // then/else cannot make a struct conditional, so their members join as
+    // optional and the condition stays a validation matter.
+    LOAD("{\"kind\":\"x\",\"xdata\":\"here\"}");
+
+    ExCond v = {0};
+    ex_decode_cond(buf, len, &perm, &scratch, &v);
+    CHECK(streq(v.kind, "x"));
+    CHECK(v.present & EX_COND_HAS_XDATA);
+    CHECK(!(v.present & EX_COND_HAS_YDATA));
+    CHECK(streq(v.xdata, "here"));
+}
+
 int main(void)
 {
+    test_tuple();
+    test_pattern_properties();
+    test_conditional_members_are_optional();
     test_typed_extras();
     test_bounds_and_widths();
     test_absent_null_and_value();

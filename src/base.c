@@ -172,6 +172,16 @@ Str read_file(Arena *a, const char *path)
 
 // --- diagnostics -------------------------------------------------------------
 
+void warn(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    fputs("jshg: warning: ", stderr);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+}
+
 [[noreturn]] void die(const char *fmt, ...)
 {
     va_list ap;

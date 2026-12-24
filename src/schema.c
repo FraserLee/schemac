@@ -198,6 +198,10 @@ typedef struct {
 
     const Json *additional; // last additionalProperties seen
     bool        saw_additional;
+
+    Json       *pattern_value; // the first patternProperties value schema
+    Str         pattern_base;
+    int32_t     n_patterns;
 } Acc;
 
 static void acc_put(Acc *acc, Str name, Json *schema, Str base)
@@ -223,7 +227,10 @@ static void acc_require(Acc *acc, Str name)
     acc->required[acc->nreq++] = name;
 }
 
-static void collect(L *l, Json *schema, Acc *acc, int depth, Str base)
+// `conditional` means the members found here belong to a branch that may not
+// apply, so they join as optional however that branch marks them.
+static void collect(L *l, Json *schema, Acc *acc, int depth, Str base,
+                    bool conditional)
 {
     if (depth > 64) die("subschemas nested too deep");
 
@@ -235,19 +242,19 @@ static void collect(L *l, Json *schema, Acc *acc, int depth, Str base)
     if (ref && ref->kind == JSON_STR) {
         Str   inner;
         Json *target = refs_find(l->refs, ref->str, base, &inner);
-        collect(l, target, acc, depth + 1, inner);
+        collect(l, target, acc, depth + 1, inner, conditional);
     }
     const Json *dref = json_get(schema, S("$dynamicRef"));
     if (dref && dref->kind == JSON_STR) {
         Str   inner;
         Json *target = refs_find_dynamic(l->refs, dref->str, &inner);
-        collect(l, target, acc, depth + 1, inner.n ? inner : base);
+        collect(l, target, acc, depth + 1, inner.n ? inner : base, conditional);
     }
 
     const Json *all = json_get(schema, S("allOf"));
     if (all && all->kind == JSON_ARR)
         for (int32_t i = 0; i < all->arr.n; i++)
-            collect(l, &all->arr.v[i], acc, depth + 1, base);
+            collect(l, &all->arr.v[i], acc, depth + 1, base, conditional);
 
     // then/else and dependentSchemas describe shapes a document may also have.
     // A generated struct cannot be conditional, so their members are merged in
@@ -255,12 +262,12 @@ static void collect(L *l, Json *schema, Acc *acc, int depth, Str base)
     for (int pass = 0; pass < 2; pass++) {
         const Json *branch = json_get(schema, pass ? S("else") : S("then"));
         if (branch && branch->kind == JSON_OBJ)
-            collect(l, (Json *)branch, acc, depth + 1, base);
+            collect(l, (Json *)branch, acc, depth + 1, base, true);
     }
     Json *deps = json_get(schema, S("dependentSchemas"));
     if (deps && deps->kind == JSON_OBJ)
         for (int32_t i = 0; i < deps->obj.n; i++)
-            collect(l, &deps->obj.v[i], acc, depth + 1, base);
+            collect(l, &deps->obj.v[i], acc, depth + 1, base, true);
 
     Json *props = json_get(schema, S("properties"));
     if (props && props->kind == JSON_OBJ)
@@ -268,12 +275,25 @@ static void collect(L *l, Json *schema, Acc *acc, int depth, Str base)
             acc_put(acc, props->obj.k[i], &props->obj.v[i], base);
 
     const Json *req = json_get(schema, S("required"));
-    if (req && req->kind == JSON_ARR)
+    if (req && req->kind == JSON_ARR && !conditional)
         for (int32_t i = 0; i < req->arr.n; i++)
             if (req->arr.v[i].kind == JSON_STR) acc_require(acc, req->arr.v[i].str);
 
     const Json *ap = json_get(schema, S("additionalProperties"));
-    if (ap) { acc->additional = ap; acc->saw_additional = true; }
+    if (ap) {
+        acc->additional = ap;
+        acc->saw_additional = true;
+    }
+
+    // patternProperties types members the schema does not name individually.
+    // Matching the pattern needs a regex, which this does not have, so the
+    // members land with the undeclared ones and keep their declared value type.
+    Json *pp = json_get(schema, S("patternProperties"));
+    if (pp && pp->kind == JSON_OBJ && pp->obj.n > 0) {
+        acc->pattern_value = &pp->obj.v[0];
+        acc->pattern_base  = base;
+        acc->n_patterns   += pp->obj.n;
+    }
 }
 
 static bool is_required(const Acc *acc, Str name)
@@ -285,6 +305,16 @@ static bool is_required(const Acc *acc, Str name)
 
 // --- lowering ----------------------------------------------------------------
 
+// An enum of strings becomes a C enum. Anything else -- numbers, mixed kinds --
+// leaves the type to `type` and stays a validation matter, because there is no
+// C type whose values are "1, 2 or 3".
+static bool all_strings(const Json *values)
+{
+    for (int32_t i = 0; i < values->arr.n; i++)
+        if (values->arr.v[i].kind != JSON_STR) return false;
+    return true;
+}
+
 static void lower_enum(L *l, Type *t, const Json *values)
 {
     t->kind     = T_ENUM;
@@ -293,14 +323,54 @@ static void lower_enum(L *l, Type *t, const Json *values)
     t->en.values= New(l->a, Str, t->en.n);
     for (int32_t i = 0; i < values->arr.n; i++) {
         const Json *v = &values->arr.v[i];
-        if (v->kind != JSON_STR) die("only string enums are supported");
+
         t->en.values[i] = v->str;
         t->en.names[i]  = enum_member_name(l->a, v->str);
     }
 }
 
+static void lower_tuple(L *l, TypeId id, Json *node, Json *prefix, Str path,
+                        Str base)
+{
+    Field *fields = New(l->a, Field, prefix->arr.n);
+    for (int32_t i = 0; i < prefix->arr.n; i++) {
+        Sb b = sb_new(l->a);
+        sb_ch(&b, '_');
+        sb_i64(&b, i);
+        Str name = sb_done(&b, l->a);
+        fields[i] = (Field){
+            .json     = name,
+            .cname    = name,
+            .doc      = doc_of(&prefix->arr.v[i]),
+            .type     = lower(l, &prefix->arr.v[i],
+                              path_index(l, path_child(l, path, S("prefixItems")), i),
+                              base),
+            .required = true,
+        };
+    }
+
+    // `items` applies to whatever follows the prefix; `false` there means the
+    // tuple is exactly this long.
+    Json  *items = json_get(node, S("items"));
+    TypeId rest  = NO_TYPE;
+    if (items && !(items->kind == JSON_BOOL && !items->boolean))
+        rest = lower(l, items, path_child(l, path, S("items")), base);
+
+    Type *t      = ir_at(l->ir, id);
+    t->kind      = T_TUPLE;
+    t->tup.fields = fields;
+    t->tup.n     = prefix->arr.n;
+    t->tup.rest  = rest;
+}
+
 static void lower_array(L *l, TypeId id, Json *node, Str path, Str base)
 {
+    Json *prefix = json_get(node, S("prefixItems"));
+    if (prefix && prefix->kind == JSON_ARR && prefix->arr.n > 0) {
+        lower_tuple(l, id, node, prefix, path, base);
+        return;
+    }
+
     Json  *items = json_get(node, S("items"));
     TypeId elem  = items ? lower(l, items, path_child(l, path, S("items")), base)
                          : NO_TYPE;
@@ -333,10 +403,19 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
         .prop_base    = New(&l->scratch, Str,    256),
         .required     = New(&l->scratch, Str,    256),
     };
-    collect(l, schema, &acc, 0, base);
+    collect(l, schema, &acc, 0, base, false);
 
     bool open_bag = false, closed = false;
     TypeId extra  = NO_TYPE;
+
+    if (acc.pattern_value) {
+        if (acc.n_patterns > 1)
+            warn("%.*s: %d patternProperties, so undeclared members take the "
+                 "first one's type", (int)path.n, path.p, acc.n_patterns);
+        extra = lower(l, acc.pattern_value,
+                      path_child(l, path, S("patternProperties")),
+                      acc.pattern_base);
+    }
     if (acc.saw_additional) {
         const Json *ap = acc.additional;
         if (ap->kind == JSON_BOOL)      { open_bag = ap->boolean; closed = !ap->boolean; }
@@ -584,19 +663,36 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
     const Json *oneof = json_get(node, S("oneOf"));
     const Json *ty    = json_get(node, S("type"));
 
-    if (cst && cst->kind == JSON_STR) {
-        // A const string is a one-member enum, which keeps it usable as a
-        // discriminator rather than erasing it to a plain string.
-        Type *t      = ir_at(l->ir, id);
-        t->kind      = T_ENUM;
-        t->en.n      = 1;
-        t->en.values = New(l->a, Str, 1);
-        t->en.names  = New(l->a, Str, 1);
-        t->en.values[0] = cst->str;
-        t->en.names[0]  = enum_member_name(l->a, cst->str);
-        return id;
+    if (cst) {
+        Type *t = ir_at(l->ir, id);
+        switch (cst->kind) {
+        case JSON_STR:
+            // A const string is a one-member enum, which keeps it usable as a
+            // discriminator rather than erasing it to a plain string.
+            t->kind         = T_ENUM;
+            t->en.n         = 1;
+            t->en.values    = New(l->a, Str, 1);
+            t->en.names     = New(l->a, Str, 1);
+            t->en.values[0] = cst->str;
+            t->en.names[0]  = enum_member_name(l->a, cst->str);
+            return id;
+        case JSON_NUM:
+            t->kind        = cst->is_int ? T_INT : T_NUM;
+            t->num.repr    = num_repr_of(node, cst->is_int);
+            t->num.has_min = t->num.has_max = true;
+            t->num.min = t->num.max = cst->num.f;
+            return id;
+        case JSON_BOOL:
+            t->kind = T_BOOL;
+            return id;
+        default:
+            // A const object, array or null carries no information worth a
+            // field of its own; the bytes are kept so it can be echoed.
+            t->kind = T_RAW;
+            return id;
+        }
     }
-    if (en && en->kind == JSON_ARR && en->arr.n > 0) {
+    if (en && en->kind == JSON_ARR && en->arr.n > 0 && all_strings(en)) {
         lower_enum(l, ir_at(l->ir, id), en);
         return id;
     }
@@ -622,7 +718,7 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
         return id;
     }
 
-    if (type_is(node, S("array"))) {
+    if (type_is(node, S("array")) || json_has(node, S("prefixItems"))) {
         lower_array(l, id, node, path, base);
         return id;
     }

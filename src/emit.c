@@ -177,10 +177,12 @@ static void emit_ref(E *e, TypeId id, const char *indent)
         sb_fmt(&e->b, "%s}", indent);
         return;
     }
+    case T_TUPLE:
     case T_ENUM:
     case T_UNION:
         die("%s %.*s should have been named",
-            t->kind == T_ENUM ? "enum" : "union", (int)t->path.n, t->path.p);
+            t->kind == T_ENUM ? "enum" : t->kind == T_TUPLE ? "tuple" : "union",
+            (int)t->path.n, t->path.p);
     }
 }
 
@@ -319,6 +321,31 @@ static void emit_enum(E *e, TypeId id)
     sb_fmt(&e->b, "} %S;\n\n", t->name);
 }
 
+// prefixItems: fixed positions, then whatever `items` allows after them.
+static void emit_tuple(E *e, TypeId id)
+{
+    Type *t = ir_at(e->ir, id);
+    emit_doc(e, t->doc, "");
+    sb_fmt(&e->b, "struct %S {\n", t->name);
+    for (int32_t i = 0; i < t->tup.n; i++) {
+        Field *f = &t->tup.fields[i];
+        if (f->doc.n) {
+            sb_ch(&e->b, '\n');
+            emit_doc(e, f->doc, "    ");
+        }
+        sb_cstr(&e->b, "    ");
+        emit_ref(e, f->type, "    ");
+        sb_fmt(&e->b, " %s%S;\n", jshg_indirect(e->ir, f->type) ? "*" : "", f->cname);
+    }
+    if (t->tup.rest != NO_TYPE) {
+        sb_cstr(&e->b, "\n    // members beyond the fixed positions\n    struct { ");
+        emit_ref(e, t->tup.rest, "    ");
+        sb_fmt(&e->b, " %s*v; uint32_t n; } rest;\n",
+               jshg_indirect(e->ir, t->tup.rest) ? "*" : "");
+    }
+    sb_cstr(&e->b, "};\n\n");
+}
+
 static void emit_slice(E *e, TypeId id)
 {
     Type *t = ir_at(e->ir, id);
@@ -348,6 +375,10 @@ static void emit_deps(E *e, TypeId id)
         for (int32_t i = 0; i < t->st.n; i++) emit_deps(e, t->st.fields[i].type);
         emit_deps(e, t->st.extra);
         return;
+    case T_TUPLE:
+        for (int32_t i = 0; i < t->tup.n; i++) emit_deps(e, t->tup.fields[i].type);
+        emit_deps(e, t->tup.rest);
+        return;
     case T_UNION:
         for (int32_t i = 0; i < t->un.n; i++) emit_deps(e, t->un.variants[i].type);
         return;
@@ -376,6 +407,11 @@ static void emit_def(E *e, TypeId id)
     case T_UNION:
         for (int32_t i = 0; i < t->un.n; i++) emit_deps(e, t->un.variants[i].type);
         emit_union(e, id);
+        return;
+    case T_TUPLE:
+        for (int32_t i = 0; i < t->tup.n; i++) emit_deps(e, t->tup.fields[i].type);
+        emit_deps(e, t->tup.rest);
+        emit_tuple(e, id);
         return;
     case T_MAP:
         emit_deps(e, t->map.val);
@@ -509,7 +545,7 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->name.n) continue;
-        if (t->kind == T_STRUCT || t->kind == T_UNION ||
+        if (t->kind == T_STRUCT || t->kind == T_UNION || t->kind == T_TUPLE ||
             t->kind == T_MAP || t->kind == T_ARRAY)
             sb_fmt(&e.b, "typedef struct %S %S;\n", t->name, t->name);
     }
@@ -530,7 +566,7 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !t->name.n) continue;
-        if (t->kind != T_STRUCT && t->kind != T_UNION &&
+        if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
             t->kind != T_MAP && t->kind != T_ARRAY) continue;
         sb_fmt(&e.b, "void %S_decode_%S(char *buf, size_t n,\n"
                      "        %SArena *perm, %SArena *scratch, %S *out);\n",
@@ -544,7 +580,7 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !t->name.n) continue;
-        if (t->kind != T_STRUCT && t->kind != T_UNION &&
+        if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
             t->kind != T_MAP && t->kind != T_ARRAY) continue;
         sb_fmt(&e.b, "size_t %S_encode_%S(const %S *v, char *out, size_t cap);\n",
                jshg_snake(a, ir->prefix), jshg_snake(a, jshg_bare(ir, t->name)),

@@ -139,6 +139,49 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s}\n", ind);
 }
 
+// prefixItems decode positionally; anything after the prefix, if `items`
+// allows it, goes to the tail.
+static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
+{
+    Type *t    = ir_at(d->ir, id);
+    Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
+
+    sb_fmt(d->b, "%s{\n", ind);
+    sb_fmt(d->b, "%s    uint32_t n = %S_count(d);\n", ind, d->lower);
+    sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
+    sb_fmt(d->b, "%s    if (n < %d) %S_FAIL(d->p, %S_ERR_MISSING);\n", ind,
+           (int)t->tup.n, d->screaming, d->screaming);
+    if (t->tup.rest == NO_TYPE)
+        sb_fmt(d->b, "%s    if (n > %d) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
+               (int)t->tup.n, d->screaming, d->screaming);
+    sb_cstr(d->b, "#endif\n");
+    sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s    %S_byte(d, '[');\n", ind, d->lower);
+
+    for (int32_t i = 0; i < t->tup.n; i++) {
+        if (i) sb_fmt(d->b, "%s    %S_byte(d, ',');\n", ind, d->lower);
+        decode_into(d, t->tup.fields[i].type,
+                    fmt(d, "$.@", lv, t->tup.fields[i].cname), deep.p);
+        sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
+    }
+
+    if (t->tup.rest != NO_TYPE) {
+        sb_fmt(d->b, "%s    %S.rest.n = n - %d;\n", ind, lv, (int)t->tup.n);
+        sb_fmt(d->b, "%s    %S.rest.v = %S.rest.n ? %S_NEW(d->perm,"
+                     " typeof(*%S.rest.v), %S.rest.n) : NULL;\n",
+               ind, lv, lv, d->screaming, lv, lv);
+        sb_fmt(d->b, "%s    for (uint32_t i = 0; i < %S.rest.n; i++) {\n", ind, lv);
+        sb_fmt(d->b, "%s        %S_byte(d, ',');\n", ind, d->lower);
+        decode_into(d, t->tup.rest, fmt(d, "$.rest.v[i]", lv, (Str){0}),
+                    fmt(d, "$        ", str_from(ind), (Str){0}).p);
+        sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
+        sb_fmt(d->b, "%s    }\n", ind);
+    }
+
+    sb_fmt(d->b, "%s    %S_byte(d, ']');\n", ind, d->lower);
+    sb_fmt(d->b, "%s}\n", ind);
+}
+
 static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
@@ -514,6 +557,9 @@ static void decode_body(D *d, TypeId id, Str lv, const char *ind)
     case T_MAP:
         decode_map(d, id, lv, ind);
         return;
+    case T_TUPLE:
+        decode_tuple(d, id, lv, ind);
+        return;
     case T_STRUCT:
         decode_struct_body(d, id, lv, ind);
         return;
@@ -541,7 +587,8 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind)
     }
 
     if (t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
-                      t->kind == T_MAP || t->kind == T_ARRAY)) {
+                      t->kind == T_TUPLE || t->kind == T_MAP ||
+                      t->kind == T_ARRAY)) {
         sb_fmt(d->b, "%s%S(d, &%S);\n", ind, dec_fn(d, id), lv);
         return;
     }
@@ -559,7 +606,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->name.n) continue;
-        if (t->kind != T_STRUCT && t->kind != T_UNION &&
+        if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
             t->kind != T_MAP && t->kind != T_ARRAY) continue;
         sb_fmt(b, "static void %S(%SDec *d, %S *out);\n", dec_fn(&d, id),
                ir->prefix, t->name);
@@ -569,7 +616,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->name.n) continue;
-        if (t->kind != T_STRUCT && t->kind != T_UNION &&
+        if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
             t->kind != T_MAP && t->kind != T_ARRAY) continue;
 
         sb_fmt(b, "static void %S(%SDec *d, %S *out)\n{\n", dec_fn(&d, id),
@@ -583,7 +630,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !t->name.n) continue;
-        if (t->kind != T_STRUCT && t->kind != T_UNION &&
+        if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
             t->kind != T_MAP && t->kind != T_ARRAY) continue;
 
         sb_fmt(b, "void %S_decode_%S(char *buf, size_t n,\n"

@@ -63,7 +63,7 @@ static unsigned tokens_of(Ir *ir, TypeId id, int depth)
     Type *t = ir_at(ir, id);
     switch (t->kind) {
     case T_STRUCT: case T_MAP:            return TOK_OBJ;
-    case T_ARRAY:                         return TOK_ARR;
+    case T_ARRAY: case T_TUPLE:           return TOK_ARR;
     case T_STR: case T_BYTES: case T_ENUM:return TOK_STR;
     case T_INT: case T_NUM:               return TOK_NUM;
     case T_BOOL:                          return TOK_BOOL;
