@@ -56,6 +56,9 @@ void schemac_comment   (Sb *b, Str text);
 // values.
 Str  schemac_json      (Arena *a, Str text);
 
+// The pointer p of a "(*p)" lvalue, or an empty Str for any other lvalue.
+Str  schemac_deref (Str lv);
+
 void emit_decoders  (Ir *ir, Arena *a, Sb *b);
 void emit_encoders  (Ir *ir, Arena *a, Sb *b);
 

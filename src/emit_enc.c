@@ -24,6 +24,13 @@ static Str join(N *n, const char *f, Str x, Str y)
     return sb_done(&b, n->a);
 }
 
+// Members of a "(*p)" lvalue are spelled p->m; of any other, v.m.
+static Str dot(N *n, Str v)
+{
+    Str p = schemac_deref(v);
+    return p.n ? join(n, "$->", p, (Str){0}) : join(n, "$.", v, (Str){0});
+}
+
 static Str enc_fn(N *n, TypeId id)
 {
     return join(n, "$_enc_@", n->fn, schemac_bare(n->ir, ir_at(n->ir, id)->name));
@@ -114,28 +121,30 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
 
 static void encode_array(N *n, TypeId id, Str v, const char *ind)
 {
-    Type *t = ir_at(n->ir, id);
+    Type *t    = ir_at(n->ir, id);
+    Str   m    = dot(n, v);
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '[');\n", ind, n->fn);
-    sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, v);
+    sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sn; i++) {\n", ind, m);
     sb_fmt(n->b, "%s    %S_enc_next(e, i == 0);\n", ind, n->fn);
-    encode_value(n, t->arr.elem, join(n, "$.v[i]", v, (Str){0}), deep.p);
+    encode_value(n, t->arr.elem, join(n, "$v[i]", m, (Str){0}), deep.p);
     sb_fmt(n->b, "%s}\n", ind);
     sb_fmt(n->b, "%s%S_enc_close(e, ']');\n", ind, n->fn);
 }
 
 static void encode_map(N *n, TypeId id, Str v, const char *ind)
 {
-    Type *t = ir_at(n->ir, id);
+    Type *t    = ir_at(n->ir, id);
+    Str   m    = dot(n, v);
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->fn);
-    sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, v);
+    sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sn; i++) {\n", ind, m);
     sb_fmt(n->b, "%s    %S_enc_next(e, i == 0);\n", ind, n->fn);
-    sb_fmt(n->b, "%s    %S_enc_cstr(e, %S.v[i].k);\n", ind, n->fn, v);
+    sb_fmt(n->b, "%s    %S_enc_cstr(e, %Sv[i].k);\n", ind, n->fn, m);
     sb_fmt(n->b, "%s    %S_enc_colon(e);\n", ind, n->fn);
-    encode_value(n, t->map.val, join(n, "$.v[i].v", v, (Str){0}), deep.p);
+    encode_value(n, t->map.val, join(n, "$v[i].v", m, (Str){0}), deep.p);
     sb_fmt(n->b, "%s}\n", ind);
     sb_fmt(n->b, "%s%S_enc_close(e, '}');\n", ind, n->fn);
 }
@@ -143,18 +152,19 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
 static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t    = ir_at(n->ir, id);
+    Str   m    = dot(n, v);
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '[');\n", ind, n->fn);
     for (int32_t i = 0; i < t->tup.n; i++) {
         sb_fmt(n->b, "%s%S_enc_next(e, %d);\n", ind, n->fn, i == 0);
         encode_value(n, t->tup.fields[i].type,
-                     join(n, "$.@", v, t->tup.fields[i].cname), ind);
+                     join(n, "$@", m, t->tup.fields[i].cname), ind);
     }
     if (t->tup.rest != NO_TYPE) {
-        sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.rest.n; i++) {\n", ind, v);
+        sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
         sb_fmt(n->b, "%s    %S_enc_next(e, 0);\n", ind, n->fn);
-        encode_value(n, t->tup.rest, join(n, "$.rest.v[i]", v, (Str){0}), deep.p);
+        encode_value(n, t->tup.rest, join(n, "$rest.v[i]", m, (Str){0}), deep.p);
         sb_fmt(n->b, "%s}\n", ind);
     }
     sb_fmt(n->b, "%s%S_enc_close(e, ']');\n", ind, n->fn);
@@ -163,6 +173,7 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
 static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t    = ir_at(n->ir, id);
+    Str   m    = dot(n, v);
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->fn);
@@ -181,17 +192,17 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         // A null span pointer means absent; a non-null empty span means present. Check
         // the null bit for nullable members.
         if (!f->required && !at)
-            sb_fmt(n->b, "%sif (%S.has.%S) {\n", ind, v, f->cname);
+            sb_fmt(n->b, "%sif (%Shas.%S) {\n", ind, m, f->cname);
         else if (!f->required && f->nullable)
-            sb_fmt(n->b, "%sif (%S.%S%s || %S.is_null.%S) {\n", ind, v,
-                   f->cname, at, v, f->cname);
+            sb_fmt(n->b, "%sif (%S%S%s || %Sis_null.%S) {\n", ind, m,
+                   f->cname, at, m, f->cname);
         else if (!f->required)
-            sb_fmt(n->b, "%sif (%S.%S%s) {\n", ind, v, f->cname, at);
+            sb_fmt(n->b, "%sif (%S%S%s) {\n", ind, m, f->cname, at);
 
         // Reject null required values rather than emitting empty strings.
         if (f->required && at) {
-            sb_fmt(n->b, "%sif (!%S.%S%s", ind, v, f->cname, at);
-            if (f->nullable) sb_fmt(n->b, " && !%S.is_null.%S", v, f->cname);
+            sb_fmt(n->b, "%sif (!%S%S%s", ind, m, f->cname, at);
+            if (f->nullable) sb_fmt(n->b, " && !%Sis_null.%S", m, f->cname);
             sb_fmt(n->b, ")\n%s    %S_ENC_FAIL(\"", ind, n->mac);
             // Report the key alone for unnamed inline structs.
             if (t->name.n) sb_fmt(n->b, "%Q.", schemac_bare(n->ir, t->name));
@@ -209,10 +220,10 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                key, (int)key.n + 2);
         sb_fmt(n->b, "%S%S_enc_colon(e);\n", inner, n->fn);
 
-        Str member = join(n, "$.@", v, f->cname);
+        Str member = join(n, "$@", m, f->cname);
         if (f->nullable) {
             // Brace composite encoders so else guards every emitted statement.
-            sb_fmt(n->b, "%Sif (%S.is_null.%S) {\n", inner, v, f->cname);
+            sb_fmt(n->b, "%Sif (%Sis_null.%S) {\n", inner, m, f->cname);
             sb_fmt(n->b, "%S    %S_put(e, \"null\", 4);\n", inner, n->fn);
             sb_fmt(n->b, "%S} else {\n", inner);
             encode_value(n, f->type, member, deep.p);
@@ -225,17 +236,17 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     }
 
     if (t->st.extra != NO_TYPE) {
-        sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.extra.n; i++) {\n", ind, v);
+        sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sextra.n; i++) {\n", ind, m);
         // Under validation, reject extra keys that duplicate declared keys. This costs
         // O(extras * declared keys); enc_raw_except instead skips declared keys for
         // keep_raw.
         if (t->st.n) sb_cstr(n->b, "#if SCHEMAC_VALIDATE\n");
         for (int32_t f = 0; f < t->st.n; f++)
-            sb_fmt(n->b, "%s    if (strcmp(%S.extra.v[i].k, \"%Q\") == 0)\n"
-                         "%s        %S_ENC_FAIL(%S.extra.v[i].k,"
+            sb_fmt(n->b, "%s    if (strcmp(%Sextra.v[i].k, \"%Q\") == 0)\n"
+                         "%s        %S_ENC_FAIL(%Sextra.v[i].k,"
                          " %S_ERR_DUPLICATE);\n",
-                   ind, v, t->st.fields[f].json,
-                   ind, n->mac, v, n->screaming);
+                   ind, m, t->st.fields[f].json,
+                   ind, n->mac, m, n->screaming);
         if (t->st.n) sb_cstr(n->b, "#endif\n");
         if (track_first) {
             sb_fmt(n->b, "%s    if (!first) %S_putc(e, ',');\n", ind, n->fn);
@@ -243,9 +254,9 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         } else if (t->st.n) {
             sb_fmt(n->b, "%s    %S_putc(e, ',');\n", ind, n->fn);
         }
-        sb_fmt(n->b, "%s    %S_enc_cstr(e, %S.extra.v[i].k);\n", ind, n->fn, v);
+        sb_fmt(n->b, "%s    %S_enc_cstr(e, %Sextra.v[i].k);\n", ind, n->fn, m);
         sb_fmt(n->b, "%s    %S_enc_colon(e);\n", ind, n->fn);
-        encode_value(n, t->st.extra, join(n, "$.extra.v[i].v", v, (Str){0}),
+        encode_value(n, t->st.extra, join(n, "$extra.v[i].v", m, (Str){0}),
                      deep.p);
         sb_fmt(n->b, "%s}\n", ind);
     }
@@ -260,9 +271,9 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         for (int32_t i = 0; i < t->st.n; i++)
             sb_fmt(n->b, "%s%d", i ? ", " : "", (int)t->st.fields[i].json.n);
         sb_fmt(n->b, "%s};\n", t->st.n ? "" : "0");
-        sb_fmt(n->b, "%s%S_enc_raw_except(e, %S.raw, declared, declared_n, %d,"
+        sb_fmt(n->b, "%s%S_enc_raw_except(e, %Sraw, declared, declared_n, %d,"
                      " &first);\n",
-               ind, n->fn, v, (int)t->st.n);
+               ind, n->fn, m, (int)t->st.n);
     }
 
     sb_fmt(n->b, "%s%S_enc_close(e, '}');\n", ind, n->fn);
@@ -271,18 +282,19 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 static void encode_union(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t  = ir_at(n->ir, id);
+    Str   m  = dot(n, v);
     Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
 
     Str body = str_from(ind);
     Str deep = join(n, "$        ", body, (Str){0});
 
-    sb_fmt(n->b, "%Sswitch (%S.kind) {\n", body, v);
+    sb_fmt(n->b, "%Sswitch (%Skind) {\n", body, m);
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *var = &t->un.variants[i];
         sb_fmt(n->b, "%Scase %S%S_%S:\n", body, n->tag, up,
                schemac_screaming(n->a, var->cname));
         encode_value(n, var->type,
-                     join(n, "$.@", v, schemac_snake(n->a, var->cname)), deep.p);
+                     join(n, "$@", m, schemac_snake(n->a, var->cname)), deep.p);
         sb_fmt(n->b, "%S    break;\n", body);
     }
     // Use the union type name in diagnostics; inline names encode the parent and
@@ -317,7 +329,9 @@ static void encode_value(N *n, TypeId id, Str v, const char *ind)
     if (schemac_indirect(n->ir, id)) v = join(n, "(*$)", v, (Str){0});
 
     if (schemac_has_fn(t)) {
-        sb_fmt(n->b, "%s%S(e, &%S);\n", ind, enc_fn(n, id), v);
+        Str p = schemac_deref(v);
+        sb_fmt(n->b, "%s%S(e, %S);\n", ind, enc_fn(n, id),
+               p.n ? p : join(n, "&$", v, (Str){0}));
         return;
     }
     encode_body(n, id, v, ind);

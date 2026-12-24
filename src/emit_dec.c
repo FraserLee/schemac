@@ -19,6 +19,17 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind);
 
 // --- helpers -----------------------------------------------------------------
 
+Str schemac_deref(Str lv)
+{
+    if (lv.n < 4 || lv.p[0] != '(' || lv.p[1] != '*') return (Str){0};
+    int32_t depth = 0;
+    for (ptrdiff_t i = 0; i < lv.n; i++) {
+        depth += (lv.p[i] == '(') - (lv.p[i] == ')');
+        if (!depth) return i == lv.n - 1 ? (Str){lv.p + 2, lv.n - 3} : (Str){0};
+    }
+    return (Str){0};
+}
+
 static Str fmt(D *d, const char *f, Str x, Str y)
 {
     Sb b = sb_new(d->a);
@@ -47,6 +58,19 @@ static Str dec_fn(D *d, TypeId id)
 {
     Type *t = ir_at(d->ir, id);
     return fmt(d, "$_dec_@", d->fn, schemac_bare(d->ir, t->name));
+}
+
+// Members of a "(*p)" lvalue are spelled p->m; of any other, lv.m.
+static Str dot(D *d, Str lv)
+{
+    Str p = schemac_deref(lv);
+    return p.n ? fmt(d, "$->", p, (Str){0}) : fmt(d, "$.", lv, (Str){0});
+}
+
+static Str addr(D *d, Str lv)
+{
+    Str p = schemac_deref(lv);
+    return p.n ? p : fmt(d, "&$", lv, (Str){0});
 }
 
 // --- scalars -----------------------------------------------------------------
@@ -150,6 +174,7 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
 static void decode_array(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
+    Str   m    = dot(d, lv);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
     sb_fmt(d->b, "%s{\n%s    uint32_t n = %S_count(d);\n", ind, ind, d->fn);
@@ -163,10 +188,10 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
                    ind, t->arr.max_items, d->mac, d->screaming);
         sb_cstr(d->b, "#endif\n");
     }
-    sb_fmt(d->b, "%s    %S.n = n;\n", ind, lv);
+    sb_fmt(d->b, "%s    %Sn = n;\n", ind, m);
     // Allocate even empty arrays to distinguish [] from absence; only alignment padding
     // is consumed.
-    sb_fmt(d->b, "%s    %S.v = %S_NEW(d->perm, ", ind, lv, d->mac);
+    sb_fmt(d->b, "%s    %Sv = %S_NEW(d->perm, ", ind, m, d->mac);
     if (schemac_indirect(d->ir, t->arr.elem)) {
         Type *e = ir_at(d->ir, t->arr.elem);
         sb_fmt(d->b, "struct %S *", e->name);
@@ -178,7 +203,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    %S_byte(d, '[');\n", ind, d->fn);
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
 
-    decode_into(d, t->arr.elem, fmt(d, "$.v[i]", lv, (Str){0}), fmt(d, "$        ", str_from(ind), (Str){0}).p);
+    decode_into(d, t->arr.elem, fmt(d, "$v[i]", m, (Str){0}), fmt(d, "$        ", str_from(ind), (Str){0}).p);
 
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s        if (i + 1 < n) %S_byte(d, ',');\n", ind, d->fn);
@@ -192,6 +217,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
 static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
+    Str   m    = dot(d, lv);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
     sb_fmt(d->b, "%s{\n", ind);
@@ -209,18 +235,18 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
     for (int32_t i = 0; i < t->tup.n; i++) {
         if (i) sb_fmt(d->b, "%s    %S_byte(d, ',');\n", ind, d->fn);
         decode_into(d, t->tup.fields[i].type,
-                    fmt(d, "$.@", lv, t->tup.fields[i].cname), deep.p);
+                    fmt(d, "$@", m, t->tup.fields[i].cname), deep.p);
         sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
     }
 
     if (t->tup.rest != NO_TYPE) {
-        sb_fmt(d->b, "%s    %S.rest.n = n - %d;\n", ind, lv, (int)t->tup.n);
-        sb_fmt(d->b, "%s    %S.rest.v = %S.rest.n ? %S_NEW(d->perm,"
-                     " __typeof__(*%S.rest.v), %S.rest.n) : NULL;\n",
-               ind, lv, lv, d->mac, lv, lv);
-        sb_fmt(d->b, "%s    for (uint32_t i = 0; i < %S.rest.n; i++) {\n", ind, lv);
+        sb_fmt(d->b, "%s    %Srest.n = n - %d;\n", ind, m, (int)t->tup.n);
+        sb_fmt(d->b, "%s    %Srest.v = %Srest.n ? %S_NEW(d->perm,"
+                     " __typeof__(*%Srest.v), %Srest.n) : NULL;\n",
+               ind, m, m, d->mac, m, m);
+        sb_fmt(d->b, "%s    for (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
         sb_fmt(d->b, "%s        %S_byte(d, ',');\n", ind, d->fn);
-        decode_into(d, t->tup.rest, fmt(d, "$.rest.v[i]", lv, (Str){0}),
+        decode_into(d, t->tup.rest, fmt(d, "$rest.v[i]", m, (Str){0}),
                     fmt(d, "$        ", str_from(ind), (Str){0}).p);
         sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->fn);
         sb_fmt(d->b, "%s    }\n", ind);
@@ -233,19 +259,20 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
 static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
+    Str   m = dot(d, lv);
 
     sb_fmt(d->b, "%s{\n%s    uint32_t n = %S_count(d);\n", ind, ind, d->fn);
-    sb_fmt(d->b, "%s    %S.n = n;\n", ind, lv);
-    sb_fmt(d->b, "%s    %S.v = %S_NEW(d->perm, __typeof__(*%S.v), n);\n",
-           ind, lv, d->mac, lv);
+    sb_fmt(d->b, "%s    %Sn = n;\n", ind, m);
+    sb_fmt(d->b, "%s    %Sv = %S_NEW(d->perm, __typeof__(*%Sv), n);\n",
+           ind, m, d->mac, m);
     sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '{');\n", ind, d->fn, d->fn);
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->fn);
-    sb_fmt(d->b, "%s        %S.v[i].k = %S_str(d).p;\n", ind, lv, d->fn);
+    sb_fmt(d->b, "%s        %Sv[i].k = %S_str(d).p;\n", ind, m, d->fn);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s        %S_byte(d, ':');\n", ind, d->fn);
 
-    decode_into(d, t->map.val, fmt(d, "$.v[i].v", lv, (Str){0}), fmt(d, "$        ", str_from(ind), (Str){0}).p);
+    decode_into(d, t->map.val, fmt(d, "$v[i].v", m, (Str){0}), fmt(d, "$        ", str_from(ind), (Str){0}).p);
 
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s        if (i + 1 < n) %S_byte(d, ',');\n", ind, d->fn);
@@ -261,6 +288,8 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
     Type   *t     = ir_at(d->ir, id);
+    Str     m     = dot(d, lv);
+    Str     p     = schemac_deref(lv);
     int32_t label = d->label++;
 
     int32_t n_required = 0;
@@ -272,21 +301,22 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 
     // Zero structs before decoding: absent members are untouched and arena memory is
     // uninitialized.
-    sb_fmt(d->b, "%s    memset(&%S, 0, sizeof %S);\n", ind, lv, lv);
+    if (p.n) sb_fmt(d->b, "%s    memset(%S, 0, sizeof *%S);\n", ind, p, p);
+    else     sb_fmt(d->b, "%s    memset(&%S, 0, sizeof %S);\n", ind, lv, lv);
 
     // Retain open objects verbatim. schemac_keep preserves input bytes until the object
     // closes.
     if (t->st.keep_raw)
-        sb_fmt(d->b, "%s    %S.raw = %S_keep(d);\n", ind, lv, d->fn);
+        sb_fmt(d->b, "%s    %Sraw = %S_keep(d);\n", ind, m, d->fn);
 
     if (t->st.extra != NO_TYPE) {
         // Use the input member count as an allocation bound for extra members.
-        sb_fmt(d->b, "%s    %S.extra.n = 0;\n", ind, lv);
+        sb_fmt(d->b, "%s    %Sextra.n = 0;\n", ind, m);
         // Scan once for an upper bound on extra members.
         sb_fmt(d->b, "%s    uint32_t extra_cap = %S_count(d);\n", ind, d->fn);
-        sb_fmt(d->b, "%s    %S.extra.v = extra_cap ? %S_NEW(d->perm,"
-                     " __typeof__(*%S.extra.v), extra_cap) : NULL;\n",
-               ind, lv, d->mac, lv);
+        sb_fmt(d->b, "%s    %Sextra.v = extra_cap ? %S_NEW(d->perm,"
+                     " __typeof__(*%Sextra.v), extra_cap) : NULL;\n",
+               ind, m, d->mac, m);
     }
     if (t->st.n)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    uint64_t seen[%d] = {0};\n#endif\n",
@@ -339,7 +369,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                          "#endif\n",
                    ind, d->mac, j / 64, j % 64);
 
-            Str   target = fmt(d, "$.@", lv, f->cname);
+            Str   target = fmt(d, "$@", m, f->cname);
             Str   field_ind = fmt(d, "$                ", str_from(ind), (Str){0});
 
             if (f->nullable) {
@@ -347,8 +377,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                 // values.
                 sb_fmt(d->b, "%s                if (%S_is_null(d)) {\n",
                        ind, d->fn);
-                sb_fmt(d->b, "%s                    %S.is_null.%S = true;\n",
-                       ind, lv, f->cname);
+                sb_fmt(d->b, "%s                    %Sis_null.%S = true;\n",
+                       ind, m, f->cname);
                 sb_fmt(d->b, "%s                } else {\n", ind);
                 decode_into(d, f->type, target,
                             fmt(d, "$                    ", str_from(ind), (Str){0}).p);
@@ -358,8 +388,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             }
 
             if (!f->required && !schemac_absent_at(d->ir, f->type))
-                sb_fmt(d->b, "%s                %S.has.%S = true;\n",
-                       ind, lv, f->cname);
+                sb_fmt(d->b, "%s                %Shas.%S = true;\n",
+                       ind, m, f->cname);
             sb_fmt(d->b, "%s                break;\n", ind);
             sb_fmt(d->b, "%s            }\n", ind);
         }
@@ -373,12 +403,12 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     if (t->st.extra != NO_TYPE) {
         // schemac_key leaves input unchanged for union probing; terminate keys retained
         // here.
-        sb_fmt(d->b, "%s            %S.extra.v[%S.extra.n].k = %S_key_cstr(d, k);\n",
-               ind, lv, lv, d->fn);
+        sb_fmt(d->b, "%s            %Sextra.v[%Sextra.n].k = %S_key_cstr(d, k);\n",
+               ind, m, m, d->fn);
         decode_into(d, t->st.extra,
-                    fmt(d, "$.extra.v[@.extra.n].v", lv, lv),
+                    fmt(d, "$extra.v[@extra.n].v", m, m),
                     fmt(d, "$            ", str_from(ind), (Str){0}).p);
-        sb_fmt(d->b, "%s            %S.extra.n++;\n", ind, lv);
+        sb_fmt(d->b, "%s            %Sextra.n++;\n", ind, m);
     } else if (t->st.closed) {
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
                      "%s            %S_FAIL(k.p, %S_ERR_UNKNOWN);\n"
@@ -455,10 +485,11 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind)
     Type    *t  = ir_at(d->ir, id);
     Variant *v  = &t->un.variants[i];
     Str      up = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
+    Str      m  = dot(d, lv);
 
-    sb_fmt(d->b, "%s%S.kind = %S%S_%S;\n", ind, lv, d->tag, up,
+    sb_fmt(d->b, "%s%Skind = %S%S_%S;\n", ind, m, d->tag, up,
            schemac_screaming(d->a, v->cname));
-    decode_into(d, v->type, fmt(d, "$.@", lv, schemac_snake(d->a, v->cname)), ind);
+    decode_into(d, v->type, fmt(d, "$@", m, schemac_snake(d->a, v->cname)), ind);
 }
 
 // One test against the peeked tag: its length, the byte that separates it from
@@ -795,7 +826,7 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind)
     }
 
     if (schemac_has_fn(t)) {
-        sb_fmt(d->b, "%s%S(d, &%S);\n", ind, dec_fn(d, id), lv);
+        sb_fmt(d->b, "%s%S(d, %S);\n", ind, dec_fn(d, id), addr(d, lv));
         return;
     }
     decode_body(d, id, lv, ind);
