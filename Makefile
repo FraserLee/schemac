@@ -51,8 +51,16 @@ build/test_runtime: tests/test_runtime.c runtime/schemac.c | build
 # real memory bug inside a rejection test reads as a correct rejection.
 check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
 check: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
-check: $(TESTBIN) $(GENBIN)
+check: $(TESTBIN) $(GENBIN) $(EXAMPLES)
 	@for t in $(TESTBIN) $(GENBIN); do printf '%-28s' "$$t"; ./$$t || exit 1; done
+
+# Built but not run: they need each other on both ends of a pipe, and the point
+# of building them here is that an example of an API that changed stops
+# compiling. The header comment in each says how to run the pair.
+EXAMPLES := build/ex_server build/ex_client
+
+build/ex_%: examples/%.c build/mcp.h
+	$(CC) $(STD) $(CFLAGS) -Ibuild -o $@ $<
 
 # Generated output has to be valid, warning-free C23 on real schemas, and has
 # to decode real messages. Each test defines <PREFIX>_IMPLEMENTATION itself.
