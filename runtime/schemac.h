@@ -71,7 +71,8 @@ static inline void *schemac__alloc(
     return p;
 }
 
-#define SCHEMAC__NEW(a, T, n) ((T *)schemac__alloc((a), sizeof(T), alignof(T), (n)))
+#define SCHEMAC__NEW(a, T, n) \
+    ((T *)schemac__alloc((a), sizeof(T), alignof(T), (n)))
 
 // --- decoding ----------------------------------------------------------------
 // Validation rejects duplicate declared members.
@@ -80,10 +81,10 @@ static inline void *schemac__alloc(
 
 //#opt SCHEMAC__ONCE
 // Track a declared member using word w and bit b in seen; at points to its key.
-#define SCHEMAC__ONCE(seen, w, b, at) do {                                    \
-        if ((seen)[(w)] & (UINT64_C(1) << (b)))                               \
-            SCHEMAC__FAIL((at), SCHEMAC_ERR_DUPLICATE);                       \
-        (seen)[(w)] |= UINT64_C(1) << (b);                                    \
+#define SCHEMAC__ONCE(seen, w, b, at) do { \
+        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+            SCHEMAC__FAIL((at), SCHEMAC_ERR_DUPLICATE); \
+        (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 //#end
 

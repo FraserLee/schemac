@@ -202,7 +202,7 @@ static void *schemac__grow_table(
 }
 
 // Explicit cast for generated C++ headers.
-#define SCHEMAC__GROW_TABLE(d, T, v, cap)                                      \
+#define SCHEMAC__GROW_TABLE(d, T, v, cap) \
     ((T *)schemac__grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
 
 // Scan the value at the cursor without moving it, recording the extent and
