@@ -43,12 +43,26 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
     Type *t  = ir_at(n->ir, id);
     Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
 
+    // One line per value, and the bodies line up under each other where the
+    // widest of them still leaves the line inside 80 columns -- a switch over
+    // constants reads as the table it is.
+    ptrdiff_t label = 0, body = 0;
+    for (int32_t i = 0; i < t->en.n; i++) {
+        Str json = schemac_json(n->a, t->en.values[i]);
+        ptrdiff_t w = n->tag.n + up.n + t->en.names[i].n + 2;
+        if (w > label) label = w;
+        if (json.n > body) body = json.n;
+    }
+    bool pad = (ptrdiff_t)strlen(ind) + label + n->lower.n + body + 28 <= 80;
+
     sb_fmt(n->b, "%sswitch (%S) {\n", ind, v);
     for (int32_t i = 0; i < t->en.n; i++) {
         Str json = schemac_json(n->a, t->en.values[i]);
-        sb_fmt(n->b, "%scase %S%S_%S: %S_put(e, \"\\\"%Q\\\"\", %d); break;\n",
-               ind, n->tag, up, t->en.names[i], n->lower,
-               json, (int)json.n + 2);
+        sb_fmt(n->b, "%scase %S%S_%S:", ind, n->tag, up, t->en.names[i]);
+        ptrdiff_t w = n->tag.n + up.n + t->en.names[i].n + 2;
+        for (ptrdiff_t s = pad ? label - w : 0; s >= 0; s--) sb_ch(n->b, ' ');
+        sb_fmt(n->b, "%S_put(e, \"\\\"%Q\\\"\", %d); break;\n", n->lower, json,
+               (int)json.n + 2);
     }
     // NONE, or a value from outside the enum. Writing nothing would leave the
     // key with no value after its colon -- the same malformed output an unset

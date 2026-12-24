@@ -3830,13 +3830,13 @@ void js_decode_schema(char *buf, size_t n,
     switch ((*v).kind) {
     case JS_OBJECT_TYPE_SIMPLE_TYPES:
             switch ((*v).simple_types) {
-            case JS_SIMPLE_TYPES_ARRAY: js_put(e, "\"array\"", 7); break;
+            case JS_SIMPLE_TYPES_ARRAY:   js_put(e, "\"array\"", 7); break;
             case JS_SIMPLE_TYPES_BOOLEAN: js_put(e, "\"boolean\"", 9); break;
             case JS_SIMPLE_TYPES_INTEGER: js_put(e, "\"integer\"", 9); break;
-            case JS_SIMPLE_TYPES_NULL: js_put(e, "\"null\"", 6); break;
-            case JS_SIMPLE_TYPES_NUMBER: js_put(e, "\"number\"", 8); break;
-            case JS_SIMPLE_TYPES_OBJECT: js_put(e, "\"object\"", 8); break;
-            case JS_SIMPLE_TYPES_STRING: js_put(e, "\"string\"", 8); break;
+            case JS_SIMPLE_TYPES_NULL:    js_put(e, "\"null\"", 6); break;
+            case JS_SIMPLE_TYPES_NUMBER:  js_put(e, "\"number\"", 8); break;
+            case JS_SIMPLE_TYPES_OBJECT:  js_put(e, "\"object\"", 8); break;
+            case JS_SIMPLE_TYPES_STRING:  js_put(e, "\"string\"", 8); break;
             default: JS__ENC_FAIL("SimpleTypes", JS_ERR_MISSING); break;
             }
         break;
