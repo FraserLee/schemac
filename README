@@ -133,11 +133,58 @@ input. Encoding always checks values; duplicate-key checks require validation.
 MCP_PRETTY enables multiline output. MCP_MAX_DEPTH defaults to 512.
 
 For ambiguous unions, supply a branch selector or decode the retained
-`undecided` span later:
+`undecided` span later. In schemas/examples/undecided.json, omitting
+metadata, `{"text": "ok"}` matches both branches:
+
+```json
+{
+    "type": "object",
+    "properties": {
+        "result": {"oneOf": [{"$ref": "#/$defs/Plain"}, {"$ref": "#/$defs/Detailed"}]}
+    },
+    "required": ["result"],
+    "additionalProperties": false,
+    "$defs": {
+        "Plain": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "additionalProperties": false
+        },
+        "Detailed": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}, "note": {"type": "string"}},
+            "additionalProperties": false
+        }
+    }
+}
+```
+
+A selector is declared before the header, in the implementation unit, and
+receives the branch's raw JSON. Returning 0 keeps the span undecided:
 
 ```c
 int which(const char *span, unsigned n);
-#define MCP_CHOOSE_SERVER_RESULT(s) which((s).p, (s).n)
+#define UNDECIDED_CHOOSE_RESULT(s) which((s).p, (s).n)
+#define UNDECIDED_IMPLEMENTATION
+#include "undecided.h"
+
+int which(const char *, unsigned)
+{
+    return asked_for_detail ? RESULT_DETAILED : RESULT_PLAIN;
+}
+```
+
+Without a selector, kind is 0 and a branch decoder reads the span later:
+
+```c
+struct Undecided reply;
+decode_Undecided(json, strlen(json), &data, &scratch, &reply);
+
+if (!reply.result.kind) {
+    struct Raw r = reply.result.undecided;
+    struct Detailed detailed;
+    decode_Detailed((char *)r.p, r.n, &data, &scratch, &detailed);
+}
 ```
 
 Schema support
