@@ -1,0 +1,24 @@
+{
+    "$id": "https://example.com/nested",
+    "title": "Order",
+    "description": "Arrays of objects: the pre-scan sizes each one exactly.",
+    "type": "object",
+    "properties": {
+        "id": {"type": "string"},
+        "lines": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "sku": {"type": "string"},
+                    "qty": {"type": "integer"},
+                    "tags": {"type": "array", "items": {"type": "string"}}
+                },
+                "required": ["sku", "qty"],
+                "additionalProperties": false
+            }
+        }
+    },
+    "required": ["id", "lines"],
+    "additionalProperties": false
+}

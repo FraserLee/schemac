@@ -1,0 +1,12 @@
+{
+    "$id": "https://example.com/enum",
+    "title": "Task",
+    "description": "A string enum becomes a C enum and dispatches on one byte.",
+    "type": "object",
+    "properties": {
+        "state":    {"enum": ["pending", "running", "done", "failed"]},
+        "priority": {"enum": ["low", "high"]}
+    },
+    "required": ["state"],
+    "additionalProperties": false
+}

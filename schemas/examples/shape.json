@@ -1,0 +1,19 @@
+{
+    "$id": "https://example.com/union",
+    "title": "Shape",
+    "description": "anyOf over distinct shapes becomes a tagged union.",
+    "type": "object",
+    "properties": {
+        "shape": {
+            "anyOf": [
+                {"type": "object", "properties": {"radius": {"type": "number"}},
+                 "required": ["radius"], "additionalProperties": false},
+                {"type": "object", "properties": {"w": {"type": "number"}, "h": {"type": "number"}},
+                 "required": ["w", "h"], "additionalProperties": false},
+                {"type": "string"}
+            ]
+        }
+    },
+    "required": ["shape"],
+    "additionalProperties": false
+}

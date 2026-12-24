@@ -1,0 +1,11 @@
+{
+    "$id": "https://example.com/map",
+    "title": "Registry",
+    "description": "Typed additionalProperties becomes a key/value map.",
+    "type": "object",
+    "properties": {
+        "versions": {"type": "object", "additionalProperties": {"type": "string"}},
+        "counts":   {"type": "object", "additionalProperties": {"type": "integer"}}
+    },
+    "additionalProperties": false
+}

@@ -1,0 +1,12 @@
+{
+    "$id": "https://example.com/recursive",
+    "title": "Tree",
+    "description": "A self reference: the type is a cycle, so the member is a pointer.",
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "children": {"type": "array", "items": {"$ref": "#"}}
+    },
+    "required": ["name"],
+    "additionalProperties": false
+}

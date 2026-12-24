@@ -13,7 +13,7 @@ static void usage(void)
     fputs("usage: schemac [options] <schema.json>\n"
           "\n"
           "  -o <dir>       write <prefix>.h here (default .)\n"
-          "  -p <prefix>    symbol and file prefix (default from schema name)\n"
+          "  -p <prefix>    symbol and file prefix (default Schemac)\n"
           "  -r <file>      load another schema document, for its $id\n"
           "  --dump-ir      print the lowered type table, generate nothing\n",
           stderr);

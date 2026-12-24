@@ -1,0 +1,13 @@
+{
+    "$id": "https://example.com/point",
+    "title": "Point",
+    "description": "Scalars, and one optional member.",
+    "type": "object",
+    "properties": {
+        "x":     {"type": "integer"},
+        "y":     {"type": "integer"},
+        "label": {"type": "string"}
+    },
+    "required": ["x", "y"],
+    "additionalProperties": false
+}

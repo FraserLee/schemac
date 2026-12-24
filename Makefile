@@ -56,6 +56,28 @@ EXAMPLES := build/ex_server build/ex_client
 build/ex_%: examples/%.c build/mcp.h
 	$(CC) $(STD) $(CFLAGS) -Ibuild -o $@ $<
 
+# One header per example schema, each showing a different part of the type
+# system, so the output can be read beside the schema that produced it. The
+# headers are build output and are not tracked; `make gallery` rebuilds them.
+GALLERY := $(patsubst schemas/examples/%.json,build/examples/%.h,\
+                      $(wildcard schemas/examples/*.json))
+
+.PHONY: gallery
+gallery: $(GALLERY)
+	@for h in $(GALLERY); do \
+	    p=$$(basename $$h .h | tr 'a-z' 'A-Z'); \
+	    printf '#define %s_IMPLEMENTATION\n#define %s_DEFAULTS\n#include "%s"\nint main(void){return 0;}\n' \
+	        $$p $$p $$(basename $$h) > build/examples/tu.c; \
+	    $(CC) $(STD) $(CFLAGS) -Ibuild/examples -o build/examples/tu build/examples/tu.c || exit 1; \
+	done
+	@rm -f build/examples/tu build/examples/tu.c
+	@echo "gallery: $(words $(GALLERY)) headers, all compile clean"
+
+build/examples/%.h: schemas/examples/%.json build/schemac
+	@mkdir -p build/examples
+	./build/schemac -p $(shell echo $* | awk '{print toupper(substr($$0,1,1)) substr($$0,2)}') \
+		-o build/examples $<
+
 # die() exits 1, so the sanitizers must exit with something else -- otherwise a
 # real memory bug inside a rejection test reads as a correct rejection.
 check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0

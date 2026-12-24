@@ -1,0 +1,13 @@
+{
+    "$id": "https://example.com/nullable",
+    "title": "Reading",
+    "description": "A member that may be null as well as absent needs both bits, because null and absent are different values.",
+    "type": "object",
+    "properties": {
+        "sensor": {"type": "string"},
+        "celsius": {"type": ["number", "null"]},
+        "note": {"type": ["string", "null"]}
+    },
+    "required": ["sensor", "celsius"],
+    "additionalProperties": false
+}
