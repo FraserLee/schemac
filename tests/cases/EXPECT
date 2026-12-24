@@ -14,38 +14,41 @@
 #
 # A `bug:` prefix means the row pins behaviour that is wrong. The row exists so
 # that fixing the bug fails the suite loudly: flip the row, do not delete it.
-# Most rows here carry it, which is the point of a corpus run.
+# Twenty of the twenty-eight rows carry it, which is the point of a corpus run.
 #
-# <evidence> is a substring and never a whole message, both because the
-# diagnostics are being rewritten and because on most of these rows the message
-# is itself the defect.
+# <evidence> is a substring and never a whole message, so that the position,
+# the source line and the note around it can be reworded without touching the
+# table.
 #
 # Each schema is one case reduced out of a run over 11,097 real schemas --
 # SchemaStore, Kubernetes CRDs and core API, CloudFormation, FHIR, AsyncAPI,
-# Azure ARM, and the draft-03 to 2019-09 test suites. What they cost there: the
-# wrong message on an empty `oneOf` takes out all 3308 Azure ARM schemas, since
-# every one of them $refs the file that has it; `dependencies` with schema
-# values accounts for 5 of the 6 CloudFormation failures; the 256-property cap
-# for 14 FHIR resources; `items: [...]` for 124 suite cases.
+# Azure ARM, and the draft-03 to 2019-09 test suites. What they cost there: an
+# empty `oneOf` takes out all 3308 Azure ARM schemas, since every one of them
+# $refs the file that has it; `dependencies` with schema values accounts for 5
+# of the 6 CloudFormation failures; the 256-property cap for 14 FHIR
+# resources; `items: [...]` for 124 suite cases.
 
 # --- schemac refuses the schema ---------------------------------------------
-# The first ten refuse for a defensible reason and then name the wrong one.
-# `minItems: 1` on a schema array is the 2020-12 meta-schema's own rule, so
-# rejecting an empty `oneOf` is right; calling it a number is not. The three
-# "malformed JSON" rows are well-formed JSON whose keyword has a type the
-# dialect does not accept, which every other such keyword reports correctly.
+# The first four refuse for a reason they now state plainly -- `minItems: 1` on
+# a schema array is the 2020-12 meta-schema's own rule -- and their rows are
+# here to keep the reason stated. The rest refuse schemas they should accept:
+# five older-draft spellings that #27 is to support, and `maxItems: 2.0`,
+# which 2020-12's own value model makes an integer. The two $ref rows blame the
+# wrong thing: the typed schema reader drops keywords it does not know, so a
+# pointer into one cannot resolve, and an empty pointer segment is reported
+# against the segment before it.
 
-bug:refuse  empty-oneof                       out of range
-bug:refuse  empty-anyof                       out of range
-bug:refuse  empty-allof                       out of range
-bug:refuse  items-array-form                  malformed JSON
-bug:refuse  required-true-draft3              malformed JSON
-bug:refuse  integer-keyword-written-as-float  malformed JSON
-bug:refuse  dependencies-as-schema            wrong type
-bug:refuse  exclusive-maximum-boolean         wrong type
-bug:refuse  ref-into-unknown-keyword          no member
-bug:refuse  ref-empty-pointer-segment         no member
+refuse      empty-oneof                       oneOf: needs at least one subschema
+refuse      empty-anyof                       anyOf: needs at least one subschema
+refuse      empty-allof                       allOf: needs at least one subschema
 refuse      over-256-properties               more than 256 properties
+bug:refuse  items-array-form                  items: this dialect does not take an array
+bug:refuse  required-true-draft3              required: this dialect does not take true
+bug:refuse  exclusive-maximum-boolean         exclusiveMaximum: this dialect does not take true
+bug:refuse  integer-keyword-written-as-float  maxItems: this dialect does not take a number
+bug:refuse  dependencies-as-schema            note: dependencies lists property names
+bug:refuse  ref-into-unknown-keyword          no member unknown-keyword
+bug:refuse  ref-empty-pointer-segment         no member definitions
 
 # --- the header does not compile, or does not compile quietly ----------------
 # `nullable` is schemac's own OpenAPI-3.0 extension, so the first row is a
