@@ -216,17 +216,17 @@ Peak memory is measured during that decode.
 Apple clang 17.0.0; Node 26.5.0; rustc 1.97.1; CPython 3.14.6; Go 1.26.4.
 
 ```text
-                 load time     222 B    60 KB     peak  produces
-schemac             1.6 ms    140 ns    34 us    36 KB  schema-typed | C structs
-Ajv (Node)           53 ms    650 ns   110 us    84 KB       generic | JS objects
-jsonschema (Rust)   3.0 ms    670 ns   130 us   400 KB       generic | serde DOM
-datamodel-codegen   110 ms   1800 ns   170 us   320 KB  schema-typed | pydantic models
-quicktype           1.7 ms   2000 ns   180 us   190 KB        partly | C over cJSON
-valijson            2.8 ms   2400 ns   260 us   140 KB       generic | RapidJSON DOM
-fastjsonschema       26 ms   3300 ns   270 us   230 KB       generic | Python dicts
-go-jsonschema       4.6 ms   7600 ns  2200 us  1100 KB  schema-typed | Go structs
-jsonschema (Python)  52 ms  48000 ns  2700 us   230 KB       generic | Python dicts
-RapidJSON SAX       6.1 ms   2300 ns   550 us   2.7 KB  n/a (check only)
+                 load time  222B parse  60KB parse  peak             output
+schemac             1.6 ms    140 ns       34 us    36 KB  schema-typed | C structs
+datamodel-codegen   110 ms   1800 ns      170 us   320 KB  schema-typed | pydantic models
+go-jsonschema       4.6 ms   7600 ns     2200 us  1100 KB  schema-typed | Go structs
+quicktype           1.7 ms   2000 ns      180 us   190 KB       partial | C (cJSON data)
+Ajv (Node)           53 ms    650 ns      110 us    84 KB       generic | JS objects
+jsonschema (Rust)   3.0 ms    670 ns      130 us   400 KB       generic | serde DOM
+valijson            2.8 ms   2400 ns      260 us   140 KB       generic | RapidJSON DOM
+fastjsonschema       26 ms   3300 ns      270 us   230 KB       generic | Python dicts
+jsonschema (Python)  52 ms  48000 ns     2700 us   230 KB       generic | Python dicts
+RapidJSON SAX       6.1 ms   2300 ns      550 us   2.7 KB  n/a (validates only)
 ```
 
 Ahead-of-time generators: quicktype 26.1.0, datamodel-code-generator 0.116,
