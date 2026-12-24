@@ -23,6 +23,14 @@ static const char arena_h[] = {
 #embed "../runtime/arena.h"
     , 0
 };
+static const char shared_h[] = {
+#embed "../runtime/shared.h"
+    , 0
+};
+static const char shared_c[] = {
+#embed "../runtime/shared.c"
+    , 0
+};
 static const char runtime_h[] = {
 #embed "../runtime/schemac.h"
     , 0
@@ -910,6 +918,8 @@ Str emit_header(Ir *ir, Arena *a)
     Spell sp = {.nm = schemac_names(ir, a)};
     add_shared(&sp, values_h);
     add_shared(&sp, arena_h);
+    add_shared(&sp, shared_h);
+    add_shared(&sp, shared_c);
     add_shared(&sp, defaults_h);
     Names nm = sp.nm;
     E     e  = {
@@ -933,13 +943,14 @@ Str emit_header(Ir *ir, Arena *a)
     // Collect span blocks first so they can be placed before public types.
     Opt     opts[MAX_OPT];
     int32_t n_val = runtime_opts(values_h, opts, 0);
-    int32_t n_opt = runtime_opts(runtime_h, opts, n_val);
+    int32_t n_opt = runtime_opts(shared_h, opts, n_val);
+    n_opt = runtime_opts(runtime_h, opts, n_opt);
     n_opt = runtime_opts(runtime_c, opts, n_opt);
     n_opt = runtime_opts(err_h, opts, n_opt);
     n_opt = runtime_opts(defaults_c, opts, n_opt);
-    const char *srcs[] = {values_h, arena_h,    runtime_h, runtime_c,
-                          err_h,    defaults_h, defaults_c};
-    runtime_keep(a, opts, n_opt, code, &sp, srcs, 7);
+    const char *srcs[] = {values_h,  arena_h, shared_h,   shared_c,  runtime_h,
+                          runtime_c, err_h,   defaults_h, defaults_c};
+    runtime_keep(a, opts, n_opt, code, &sp, srcs, 9);
 
     // Escape argv before embedding it in a comment.
     Sb cmd = sb_new(a);
@@ -1037,6 +1048,8 @@ Str emit_header(Ir *ir, Arena *a)
     if (!ints) sb_cstr(&e.b, "#include <stdint.h>\n\n");
     for (int32_t i = 0; i < n_val; i++) opts[i].want = below[i];
     emit_runtime(&e.b, values_h, &sp, opts, n_opt);
+    emit_runtime(&e.b, shared_h, &sp, opts, n_opt);
+    sb_ch(&e.b, '\n');
     emit_runtime(&e.b, runtime_h, &sp, opts, n_opt);
 
     sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
@@ -1045,6 +1058,8 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n\n", e.screaming);
+    emit_runtime(&e.b, shared_c, &sp, opts, n_opt);
+    sb_ch(&e.b, '\n');
     emit_runtime(&e.b, runtime_c, &sp, opts, n_opt);
     sb_ch(&e.b, '\n');
     sb_cstr(&e.b, "#ifdef SCHEMAC_DEFAULTS\n");

@@ -54,7 +54,7 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
         Str json = schemac_json(n->a, t->en.values[0]);
         sb_fmt(n->b, "%sif (%S != %S%S_%S)\n%s    %S\n", ind, v, n->tag, up,
                t->en.names[0], ind, fail);
-        sb_fmt(n->b, "%s%S_put(e, \"\\\"%Q\\\"\", %d);\n", ind, n->fn, json,
+        sb_fmt(n->b, "%sschemac__put(e, \"\\\"%Q\\\"\", %d);\n", ind, json,
                (int)json.n + 2);
         return;
     }
@@ -66,7 +66,7 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
     for (int32_t i = 0; i < t->en.n; i++) {
         Str json = schemac_json(n->a, t->en.values[i]);
         Sb  b    = sb_new(n->a);
-        sb_fmt(&b, "%S_put(e, \"\\\"%Q\\\"\", %d); break;", n->fn, json,
+        sb_fmt(&b, "schemac__put(e, \"\\\"%Q\\\"\", %d); break;", json,
                (int)json.n + 2);
         body[i] = sb_done(&b, n->a);
 
@@ -112,18 +112,18 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
     Type *t = ir_at(n->ir, id);
     switch (t->kind) {
     case T_BOOL:
-        sb_fmt(n->b, "%s%S_put(e, %S ? \"true\" : \"false\", %S ? 4 : 5);\n",
-               ind, n->fn, v, v);
+        sb_fmt(n->b, "%sschemac__put(e, %S ? \"true\" : \"false\", %S ? 4 : 5);"
+                     "\n", ind, v, v);
         return;
     case T_INT:
         sb_fmt(n->b, "%s%S_enc_%s(e, %S);\n", ind, n->fn,
                (t->num.repr == NUM_U32 || t->num.repr == NUM_U64) ? "u64" : "i64", v);
         return;
     case T_NUM:   sb_fmt(n->b, "%s%S_enc_f64(e, %S);\n",   ind, n->fn, v); return;
-    case T_STR:   sb_fmt(n->b, "%s%S_enc_cstr(e, %S);\n",  ind, n->fn, v); return;
+    case T_STR:   sb_fmt(n->b, "%sschemac__enc_cstr(e, %S);\n", ind, v); return;
     case T_BYTES: sb_fmt(n->b, "%s%S_enc_bytes(e, %S);\n", ind, n->fn, v); return;
     case T_RAW:   sb_fmt(n->b, "%s%S_enc_raw(e, %S);\n",   ind, n->fn, v); return;
-    case T_NULL:  sb_fmt(n->b, "%s%S_put(e, \"null\", 4);\n", ind, n->fn);  return;
+    case T_NULL:  sb_fmt(n->b, "%sschemac__put(e, \"null\", 4);\n", ind); return;
     default:      die("not a leaf");
     }
 }
@@ -136,12 +136,12 @@ static void encode_array(N *n, TypeId id, Str v, const char *ind)
     Str   m    = dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
-    sb_fmt(n->b, "%s%S_enc_open(e, '[');\n", ind, n->fn);
+    sb_fmt(n->b, "%sschemac__enc_open(e, '[');\n", ind);
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sn; i++) {\n", ind, m);
-    sb_fmt(n->b, "%s    %S_enc_next(e, i == 0);\n", ind, n->fn);
+    sb_fmt(n->b, "%s    schemac__enc_next(e, i == 0);\n", ind);
     encode_value(n, t->arr.elem, join(n, "$v[i]", m, (Str){0}), deep.p);
     sb_fmt(n->b, "%s}\n", ind);
-    sb_fmt(n->b, "%s%S_enc_close(e, ']');\n", ind, n->fn);
+    sb_fmt(n->b, "%sschemac__enc_close(e, ']');\n", ind);
 }
 
 static void encode_map(N *n, TypeId id, Str v, const char *ind)
@@ -150,14 +150,14 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
     Str   m    = dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
-    sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->fn);
+    sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sn; i++) {\n", ind, m);
-    sb_fmt(n->b, "%s    %S_enc_next(e, i == 0);\n", ind, n->fn);
-    sb_fmt(n->b, "%s    %S_enc_cstr(e, %Sv[i].k);\n", ind, n->fn, m);
-    sb_fmt(n->b, "%s    %S_enc_colon(e);\n", ind, n->fn);
+    sb_fmt(n->b, "%s    schemac__enc_next(e, i == 0);\n", ind);
+    sb_fmt(n->b, "%s    schemac__enc_cstr(e, %Sv[i].k);\n", ind, m);
+    sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
     encode_value(n, t->map.val, join(n, "$v[i].v", m, (Str){0}), deep.p);
     sb_fmt(n->b, "%s}\n", ind);
-    sb_fmt(n->b, "%s%S_enc_close(e, '}');\n", ind, n->fn);
+    sb_fmt(n->b, "%sschemac__enc_close(e, '}');\n", ind);
 }
 
 static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
@@ -166,19 +166,19 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     Str   m    = dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
-    sb_fmt(n->b, "%s%S_enc_open(e, '[');\n", ind, n->fn);
+    sb_fmt(n->b, "%sschemac__enc_open(e, '[');\n", ind);
     for (int32_t i = 0; i < t->tup.n; i++) {
-        sb_fmt(n->b, "%s%S_enc_next(e, %d);\n", ind, n->fn, i == 0);
+        sb_fmt(n->b, "%sschemac__enc_next(e, %d);\n", ind, i == 0);
         encode_value(n, t->tup.fields[i].type,
                      join(n, "$@", m, t->tup.fields[i].cname), ind);
     }
     if (t->tup.rest != NO_TYPE) {
         sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
-        sb_fmt(n->b, "%s    %S_enc_next(e, 0);\n", ind, n->fn);
+        sb_fmt(n->b, "%s    schemac__enc_next(e, 0);\n", ind);
         encode_value(n, t->tup.rest, join(n, "$rest.v[i]", m, (Str){0}), deep.p);
         sb_fmt(n->b, "%s}\n", ind);
     }
-    sb_fmt(n->b, "%s%S_enc_close(e, ']');\n", ind, n->fn);
+    sb_fmt(n->b, "%sschemac__enc_close(e, ']');\n", ind);
 }
 
 static void encode_struct(N *n, TypeId id, Str v, const char *ind)
@@ -187,7 +187,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     Str   m    = dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
-    sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->fn);
+    sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
 
     // Whether a member is the first written is known until an optional member
     // leaves it open; from there on `first` tracks it, and so do the extras.
@@ -235,20 +235,21 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         }
 
         if (state[i] == OPEN)
-            sb_fmt(n->b, "%S%S_enc_next(e, first);\n", inner, n->fn);
+            sb_fmt(n->b, "%Sschemac__enc_next(e, first);\n", inner);
         else
-            sb_fmt(n->b, "%S%S_enc_next(e, %d);\n", inner, n->fn, state[i] == FIRST);
+            sb_fmt(n->b, "%Sschemac__enc_next(e, %d);\n", inner,
+                   state[i] == FIRST);
         if (state[i] != LATER && last > i) sb_fmt(n->b, "%Sfirst = 0;\n", inner);
         Str key = schemac_json(n->a, f->json);
-        sb_fmt(n->b, "%S%S_put(e, \"\\\"%Q\\\"\", %d);\n", inner, n->fn,
+        sb_fmt(n->b, "%Sschemac__put(e, \"\\\"%Q\\\"\", %d);\n", inner,
                key, (int)key.n + 2);
-        sb_fmt(n->b, "%S%S_enc_colon(e);\n", inner, n->fn);
+        sb_fmt(n->b, "%Sschemac__enc_colon(e);\n", inner);
 
         Str member = join(n, "$@", m, f->cname);
         if (f->nullable) {
             // Brace composite encoders so else guards every emitted statement.
             sb_fmt(n->b, "%Sif (%Sis_null.%S) {\n", inner, m, f->cname);
-            sb_fmt(n->b, "%S    %S_put(e, \"null\", 4);\n", inner, n->fn);
+            sb_fmt(n->b, "%S    schemac__put(e, \"null\", 4);\n", inner);
             sb_fmt(n->b, "%S} else {\n", inner);
             encode_value(n, f->type, member, join(n, "$    ", inner, (Str){0}).p);
             sb_fmt(n->b, "%S}\n", inner);
@@ -273,13 +274,13 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                    ind, n->mac, m, n->screaming);
         if (t->st.n) sb_cstr(n->b, "#endif\n");
         if (state[t->st.n] == LATER) {
-            sb_fmt(n->b, "%s    %S_putc(e, ',');\n", ind, n->fn);
+            sb_fmt(n->b, "%s    schemac__putc(e, ',');\n", ind);
         } else {
-            sb_fmt(n->b, "%s    if (!first) %S_putc(e, ',');\n", ind, n->fn);
+            sb_fmt(n->b, "%s    if (!first) schemac__putc(e, ',');\n", ind);
             sb_fmt(n->b, "%s    first = 0;\n", ind);
         }
-        sb_fmt(n->b, "%s    %S_enc_cstr(e, %Sextra.v[i].k);\n", ind, n->fn, m);
-        sb_fmt(n->b, "%s    %S_enc_colon(e);\n", ind, n->fn);
+        sb_fmt(n->b, "%s    schemac__enc_cstr(e, %Sextra.v[i].k);\n", ind, m);
+        sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
         encode_value(n, t->st.extra, join(n, "$extra.v[i].v", m, (Str){0}),
                      deep.p);
         sb_fmt(n->b, "%s}\n", ind);
@@ -302,7 +303,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                ind, n->fn, m, (int)t->st.n);
     }
 
-    sb_fmt(n->b, "%s%S_enc_close(e, '}');\n", ind, n->fn);
+    sb_fmt(n->b, "%sschemac__enc_close(e, '}');\n", ind);
 }
 
 // Unions are always named, so this is the whole body of their encoder.
@@ -371,17 +372,16 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b)
     CodecOrder o = schemac_codec_order(ir, a);
     for (int32_t i = 0; i < o.n; i++)
         if (o.proto[o.ids[i]])
-            sb_fmt(b, "static void %S(struct %SEnc *e, "
-                      "const struct %S *v);\n", enc_fn(&n, o.ids[i]),
-                   n.ty, ir->types[o.ids[i]].name);
+            sb_fmt(b, "static void %S(struct Schemac__Enc *e, "
+                      "const struct %S *v);\n",
+                   enc_fn(&n, o.ids[i]), ir->types[o.ids[i]].name);
     sb_ch(b, '\n');
 
     for (int32_t i = 0; i < o.n; i++) {
         TypeId id = o.ids[i];
         Type  *t  = &ir->types[id];
-        sb_fmt(b, "static void %S(struct %SEnc *e, "
-                  "const struct %S *v)\n{\n", enc_fn(&n, id),
-               n.ty, t->name);
+        sb_fmt(b, "static void %S(struct Schemac__Enc *e, "
+                  "const struct %S *v)\n{\n", enc_fn(&n, id), t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE &&
             !t->st.keep_raw)
             sb_cstr(b, "    (void)v;\n");
@@ -394,8 +394,7 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b)
         if (!t->is_def || !schemac_has_fn(t)) continue;
         sb_fmt(b, "size_t %S(const struct %S *v, char *out, size_t cap)\n{\n",
                schemac_entry(ir, a, "encode", t->name), t->name);
-        sb_fmt(b, "    struct %SEnc e = %S_enc(out, cap);\n", n.ty,
-               n.fn);
+        sb_cstr(b, "    struct Schemac__Enc e = schemac__enc(out, cap);\n");
         sb_fmt(b, "    %S(&e, v);\n    return e.len;\n}\n\n", enc_fn(&n, id));
     }
 }
