@@ -3,15 +3,19 @@ schemac -- JSON Schema to C23
 Generate a header containing structs, decoders and encoders. The generated
 code requires <stdint.h>, <stddef.h> and <string.h>.
 
-    make
-    ./build/schemac -p Mcp -o out schemas/mcp/schema.json
+```sh
+make
+./build/schemac -p Mcp -o out schemas/mcp/schema.json
+```
 
 Options:
 
-    -p <prefix>   prefix generated names and name the header
-    -o <dir>      output directory (default: current directory)
-    -r <file>     load a referenced schema; repeat for multiple documents
-    --dump-ir     print the lowered type table without generating a header
+```text
+-p <prefix>   prefix generated names and name the header
+-o <dir>      output directory (default: current directory)
+-r <file>     load a referenced schema; repeat for multiple documents
+--dump-ir     print the lowered type table without generating a header
+```
 
 Without -p, shape.json produces shape.h and types retain their schema names.
 Use distinct prefixes when including multiple generated headers together.
@@ -22,79 +26,85 @@ Schema to types
 
 schemas/examples/shape.json, omitting metadata:
 
-    {
-        "title": "Shape",
-        "type": "object",
-        "properties": {
-            "name": {"type": "string"},
-            "geometry": {"anyOf": [
-                {"$ref": "#/$defs/Circle"},
-                {"$ref": "#/$defs/Rect"},
-                {"type": "string"}
-            ]}
+```json
+{
+    "title": "Shape",
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "geometry": {"anyOf": [
+            {"$ref": "#/$defs/Circle"},
+            {"$ref": "#/$defs/Rect"},
+            {"type": "string"}
+        ]}
+    },
+    "required": ["geometry"],
+    "additionalProperties": false,
+    "$defs": {
+        "Circle": {
+            "type": "object",
+            "properties": {"radius": {"type": "number"}},
+            "required": ["radius"],
+            "additionalProperties": false
         },
-        "required": ["geometry"],
-        "additionalProperties": false,
-        "$defs": {
-            "Circle": {
-                "type": "object",
-                "properties": {"radius": {"type": "number"}},
-                "required": ["radius"],
-                "additionalProperties": false
-            },
-            "Rect": {
-                "type": "object",
-                "properties": {"w": {"type": "number"}, "h": {"type": "number"}},
-                "required": ["w", "h"],
-                "additionalProperties": false
-            }
+        "Rect": {
+            "type": "object",
+            "properties": {"w": {"type": "number"}, "h": {"type": "number"}},
+            "required": ["w", "h"],
+            "additionalProperties": false
         }
     }
+}
+```
 
 Generated types:
 
-    struct Circle {
-        double radius;
-    };
+```c
+struct Circle {
+    double radius;
+};
 
-    struct Rect {
-        double w;
-        double h;
-    };
+struct Rect {
+    double w;
+    double h;
+};
 
-    struct Geometry {
-        enum GeometryKind : uint8_t {
-            GEOMETRY_CIRCLE = 1,
-            GEOMETRY_RECT,
-            GEOMETRY_STRING,
-        } kind;
+struct Geometry {
+    enum GeometryKind : uint8_t {
+        GEOMETRY_CIRCLE = 1,
+        GEOMETRY_RECT,
+        GEOMETRY_STRING,
+    } kind;
 
-        union {
-            struct Circle circle;
-            struct Rect rect;
-            const char *string;
-        };
+    union {
+        struct Circle circle;
+        struct Rect rect;
+        const char *string;
     };
+};
 
-    struct Shape {
-        const char *name;
-        struct Geometry geometry;
-    };
+struct Shape {
+    const char *name;
+    struct Geometry geometry;
+};
+```
 
 Usage
 -----
 
-    #define MCP_IMPLEMENTATION
-    #define MCP_DEFAULTS
-    #include "mcp.h"
+```c
+#define MCP_IMPLEMENTATION
+#define MCP_DEFAULTS
+#include "mcp.h"
 
-    struct McpArena perm = mcp_heap(), scratch = mcp_heap();
-    struct McpTool tool;
-    mcp_decode_tool(json, len, &perm, &scratch, &tool);
-    if (tool.title) use(tool.title);
-    if (tool.has.outputSchema) use_schema(tool);
+struct McpArena perm = mcp_heap(), scratch = mcp_heap();
+struct McpTool tool;
+mcp_decode_tool(json, len, &perm, &scratch, &tool);
+if (tool.title) use(tool.title);
+if (tool.has.outputSchema) use_schema(tool);
 
-    size_t n = mcp_encode_tool(&tool, out, sizeof out);
+size_t n = mcp_encode_tool(&tool, out, sizeof out);
+```
 
 Define MCP_IMPLEMENTATION in one translation unit. MCP_DEFAULTS supplies
 heap arenas and aborting failure hooks; omit it to supply your own hooks.
@@ -121,8 +131,10 @@ MCP_PRETTY enables multiline output. MCP_MAX_DEPTH defaults to 512.
 For ambiguous unions, supply a branch selector or decode the retained
 `undecided` span later:
 
-    int which(const char *span, unsigned n);
-    #define MCP_CHOOSE_SERVER_RESULT(s) which((s).p, (s).n)
+```c
+int which(const char *span, unsigned n);
+#define MCP_CHOOSE_SERVER_RESULT(s) which((s).p, (s).n)
+```
 
 Schema support
 --------------
@@ -135,9 +147,11 @@ Validation is partial. In particular, pattern is not checked. Conditional
 schemas contribute optional fields without enforcing their conditions.
 See schemac.1 for details.
 
-    make check                  # unit, runtime and generated-code tests
-    make gallery                # compile schemas/examples into headers
-    make types H=build/mcp.h     # print public types and entry points
+```sh
+make check                  # unit, runtime and generated-code tests
+make gallery                # compile schemas/examples into headers
+make types H=build/mcp.h     # print public types and entry points
+```
 
 Performance
 -----------
@@ -149,18 +163,20 @@ Peak memory is measured during that decode.
 
 Apple clang 17.0.0; Node 26.5.0; rustc 1.97.1; CPython 3.14.6; Go 1.26.4.
 
-                         load time     222 B   60 KB     peak  produces
-    schemac                 1.6 ms    140 ns   34 us    36 KB  native C structs
-    Ajv (Node)               53 ms    650 ns  110 us    84 KB  JS objects
-    jsonschema (Rust)       3.0 ms    670 ns  130 us   400 KB  serde DOM
-    datamodel-codegen       110 ms   1800 ns  170 us   320 KB  pydantic models
-    quicktype               1.7 ms   2000 ns  180 us   190 KB  C over cJSON
-    valijson                2.8 ms   2400 ns  260 us   140 KB  RapidJSON DOM
-    fastjsonschema           26 ms   3300 ns  270 us   230 KB  Python dicts
-    go-jsonschema           4.6 ms   7600 ns 2200 us  1100 KB  Go structs
-    jsonschema (Python)      52 ms  48000 ns 2700 us   230 KB  Python dicts
+```text
+                     load time     222 B   60 KB     peak  produces
+schemac                 1.6 ms    140 ns   34 us    36 KB  native C structs
+Ajv (Node)               53 ms    650 ns  110 us    84 KB  JS objects
+jsonschema (Rust)       3.0 ms    670 ns  130 us   400 KB  serde DOM
+datamodel-codegen       110 ms   1800 ns  170 us   320 KB  pydantic models
+quicktype               1.7 ms   2000 ns  180 us   190 KB  C over cJSON
+valijson                2.8 ms   2400 ns  260 us   140 KB  RapidJSON DOM
+fastjsonschema           26 ms   3300 ns  270 us   230 KB  Python dicts
+go-jsonschema           4.6 ms   7600 ns 2200 us  1100 KB  Go structs
+jsonschema (Python)      52 ms  48000 ns 2700 us   230 KB  Python dicts
 
-    RapidJSON SAX           6.1 ms   2300 ns  550 us   2.7 KB  n/a (check only)
+RapidJSON SAX           6.1 ms   2300 ns  550 us   2.7 KB  n/a (check only)
+```
 
 Ahead-of-time generators: quicktype 26.1.0, datamodel-code-generator 0.116,
 go-jsonschema 0.24.1 and schemac. Ajv and the Rust crate validate already
@@ -179,19 +195,23 @@ protobuf-c does not support proto3 optional. The input is the result object
 from the 60 KB response. This model carries 8% less data than schemac's.
 The JSON path includes parsing, message construction and serialization.
 
-    schemac, from JSON                     35 us
-    protobuf-c, from wire bytes            98 us
-    protobuf-c, from JSON via a message   756 us
+```text
+schemac, from JSON                     35 us
+protobuf-c, from wire bytes            98 us
+protobuf-c, from JSON via a message   756 us
+```
 
 Sizes for a decoder reading one tools/list response and one field:
 
-                      schemac     protobuf-c
-    types                 155             86
-    files                   1             42
-    generated          912 KB         503 KB
-    object, -O2        679 KB         300 KB
-    decoder             50 KB          35 KB
-    links against     nothing  libprotobuf-c
+```text
+                  schemac     protobuf-c
+types                 155             86
+files                   1             42
+generated          912 KB         503 KB
+object, -O2        679 KB         300 KB
+decoder             50 KB          35 KB
+links against     nothing  libprotobuf-c
+```
 
 protobuf-c does not perform schemac's const, enum, bounds or required checks.
 
