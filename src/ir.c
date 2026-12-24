@@ -352,13 +352,40 @@ static bool same_ident(Str a, Str b)
     }
 }
 
+// Type names the runtime already defines under this prefix. A generated type
+// that lands on one of them produces a header that will not compile.
+static bool runtime_name(const Ir *ir, Str name)
+{
+    static const char *mine[] = {"Str", "Bytes", "Raw", "Arena", "Err", "Heap"};
+    if (name.n <= ir->prefix.n) return false;
+    if (!str_eq((Str){name.p, ir->prefix.n}, ir->prefix)) return false;
+
+    Str bare = str_cut(name, ir->prefix.n);
+    for (size_t i = 0; i < sizeof mine / sizeof *mine; i++)
+        if (str_eq(bare, str_from(mine[i]))) return true;
+    return false;
+}
+
 static bool name_taken(const Ir *ir, Str name, TypeId except)
 {
+    if (runtime_name(ir, name)) return true;
+
     for (TypeId i = 1; i < (TypeId)ir->n; i++) {
         if (i == except) continue;
         if (same_ident(ir->types[i].name, name)) return true;
         for (int32_t k = 0; k < ir->types[i].n_aliases; k++)
             if (same_ident(ir->types[i].aliases[k], name)) return true;
+
+        // A union also spells <name>Kind, which is a type of its own and can
+        // land on a struct called that, in either direction.
+        if (ir->types[i].kind == T_UNION && ir->types[i].name.n) {
+            Str k = str_cat(ir->a, ir->types[i].name, S("Kind"));
+            if (same_ident(k, name)) return true;
+        }
+        if (ir->types[except].kind == T_UNION) {
+            Str k = str_cat(ir->a, name, S("Kind"));
+            if (same_ident(ir->types[i].name, k)) return true;
+        }
     }
     return false;
 }
@@ -441,11 +468,30 @@ void ir_assign_names(Ir *ir)
         Type *t = &ir->types[id];
         if (!t->is_def || t->name.n == 0) continue;
         for (TypeId j = id + 1; j < (TypeId)ir->n; j++)
-            if (ir->types[j].is_def && str_eq(ir->types[j].name, t->name))
-                die("definitions %.*s and %.*s both map to the C name %.*s",
+            if (ir->types[j].is_def && same_ident(ir->types[j].name, t->name))
+                die("definitions %.*s and %.*s both become %.*s, give or take "
+                    "case and underscores, and so share one pair of decode and "
+                    "encode functions",
                     (int)t->path.n, t->path.p,
                     (int)ir->types[j].path.n, ir->types[j].path.p,
                     (int)t->name.n, t->name.p);
+    }
+
+    // A union spells <name>Kind too, and a definition never yields its name,
+    // so two definitions that meet there cannot both be honoured.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->kind != T_UNION || !t->is_def || t->name.n == 0) continue;
+
+        Str kind = str_cat(ir->a, t->name, S("Kind"));
+        for (TypeId j = 1; j < (TypeId)ir->n; j++) {
+            if (j == id || !ir->types[j].is_def) continue;
+            if (!same_ident(ir->types[j].name, kind)) continue;
+            die("definition %.*s is a union, so it also spells %.*s, which "
+                "definition %.*s already claims",
+                (int)t->path.n, t->path.p, (int)kind.n, kind.p,
+                (int)ir->types[j].path.n, ir->types[j].path.p);
+        }
     }
 
     // Resolve collisions by getting more specific, not by counting: a leaf name
