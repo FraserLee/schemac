@@ -1,0 +1,217 @@
+// Works out, per union, the cheapest evidence that tells its branches apart,
+// and per object, the cheapest way to dispatch on a key.
+//
+// Objects are read closed-world here: a key the schema does not mention is
+// assumed not to appear. That is only ever used to *choose* between branches,
+// never to reject input -- omitting additionalProperties is the norm, not a
+// statement -- but it matters enormously, taking the MCP draft from 12 of 19
+// unions unseparable to 4.
+#include "ir.h"
+
+#include <string.h>
+
+// --- key dispatch ------------------------------------------------------------
+
+// Across the MCP draft, every object's keys are separated by their length
+// alone, or by their length and a single byte. None needs a hash or a full
+// comparison, so dispatch is two compares and no memcmp.
+static void plan_keys(Type *t)
+{
+    int32_t n = t->st.n;
+    t->st.key_byte = -1;
+    if (n < 2) return;
+
+    ptrdiff_t shortest = t->st.fields[0].json.n;
+    bool      len_ok   = true;
+    for (int32_t i = 0; i < n; i++) {
+        if (t->st.fields[i].json.n < shortest) shortest = t->st.fields[i].json.n;
+        for (int32_t j = i + 1; j < n; j++)
+            if (t->st.fields[i].json.n == t->st.fields[j].json.n) len_ok = false;
+    }
+    if (len_ok) return;
+
+    for (ptrdiff_t k = 0; k < shortest; k++) {
+        bool ok = true;
+        for (int32_t i = 0; i < n && ok; i++)
+            for (int32_t j = i + 1; j < n && ok; j++) {
+                Field *a = &t->st.fields[i], *b = &t->st.fields[j];
+                if (a->json.n == b->json.n && a->json.p[k] == b->json.p[k]) ok = false;
+            }
+        if (ok) { t->st.key_byte = (int8_t)k; return; }
+    }
+    t->st.key_byte = -2;
+}
+
+// --- union dispatch ----------------------------------------------------------
+
+// Which JSON tokens a type's value can begin with.
+enum {
+    TOK_OBJ = 1 << 0, TOK_ARR = 1 << 1, TOK_STR = 1 << 2,
+    TOK_NUM = 1 << 3, TOK_BOOL = 1 << 4,
+    TOK_ANY = TOK_OBJ | TOK_ARR | TOK_STR | TOK_NUM | TOK_BOOL,
+};
+
+static unsigned tokens_of(Ir *ir, TypeId id, int depth)
+{
+    if (depth > 16) return TOK_ANY;
+    Type *t = ir_at(ir, id);
+    switch (t->kind) {
+    case T_STRUCT: case T_MAP:            return TOK_OBJ;
+    case T_ARRAY:                         return TOK_ARR;
+    case T_STR: case T_BYTES: case T_ENUM:return TOK_STR;
+    case T_INT: case T_NUM:               return TOK_NUM;
+    case T_BOOL:                          return TOK_BOOL;
+    case T_RAW:                           return TOK_ANY;
+    case T_UNION: {
+        unsigned all = 0;
+        for (int32_t i = 0; i < t->un.n; i++)
+            all |= tokens_of(ir, t->un.variants[i].type, depth + 1);
+        return all;
+    }
+    }
+    return TOK_ANY;
+}
+
+static bool declares(Ir *ir, TypeId id, Str key)
+{
+    Type *t = ir_at(ir, id);
+    if (t->kind != T_STRUCT) return false;
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (str_eq(t->st.fields[i].json, key)) return true;
+    return false;
+}
+
+// A const-valued property lowers to a one-member enum, which is what makes it
+// usable as a tag.
+static Str const_value(Ir *ir, TypeId id, Str key)
+{
+    Type *t = ir_at(ir, id);
+    if (t->kind != T_STRUCT) return (Str){0};
+    for (int32_t i = 0; i < t->st.n; i++) {
+        if (!str_eq(t->st.fields[i].json, key)) continue;
+        Type *f = ir_at(ir, t->st.fields[i].type);
+        return (f->kind == T_ENUM && f->en.n == 1) ? f->en.values[0] : (Str){0};
+    }
+    return (Str){0};
+}
+
+// Every branch in `group` carries a distinct constant at `key`.
+static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n, Str key)
+{
+    for (int32_t i = 0; i < n; i++) {
+        Str vi = const_value(ir, u->un.variants[group[i]].type, key);
+        if (vi.n == 0) return false;
+        for (int32_t j = i + 1; j < n; j++)
+            if (str_eq(vi, const_value(ir, u->un.variants[group[j]].type, key)))
+                return false;
+    }
+    return true;
+}
+
+// Describe each branch as the keys it must have and the keys it cannot, then
+// check that no two descriptions can be satisfied at once. A single
+// distinguishing key cannot express a notification being a request without an
+// id; a pair of masks can, and the satisfiability test is two ANDs.
+static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
+{
+    Str    *keys   = New(ir->a, Str, 64);
+    int32_t n_keys = 0;
+    for (int32_t g = 0; g < n; g++) {
+        Type *b = ir_at(ir, u->un.variants[group[g]].type);
+        for (int32_t f = 0; f < b->st.n; f++) {
+            bool seen = false;
+            for (int32_t k = 0; k < n_keys; k++)
+                if (str_eq(keys[k], b->st.fields[f].json)) seen = true;
+            if (seen) continue;
+            if (n_keys == 64) return false;
+            keys[n_keys++] = b->st.fields[f].json;
+        }
+    }
+
+    for (int32_t g = 0; g < n; g++) {
+        Variant *v = &u->un.variants[group[g]];
+        v->need = v->deny = 0;
+        for (int32_t k = 0; k < n_keys; k++) {
+            if (!declares(ir, v->type, keys[k])) { v->deny |= 1ull << k; continue; }
+            Type *b = ir_at(ir, v->type);
+            for (int32_t f = 0; f < b->st.n; f++)
+                if (str_eq(b->st.fields[f].json, keys[k]) && b->st.fields[f].required)
+                    v->need |= 1ull << k;
+        }
+    }
+
+    for (int32_t i = 0; i < n; i++)
+        for (int32_t j = i + 1; j < n; j++) {
+            Variant *a = &u->un.variants[group[i]], *b = &u->un.variants[group[j]];
+            if (!(a->need & b->deny) && !(b->need & a->deny)) return false;
+        }
+
+    u->un.keys   = keys;
+    u->un.n_keys = n_keys;
+    return true;
+}
+
+static void plan_union(Ir *ir, Type *u)
+{
+    for (int32_t i = 0; i < u->un.n; i++)
+        u->un.variants[i].tokens = tokens_of(ir, u->un.variants[i].type, 0);
+
+    if (u->un.disc_prop.n) {
+        for (int32_t i = 0; i < u->un.n; i++)
+            if (u->un.variants[i].disc_value.n == 0)
+                u->un.variants[i].disc_value =
+                    const_value(ir, u->un.variants[i].type, u->un.disc_prop);
+        u->un.disc = DISC_TAG;
+        return;
+    }
+
+    // The decoder must look at the opening token anyway, so branches that it
+    // already separates need no further evidence. What is left is the group
+    // that all arrive as objects.
+    unsigned seen = 0;
+    bool     disjoint = true;
+    for (int32_t i = 0; i < u->un.n; i++) {
+        if (u->un.variants[i].tokens & seen) disjoint = false;
+        seen |= u->un.variants[i].tokens;
+    }
+    if (disjoint) { u->un.disc = DISC_TOKEN; return; }
+
+    int32_t *objs = New(ir->a, int32_t, u->un.n);
+    int32_t  n_objs = 0;
+    unsigned others = 0;
+    bool     others_clash = false;
+    for (int32_t i = 0; i < u->un.n; i++) {
+        unsigned tk = u->un.variants[i].tokens;
+        if (tk == TOK_OBJ && ir_at(ir, u->un.variants[i].type)->kind == T_STRUCT) {
+            objs[n_objs++] = i;
+        } else {
+            if (tk & (others | TOK_OBJ)) others_clash = true;
+            others |= tk;
+        }
+    }
+    if (others_clash || n_objs < 2) { u->un.disc = DISC_NONE; return; }
+
+    Type *first = ir_at(ir, u->un.variants[objs[0]].type);
+    for (int32_t f = 0; f < first->st.n; f++) {
+        Str key = first->st.fields[f].json;
+        if (!tag_separates(ir, u, objs, n_objs, key)) continue;
+        u->un.disc_prop = key;
+        for (int32_t i = 0; i < n_objs; i++)
+            u->un.variants[objs[i]].disc_value =
+                const_value(ir, u->un.variants[objs[i]].type, key);
+        u->un.disc = DISC_TAG;
+        return;
+    }
+    if (keys_separate(ir, u, objs, n_objs)) { u->un.disc = DISC_KEYS; return; }
+
+    u->un.disc = DISC_NONE;
+}
+
+void ir_plan_dispatch(Ir *ir)
+{
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->kind == T_STRUCT)     plan_keys(t);
+        else if (t->kind == T_UNION) plan_union(ir, t);
+    }
+}

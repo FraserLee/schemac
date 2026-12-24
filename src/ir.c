@@ -414,19 +414,33 @@ void ir_dump(Ir *ir, Sb *b)
                 dump_ref(ir, b, t->st.extra);
                 sb_ch(b, '\n');
             }
+            if (t->st.key_byte == -2)     sb_cstr(b, "      <keys: compare>\n");
+            else if (t->st.key_byte >= 0)  sb_fmt(b, "      <keys: len + byte %d>\n",
+                                                  (int)t->st.key_byte);
             if (t->st.keep_raw) sb_cstr(b, "      <keeps raw>\n");
             if (t->st.closed)   sb_cstr(b, "      <closed>\n");
             break;
-        case T_UNION:
-            if (t->un.disc_prop.n) sb_fmt(b, "      <tag: %S>\n", t->un.disc_prop);
+        case T_UNION: {
+            static const char *how[] = {"token", "tag", "keys", "NONE"};
+            sb_fmt(b, "      <by %s", how[t->un.disc]);
+            if (t->un.disc_prop.n) sb_fmt(b, " %S", t->un.disc_prop);
+            sb_cstr(b, ">\n");
             for (int32_t i = 0; i < t->un.n; i++) {
                 sb_fmt(b, "      | %S = ", t->un.variants[i].cname);
                 dump_ref(ir, b, t->un.variants[i].type);
                 if (t->un.variants[i].disc_value.n)
-                    sb_fmt(b, "  <\"%S\">", t->un.variants[i].disc_value);
+                    sb_fmt(b, "  \"%S\"", t->un.variants[i].disc_value);
+                if (t->un.disc == DISC_KEYS)
+                    for (int32_t k = 0; k < t->un.n_keys; k++) {
+                        if (t->un.variants[i].need & (1ull << k))
+                            sb_fmt(b, " +%S", t->un.keys[k]);
+                        else if (!(t->un.variants[i].deny & (1ull << k)))
+                            sb_fmt(b, " ?%S", t->un.keys[k]);
+                    }
                 sb_ch(b, '\n');
             }
             break;
+        }
         case T_ARRAY:
             sb_cstr(b, "      elem: ");
             dump_ref(ir, b, t->arr.elem);

@@ -697,4 +697,5 @@ void schema_lower(Ir *ir, Json *root, LowerOpts opts)
 
     ir_mark_cycles(ir);
     ir_assign_names(ir);
+    ir_plan_dispatch(ir);
 }

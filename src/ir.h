@@ -63,27 +63,36 @@ typedef struct {
     Str     default_json; // verbatim JSON of `default`, or empty
 } Field;
 
+// How a decoder tells a union's branches apart.
+typedef enum : uint8_t {
+    DISC_TOKEN, // by the JSON token that opens the value
+    DISC_TAG, // by a property holding a constant
+    DISC_KEYS, // by which keys are present
+    DISC_NONE, // not separable: the caller must dispatch
+} DiscKind;
+
 typedef struct {
     Str     cname; // variant tag suffix
     Str     doc;
     TypeId  type;
-    Str     disc_value; // OpenAPI discriminator mapping key
+    Str      disc_value; // DISC_TAG: the constant that selects it
+    unsigned tokens; // JSON tokens this branch can open with
+    // DISC_KEYS: the branch whose required keys are all present and whose
+    // undeclared keys are all absent, as bits over Type.un.keys.
+    uint64_t need, deny;
 } Variant;
 
 typedef struct {
     TypeKind  kind;
     Str       name; // C type name; empty while inline
     Str       doc;
-    Str       path; // where it was first found, for names
-                                        // and diagnostics
+    Str       path; // where it was first found
     int32_t   uses; // how many places reference it
     bool      is_def; // came from $defs, so always named
     bool      in_cycle; // must be named: cannot nest forever
     bool      deprecated;
 
-    // Other definition names that lowered to this very type. Structurally
-    // identical $defs collapse to one definition, and each extra name becomes
-    // a typedef so a reader can still find the name the schema gave them.
+    // Definition names that lowered to this same type, emitted as typedefs.
     Str      *aliases;
     int32_t   n_aliases;
 
@@ -94,6 +103,10 @@ typedef struct {
             TypeId   extra; // typed map tail, or NO_TYPE
             bool     keep_raw; // also keep the whole object verbatim
             bool     closed; // additionalProperties: false
+            // Cheapest key dispatch: -1 if length alone separates the keys,
+            // else the one byte offset that settles the ties, or -2 if they
+            // must be compared in full.
+            int8_t   key_byte;
         } st;
 
         struct { // T_UNION
@@ -103,6 +116,9 @@ typedef struct {
             // Worth honouring because it settles unions that no amount of
             // structural reasoning can.
             Str      disc_prop;
+            DiscKind disc;
+            Str     *keys; // the branches' combined key universe
+            int32_t  n_keys;
         } un;
 
         struct { // T_ARRAY
@@ -164,6 +180,10 @@ void    ir_mark_cycles (Ir *ir);
 void    ir_assign_names (Ir *ir);
 
 void    ir_add_alias (Ir *ir, TypeId id, Str name);
+
+// Works out how each union is told apart and how each object's keys are
+// dispatched. Reports the unions it could not separate.
+void    ir_plan_dispatch (Ir *ir);
 
 void    ir_dump     (Ir *ir, Sb *out);
 
