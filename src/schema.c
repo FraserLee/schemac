@@ -119,12 +119,6 @@ static void explain(Sb *b, Where w, enum JsErr err)
             sb_cstr(b, "not a value this keyword allows");
         return;
 
-    case JS_ERR_AMBIGUOUS:
-        named(b, w.key);
-        sb_fmt(b, "a schema is an object or a boolean, and this is %S",
-               found_kind(w.found));
-        return;
-
     case JS_ERR_UTF8:
         sb_cstr(b, "invalid UTF-8");
         return;
@@ -137,10 +131,6 @@ static void explain(Sb *b, Where w, enum JsErr err)
     case JS_ERR_MISSING:
         named(b, w.key);
         sb_cstr(b, "missing a keyword it requires");
-        return;
-    case JS_ERR_UNKNOWN:
-        named(b, w.key);
-        sb_cstr(b, "not a keyword this dialect allows");
         return;
     case JS_ERR_DUPLICATE:
         named(b, w.key);

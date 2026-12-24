@@ -252,10 +252,8 @@ enum JsErr {
     JS_ERR_UTF8,
     JS_ERR_TYPE,
     JS_ERR_MISSING, // a required member was absent
-    JS_ERR_UNKNOWN, // an unknown member, where the schema closed the object
     JS_ERR_ENUM,
     JS_ERR_RANGE,
-    JS_ERR_AMBIGUOUS, // a union whose branch could not be determined
     JS_ERR_SPACE,     // the arena ran out
     JS_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
 };
@@ -366,7 +364,7 @@ static inline void *schemac__js_alloc(struct JsArena *a, size_t size,
 #define SCHEMAC__JS_NEW(a, T, n) ((T *)schemac__js_alloc((a), sizeof(T), alignof(T), (n)))
 
 // --- decoding ----------------------------------------------------------------
-// Validation rejects duplicate declared members with JS_ERR_DUPLICATE.
+// Validation rejects duplicate declared members.
 // Without validation, the last declared value wins. Map entries and unknown
 // members of open objects retain duplicates.
 
@@ -1682,9 +1680,9 @@ void js_fail(const char *at, enum JsErr err)
 void js_enc_fail(const char *what, enum JsErr err)
 {
     const char *why = "nothing set";
-    if (err == JS_ERR_DUPLICATE)   why = "would be written twice";
-    else if (err == JS_ERR_RANGE)  why = "JSON cannot spell it";
-    else if (err == JS_ERR_SYNTAX) why = "not well-formed JSON";
+    if (err == JS_ERR_SYNTAX)    why = "not well-formed JSON";
+    if (err == JS_ERR_RANGE)     why = "JSON cannot spell it";
+    if (err == JS_ERR_DUPLICATE) why = "would be written twice";
     fprintf(stderr, "js: cannot encode %s: %s\n", what, why);
     abort();
 }
