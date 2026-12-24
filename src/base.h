@@ -1,5 +1,5 @@
-// Arena allocation, string slices, string building. Generator-side only;
-// none of this appears in generated output.
+// Arena allocation, string slices, string building, and the C keyword table.
+// Generator-side only; none of this appears in generated output.
 #ifndef SCHEMAC_BASE_H
 #define SCHEMAC_BASE_H
 
@@ -38,6 +38,20 @@ bool      str_eq         (Str a, Str b);
 Str       str_cut        (Str s, ptrdiff_t from); // s[from..]
 Str       str_cat        (Arena *a, Str x, Str y);
 uint64_t  str_hash       (Str s);
+
+// --- C identifiers -----------------------------------------------------------
+
+// Every keyword of C23 and of C++, in one table: a generated header is declared
+// extern "C" and so has to parse as both, and the two populations that need the
+// check -- struct members and a union's variant members -- overlap, so two
+// tables could only ever disagree.
+//
+// The _Uppercase spellings (_Alignas, _Atomic, _BitInt and the rest) are
+// deliberately absent. C reserves every identifier that begins with an
+// underscore and a capital, or with two underscores, so a name that could still
+// be one of those is broken whatever this table says; both callers rewrite such
+// a name before asking.
+bool is_c_keyword (Str s);
 
 // --- builder -----------------------------------------------------------------
 //

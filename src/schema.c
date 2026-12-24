@@ -270,29 +270,6 @@ static bool same_ident(Str a, Str b)
     }
 }
 
-static bool is_c_keyword(Str s)
-{
-    static const char *kw[] = {
-        // C++ as well: the header is declared extern "C" and so has to parse
-        // as C++, where these are keywords too.
-        "and", "and_eq", "asm", "bitand", "bitor", "catch", "class", "compl",
-        "const_cast", "decltype", "delete", "dynamic_cast", "explicit",
-        "export", "friend", "mutable", "namespace", "new", "not", "not_eq",
-        "operator", "or", "or_eq", "private", "protected", "public",
-        "reinterpret_cast", "static_cast", "template", "this", "throw", "try",
-        "typeid", "typename", "using", "virtual", "wchar_t", "xor", "xor_eq",
-        "alignas","alignof","auto","bool","break","case","char","const",
-        "constexpr","continue","default","do","double","else","enum","extern",
-        "false","float","for","goto","if","inline","int","long","nullptr",
-        "register","restrict","return","short","signed","sizeof","static",
-        "static_assert","struct","switch","thread_local","true","typedef",
-        "typeof","union","unsigned","void","volatile","while",
-    };
-    for (size_t i = 0; i < sizeof kw / sizeof *kw; i++)
-        if (str_eq(s, str_from(kw[i]))) return true;
-    return false;
-}
-
 // MCP carries keys like "io.modelcontextprotocol/serverInfo", and "enum" is
 // both a property name in its elicitation schemas and a C keyword.
 static Str cname_of(Arena *a, Str json)

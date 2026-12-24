@@ -63,6 +63,38 @@ uint64_t str_hash(Str s)
     return h;
 }
 
+// --- C identifiers -----------------------------------------------------------
+
+bool is_c_keyword(Str s)
+{
+    static const char *kw[] = {
+        // C23.
+        "alignas", "alignof", "auto", "bool", "break", "case", "char", "const",
+        "constexpr", "continue", "default", "do", "double", "else", "enum",
+        "extern", "false", "float", "for", "goto", "if", "inline", "int",
+        "long", "nullptr", "register", "restrict", "return", "short", "signed",
+        "sizeof", "static", "static_assert", "struct", "switch", "thread_local",
+        "true", "typedef", "typeof", "typeof_unqual", "union", "unsigned",
+        "void", "volatile", "while",
+        // C++ as well: the header is declared extern "C" and so has to parse
+        // as C++, where these are keywords too. Through C++20, because the
+        // generated headers are built at both C++17 and C++20 -- `requires` is
+        // an ordinary property name in plenty of schemas and a keyword in one
+        // of those, and suffixing it in the other costs nothing.
+        "and", "and_eq", "asm", "bitand", "bitor", "catch", "char16_t",
+        "char32_t", "char8_t", "class", "co_await", "co_return", "co_yield",
+        "compl", "concept", "const_cast", "consteval", "constinit", "decltype",
+        "delete", "dynamic_cast", "explicit", "export", "friend", "mutable",
+        "namespace", "new", "noexcept", "not", "not_eq", "operator", "or",
+        "or_eq", "private", "protected", "public", "reinterpret_cast",
+        "requires", "static_cast", "template", "this", "throw", "try",
+        "typeid", "typename", "using", "virtual", "wchar_t", "xor", "xor_eq",
+    };
+    for (size_t i = 0; i < sizeof kw / sizeof *kw; i++)
+        if (str_eq(s, str_from(kw[i]))) return true;
+    return false;
+}
+
 // --- builder -----------------------------------------------------------------
 
 enum { BLK_CAP = 4080 };

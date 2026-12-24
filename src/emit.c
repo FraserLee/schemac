@@ -227,29 +227,14 @@ Str schemac_screaming(Arena *a, Str s)
     return sb_done(&b, a);
 }
 
-// Member names come through here, so this is where a name that lands on a C
-// keyword gets out of its way.
-static bool is_keyword(Str s)
-{
-    static const char *kw[] = {
-        "alignas","alignof","auto","bool","break","case","char","const",
-        "constexpr","continue","default","do","double","else","enum","extern",
-        "false","float","for","goto","if","inline","int","long","nullptr",
-        "register","restrict","return","short","signed","sizeof","static",
-        "static_assert","struct","switch","thread_local","true","typedef",
-        "typeof","union","unsigned","void","volatile","while",
-    };
-    for (size_t i = 0; i < sizeof kw / sizeof *kw; i++)
-        if (str_eq(s, str_from(kw[i]))) return true;
-    return false;
-}
-
+// A union's variant members come through here, so this is where a name that
+// lands on a C or C++ keyword gets out of its way.
 Str schemac_snake(Arena *a, Str s)
 {
     Str up = schemac_screaming(a, s);
     for (ptrdiff_t i = 0; i < up.n; i++)
         if (up.p[i] >= 'A' && up.p[i] <= 'Z') up.p[i] = (char)(up.p[i] - 'A' + 'a');
-    return is_keyword(up) ? str_cat(a, up, S("_")) : up;
+    return is_c_keyword(up) ? str_cat(a, up, S("_")) : up;
 }
 
 // Name without the prefix, for building member and tag names.
