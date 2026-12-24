@@ -24,16 +24,6 @@
 // Raw JSON span; valid while the input buffer remains valid.
 struct JsRaw { const char *p; uint32_t n; };
 
-struct JsSchema;
-struct JsObject;
-struct JsObject_Defs;
-struct JsSchemaArray;
-struct JsProperties;
-struct JsObject_PatternProperties;
-struct JsObject_Definitions;
-struct JsObject_Dependencies_2;
-struct JsObject_Dependencies;
-
 struct JsSchema {
     enum JsSchemaKind : uint8_t {
         JS_SCHEMA_OBJECT = 1,

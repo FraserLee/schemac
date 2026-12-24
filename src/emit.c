@@ -904,16 +904,6 @@ Str emit_header(Ir *ir, Arena *a)
     Sb outer = e.b;
     e.b = sb_new(a);
 
-    // Forward-declare cycle members; emit_deps orders the remaining definitions.
-    bool cycles = false;
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        Type *t = &ir->types[id];
-        if (!schemac_has_fn(t) || !t->in_cycle) continue;
-        sb_fmt(&e.b, "struct %S;\n", t->name);
-        cycles = true;
-    }
-    if (cycles) sb_ch(&e.b, '\n');
-
     for (TypeId id = 1; id < (TypeId)ir->n; id++) emit_def(&e, id);
     emit_cxx_tags(&e);
     Str defs = sb_done(&e.b, a);
