@@ -54,18 +54,30 @@ make check.
 Performance
 -----------
 
-Decoding an MCP message into typed structs, Apple M4 Pro, clang 17: 0.17 us for
-a 222-byte request, 38 us for a 60 KB response. That is 2.8-3.9x faster than
-Ajv and the Rust jsonschema crate, the quickest validators measured, and they
-also need 1.5-58 ms to ingest the schema before the first document.
+Apple M4 Pro, clang 17, CPU time, minimum over interleaved rounds. Time per
+document, and the one-off cost of ingesting the schema:
 
-Most of that lead is in not building a generic DOM rather than in validating
-well: handed already-parsed data, both validate the same response in 3-5 us.
-Against parsers that only parse, a 64 KB message takes 1.9-2.4x longer than
-yyjson filling comparable fields, and a third as long as cJSON. The input is
-read twice -- a structural scan, then the parse -- which is what sizes arrays
-exactly and makes skipping a container a lookup instead of a walk. The scan is
-where most of the remaining time goes.
+                         load     222 B    60 KB   produces
+    schemac                 0    0.17 us    38 us   typed structs
+    Ajv (Node)           58 ms   0.66 us   108 us   JS objects
+    jsonschema (Rust)   1.5 ms   0.67 us   126 us   serde DOM
+    valijson            0.7 ms    2.4 us   274 us   RapidJSON DOM
+    fastjsonschema       20 ms    3.4 us   277 us   Python dicts
+    RapidJSON SAX            -    2.2 us   487 us   yes/no only
+    jsonschema (Python) 0.7 ms     48 us  2747 us   Python dicts
+
+Handed already-parsed data, Ajv and the Rust crate validate that 60 KB
+response in 3-5 us. Against parsers that only parse, on a 225 B request and a
+64 KB response:
+
+    schemac                        0.17 us    50 us   typed structs
+    yyjson + fill struct           0.08 us    26 us   same fields
+    simdjson On-Demand + fill      0.09 us    21 us   same fields
+    cJSON + fill struct            0.57 us   164 us   same fields
+    jsmn                           0.14 us    38 us   tokens only
+
+The input is read twice: a structural scan, then the parse. That is what sizes
+arrays exactly and makes skipping a container a lookup instead of a walk.
 
 MIT licensed; see LICENSE, and schemac.1 for the manual.
 
