@@ -28,7 +28,7 @@
 # of the 6 CloudFormation failures; the 256-property cap for 14 FHIR
 # resources; `items: [...]` for 124 suite cases.
 
-# --- schemac refuses the schema ---------------------------------------------
+# --- schemac refuses the schema -----------------------------------------------
 # The first four refuse for a reason they now state plainly -- `minItems: 1` on
 # a schema array is the 2020-12 meta-schema's own rule -- and their rows are
 # here to keep the reason stated. The rest refuse schemas they should accept:
@@ -48,7 +48,7 @@ bug:refuse  integer-keyword-written-as-float  maxItems: this dialect does not ta
 bug:refuse  dependencies-as-schema            note: dependencies lists property names
 bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subschemas
 
-# --- the header does not compile, or does not compile quietly ----------------
+# --- the header does not compile, or does not compile quietly -----------------
 # `nullable` is schemac's own OpenAPI-3.0 extension, so the first row is a
 # supported feature that does not build. A named owner ($defs plus $ref)
 # compiles, which is the contrast if anyone fixes it.
@@ -57,13 +57,13 @@ bug:nocc    null-required-in-inline-object    no member named 'is_null'
 bug:warn    int32-format-vs-maximum           always false
 bug:warn    empty-struct                      empty struct is a GNU extension
 
-# --- the header compiles and there is nothing in it to call ------------------
+# --- the header compiles and there is nothing in it to call -------------------
 # Any root without `type: object` or `properties` -- three quarters of the
 # suite schemas that pass every other column emit the runtime and nothing else.
 
 bug:nodec   scalar-root-no-decoder
 
-# --- the header compiles clean, and then misbehaves -------------------------
+# --- the header compiles clean, and then misbehaves ---------------------------
 # has-macro-collision is the one case here fixed by work aimed at something
 # else: sibling structs Pod and PodSet both with a `metadata` member once made
 # SC_POD_SET_HAS_METADATA mean both Pod's setter and PodSet's getter, so
@@ -88,7 +88,7 @@ bug:rt      int32-format-vs-maximum           {"n":3000000000} -> !RANGE
 bug:rt      number-round-trip                 {"x":24.9} -> {"x":2.4899999999999997e1}
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":2.4899999999999993e1}
 
-# --- limitations, pinned so that a change to them is deliberate -------------
+# --- limitations, pinned so that a change to them is deliberate ---------------
 # With no regex engine, patternProperties routes by nothing: {"fxo":[1,2]} goes
 # to the additionalProperties type and is rejected. recursive-ref-nonobject is
 # valid JSON Schema that is not expressible as a struct, and reports SC_ERR_

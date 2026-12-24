@@ -36,7 +36,7 @@ bad() { # <what went wrong> [evidence]
     fi
 }
 
-# --- the outcomes -----------------------------------------------------------
+# --- the outcomes -------------------------------------------------------------
 
 # Generate, and report whether schemac accepted the schema. $msg is what it
 # said, $out holds the header if there is one.
@@ -58,7 +58,8 @@ compile() { # -> $ccout, and the status in $ccrc
 # renamed entry point is a gallery-wide change and not twenty table edits.
 roundtrip() { # <instance> -> $rtout, status in $rtrc
     local dec type
-    dec=$(sed -n 's/^void \(sc_decode_[a-z0-9_]*\)(.*/\1/p' "$out/sc.h" | head -1)
+    dec=$(sed -n 's/^void \(sc_decode_[a-z0-9_]*\)(.*/\1/p' "$out/sc.h" |
+          head -1)
     if [ -z "$dec" ]; then
         bad "the header has no public decoder to call"
         return 1
@@ -84,7 +85,7 @@ roundtrip() { # <instance> -> $rtout, status in $rtrc
     return 0
 }
 
-# --- the table ---------------------------------------------------------------
+# --- the table ----------------------------------------------------------------
 
 seen=' '
 while read -r want name detail; do
