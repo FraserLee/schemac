@@ -176,7 +176,28 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     if (n_required > 64)
         die("%.*s has more than 64 required members", (int)t->path.n, t->path.p);
 
-    sb_fmt(d->b, "%s{\n%s    uint32_t n = %S_count(d);\n", ind, ind, d->lower);
+    sb_fmt(d->b, "%s{\n", ind);
+
+    // An object that declares members *and* accepts anything else keeps a copy
+    // of the bytes it arrived as, so a proxy can echo what it did not
+    // understand. The copy has to be taken before decoding, because decoding
+    // unescapes the strings inside it.
+    if (t->st.keep_raw) {
+        sb_fmt(d->b, "%s    {\n", ind);
+        sb_fmt(d->b, "%s        %SMark here = %S_mark(d);\n", ind, d->prefix,
+               d->lower);
+        sb_fmt(d->b, "%s        %SRaw span = %S_raw(d);\n", ind, d->prefix,
+               d->lower);
+        sb_fmt(d->b, "%s        char *copy = %S_NEW(d->perm, char, span.n);\n",
+               ind, d->screaming);
+        sb_fmt(d->b, "%s        memcpy(copy, span.p, span.n);\n", ind);
+        sb_fmt(d->b, "%s        %S.raw = (%SRaw){copy, span.n};\n", ind, lv,
+               d->prefix);
+        sb_fmt(d->b, "%s        %S_release(d, here);\n", ind, d->lower);
+        sb_fmt(d->b, "%s    }\n", ind);
+    }
+
+    sb_fmt(d->b, "%s    uint32_t n = %S_count(d);\n", ind, d->lower);
     if (n_required)
         sb_fmt(d->b, "#if %S_VALIDATE\n%s    uint64_t seen = 0;\n#endif\n",
                d->screaming, ind);

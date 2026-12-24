@@ -155,6 +155,21 @@ JshgStr   jshg_key   (JshgDec *d);
 //
 // jshg_peek_tag leaves the cursor alone and returns the string value found at
 // `key`; jshg_peek_keys returns a bit per key in `keys` that is present.
+// A saved position. Restoring one makes everything in between invisible to the
+// walk that follows, which is how a value can be looked at twice.
+typedef struct { char *p; uint32_t count_at; } JshgMark;
+
+static inline JshgMark jshg_mark(JshgDec *d)
+{
+    return (JshgMark){d->p, d->count_at};
+}
+
+static inline void jshg_release(JshgDec *d, JshgMark m)
+{
+    d->p = m.p;
+    d->count_at = m.count_at;
+}
+
 JshgStr   jshg_peek_tag  (JshgDec *d, const char *key, uint32_t key_n);
 uint64_t  jshg_peek_keys (JshgDec *d, const char *const *keys,
                           const uint32_t *lens, uint32_t n);

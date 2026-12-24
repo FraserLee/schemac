@@ -511,24 +511,13 @@ JshgStr jshg_key(JshgDec *d)
     return jshg_str(&tmp);
 }
 
-// Saves and restores both the cursor and the count position, so a peek is
-// invisible to the walk that follows it.
-typedef struct { char *p; uint32_t count_at; } JshgMark;
-
-static JshgMark mark(JshgDec *d)   { return (JshgMark){d->p, d->count_at}; }
-static void release(JshgDec *d, JshgMark m)
-{
-    d->p = m.p;
-    d->count_at = m.count_at;
-}
-
 JshgStr jshg_peek_tag(JshgDec *d, const char *key, uint32_t key_n)
 {
-    JshgMark m = mark(d);
+    JshgMark m = jshg_mark(d);
     JshgStr  found = {0};
 
     jshg_ws(d);
-    if (d->p >= d->end || *d->p != '{') { release(d, m); return found; }
+    if (d->p >= d->end || *d->p != '{') { jshg_release(d, m); return found; }
     uint32_t n = jshg_count(d);
     d->p++;
     for (uint32_t i = 0; i < n; i++) {
@@ -548,18 +537,18 @@ JshgStr jshg_peek_tag(JshgDec *d, const char *key, uint32_t key_n)
         jshg_ws(d);
         if (i + 1 < n) jshg_byte(d, ',');
     }
-    release(d, m);
+    jshg_release(d, m);
     return found;
 }
 
 uint64_t jshg_peek_keys(JshgDec *d, const char *const *keys,
                         const uint32_t *lens, uint32_t n_keys)
 {
-    JshgMark m = mark(d);
+    JshgMark m = jshg_mark(d);
     uint64_t seen = 0;
 
     jshg_ws(d);
-    if (d->p >= d->end || *d->p != '{') { release(d, m); return 0; }
+    if (d->p >= d->end || *d->p != '{') { jshg_release(d, m); return 0; }
     uint32_t n = jshg_count(d);
     d->p++;
     for (uint32_t i = 0; i < n; i++) {
@@ -574,7 +563,7 @@ uint64_t jshg_peek_keys(JshgDec *d, const char *const *keys,
         jshg_ws(d);
         if (i + 1 < n) jshg_byte(d, ',');
     }
-    release(d, m);
+    jshg_release(d, m);
     return seen;
 }
 

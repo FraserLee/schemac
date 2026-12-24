@@ -101,9 +101,10 @@ static void test_raw_is_untouched(void)
     CHECK(k1.n == 4 && memcmp(k1.p, "keep", 4) == 0);
     jshg_byte(&d, ':');
 
-    JshgRaw raw = jshg_raw(&d);
-    CHECK(raw.n == 22);
-    CHECK(memcmp(raw.p, "{\"s\":\"a\\nb\",\"n\":[1,2]}", 22) == 0);
+    JshgRaw raw  = jshg_raw(&d);
+    const char *want = "{\"s\":\"a\\nb\",\"n\":[1,2]}";
+    CHECK(raw.n == strlen(want));
+    CHECK(memcmp(raw.p, want, raw.n) == 0);
     // Still a backslash and an 'n', not a newline.
     CHECK(memchr(raw.p, '\n', raw.n) == NULL);
 

@@ -47,6 +47,11 @@ static int streq(McpStr s, const char *want)
     return s.n == strlen(want) && memcmp(s.p, want, s.n) == 0;
 }
 
+static int raweq(McpRaw r, const char *want)
+{
+    return r.n == strlen(want) && memcmp(r.p, want, r.n) == 0;
+}
+
 // --- cases -------------------------------------------------------------------
 
 static void test_initialize_request(void)
@@ -171,8 +176,7 @@ static void test_meta_passes_through_verbatim(void)
     McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
     CHECK(tool.present & MCP_TOOL_HAS_META);
-    CHECK(tool._meta.n == 26);
-    CHECK(memcmp(tool._meta.p, "{\"trace\":\"a\\nb\",\"depth\":3}", 26) == 0);
+    CHECK(raweq(tool._meta, "{\"trace\":\"a\\nb\",\"depth\":3}"));
     // Still an escape, not a newline: the span was never rewritten.
     CHECK(memchr(tool._meta.p, '\n', tool._meta.n) == NULL);
 }
@@ -278,6 +282,28 @@ static void test_rejects_malformed(void)
 }
 #endif
 
+static void test_open_object_keeps_its_bytes(void)
+{
+    // Tool.inputSchema declares members and also accepts anything else, so it
+    // keeps the bytes it arrived as -- unknown members and all -- for a proxy
+    // to echo. The copy is taken before decoding, so the escape is still an
+    // escape.
+    const char *msg =
+        "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\","
+        "\"vendorThing\":\"a\\nb\"}}";
+    LOAD(msg);
+
+    McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+
+    CHECK(raweq(tool.inputSchema.raw,
+                "{\"type\":\"object\",\"vendorThing\":\"a\\nb\"}"));
+    CHECK(memchr(tool.inputSchema.raw.p, '\n', tool.inputSchema.raw.n) == NULL);
+    // And it is a copy, not a view: decoding the rest of the message has not
+    // written over it.
+    CHECK(tool.inputSchema.raw.p < buf || tool.inputSchema.raw.p >= buf + sizeof buf);
+}
+
 // --- round trips -------------------------------------------------------------
 
 static char out[1 << 16];
@@ -313,8 +339,7 @@ static void test_roundtrip_tool(void)
     CHECK(!(back.present & MCP_TOOL_HAS_DESCRIPTION));
     // The opaque bag survived the round trip intact.
     CHECK(back.present & MCP_TOOL_HAS_META);
-    CHECK(back._meta.n == 16);
-    CHECK(memcmp(back._meta.p, "{\"trace\":\"a\\nb\"}", 16) == 0);
+    CHECK(raweq(back._meta, "{\"trace\":\"a\\nb\"}"));
 }
 
 static void test_roundtrip_union_and_array(void)
@@ -395,6 +420,8 @@ int main(void)
     current_test = "test_rejects_malformed";
     test_rejects_malformed();
 #endif
+    current_test = "test_open_object_keeps_its_bytes";
+    test_open_object_keeps_its_bytes();
     current_test = "test_roundtrip_tool";
     test_roundtrip_tool();
     current_test = "test_roundtrip_union_and_array";
