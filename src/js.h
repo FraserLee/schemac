@@ -51,12 +51,12 @@ struct JsSchema {
 
 enum JsSimpleTypes : uint8_t {
     JS_SIMPLE_TYPES_ARRAY = 1, // "array"
-    JS_SIMPLE_TYPES_BOOLEAN, // "boolean"
-    JS_SIMPLE_TYPES_INTEGER, // "integer"
-    JS_SIMPLE_TYPES_NULL, // "null"
-    JS_SIMPLE_TYPES_NUMBER, // "number"
-    JS_SIMPLE_TYPES_OBJECT, // "object"
-    JS_SIMPLE_TYPES_STRING, // "string"
+    JS_SIMPLE_TYPES_BOOLEAN,   // "boolean"
+    JS_SIMPLE_TYPES_INTEGER,   // "integer"
+    JS_SIMPLE_TYPES_NULL,      // "null"
+    JS_SIMPLE_TYPES_NUMBER,    // "number"
+    JS_SIMPLE_TYPES_OBJECT,    // "object"
+    JS_SIMPLE_TYPES_STRING,    // "string"
 };
 
 struct JsObject_Type {
@@ -107,9 +107,9 @@ struct JsObject {
     struct JsSchema *items;
     struct JsSchema *contains;
     struct JsSchema *additionalProperties;
-    struct JsProperties *properties; // default {}
+    struct JsProperties *properties;                      // default {}
     struct JsObject_PatternProperties *patternProperties; // default {}
-    struct JsProperties *dependentSchemas; // default {}
+    struct JsProperties *dependentSchemas;                // default {}
     struct JsSchema *propertyNames;
     struct JsSchema *if_;
     struct JsSchema *then;
@@ -133,7 +133,7 @@ struct JsObject {
     const char *pattern;
     int64_t maxItems;
     int64_t minItems;
-    bool uniqueItems; // default false
+    bool uniqueItems;    // default false
     int64_t maxContains;
     int64_t minContains; // default 1
     int64_t maxProperties;
@@ -144,18 +144,18 @@ struct JsObject {
     const char *description;
     struct JsRaw default_;
     bool deprecated; // default false
-    bool readOnly; // default false
-    bool writeOnly; // default false
+    bool readOnly;   // default false
+    bool writeOnly;  // default false
     struct { struct JsRaw *v; uint32_t n; } examples;
     const char *format;
     const char *contentEncoding;
     const char *contentMediaType;
     struct JsSchema *contentSchema;
-    struct JsObject_Definitions *definitions; // deprecated // default {}
+    struct JsObject_Definitions *definitions;     // deprecated // default {}
     struct JsObject_Dependencies_2 *dependencies; // deprecated // default {}
-    const char *_recursiveAnchor; // deprecated
-    const char *_recursiveRef; // deprecated
-    bool nullable; // default false
+    const char *_recursiveAnchor;                 // deprecated
+    const char *_recursiveRef;                    // deprecated
+    bool nullable;                   // default false
     struct JsObject_Discriminator discriminator;
     bool x_kubernetes_int_or_string; // default false
     bool x_kubernetes_preserve_unknown_fields; // default false
@@ -256,7 +256,7 @@ enum JsErr {
     JS_ERR_ENUM,
     JS_ERR_RANGE,
     JS_ERR_AMBIGUOUS, // a union whose branch could not be determined
-    JS_ERR_SPACE, // the arena ran out
+    JS_ERR_SPACE,     // the arena ran out
     JS_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
 };
 
@@ -379,16 +379,16 @@ static inline void *schemac__js_alloc(struct JsArena *a, size_t size,
 
 // Container bounds and member count, indexed by input offset.
 struct Schemac__JsCount {
-    uint32_t at; // offset of the opening bracket
+    uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
-    uint32_t n; // members; UINT32_MAX until the container closes
+    uint32_t n;   // members; UINT32_MAX until the container closes
 };
 
 // Stack entry for an open container.
 struct Schemac__JsOpen {
-    uint32_t slot; // its entry in the count table
+    uint32_t slot;     // its entry in the count table
     uint32_t len : 31; // members taken so far
-    uint32_t obj : 1; // opened with '{' rather than '['
+    uint32_t obj : 1;  // opened with '{' rather than '['
 };
 
 struct Schemac__JsDec {
@@ -1066,7 +1066,7 @@ SCHEMAC__JS_API struct JsStr schemac__js_str(struct Schemac__JsDec *d)
     }
 
     d->p = r + 1; // past the closing quote
-    *w   = '\0'; // fits: w is at or before that quote
+    *w   = '\0';  // fits: w is at or before that quote
     return (struct JsStr){start, (uint32_t)(w - start)};
 }
 

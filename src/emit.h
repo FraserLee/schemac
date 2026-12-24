@@ -9,6 +9,9 @@
 // Emit declarations and implementation guarded by <MODULE>_IMPLEMENTATION.
 Str emit_header (Ir *ir, Arena *a);
 
+// Align trailing comments on nearby lines. Runs last, on the finished layout.
+Str align_comments (Arena *a, Str text);
+
 // Schema identifiers use the optional -p prefix; runtime identifiers and macros use the
 // nonempty module name. Internals also carry schemac, out of the user's way.
 typedef struct {
