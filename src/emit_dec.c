@@ -576,7 +576,8 @@ static int32_t only_object(Type *t)
     return n_objs == 1 ? only : -1;
 }
 
-// The object branches, once the opening token has ruled out the others.
+// The object branches, once the opening token has ruled out the others. Each
+// branch returns, since the union's decoder ends here.
 static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
@@ -611,27 +612,25 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
                     tags[n_tags++] = t->un.variants[i].disc_values[k];
         int8_t tbyte = ir_min_byte(tags, n_tags);
 
-        bool first = true;
         for (int32_t i = 0; i < t->un.n; i++) {
             Variant *v = &t->un.variants[i];
             if (v->tokens != (1u << 0) || v->n_disc == 0) continue;
-            sb_fmt(d->b, "%s%sif (", ind, first ? "" : "else ");
+            sb_fmt(d->b, "%sif (", ind);
             for (int32_t k = 0; k < v->n_disc; k++) {
                 if (k) sb_fmt(d->b, "\n%s    || ", ind);
                 emit_tag_test(d, v->disc_values[k], tbyte, v->n_disc > 1, ind);
             }
             sb_cstr(d->b, ") {\n");
             decode_branch(d, id, i, lv, deep.p, true);
-            sb_fmt(d->b, "%s}\n", ind);
-            first = false;
+            sb_fmt(d->b, "%s    return;\n%s}\n", ind, ind);
         }
-        sb_fmt(d->b, "%selse %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind,
-               d->mac, d->screaming);
+        sb_fmt(d->b, "%s%S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac, d->screaming);
         return;
     }
 
     // DISC_KEYS and DISC_BEST: which keys are present decides the branch,
-    // either outright or on the balance of evidence.
+    // either outright or on the balance of evidence. A branch's required and
+    // forbidden keys are disjoint, so one mask tests both.
     sb_fmt(d->b, "%sstatic const char *const keys[] = {", ind);
     for (int32_t k = 0; k < t->un.n_keys; k++)
         sb_fmt(d->b, "%s\"%Q\"", k ? ", " : "", t->un.keys[k]);
@@ -659,20 +658,15 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
         return;
     }
 
-    bool first = true;
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
         if (v->tokens != (1u << 0)) continue;
-        sb_fmt(d->b, "%s%sif ((have & UINT64_C(%l)) == UINT64_C(%l) &&"
-                     " (have & UINT64_C(%l)) == 0) {\n",
-               ind, first ? "" : "else ", (int64_t)v->need, (int64_t)v->need,
-               (int64_t)v->deny);
+        sb_fmt(d->b, "%sif ((have & %S) == %S) {\n", ind,
+               hex64(d, v->need | v->deny), hex64(d, v->need));
         decode_branch(d, id, i, lv, deep.p, true);
-        sb_fmt(d->b, "%s}\n", ind);
-        first = false;
+        sb_fmt(d->b, "%s    return;\n%s}\n", ind, ind);
     }
-    sb_fmt(d->b, "%selse %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind,
-           d->mac, d->screaming);
+    sb_fmt(d->b, "%s%S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac, d->screaming);
 }
 
 // The macro a caller defines to decide a union the schema cannot.
@@ -684,6 +678,7 @@ static Str chooser_name(D *d, const Type *t)
 
 // Hand the branch's bytes to the caller and decode the branch it names. The
 // cursor goes back to the start of the value first, so the branch reparses it.
+// A name the switch does not list falls out of it, for the caller to fail.
 static void emit_chooser(D *d, TypeId id, Str lv, const char *ind, Str chooser)
 {
     Type *t    = ir_at(d->ir, id);
@@ -705,8 +700,9 @@ static void emit_chooser(D *d, TypeId id, Str lv, const char *ind, Str chooser)
                schemac_screaming(d->a, schemac_bare(d->ir, t->name)),
                schemac_screaming(d->a, t->un.variants[i].cname));
         decode_branch(d, id, i, lv, deep.p, false);
-        sb_fmt(d->b, "%s    break;\n", ind);
+        sb_fmt(d->b, "%s    return;\n", ind);
     }
+    sb_fmt(d->b, "%s}\n", ind);
 }
 
 static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind);
@@ -723,8 +719,7 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
         Str chooser = chooser_name(d, t);
         sb_fmt(d->b, "#ifdef %S\n", chooser);
         emit_chooser(d, id, lv, ind, chooser);
-        sb_fmt(d->b, "%sdefault: %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n%s}\n", ind,
-               d->mac, d->screaming, ind);
+        sb_fmt(d->b, "%s%S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac, d->screaming);
         sb_cstr(d->b, "#else\n");
         decode_union_dispatch(d, id, lv, ind);
         sb_cstr(d->b, "#endif\n");
@@ -746,8 +741,7 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
         Str chooser = chooser_name(d, t);
         sb_fmt(d->b, "#ifdef %S\n", chooser);
         emit_chooser(d, id, lv, ind, chooser);
-        sb_fmt(d->b, "%sdefault: %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n%s}\n", ind,
-               d->mac, d->screaming, ind);
+        sb_fmt(d->b, "%s%S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac, d->screaming);
         sb_cstr(d->b, "#else\n");
         sb_fmt(d->b, "%s(void)d; (void)%S;\n", ind, addr(d, lv));
         sb_fmt(d->b, "%s%S_undecided();\n", ind, d->fn);
