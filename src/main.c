@@ -16,7 +16,6 @@ static void usage(void)
           "  -o <dir>       write <prefix>.h here (default .)\n"
           "  -p <prefix>    symbol and file prefix (default from schema name)\n"
           "  -r <file>      load another schema document, for its $id\n"
-          "  --stats        report what the schema contains, generate nothing\n"
           "  --dump-ir      print the lowered type table, generate nothing\n"
           "  --null-as-absent  decode JSON null as an absent field\n",
           stderr);
@@ -32,47 +31,6 @@ static Str doc_base(Arena *a, const Json *doc, const char *path)
     return str_cat(a, S("file:"), str_from(path));
 }
 
-// --- stats -------------------------------------------------------------------
-
-typedef struct {
-    int nodes, objects, arrays, strings, numbers, refs, any_of, all_of,
-        enums, consts, open_objects, typed_maps;
-    int max_depth;
-} Stats;
-
-static void survey(const Json *v, Stats *st, int depth)
-{
-    st->nodes++;
-    if (depth > st->max_depth) st->max_depth = depth;
-
-    switch (v->kind) {
-    case JSON_ARR:
-        st->arrays++;
-        for (int32_t i = 0; i < v->arr.n; i++) survey(&v->arr.v[i], st, depth + 1);
-        return;
-    case JSON_OBJ: {
-        st->objects++;
-        const Json *ap = json_get(v, S("additionalProperties"));
-        if (json_has(v, S("$ref")))        st->refs++;
-        if (json_has(v, S("anyOf")))       st->any_of++;
-        if (json_has(v, S("allOf")))       st->all_of++;
-        if (json_has(v, S("enum")))        st->enums++;
-        if (json_has(v, S("const")))       st->consts++;
-        if (ap) {
-            bool open = (ap->kind == JSON_BOOL && ap->boolean)
-                     || (ap->kind == JSON_OBJ && ap->obj.n == 0);
-            if (open) st->open_objects++;
-            else if (ap->kind == JSON_OBJ) st->typed_maps++;
-        }
-        for (int32_t i = 0; i < v->obj.n; i++) survey(&v->obj.v[i], st, depth + 1);
-        return;
-    }
-    case JSON_STR:  st->strings++; return;
-    case JSON_NUM:  st->numbers++; return;
-    default:                       return;
-    }
-}
-
 // --- main --------------------------------------------------------------------
 
 int main(int argc, char **argv)
@@ -82,14 +40,12 @@ int main(int argc, char **argv)
     const char *also[64];
     int         n_also  = 0;
     const char *prefix  = "Schemac";
-    bool        stats   = false;
     bool        dump_ir = false;
     LowerOpts   opts    = {0};
 
     for (int i = 1; i < argc; i++) {
         Str arg = str_from(argv[i]);
-        if (str_eq(arg, S("--stats")))            stats = true;
-        else if (str_eq(arg, S("--dump-ir")))          dump_ir = true;
+        if (str_eq(arg, S("--dump-ir")))          dump_ir = true;
         else if (str_eq(arg, S("--null-as-absent")))   opts.null_as_absent = true;
         else if (str_eq(arg, S("-p")) && i + 1 < argc) prefix = argv[++i];
         else if (str_eq(arg, S("-o")) && i + 1 < argc) outdir = argv[++i];
@@ -108,25 +64,9 @@ int main(int argc, char **argv)
     Str   text = read_file(&a, path);
     Json *root = json_parse(&a, text, path);
 
-    if (stats) {
-        Stats st   = {0};
-        survey(root, &st, 0);
-        Json *defs = json_get(root, S("$defs"));
-        printf("%s: %td bytes\n", path, text.n);
-        printf("  $defs           %d\n", defs ? defs->obj.n : 0);
-        printf("  nodes           %d  (max depth %d)\n", st.nodes, st.max_depth);
-        printf("  objects         %d\n", st.objects);
-        printf("  $ref            %d\n", st.refs);
-        printf("  anyOf / allOf   %d / %d\n", st.any_of, st.all_of);
-        printf("  enum / const    %d / %d\n", st.enums, st.consts);
-        printf("  open objects    %d\n", st.open_objects);
-        printf("  typed maps      %d\n", st.typed_maps);
-        return 0;
-    }
 
     Ir   ir   = ir_new(&a, str_from(prefix), 1 << 15);
     Refs refs = refs_new(&a, 1 << 12);
-    ir.source = path;
 
     // The command is recorded in the header, so whoever finds it can regenerate
     // it without guessing.

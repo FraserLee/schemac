@@ -154,18 +154,6 @@ static bool schema_is_nullable(const Json *schema)
     return false;
 }
 
-static Format format_of(const Json *schema)
-{
-    const Json *f = json_get(schema, S("format"));
-    if (!f || f->kind != JSON_STR) return FMT_NONE;
-    if (str_eq(f->str, S("uri")))           return FMT_URI;
-    if (str_eq(f->str, S("uri-template")))  return FMT_URI_TEMPLATE;
-    if (str_eq(f->str, S("date")))          return FMT_DATE;
-    if (str_eq(f->str, S("date-time")))     return FMT_DATE_TIME;
-    if (str_eq(f->str, S("email")))         return FMT_EMAIL;
-    return FMT_NONE;
-}
-
 // OpenAPI spells integer and float widths as `format`, and it is the only
 // trustworthy source for them: 7,500+ occurrences across the GitHub, Stripe and
 // Kubernetes schemas, against which inferring a width from minimum/maximum
@@ -719,7 +707,6 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
         t->path = path;
         t->doc        = doc_of(node);
         t->uses       = 1;
-        t->deprecated = flag_is_set(node, S("deprecated"));
     }
 
     // Kubernetes marks these two shapes with extensions rather than with
@@ -808,11 +795,9 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
 
     Type *t = ir_at(l->ir, id);
     if (type_is(node, S("string"))) {
-        Format f  = format_of(node);
-        t->kind   = (f == FMT_NONE && json_get(node, S("format")) &&
-                     str_eq(json_get(node, S("format"))->str, S("byte")))
-                        ? T_BYTES : T_STR;
-        t->str.fmt = f;
+        const Json *f = json_get(node, S("format"));
+        t->kind = (f && f->kind == JSON_STR && str_eq(f->str, S("byte")))
+                      ? T_BYTES : T_STR;
         return id;
     }
     if (type_is(node, S("integer")) || type_is(node, S("number"))) {

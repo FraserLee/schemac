@@ -38,16 +38,6 @@ typedef enum : uint8_t {
     NUM_F32,
 } NumRepr;
 
-// Spelled-out string formats we can check or decode, rather than a free string.
-typedef enum : uint8_t {
-    FMT_NONE,
-    FMT_URI, // RFC 3986
-    FMT_URI_TEMPLATE, // RFC 6570
-    FMT_DATE, // RFC 3339 full-date
-    FMT_DATE_TIME, // RFC 3339 date-time
-    FMT_EMAIL,
-} Format;
-
 typedef struct {
     Str     json; // key as it appears in the document
     Str     cname; // sanitised C identifier
@@ -88,7 +78,6 @@ typedef struct {
     int32_t   uses; // how many places reference it
     bool      is_def; // came from $defs, so always named
     bool      in_cycle; // must be named: cannot nest forever
-    bool      deprecated;
     bool      must_name; // an array element or map value, so never nested
 
     // Definition names that lowered to this same type, emitted as typedefs.
@@ -140,10 +129,6 @@ typedef struct {
             Str     *values; // the JSON string each stands for
             int32_t  n;
         } en;
-
-        struct { // T_STR, T_BYTES
-            Format   fmt;
-        } str;
 
         struct { // T_INT, T_NUM
             double   min, max;

@@ -17,9 +17,14 @@ static void schemac__scan_ws(Schemac__Dec *d)
     }
 }
 
-// A run of ordinary string content ends at a quote, a backslash, a control
-// character, or any byte with the high bit set, since multi-byte UTF-8 needs
-// checking that this does not do. One masked compare finds all four.
+// Where a run of ordinary string content ends. The scan stops at a quote, a
+// backslash, a control character, or any byte with the high bit set, since
+// multi-byte UTF-8 needs checking that this does not do; decoding and skipping
+// stop only at a quote or a backslash, having nothing to validate.
+//
+// One masked compare finds all of them eight bytes at a time, and the result
+// names the stopping byte rather than the word it was found in -- otherwise the
+// caller walks that word again a byte at a time.
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -29,23 +34,32 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c)
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
 
-static inline const char *schemac__run_end(const char *p, const char *end)
+static inline const char *schemac__run_end(const char *p, const char *end,
+                                           int validating)
 {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     while (end - p >= 8) {
         uint64_t v;
         memcpy(&v, p, 8);
 
         uint64_t stop = schemac__has_byte(v, '"') | schemac__has_byte(v, '\\');
-#if SCHEMAC_VALIDATE
-        // Below 0x20, and anything non-ASCII, both need looking at.
-        stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
-        stop |= v & SCHEMAC__HIGHS;
-#endif
-        if (stop) break;
+        if (validating) {
+            // Below 0x20, and anything non-ASCII, both need looking at.
+            stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
+            stop |= v & SCHEMAC__HIGHS;
+        }
+        // The has-byte trick can set a high bit from a borrow, but only above a
+        // true match, so the lowest one is exact.
+        if (stop) return p + (__builtin_ctzll(stop) >> 3);
         p += 8;
     }
+#else
+    (void)validating;
+    (void)end;
+#endif
     return p;
 }
+
 
 static void schemac__scan_string(Schemac__Dec *d)
 {
@@ -55,7 +69,7 @@ static void schemac__scan_string(Schemac__Dec *d)
     }
     d->scan_p++;
     for (;;) {
-        d->scan_p = (char *)schemac__run_end(d->scan_p, d->end);
+        d->scan_p = (char *)schemac__run_end(d->scan_p, d->end, SCHEMAC_VALIDATE);
         if (d->scan_p >= d->end) {
             SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
             return;
@@ -474,6 +488,7 @@ SCHEMAC__API SchemacStr schemac_str(Schemac__Dec *d)
         // Clean runs are the overwhelming majority, so move them in one go and
         // only decode at a backslash.
         char *run = r;
+        r = (char *)schemac__run_end(r, d->end, 0);
         while (r < d->end && *r != '"' && *r != '\\') r++;
         if (r > run) {
             if (w != run) memmove(w, run, (size_t)(r - run));
@@ -768,7 +783,9 @@ SCHEMAC__API void schemac_null(Schemac__Dec *d)
 static void schemac__skip_string(Schemac__Dec *d)
 {
     schemac_byte(d, '"');
-    while (d->p < d->end && *d->p != '"') {
+    for (;;) {
+        d->p = (char *)schemac__run_end(d->p, d->end, 0);
+        if (d->p >= d->end || *d->p == '"') break;
         if (*d->p == '\\') d->p += (d->p + 1 < d->end && d->p[1] == 'u') ? 6 : 2;
         else d->p++;
     }

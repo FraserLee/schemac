@@ -219,8 +219,9 @@ static void test_scalars_and_arrays(Arena *a)
 
     TypeId s = by_name(&ir, "TS");
     CHECK(ir_at(&ir, field_of(&ir, s, "blob")->type)->kind == T_BYTES);
-    CHECK(ir_at(&ir, field_of(&ir, s, "link")->type)->str.fmt == FMT_URI);
-    CHECK(ir_at(&ir, field_of(&ir, s, "when")->type)->str.fmt == FMT_DATE_TIME);
+    // A format that only annotates leaves the type alone.
+    CHECK(ir_at(&ir, field_of(&ir, s, "link")->type)->kind == T_STR);
+    CHECK(ir_at(&ir, field_of(&ir, s, "when")->type)->kind == T_STR);
 
     Type *list = ir_at(&ir, field_of(&ir, s, "list")->type);
     CHECK(list->kind == T_ARRAY && list->arr.max_items == 4);
