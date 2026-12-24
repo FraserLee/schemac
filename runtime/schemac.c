@@ -1082,20 +1082,14 @@ SCHEMAC__API void schemac__enc_bytes(struct Schemac__Enc *e, struct SchemacBytes
     static const char b64[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     schemac__putc(e, '"');
-    uint32_t i = 0;
-    for (; i + 3 <= b.n; i += 3) {
-        uint32_t v = ((uint32_t)b.p[i] << 16) | ((uint32_t)b.p[i + 1] << 8) |
-                     b.p[i + 2];
-        char q[4] = {b64[v >> 18], b64[(v >> 12) & 63], b64[(v >> 6) & 63],
-                     b64[v & 63]};
-        schemac__put(e, q, 4);
-    }
-    if (i < b.n) {
+    for (uint32_t i = 0; i < b.n; i += 3) {
         uint32_t rem = b.n - i;
-        uint32_t v   = (uint32_t)b.p[i] << 16;
-        if (rem == 2) v |= (uint32_t)b.p[i + 1] << 8;
+        uint32_t v   = ((uint32_t)b.p[i] << 16) |
+                       (rem > 1 ? (uint32_t)b.p[i + 1] << 8 : 0) |
+                       (rem > 2 ? b.p[i + 2] : 0);
         char q[4] = {b64[v >> 18], b64[(v >> 12) & 63],
-                     rem == 2 ? b64[(v >> 6) & 63] : '=', '='};
+                     rem > 1 ? b64[(v >> 6) & 63] : '=',
+                     rem > 2 ? b64[v & 63] : '='};
         schemac__put(e, q, 4);
     }
     schemac__putc(e, '"');
