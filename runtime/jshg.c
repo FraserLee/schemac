@@ -1,235 +1,375 @@
 #include "jshg.h"
 
+#include <math.h>
+
 // --- scan --------------------------------------------------------------------
-
-// One pass over the document that records, for every container in pre-order,
-// how many elements it holds, and checks well-formedness. Nothing is written to
-// the buffer: a region handed back as a raw span must still be the bytes that
+//
+// One resumable pass that records, for every container, how many members it
+// holds, and checks well-formedness on the way. Nothing is written to the
+// buffer: a region handed back as a raw span must still be the bytes that
 // arrived.
-typedef struct {
-    const char *p, *end, *base;
-    uint32_t   *out;
-    uint32_t    n, cap;
-    int         depth;
-} Scan;
 
-static void scan_value(Scan *s);
-
-static void scan_ws(Scan *s)
+static void scan_ws(JshgDec *d)
 {
-    while (s->p < s->end) {
-        char c = *s->p;
+    while (d->scan_p < d->end) {
+        char c = *d->scan_p;
         if (c != ' ' && c != '\t' && c != '\n' && c != '\r') break;
-        s->p++;
+        d->scan_p++;
     }
 }
 
-static void scan_string(Scan *s)
+static void scan_string(JshgDec *d)
 {
-    if (s->p >= s->end || *s->p != '"') JSHG_FAIL(s->p, JSHG_ERR_SYNTAX);
-    s->p++;
+    if (d->scan_p >= d->end || *d->scan_p != '"') {
+        JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+        return;
+    }
+    d->scan_p++;
     for (;;) {
-        if (s->p >= s->end) JSHG_FAIL(s->p, JSHG_ERR_SYNTAX);
-        unsigned char c = (unsigned char)*s->p;
-        if (c == '"') { s->p++; return; }
+        if (d->scan_p >= d->end) {
+            JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+            return;
+        }
+        unsigned char c = (unsigned char)*d->scan_p;
+        if (c == '"') {
+            d->scan_p++;
+            return;
+        }
         if (c == '\\') {
-            s->p++;
-            if (s->p >= s->end) { JSHG_FAIL(s->p, JSHG_ERR_SYNTAX); return; }
+            d->scan_p++;
+            if (d->scan_p >= d->end) {
+                JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+                return;
+            }
 #if JSHG_VALIDATE
             // Escapes are checked here rather than at decode time, because a
             // string inside a region that is only ever skipped still has to be
             // well formed.
-            switch (*s->p) {
+            switch (*d->scan_p) {
             case '"': case '\\': case '/': case 'b':
             case 'f': case 'n': case 'r': case 't':
                 break;
             case 'u': {
-                if (s->end - s->p < 5) { JSHG_FAIL(s->p, JSHG_ERR_SYNTAX); return; }
+                if (d->end - d->scan_p < 5) {
+                    JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+                    return;
+                }
                 uint32_t cp = 0;
                 for (int i = 1; i <= 4; i++) {
-                    char h = s->p[i];
+                    char h = d->scan_p[i];
                     uint32_t x;
                     if      (h >= '0' && h <= '9') x = (uint32_t)(h - '0');
                     else if (h >= 'a' && h <= 'f') x = (uint32_t)(h - 'a' + 10);
                     else if (h >= 'A' && h <= 'F') x = (uint32_t)(h - 'A' + 10);
-                    else { JSHG_FAIL(s->p + i, JSHG_ERR_SYNTAX); return; }
+                    else {
+                        JSHG_FAIL(d->scan_p + i, JSHG_ERR_SYNTAX);
+                        return;
+                    }
                     cp = (cp << 4) | x;
                 }
                 if (cp >= 0xD800 && cp <= 0xDBFF) {
-                    if (s->end - s->p < 11 || s->p[5] != '\\' || s->p[6] != 'u')
-                        { JSHG_FAIL(s->p, JSHG_ERR_UTF8); return; }
+                    if (d->end - d->scan_p < 11 ||
+                        d->scan_p[5] != '\\' || d->scan_p[6] != 'u') {
+                        JSHG_FAIL(d->scan_p, JSHG_ERR_UTF8);
+                        return;
+                    }
                     uint32_t lo = 0;
                     for (int i = 7; i <= 10; i++) {
-                        char h = s->p[i];
+                        char h = d->scan_p[i];
                         uint32_t x;
                         if      (h >= '0' && h <= '9') x = (uint32_t)(h - '0');
                         else if (h >= 'a' && h <= 'f') x = (uint32_t)(h - 'a' + 10);
                         else if (h >= 'A' && h <= 'F') x = (uint32_t)(h - 'A' + 10);
-                        else { JSHG_FAIL(s->p + i, JSHG_ERR_SYNTAX); return; }
+                        else {
+                            JSHG_FAIL(d->scan_p + i, JSHG_ERR_SYNTAX);
+                            return;
+                        }
                         lo = (lo << 4) | x;
                     }
-                    if (lo < 0xDC00 || lo > 0xDFFF)
-                        { JSHG_FAIL(s->p, JSHG_ERR_UTF8); return; }
-                    s->p += 11;
+                    if (lo < 0xDC00 || lo > 0xDFFF) {
+                        JSHG_FAIL(d->scan_p, JSHG_ERR_UTF8);
+                        return;
+                    }
+                    d->scan_p += 11;
                     continue;
                 }
-                if (cp >= 0xDC00 && cp <= 0xDFFF)
-                    { JSHG_FAIL(s->p, JSHG_ERR_UTF8); return; }
+                if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                    JSHG_FAIL(d->scan_p, JSHG_ERR_UTF8);
+                    return;
+                }
                 break;
             }
             default:
-                JSHG_FAIL(s->p, JSHG_ERR_SYNTAX);
+                JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
                 return;
             }
 #endif
-            s->p += (*s->p == 'u') ? 5 : 1;
+            d->scan_p += (*d->scan_p == 'u') ? 5 : 1;
             continue;
         }
 #if JSHG_VALIDATE
-        if (c < 0x20) JSHG_FAIL(s->p, JSHG_ERR_SYNTAX);
+        if (c < 0x20) {
+            JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+            return;
+        }
         if (c >= 0x80) {
             int      extra;
             uint32_t cp;
-            if      (c >= 0xC2 && c <= 0xDF) { extra = 1; cp = c & 0x1Fu; }
-            else if (c >= 0xE0 && c <= 0xEF) { extra = 2; cp = c & 0x0Fu; }
-            else if (c >= 0xF0 && c <= 0xF4) { extra = 3; cp = c & 0x07u; }
-            else { JSHG_FAIL(s->p, JSHG_ERR_UTF8); return; }
-            if (s->p + extra >= s->end) JSHG_FAIL(s->p, JSHG_ERR_UTF8);
+            if      (c >= 0xC2 && c <= 0xDF) {
+                extra = 1;
+                cp = c & 0x1Fu;
+            }
+            else if (c >= 0xE0 && c <= 0xEF) {
+                extra = 2;
+                cp = c & 0x0Fu;
+            }
+            else if (c >= 0xF0 && c <= 0xF4) {
+                extra = 3;
+                cp = c & 0x07u;
+            }
+            else {
+                JSHG_FAIL(d->scan_p, JSHG_ERR_UTF8);
+                return;
+            }
+            if (d->scan_p + extra >= d->end) {
+                JSHG_FAIL(d->scan_p, JSHG_ERR_UTF8);
+                return;
+            }
             for (int i = 1; i <= extra; i++) {
-                unsigned char cc = (unsigned char)s->p[i];
-                if ((cc & 0xC0) != 0x80) JSHG_FAIL(s->p, JSHG_ERR_UTF8);
+                unsigned char cc = (unsigned char)d->scan_p[i];
+                if ((cc & 0xC0) != 0x80) {
+                    JSHG_FAIL(d->scan_p, JSHG_ERR_UTF8);
+                    return;
+                }
                 cp = (cp << 6) | (cc & 0x3Fu);
             }
             if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
-                (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
-                JSHG_FAIL(s->p, JSHG_ERR_UTF8);
-            s->p += extra + 1;
+                (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) {
+                JSHG_FAIL(d->scan_p, JSHG_ERR_UTF8);
+                return;
+            }
+            d->scan_p += extra + 1;
             continue;
         }
 #endif
-        s->p++;
+        d->scan_p++;
     }
 }
 
-static void scan_number(Scan *s)
+static void scan_number(JshgDec *d)
 {
-    if (s->p < s->end && *s->p == '-') s->p++;
+    if (d->scan_p < d->end && *d->scan_p == '-') d->scan_p++;
 #if JSHG_VALIDATE
-    if (s->p >= s->end) JSHG_FAIL(s->p, JSHG_ERR_SYNTAX);
-    if (*s->p == '0') {
-        s->p++;
-    } else {
-        if (*s->p < '1' || *s->p > '9') JSHG_FAIL(s->p, JSHG_ERR_SYNTAX);
-        while (s->p < s->end && *s->p >= '0' && *s->p <= '9') s->p++;
-    }
-    if (s->p < s->end && *s->p == '.') {
-        s->p++;
-        if (s->p >= s->end || *s->p < '0' || *s->p > '9')
-            JSHG_FAIL(s->p, JSHG_ERR_SYNTAX);
-        while (s->p < s->end && *s->p >= '0' && *s->p <= '9') s->p++;
-    }
-    if (s->p < s->end && (*s->p == 'e' || *s->p == 'E')) {
-        s->p++;
-        if (s->p < s->end && (*s->p == '+' || *s->p == '-')) s->p++;
-        if (s->p >= s->end || *s->p < '0' || *s->p > '9')
-            JSHG_FAIL(s->p, JSHG_ERR_SYNTAX);
-        while (s->p < s->end && *s->p >= '0' && *s->p <= '9') s->p++;
-    }
-#else
-    while (s->p < s->end) {
-        char c = *s->p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        s->p++;
-    }
-#endif
-}
-
-static void scan_literal(Scan *s, const char *lit, size_t n)
-{
-#if JSHG_VALIDATE
-    if ((size_t)(s->end - s->p) < n || memcmp(s->p, lit, n) != 0)
-        JSHG_FAIL(s->p, JSHG_ERR_SYNTAX);
-#endif
-    (void)lit;
-    s->p += n;
-}
-
-static void scan_value(Scan *s)
-{
-    scan_ws(s);
-    if (s->p >= s->end) { JSHG_FAIL(s->p, JSHG_ERR_SYNTAX); return; }
-
-    switch (*s->p) {
-    case '{':
-    case '[': {
-        char close = *s->p == '{' ? '}' : ']';
-        int  obj   = *s->p == '{';
-        if (++s->depth > JSHG_MAX_DEPTH) { JSHG_FAIL(s->p, JSHG_ERR_DEPTH); return; }
-        s->p++;
-
-        // Reserve this container's slot before descending, so the counts come
-        // out in the order the parser will ask for them.
-        if (s->out && s->n == s->cap) { JSHG_FAIL(s->p, JSHG_ERR_SPACE); return; }
-        uint32_t slot = s->n++;
-        uint32_t len  = 0;
-
-        scan_ws(s);
-        if (s->p < s->end && *s->p == close) {
-            s->p++;
-        } else {
-            for (;;) {
-                scan_ws(s);
-                if (obj) {
-                    scan_string(s);
-                    scan_ws(s);
-                    if (s->p >= s->end || *s->p != ':')
-                        { JSHG_FAIL(s->p, JSHG_ERR_SYNTAX); return; }
-                    s->p++;
-                }
-                scan_value(s);
-                len++;
-                scan_ws(s);
-                if (s->p < s->end && *s->p == ',') { s->p++; continue; }
-                if (s->p >= s->end || *s->p != close)
-                    { JSHG_FAIL(s->p, JSHG_ERR_SYNTAX); return; }
-                s->p++;
-                break;
-            }
-        }
-        if (s->out) s->out[slot] = len;
-        s->depth--;
+    if (d->scan_p >= d->end) {
+        JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
         return;
     }
-    case '"': scan_string(s);                return;
-    case 't': scan_literal(s, "true", 4);    return;
-    case 'f': scan_literal(s, "false", 5);   return;
-    case 'n': scan_literal(s, "null", 4);    return;
-    default:  scan_number(s);                return;
+    if (*d->scan_p == '0') {
+        d->scan_p++;
+    } else {
+        if (*d->scan_p < '1' || *d->scan_p > '9') {
+            JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+            return;
+        }
+        while (d->scan_p < d->end && *d->scan_p >= '0' && *d->scan_p <= '9') d->scan_p++;
     }
+    if (d->scan_p < d->end && *d->scan_p == '.') {
+        d->scan_p++;
+        if (d->scan_p >= d->end || *d->scan_p < '0' || *d->scan_p > '9') {
+            JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+            return;
+        }
+        while (d->scan_p < d->end && *d->scan_p >= '0' && *d->scan_p <= '9') d->scan_p++;
+    }
+    if (d->scan_p < d->end && (*d->scan_p == 'e' || *d->scan_p == 'E')) {
+        d->scan_p++;
+        if (d->scan_p < d->end && (*d->scan_p == '+' || *d->scan_p == '-')) d->scan_p++;
+        if (d->scan_p >= d->end || *d->scan_p < '0' || *d->scan_p > '9') {
+            JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+            return;
+        }
+        while (d->scan_p < d->end && *d->scan_p >= '0' && *d->scan_p <= '9') d->scan_p++;
+    }
+#else
+    while (d->scan_p < d->end) {
+        char c = *d->scan_p;
+        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
+            c != '+' && c != '-') break;
+        d->scan_p++;
+    }
+#endif
+}
+
+static void scan_literal(JshgDec *d, const char *lit, size_t n)
+{
+#if JSHG_VALIDATE
+    if ((size_t)(d->end - d->scan_p) < n || memcmp(d->scan_p, lit, n) != 0) {
+        JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+        return;
+    }
+#else
+    (void)lit;
+#endif
+    d->scan_p += n;
+}
+
+// Advances the scanner by one member or one close, then returns. Suspending
+// between steps is what lets it run exactly as far ahead as the parse needs.
+static void scan_step(JshgDec *d)
+{
+    if (d->scan_done) return;
+    scan_ws(d);
+
+    if (d->scan_depth == 0) {
+        if (d->root_done) {
+#if JSHG_VALIDATE
+            if (d->scan_p != d->end) JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+#endif
+            d->scan_done = 1;
+            return;
+        }
+    } else {
+        int  top   = d->scan_depth - 1;
+        char close = d->open_obj[top] ? '}' : ']';
+
+        if (d->scan_p < d->end && *d->scan_p == close) {
+            d->scan_p++;
+            d->counts[d->open_slot[top]].n = d->open_len[top];
+            if (--d->scan_depth == 0) d->root_done = 1;
+            return;
+        }
+        if (d->open_len[top] > 0) {
+            if (d->scan_p >= d->end || *d->scan_p != ',') {
+                JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+                return;
+            }
+            d->scan_p++;
+            scan_ws(d);
+        }
+        if (d->open_obj[top]) {
+            scan_string(d);
+            scan_ws(d);
+            if (d->scan_p >= d->end || *d->scan_p != ':') {
+                JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+                return;
+            }
+            d->scan_p++;
+            scan_ws(d);
+        }
+        d->open_len[top]++;
+    }
+
+    if (d->scan_p >= d->end) {
+        JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
+        return;
+    }
+
+    switch (*d->scan_p) {
+    case '{':
+    case '[': {
+        if (d->scan_depth >= JSHG_MAX_DEPTH) {
+            JSHG_FAIL(d->scan_p, JSHG_ERR_DEPTH);
+            return;
+        }
+        if (d->count_n >= d->count_cap) {
+            JSHG_FAIL(d->scan_p, JSHG_ERR_SPACE);
+            return;
+        }
+        uint32_t slot = d->count_n++;
+        d->counts[slot].at = (uint32_t)(d->scan_p - d->base);
+        d->counts[slot].n  = UINT32_MAX;
+
+        d->open_slot[d->scan_depth] = slot;
+        d->open_len[d->scan_depth]  = 0;
+        d->open_obj[d->scan_depth]  = (uint8_t)(*d->scan_p == '{');
+        d->scan_depth++;
+        d->scan_p++;
+        return;
+    }
+    case '"':
+        scan_string(d);
+        break;
+    case 't':
+        scan_literal(d, "true", 4);
+        break;
+    case 'f':
+        scan_literal(d, "false", 5);
+        break;
+    case 'n':
+        scan_literal(d, "null", 4);
+        break;
+    default:
+        scan_number(d);
+        break;
+    }
+    if (d->scan_depth == 0) d->root_done = 1;
 }
 
 void jshg_dec_init(JshgDec *d, char *buf, size_t n,
                    JshgArena *perm, JshgArena *scratch)
 {
-    *d = (JshgDec){
-        .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
-    };
-
     // A container needs at least two bytes, so this bound cannot be exceeded.
     uint32_t cap = (uint32_t)(n / 2 + 1);
-    Scan s = {
-        .p = buf, .end = buf + n, .base = buf,
-        .out = JSHG_NEW(scratch, uint32_t, cap), .cap = cap,
-    };
-    scan_value(&s);
-    scan_ws(&s);
-#if JSHG_VALIDATE
-    if (s.p != s.end) JSHG_FAIL(s.p, JSHG_ERR_SYNTAX);
-#endif
 
-    d->counts  = s.out;
-    d->count_n = s.n;
+    *d = (JshgDec){
+        .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
+        .scan_p = buf,
+        .counts = JSHG_NEW(scratch, JshgCount, cap),
+        .count_cap = cap,
+        .open_slot = JSHG_NEW(scratch, uint32_t, JSHG_MAX_DEPTH),
+        .open_len  = JSHG_NEW(scratch, uint32_t, JSHG_MAX_DEPTH),
+        .open_obj  = JSHG_NEW(scratch, uint8_t,  JSHG_MAX_DEPTH),
+    };
+}
+
+uint32_t jshg_count(JshgDec *d)
+{
+    jshg_ws(d);
+    uint32_t want = (uint32_t)(d->p - d->base);
+
+    for (;;) {
+        // The cursor only moves forward; entries the parse skipped past are
+        // simply stepped over.
+        while (d->count_at < d->count_n && d->counts[d->count_at].at < want)
+            d->count_at++;
+
+        if (d->count_at < d->count_n && d->counts[d->count_at].at == want) {
+            uint32_t slot = d->count_at;
+            while (d->counts[slot].n == UINT32_MAX) {
+                if (d->scan_done) {
+                    JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
+                    return 0;
+                }
+                scan_step(d);
+            }
+            return d->counts[slot].n;
+        }
+        if (d->scan_done) {
+            JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
+            return 0;
+        }
+        scan_step(d);
+    }
+}
+
+// Decoding rewrites strings in place, so the scanner has to have read a byte
+// before the parse is allowed to overwrite it.
+//
+// The scanner's position always sits on a member boundary, so a single step
+// consumes the whole member the parse is looking at -- which is what keeps the
+// scanner exactly one member ahead instead of a whole document ahead.
+static void scan_past_cursor(JshgDec *d)
+{
+    while (d->scan_p <= d->p && !d->scan_done) scan_step(d);
+}
+
+void jshg_dec_finish(JshgDec *d)
+{
+#if JSHG_VALIDATE
+    while (!d->scan_done) scan_step(d);
+#else
+    (void)d;
+#endif
 }
 
 // --- strings -----------------------------------------------------------------
@@ -262,7 +402,10 @@ static uint32_t hex4(JshgDec *d, const char *p)
         if      (c >= '0' && c <= '9') x = (uint32_t)(c - '0');
         else if (c >= 'a' && c <= 'f') x = (uint32_t)(c - 'a' + 10);
         else if (c >= 'A' && c <= 'F') x = (uint32_t)(c - 'A' + 10);
-        else { JSHG_FAIL(p, JSHG_ERR_SYNTAX); return 0; }
+        else {
+            JSHG_FAIL(p, JSHG_ERR_SYNTAX);
+            return 0;
+        }
         v = (v << 4) | x;
     }
     (void)d;
@@ -272,6 +415,7 @@ static uint32_t hex4(JshgDec *d, const char *p)
 JshgStr jshg_str(JshgDec *d)
 {
     jshg_ws(d);
+    scan_past_cursor(d);
     jshg_byte(d, '"');
 
     char *start = d->p, *w = d->p, *r = d->p;
@@ -284,22 +428,47 @@ JshgStr jshg_str(JshgDec *d)
             if (w != run) memmove(w, run, (size_t)(r - run));
             w += r - run;
         }
-        if (r >= d->end) { JSHG_FAIL(r, JSHG_ERR_SYNTAX); return (JshgStr){0}; }
+        if (r >= d->end) {
+            JSHG_FAIL(r, JSHG_ERR_SYNTAX);
+            return (JshgStr){0};
+        }
         if (*r == '"') break;
 
         r++; // past the backslash
-        if (r >= d->end) { JSHG_FAIL(r, JSHG_ERR_SYNTAX); return (JshgStr){0}; }
+        if (r >= d->end) {
+            JSHG_FAIL(r, JSHG_ERR_SYNTAX);
+            return (JshgStr){0};
+        }
         switch (*r++) {
-        case '"':  *w++ = '"';  break;
-        case '\\': *w++ = '\\'; break;
-        case '/':  *w++ = '/';  break;
-        case 'b':  *w++ = '\b'; break;
-        case 'f':  *w++ = '\f'; break;
-        case 'n':  *w++ = '\n'; break;
-        case 'r':  *w++ = '\r'; break;
-        case 't':  *w++ = '\t'; break;
+        case '"':
+            *w++ = '"';
+            break;
+        case '\\':
+            *w++ = '\\';
+            break;
+        case '/':
+            *w++ = '/';
+            break;
+        case 'b':
+            *w++ = '\b';
+            break;
+        case 'f':
+            *w++ = '\f';
+            break;
+        case 'n':
+            *w++ = '\n';
+            break;
+        case 'r':
+            *w++ = '\r';
+            break;
+        case 't':
+            *w++ = '\t';
+            break;
         case 'u': {
-            if (r + 4 > d->end) { JSHG_FAIL(r, JSHG_ERR_SYNTAX); return (JshgStr){0}; }
+            if (r + 4 > d->end) {
+                JSHG_FAIL(r, JSHG_ERR_SYNTAX);
+                return (JshgStr){0};
+            }
             uint32_t cp = hex4(d, r);
             r += 4;
             if (cp >= 0xD800 && cp <= 0xDBFF) {
@@ -338,29 +507,81 @@ int64_t jshg_i64(JshgDec *d)
 {
     jshg_ws(d);
     int neg = 0;
-    if (d->p < d->end && *d->p == '-') { neg = 1; d->p++; }
+    if (d->p < d->end && *d->p == '-') {
+        neg = 1;
+        d->p++;
+    }
 #if JSHG_VALIDATE
-    if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+    if (d->p >= d->end || *d->p < '0' || *d->p > '9') {
         JSHG_FAIL(d->p, JSHG_ERR_TYPE);
+        return 0;
+    }
 #endif
     uint64_t u = 0;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9')
-        u = u * 10 + (uint64_t)(*d->p++ - '0');
-    return neg ? -(int64_t)u : (int64_t)u;
+    int      over = 0;
+    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
+        uint64_t digit = (uint64_t)(*d->p++ - '0');
+        if (u > (UINT64_MAX - digit) / 10) {
+            over = 1;
+            continue;
+        }
+        u = u * 10 + digit;
+    }
+
+    // The negative limit has no positive counterpart, so the magnitude is
+    // checked as unsigned and converted by complement rather than by negating a
+    // value that cannot be represented.
+    uint64_t limit = neg ? (uint64_t)INT64_MAX + 1 : (uint64_t)INT64_MAX;
+#if JSHG_VALIDATE
+    if (over || u > limit) {
+        JSHG_FAIL(d->p, JSHG_ERR_RANGE);
+        return 0;
+    }
+#else
+    (void)over;
+    if (u > limit) u = limit;
+#endif
+    return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
 uint64_t jshg_u64(JshgDec *d)
 {
     jshg_ws(d);
 #if JSHG_VALIDATE
-    if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+    if (d->p >= d->end || *d->p < '0' || *d->p > '9') {
         JSHG_FAIL(d->p, JSHG_ERR_TYPE);
+        return 0;
+    }
 #endif
     uint64_t u = 0;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9')
-        u = u * 10 + (uint64_t)(*d->p++ - '0');
+    int      over = 0;
+    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
+        uint64_t digit = (uint64_t)(*d->p++ - '0');
+        if (u > (UINT64_MAX - digit) / 10) {
+            over = 1;
+            continue;
+        }
+        u = u * 10 + digit;
+    }
+#if JSHG_VALIDATE
+    if (over) {
+        JSHG_FAIL(d->p, JSHG_ERR_RANGE);
+        return 0;
+    }
+#else
+    if (over) u = UINT64_MAX;
+#endif
     return u;
 }
+
+// Powers of ten that a double holds exactly. Within this range a single
+// multiply or divide is correctly rounded, so the result is bit-exact.
+static const double pow10_exact[] = {
+    1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+    1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+};
+
+enum { POW10_EXACT_MAX = 22, MANTISSA_EXACT_DIGITS = 19 };
 
 double jshg_f64(JshgDec *d)
 {
@@ -368,55 +589,108 @@ double jshg_f64(JshgDec *d)
     const char *start = d->p;
 
     int neg = 0;
-    if (d->p < d->end && *d->p == '-') { neg = 1; d->p++; }
-
-    double mant = 0;
-    int    digits = 0;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-        mant = mant * 10 + (*d->p++ - '0');
-        digits++;
+    if (d->p < d->end && *d->p == '-') {
+        neg = 1;
+        d->p++;
     }
-    int exp = 0;
+
+    // The mantissa is accumulated as an integer; digits past what a uint64 can
+    // hold only move the exponent, since they cannot change the value by more
+    // than the rounding already applied.
+    uint64_t mant = 0;
+    int      digits = 0, exp = 0;
+    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
+        if (digits < MANTISSA_EXACT_DIGITS) {
+            mant = mant * 10 + (uint64_t)(*d->p - '0');
+            if (mant || *d->p != '0') digits++;
+        } else {
+            exp++;
+        }
+        d->p++;
+    }
     if (d->p < d->end && *d->p == '.') {
         d->p++;
+#if JSHG_VALIDATE
+        if (d->p >= d->end || *d->p < '0' || *d->p > '9') {
+            JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
+            return 0;
+        }
+#endif
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-            mant = mant * 10 + (*d->p++ - '0');
-            exp--;
-            digits++;
+            if (digits < MANTISSA_EXACT_DIGITS) {
+                mant = mant * 10 + (uint64_t)(*d->p - '0');
+                if (mant || *d->p != '0') digits++;
+                exp--;
+            }
+            d->p++;
         }
     }
 #if JSHG_VALIDATE
-    if (digits == 0) JSHG_FAIL(start, JSHG_ERR_TYPE);
+    if (digits == 0 && mant == 0 && d->p == start + neg) {
+        JSHG_FAIL(start, JSHG_ERR_TYPE);
+        return 0;
+    }
 #endif
-    (void)start;
-    (void)digits;
     if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
         d->p++;
         int esign = 1;
         if (d->p < d->end && (*d->p == '+' || *d->p == '-'))
             esign = (*d->p++ == '-') ? -1 : 1;
+#if JSHG_VALIDATE
+        if (d->p >= d->end || *d->p < '0' || *d->p > '9') {
+            JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
+            return 0;
+        }
+#endif
         int e = 0;
-        while (d->p < d->end && *d->p >= '0' && *d->p <= '9')
-            e = e * 10 + (*d->p++ - '0');
+        while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
+            // Clamped rather than accumulated: an exponent this large already
+            // decides the answer, and overflowing the counter is undefined.
+            if (e < 100000) e = e * 10 + (*d->p - '0');
+            d->p++;
+        }
         exp += esign * e;
     }
 
-    // Scale by repeated squaring. Exact for the magnitudes schemas carry and
-    // within an ulp elsewhere; a schema needing bit-exact round-tripping of
-    // arbitrary decimals should be carrying a string.
-    double scale = 1, base = exp < 0 ? 0.1 : 10.0;
-    for (int e = exp < 0 ? -exp : exp; e; e >>= 1) {
-        if (e & 1) scale *= base;
-        base *= base;
+    if (mant == 0) return neg ? -0.0 : 0.0;
+
+    double v;
+    if (exp >= -POW10_EXACT_MAX && exp <= POW10_EXACT_MAX &&
+        mant <= (UINT64_C(1) << 53)) {
+        // One rounding, so this is the correctly rounded result.
+        v = exp >= 0 ? (double)mant * pow10_exact[exp]
+                     : (double)mant / pow10_exact[-exp];
+    } else if (exp > 308 + MANTISSA_EXACT_DIGITS) {
+        v = (double)INFINITY;
+    } else if (exp < -340 - MANTISSA_EXACT_DIGITS) {
+        v = 0.0;
+    } else {
+        // Outside the exact range the scaling is done in the largest exact
+        // steps available, which keeps the error to a small number of ulp
+        // rather than compounding it digit by digit.
+        v = (double)mant;
+        int e = exp;
+        while (e > 0) {
+            int step = e > POW10_EXACT_MAX ? POW10_EXACT_MAX : e;
+            v *= pow10_exact[step];
+            e -= step;
+        }
+        while (e < 0) {
+            int step = -e > POW10_EXACT_MAX ? POW10_EXACT_MAX : -e;
+            v /= pow10_exact[step];
+            e += step;
+        }
     }
-    double v = mant * scale;
     return neg ? -v : v;
 }
 
 int jshg_bool(JshgDec *d)
 {
     jshg_ws(d);
-    if (d->end - d->p >= 4 && memcmp(d->p, "true", 4) == 0) { d->p += 4; return 1; }
+    if (d->end - d->p >= 4 && memcmp(d->p, "true", 4) == 0) {
+        d->p += 4;
+        return 1;
+    }
 #if JSHG_VALIDATE
     if (d->end - d->p < 5 || memcmp(d->p, "false", 5) != 0)
         JSHG_FAIL(d->p, JSHG_ERR_TYPE);
@@ -455,7 +729,10 @@ static void skip_string(JshgDec *d)
 void jshg_skip(JshgDec *d)
 {
     jshg_ws(d);
-    if (d->p >= d->end) { JSHG_FAIL(d->p, JSHG_ERR_SYNTAX); return; }
+    if (d->p >= d->end) {
+        JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
+        return;
+    }
 
     switch (*d->p) {
     case '{':
@@ -466,7 +743,11 @@ void jshg_skip(JshgDec *d)
         d->p++;
         for (uint32_t i = 0; i < n; i++) {
             jshg_ws(d);
-            if (obj) { skip_string(d); jshg_ws(d); jshg_byte(d, ':'); }
+            if (obj) {
+                skip_string(d);
+                jshg_ws(d);
+                jshg_byte(d, ':');
+            }
             jshg_skip(d);
             jshg_ws(d);
             if (i + 1 < n) jshg_byte(d, ',');
@@ -475,10 +756,18 @@ void jshg_skip(JshgDec *d)
         jshg_byte(d, close);
         return;
     }
-    case '"': skip_string(d); return;
-    case 't': d->p += 4; return;
-    case 'f': d->p += 5; return;
-    case 'n': d->p += 4; return;
+    case '"':
+        skip_string(d);
+        return;
+    case 't':
+        d->p += 4;
+        return;
+    case 'f':
+        d->p += 5;
+        return;
+    case 'n':
+        d->p += 4;
+        return;
     default: {
         while (d->p < d->end) {
             char c = *d->p;
@@ -494,6 +783,9 @@ void jshg_skip(JshgDec *d)
 JshgStr jshg_key(JshgDec *d)
 {
     jshg_ws(d);
+    // The key itself is not rewritten here, but a caller keeping an unknown
+    // member terminates it in place, so the scanner has to be past it too.
+    scan_past_cursor(d);
     char *start = d->p;
     skip_string(d);
     char    *body = start + 1;
@@ -517,7 +809,8 @@ JshgStr jshg_peek_tag(JshgDec *d, const char *key, uint32_t key_n)
     JshgStr  found = {0};
 
     jshg_ws(d);
-    if (d->p >= d->end || *d->p != '{') { jshg_release(d, m); return found; }
+    if (d->p >= d->end || *d->p != '{') { jshg_release(d, m); return found;
+    }
     uint32_t n = jshg_count(d);
     d->p++;
     for (uint32_t i = 0; i < n; i++) {
@@ -548,7 +841,8 @@ uint64_t jshg_peek_keys(JshgDec *d, const char *const *keys,
     uint64_t seen = 0;
 
     jshg_ws(d);
-    if (d->p >= d->end || *d->p != '{') { jshg_release(d, m); return 0; }
+    if (d->p >= d->end || *d->p != '{') { jshg_release(d, m); return 0;
+    }
     uint32_t n = jshg_count(d);
     d->p++;
     for (uint32_t i = 0; i < n; i++) {
@@ -580,6 +874,7 @@ JshgRaw jshg_raw(JshgDec *d)
 JshgBytes jshg_bytes(JshgDec *d)
 {
     jshg_ws(d);
+    scan_past_cursor(d);
     jshg_byte(d, '"');
 
     // RFC 4648: four characters become three bytes, so the decode fits inside
@@ -631,17 +926,37 @@ void jshg_enc_chars(JshgEnc *e, const char *s, size_t n)
     jshg_putc(e, '"');
     size_t run = 0;
     for (size_t i = 0; i < n; i++) {
-        if (!esc_table[(unsigned char)s[i]]) { run++; continue; }
-        if (run) { jshg_put(e, s + i - run, run); run = 0; }
+        if (!esc_table[(unsigned char)s[i]]) {
+            run++;
+            continue;
+        }
+        if (run) {
+            jshg_put(e, s + i - run, run);
+            run = 0;
+        }
         char c = s[i];
         switch (c) {
-        case '"':  jshg_put(e, "\\\"", 2); break;
-        case '\\': jshg_put(e, "\\\\", 2); break;
-        case '\b': jshg_put(e, "\\b", 2);  break;
-        case '\f': jshg_put(e, "\\f", 2);  break;
-        case '\n': jshg_put(e, "\\n", 2);  break;
-        case '\r': jshg_put(e, "\\r", 2);  break;
-        case '\t': jshg_put(e, "\\t", 2);  break;
+        case '"':
+            jshg_put(e, "\\\"", 2);
+            break;
+        case '\\':
+            jshg_put(e, "\\\\", 2);
+            break;
+        case '\b':
+            jshg_put(e, "\\b", 2);
+            break;
+        case '\f':
+            jshg_put(e, "\\f", 2);
+            break;
+        case '\n':
+            jshg_put(e, "\\n", 2);
+            break;
+        case '\r':
+            jshg_put(e, "\\r", 2);
+            break;
+        case '\t':
+            jshg_put(e, "\\t", 2);
+            break;
         default: {
             static const char hex[] = "0123456789abcdef";
             char u[6] = {'\\', 'u', '0', '0', hex[(unsigned char)c >> 4],
@@ -660,13 +975,19 @@ void jshg_enc_u64(JshgEnc *e, uint64_t v)
 {
     char  tmp[20];
     char *end = tmp + sizeof tmp, *p = end;
-    do { *--p = (char)('0' + v % 10); v /= 10; } while (v);
+    do {
+        *--p = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
     jshg_put(e, p, (size_t)(end - p));
 }
 
 void jshg_enc_i64(JshgEnc *e, int64_t v)
 {
-    if (v < 0) { jshg_putc(e, '-'); jshg_enc_u64(e, -(uint64_t)v); }
+    if (v < 0) {
+        jshg_putc(e, '-');
+        jshg_enc_u64(e, -(uint64_t)v);
+    }
     else       { jshg_enc_u64(e, (uint64_t)v); }
 }
 
@@ -683,8 +1004,14 @@ void jshg_enc_f64(JshgEnc *e, double v)
     if (v < 0) tmp[n++] = '-';
     // 17 significant digits round-trip any double.
     int exp = 0;
-    while (a >= 10) { a /= 10; exp++; }
-    while (a > 0 && a < 1) { a *= 10; exp--; }
+    while (a >= 10) {
+        a /= 10;
+        exp++;
+    }
+    while (a > 0 && a < 1) {
+        a *= 10;
+        exp--;
+    }
     for (int i = 0; i < 17 && n < 24; i++) {
         int digit = (int)a;
         tmp[n++] = (char)('0' + digit);
@@ -720,13 +1047,107 @@ void jshg_enc_bytes(JshgEnc *e, JshgBytes b)
     jshg_putc(e, '"');
 }
 
+#if JSHG_VALIDATE
+// Structural check for a span nobody decoded. It needs no counts and has no
+// arena to keep a stack in, so the nesting rides in two words: one bit per
+// level for object-or-array, one for whether that level has a member yet. 64
+// levels is far past anything a hand-built span should reach.
+static void check_span(JshgRaw r)
+{
+    const char *p = r.p, *end = r.p + r.n;
+    uint64_t    is_obj = 0, has_member = 0;
+    int         depth = 0;
+    int         done = 0;
+
+    for (;;) {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+
+        if (depth == 0 && done) {
+            if (p != end) JSHG_FAIL(p, JSHG_ERR_SYNTAX);
+            return;
+        }
+        if (depth > 0) {
+            uint64_t bit = UINT64_C(1) << (depth - 1);
+            char close = (is_obj & bit) ? '}' : ']';
+            if (p < end && *p == close) {
+                p++;
+                depth--;
+                if (depth == 0) done = 1;
+                continue;
+            }
+            if (has_member & bit) {
+                if (p >= end || *p != ',') {
+                    JSHG_FAIL(p, JSHG_ERR_SYNTAX);
+                    return;
+                }
+                p++;
+                while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+            }
+            if (is_obj & bit) {
+                if (p >= end || *p != '"') {
+                    JSHG_FAIL(p, JSHG_ERR_SYNTAX);
+                    return;
+                }
+                p++;
+                while (p < end && *p != '"') p += (*p == '\\' && p + 1 < end) ? 2 : 1;
+                if (p >= end) {
+                    JSHG_FAIL(p, JSHG_ERR_SYNTAX);
+                    return;
+                }
+                p++;
+                while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+                if (p >= end || *p != ':') {
+                    JSHG_FAIL(p, JSHG_ERR_SYNTAX);
+                    return;
+                }
+                p++;
+                while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+            }
+            has_member |= bit;
+        }
+
+        if (p >= end) {
+            JSHG_FAIL(p, JSHG_ERR_SYNTAX);
+            return;
+        }
+        if (*p == '{' || *p == '[') {
+            if (depth == 64) {
+                JSHG_FAIL(p, JSHG_ERR_DEPTH);
+                return;
+            }
+            uint64_t bit = UINT64_C(1) << depth;
+            if (*p == '{') is_obj |= bit; else is_obj &= ~bit;
+            has_member &= ~bit;
+            depth++;
+            p++;
+            continue;
+        }
+        if (*p == '"') {
+            p++;
+            while (p < end && *p != '"') p += (*p == '\\' && p + 1 < end) ? 2 : 1;
+            if (p >= end) {
+                JSHG_FAIL(p, JSHG_ERR_SYNTAX);
+                return;
+            }
+            p++;
+        } else {
+            const char *was = p;
+            while (p < end && *p != ',' && *p != '}' && *p != ']' &&
+                   *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') p++;
+            if (p == was) {
+                JSHG_FAIL(p, JSHG_ERR_SYNTAX);
+                return;
+            }
+        }
+        if (depth == 0) done = 1;
+    }
+}
+#endif
+
 void jshg_enc_raw(JshgEnc *e, JshgRaw r)
 {
 #if JSHG_VALIDATE
-    Scan check = {.p = r.p, .end = r.p + r.n, .base = r.p};
-    scan_value(&check);
-    scan_ws(&check);
-    if (check.p != check.end) JSHG_FAIL(check.p, JSHG_ERR_SYNTAX);
+    check_span(r);
 #endif
 
     // Dropping insignificant whitespace keeps a spliced span from carrying a
@@ -740,7 +1161,11 @@ void jshg_enc_raw(JshgEnc *e, JshgRaw r)
             else if (c == '"') in_string = 0;
             continue;
         }
-        if (c == '"') { in_string = 1; jshg_putc(e, c); continue; }
+        if (c == '"') {
+            in_string = 1;
+            jshg_putc(e, c);
+            continue;
+        }
         if (c == ' ' || c == '\t' || c == '\n' || c == '\r') continue;
         jshg_putc(e, c);
     }

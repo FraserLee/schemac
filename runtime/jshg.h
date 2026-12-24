@@ -65,7 +65,10 @@ struct JshgArena {
 static inline void *jshg_alloc(JshgArena *a, size_t size, size_t align, size_t n)
 {
     size_t want = size * n;
-    if (n && want / n != size) { JSHG_FAIL(a->beg, JSHG_ERR_SPACE); return NULL; }
+    if (n && want / n != size) {
+        JSHG_FAIL(a->beg, JSHG_ERR_SPACE);
+        return NULL;
+    }
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
     if (want + pad > (size_t)(a->end - a->beg)) {
@@ -97,35 +100,52 @@ typedef struct { const char *p; uint32_t n; } JshgRaw;
 
 // --- decoding ----------------------------------------------------------------
 
+// Where a container starts, and how many members it holds once it closes.
+// Keyed by position rather than by sequence, so a decoder that skips a region
+// needs no bookkeeping to stay in step, and only the decoders that actually
+// need a count ask for one.
+typedef struct {
+    uint32_t at; // offset of the opening bracket
+    uint32_t n; // UINT32_MAX until the container closes
+} JshgCount;
+
 typedef struct {
     char      *p, *end;
     char      *base; // for reporting offsets
     JshgArena *perm, *scratch;
 
-    // Element counts in pre-order, one per container, so each array can be
-    // allocated exactly once with no growth and no copy.
+    // The scanner. It runs ahead of the parser, far enough to have closed
+    // whatever container the parser is about to size, and no further: the
+    // bytes it reads are the ones the parser reads a moment later, so they are
+    // still in cache when it gets there.
     //
-    // Produced by one scan before the typed walk. The parser only reaches them
-    // through jshg_count(), so turning that scan into a coroutine running one
-    // container ahead of the parser changes nothing above this line.
-    uint32_t  *counts;
-    uint32_t   count_at, count_n;
-
-    int        depth;
+    // Resumable rather than recursive, because the nesting it has to track
+    // belongs to the input and not to the schema.
+    char      *scan_p;
+    JshgCount *counts;
+    uint32_t   count_n, count_cap, count_at;
+    uint32_t  *open_slot;
+    uint32_t  *open_len;
+    uint8_t   *open_obj;
+    int        scan_depth;
+    uint8_t    scan_done, root_done;
 } JshgDec;
 
-// Runs the structural scan. `buf` is mutated by decoding and must outlive
-// every value decoded from it.
+// `buf` is mutated by decoding and must outlive every value decoded from it.
+// Nothing is scanned yet: the scan happens as the parse asks for it.
 void jshg_dec_init(JshgDec *d, char *buf, size_t n,
                    JshgArena *perm, JshgArena *scratch);
 
-static inline uint32_t jshg_count(JshgDec *d)
-{
-#if JSHG_VALIDATE
-    if (d->count_at >= d->count_n) JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
-#endif
-    return d->counts[d->count_at++];
-}
+// Members of the container at the cursor, driving the scanner as far as it
+// takes to know. Objects with declared members do not need this -- they are
+// driven by their keys and ended by '}' -- so the scanner is usually only
+// pulled forward when an array or a map has to be sized.
+uint32_t jshg_count(JshgDec *d);
+
+// Finishes scanning whatever the parse did not need, so that a malformed tail
+// is still caught. Validation only; it is the whole point of the lazy scan
+// that a trusted decode never reads past what it used.
+void jshg_dec_finish(JshgDec *d);
 
 static inline void jshg_ws(JshgDec *d)
 {
@@ -151,6 +171,10 @@ static inline void jshg_byte(JshgDec *d, char c)
 JshgStr   jshg_str   (JshgDec *d);
 int64_t   jshg_i64   (JshgDec *d);
 uint64_t  jshg_u64   (JshgDec *d);
+// Bit-exact when the value has at most 17 significant digits and an exponent
+// within +/-22, which covers everything a schema realistically carries; outside
+// that it is within a few ulp. Correct rounding everywhere would mean a
+// 128-bit power table, which is more code than this is worth.
 double    jshg_f64   (JshgDec *d);
 int       jshg_bool  (JshgDec *d);
 void      jshg_null  (JshgDec *d);
