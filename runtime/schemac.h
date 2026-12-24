@@ -150,6 +150,15 @@ struct Schemac__Count {
     uint32_t n; // members; UINT32_MAX until the container closes
 };
 
+// A container the scan has opened and not yet closed. One bit for which
+// bracket closes it keeps this to eight bytes, so the stack is smaller at
+// every depth than the three parallel arrays it replaces.
+struct Schemac__Open {
+    uint32_t slot; // its entry in the count table
+    uint32_t len : 31; // members taken so far
+    uint32_t obj : 1; // opened with '{' rather than '['
+};
+
 struct Schemac__Dec {
     char                  *p, *end;
     char                  *base; // for reporting offsets
@@ -161,9 +170,8 @@ struct Schemac__Dec {
     char                  *scan_p;
     struct Schemac__Count *counts;
     uint32_t               count_n, count_cap, count_at;
-    uint32_t              *open_slot;
-    uint32_t              *open_len;
-    uint8_t               *open_obj;
+    struct Schemac__Open  *open;
+    uint32_t               open_cap;
     int                    scan_depth;
     uint8_t                scan_done, root_done;
 

@@ -253,29 +253,53 @@ static void schemac__scan_literal(struct Schemac__Dec *d, const char *lit, size_
     d->scan_p += n;
 }
 
-// Room for one more container. The table is sized by what the scan finds, not
-// by the length of the document: a 60 KB message holding 622 containers wants
-// 7 KB of them, and reserving a slot per byte wanted 700.
+// Both of the scan's tables are sized by what it finds rather than by the
+// length of the document: a 60 KB message holding 622 containers nested four
+// deep wants 7 KB of counts and 32 bytes of open containers, where reserving a
+// count per byte and a level per SCHEMAC_MAX_DEPTH wanted 700 KB and 4,608.
 //
 // Doubling copies, because the arena cannot resize in place and the entries
-// have to stay contiguous for the cursor to walk. Every read goes through
-// d->counts, so moving them is invisible to the scan in progress.
+// have to stay contiguous for a cursor to walk. Every read goes through the
+// pointer in d, so moving a table is invisible to the scan in progress.
 //
 // A bump arena cannot reclaim what it hands out, so each generation before the
-// last is stranded -- 12,096 bytes of the 24,384 that message reserves. That is
-// deliberate, not a leak: the alternative is a pre-pass over the document to
-// count containers before reserving for them, and it buys 12 KB against the
-// 700 KB the per-byte reservation cost.
+// last is stranded -- 12,096 bytes of the 24,384 of counts that message
+// reserves. That is deliberate, not a leak: the alternative is a pre-pass over
+// the document to count containers before reserving for them, and it buys
+// 12 KB against the 700 KB the per-byte reservation cost.
+#define SCHEMAC__SEED 16 // enough for ordinary traffic to never grow at all
+
+// `have` is both the table's length and its old capacity, because a table only
+// grows at the moment those meet.
+static void *schemac__regrow(struct SchemacArena *a, const void *old,
+                             size_t size, size_t align, uint32_t have,
+                             uint32_t want)
+{
+    void *p = schemac_alloc(a, size, align, want);
+    if (have) memcpy(p, old, (size_t)have * size);
+    return p;
+}
+
+// Cast like SCHEMAC__NEW, because a generated header also compiles as C++.
+#define SCHEMAC__REGROW(a, T, p, have, want)                                   \
+    ((T *)schemac__regrow((a), (p), sizeof(T), _Alignof(T), (have), (want)))
+
 static void schemac__counts_room(struct Schemac__Dec *d)
 {
     if (d->count_n < d->count_cap) return;
-
-    uint32_t cap = d->count_cap ? d->count_cap * 2 : 16;
-    struct Schemac__Count *p =
-        SCHEMAC__NEW(d->scratch, struct Schemac__Count, cap);
-    if (d->count_n) memcpy(p, d->counts, (size_t)d->count_n * sizeof *p);
-    d->counts    = p;
+    uint32_t cap = d->count_cap ? d->count_cap * 2 : SCHEMAC__SEED;
+    d->counts = SCHEMAC__REGROW(d->scratch, struct Schemac__Count, d->counts,
+                                d->count_cap, cap);
     d->count_cap = cap;
+}
+
+static void schemac__open_room(struct Schemac__Dec *d)
+{
+    if ((uint32_t)d->scan_depth < d->open_cap) return;
+    uint32_t cap = d->open_cap ? d->open_cap * 2 : SCHEMAC__SEED;
+    d->open = SCHEMAC__REGROW(d->scratch, struct Schemac__Open, d->open,
+                              d->open_cap, cap);
+    d->open_cap = cap;
 }
 
 // Advances until the scanner is past `until_past`, or until `until_slot` has
@@ -310,16 +334,16 @@ static void schemac__scan_step(struct Schemac__Dec *d)
         }
     } else {
         int  top   = d->scan_depth - 1;
-        char close = d->open_obj[top] ? '}' : ']';
+        char close = d->open[top].obj ? '}' : ']';
 
         if (d->scan_p < d->end && *d->scan_p == close) {
             d->scan_p++;
-            d->counts[d->open_slot[top]].end = (uint32_t)(d->scan_p - d->base);
-            d->counts[d->open_slot[top]].n = d->open_len[top];
+            d->counts[d->open[top].slot].end = (uint32_t)(d->scan_p - d->base);
+            d->counts[d->open[top].slot].n = d->open[top].len;
             if (--d->scan_depth == 0) d->root_done = 1;
             return;
         }
-        if (d->open_len[top] > 0) {
+        if (d->open[top].len > 0) {
             if (d->scan_p >= d->end || *d->scan_p != ',') {
                 SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SYNTAX);
                 return;
@@ -327,7 +351,7 @@ static void schemac__scan_step(struct Schemac__Dec *d)
             d->scan_p++;
             schemac__scan_ws(d);
         }
-        if (d->open_obj[top]) {
+        if (d->open[top].obj) {
             schemac__scan_string(d);
             schemac__scan_ws(d);
             if (d->scan_p >= d->end || *d->scan_p != ':') {
@@ -337,7 +361,7 @@ static void schemac__scan_step(struct Schemac__Dec *d)
             d->scan_p++;
             schemac__scan_ws(d);
         }
-        d->open_len[top]++;
+        d->open[top].len++;
     }
 
     if (d->scan_p >= d->end) {
@@ -353,13 +377,13 @@ static void schemac__scan_step(struct Schemac__Dec *d)
             return;
         }
         schemac__counts_room(d);
+        schemac__open_room(d);
         uint32_t slot = d->count_n++;
         d->counts[slot].at = (uint32_t)(d->scan_p - d->base);
         d->counts[slot].n  = UINT32_MAX;
 
-        d->open_slot[d->scan_depth] = slot;
-        d->open_len[d->scan_depth]  = 0;
-        d->open_obj[d->scan_depth]  = (uint8_t)(*d->scan_p == '{');
+        d->open[d->scan_depth] = (struct Schemac__Open){
+            .slot = slot, .obj = *d->scan_p == '{'};
         d->scan_depth++;
         d->scan_p++;
         return;
@@ -391,9 +415,6 @@ SCHEMAC__API void schemac_dec_init(struct Schemac__Dec *d, char *buf, size_t n,
     *d = (struct Schemac__Dec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
         .scan_p = buf,
-        .open_slot = SCHEMAC__NEW(scratch, uint32_t, SCHEMAC_MAX_DEPTH),
-        .open_len  = SCHEMAC__NEW(scratch, uint32_t, SCHEMAC_MAX_DEPTH),
-        .open_obj  = SCHEMAC__NEW(scratch, uint8_t,  SCHEMAC_MAX_DEPTH),
     };
 }
 

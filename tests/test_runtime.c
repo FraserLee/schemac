@@ -481,6 +481,27 @@ static void test_scratch_is_sized_by_containers(void)
     CHECK(scan_scratch(dense) > scan_scratch(padded));
 }
 
+static void test_scratch_is_sized_by_nesting(void)
+{
+    // The stack of open containers used to be SCHEMAC_MAX_DEPTH levels however
+    // shallow the document, which was 4,608 of the 4,800 bytes an ordinary
+    // message reserved. The same containers side by side or nested now differ,
+    // and the shallow case costs a fraction of the limit.
+    static char flat[512], nested[512];
+    int         n = 0;
+
+    flat[n++] = '[';
+    for (int i = 0; i < 99; i++) { flat[n++] = '['; flat[n++] = ']'; flat[n++] = ','; }
+    flat[n - 1] = ']'; // 100 containers, two deep
+
+    n = 0;
+    for (int i = 0; i < 100; i++) nested[n++] = '[';
+    for (int i = 0; i < 100; i++) nested[n++] = ']'; // 100 containers, 100 deep
+
+    CHECK(scan_scratch(flat) < scan_scratch(nested));
+    CHECK(scan_scratch(flat) < SCHEMAC_MAX_DEPTH * sizeof(struct Schemac__Open));
+}
+
 static void test_accepts_just_under_the_depth_limit(void)
 {
     static char deep[2 * SCHEMAC_MAX_DEPTH + 8];
@@ -560,6 +581,7 @@ int main(void)
     test_keep_decodes_without_rewriting();
     test_keep_covers_base64();
     test_scratch_is_sized_by_containers();
+    test_scratch_is_sized_by_nesting();
     test_accepts_just_under_the_depth_limit();
     test_rejects();
 

@@ -17,8 +17,7 @@ COMPILE-TIME OPTIONS, all in the implementation unit
   JS_MAX_DEPTH 512   how deep a document may nest before refusal
 
   A release build trusts its input: set JS_VALIDATE to 1 to read
-  untrusted traffic. An encode checks your own values in every build,
-  bar the one that costs a scan: a key you add twice needs VALIDATE.
+  untrusted traffic. An encode checks your own values in every build.
   Without JS_DEFAULTS you define js_fail and js_enc_fail.
 
 LICENCE
@@ -218,6 +217,15 @@ struct Js__Count {
     uint32_t n; // members; UINT32_MAX until the container closes
 };
 
+// A container the scan has opened and not yet closed. One bit for which
+// bracket closes it keeps this to eight bytes, so the stack is smaller at
+// every depth than the three parallel arrays it replaces.
+struct Js__Open {
+    uint32_t slot; // its entry in the count table
+    uint32_t len : 31; // members taken so far
+    uint32_t obj : 1; // opened with '{' rather than '['
+};
+
 struct Js__Dec {
     char                  *p, *end;
     char                  *base; // for reporting offsets
@@ -229,9 +237,8 @@ struct Js__Dec {
     char                  *scan_p;
     struct Js__Count *counts;
     uint32_t               count_n, count_cap, count_at;
-    uint32_t              *open_slot;
-    uint32_t              *open_len;
-    uint8_t               *open_obj;
+    struct Js__Open  *open;
+    uint32_t               open_cap;
     int                    scan_depth;
     uint8_t                scan_done, root_done;
 
@@ -952,29 +959,53 @@ static void js__scan_literal(struct Js__Dec *d, const char *lit, size_t n)
     d->scan_p += n;
 }
 
-// Room for one more container. The table is sized by what the scan finds, not
-// by the length of the document: a 60 KB message holding 622 containers wants
-// 7 KB of them, and reserving a slot per byte wanted 700.
+// Both of the scan's tables are sized by what it finds rather than by the
+// length of the document: a 60 KB message holding 622 containers nested four
+// deep wants 7 KB of counts and 32 bytes of open containers, where reserving a
+// count per byte and a level per JS_MAX_DEPTH wanted 700 KB and 4,608.
 //
 // Doubling copies, because the arena cannot resize in place and the entries
-// have to stay contiguous for the cursor to walk. Every read goes through
-// d->counts, so moving them is invisible to the scan in progress.
+// have to stay contiguous for a cursor to walk. Every read goes through the
+// pointer in d, so moving a table is invisible to the scan in progress.
 //
 // A bump arena cannot reclaim what it hands out, so each generation before the
-// last is stranded -- 12,096 bytes of the 24,384 that message reserves. That is
-// deliberate, not a leak: the alternative is a pre-pass over the document to
-// count containers before reserving for them, and it buys 12 KB against the
-// 700 KB the per-byte reservation cost.
+// last is stranded -- 12,096 bytes of the 24,384 of counts that message
+// reserves. That is deliberate, not a leak: the alternative is a pre-pass over
+// the document to count containers before reserving for them, and it buys
+// 12 KB against the 700 KB the per-byte reservation cost.
+#define JS__SEED 16 // enough for ordinary traffic to never grow at all
+
+// `have` is both the table's length and its old capacity, because a table only
+// grows at the moment those meet.
+static void *js__regrow(struct JsArena *a, const void *old,
+                             size_t size, size_t align, uint32_t have,
+                             uint32_t want)
+{
+    void *p = js_alloc(a, size, align, want);
+    if (have) memcpy(p, old, (size_t)have * size);
+    return p;
+}
+
+// Cast like JS__NEW, because a generated header also compiles as C++.
+#define JS__REGROW(a, T, p, have, want)                                   \
+    ((T *)js__regrow((a), (p), sizeof(T), _Alignof(T), (have), (want)))
+
 static void js__counts_room(struct Js__Dec *d)
 {
     if (d->count_n < d->count_cap) return;
-
-    uint32_t cap = d->count_cap ? d->count_cap * 2 : 16;
-    struct Js__Count *p =
-        JS__NEW(d->scratch, struct Js__Count, cap);
-    if (d->count_n) memcpy(p, d->counts, (size_t)d->count_n * sizeof *p);
-    d->counts    = p;
+    uint32_t cap = d->count_cap ? d->count_cap * 2 : JS__SEED;
+    d->counts = JS__REGROW(d->scratch, struct Js__Count, d->counts,
+                                d->count_cap, cap);
     d->count_cap = cap;
+}
+
+static void js__open_room(struct Js__Dec *d)
+{
+    if ((uint32_t)d->scan_depth < d->open_cap) return;
+    uint32_t cap = d->open_cap ? d->open_cap * 2 : JS__SEED;
+    d->open = JS__REGROW(d->scratch, struct Js__Open, d->open,
+                              d->open_cap, cap);
+    d->open_cap = cap;
 }
 
 // Advances until the scanner is past `until_past`, or until `until_slot` has
@@ -1009,16 +1040,16 @@ static void js__scan_step(struct Js__Dec *d)
         }
     } else {
         int  top   = d->scan_depth - 1;
-        char close = d->open_obj[top] ? '}' : ']';
+        char close = d->open[top].obj ? '}' : ']';
 
         if (d->scan_p < d->end && *d->scan_p == close) {
             d->scan_p++;
-            d->counts[d->open_slot[top]].end = (uint32_t)(d->scan_p - d->base);
-            d->counts[d->open_slot[top]].n = d->open_len[top];
+            d->counts[d->open[top].slot].end = (uint32_t)(d->scan_p - d->base);
+            d->counts[d->open[top].slot].n = d->open[top].len;
             if (--d->scan_depth == 0) d->root_done = 1;
             return;
         }
-        if (d->open_len[top] > 0) {
+        if (d->open[top].len > 0) {
             if (d->scan_p >= d->end || *d->scan_p != ',') {
                 JS__FAIL(d->scan_p, JS_ERR_SYNTAX);
                 return;
@@ -1026,7 +1057,7 @@ static void js__scan_step(struct Js__Dec *d)
             d->scan_p++;
             js__scan_ws(d);
         }
-        if (d->open_obj[top]) {
+        if (d->open[top].obj) {
             js__scan_string(d);
             js__scan_ws(d);
             if (d->scan_p >= d->end || *d->scan_p != ':') {
@@ -1036,7 +1067,7 @@ static void js__scan_step(struct Js__Dec *d)
             d->scan_p++;
             js__scan_ws(d);
         }
-        d->open_len[top]++;
+        d->open[top].len++;
     }
 
     if (d->scan_p >= d->end) {
@@ -1052,13 +1083,13 @@ static void js__scan_step(struct Js__Dec *d)
             return;
         }
         js__counts_room(d);
+        js__open_room(d);
         uint32_t slot = d->count_n++;
         d->counts[slot].at = (uint32_t)(d->scan_p - d->base);
         d->counts[slot].n  = UINT32_MAX;
 
-        d->open_slot[d->scan_depth] = slot;
-        d->open_len[d->scan_depth]  = 0;
-        d->open_obj[d->scan_depth]  = (uint8_t)(*d->scan_p == '{');
+        d->open[d->scan_depth] = (struct Js__Open){
+            .slot = slot, .obj = *d->scan_p == '{'};
         d->scan_depth++;
         d->scan_p++;
         return;
@@ -1090,9 +1121,6 @@ JS__API void js_dec_init(struct Js__Dec *d, char *buf, size_t n,
     *d = (struct Js__Dec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
         .scan_p = buf,
-        .open_slot = JS__NEW(scratch, uint32_t, JS_MAX_DEPTH),
-        .open_len  = JS__NEW(scratch, uint32_t, JS_MAX_DEPTH),
-        .open_obj  = JS__NEW(scratch, uint8_t,  JS_MAX_DEPTH),
     };
 }
 
