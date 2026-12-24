@@ -7,10 +7,13 @@
 #define SCHEMAC_SCHEMA_H
 
 #include "ir.h"
-#include "json.h"
 #include "refs.h"
 
+// Reads one schema document, which js.h decodes against the dialect schemac
+// accepts. Dies with file:offset on anything it cannot read.
+JsSchema *schema_read (Arena *a, Str text, const char *path);
+
 // `refs` must already have every document indexed, including `root` itself.
-void schema_lower (Ir *ir, Json *root, Str base, Refs *refs);
+void schema_lower (Ir *ir, JsSchema *root, Str base, Refs *refs);
 
 #endif
