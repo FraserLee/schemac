@@ -391,6 +391,37 @@ static bool name_taken(const Ir *ir, Str name, TypeId except)
     return false;
 }
 
+// A variant's cname is spelled twice: suffixed to the union's own name as an
+// enum member, where anything goes, and bare as a member of the union's inner
+// anonymous union, where it has to be an identifier and has to miss the members
+// the union declares around it. A discriminator mapping key is arbitrary JSON
+// text and a definition can be called "1.0", so neither holds by itself.
+static Str variant_cname(Ir *ir, Str cname)
+{
+    // The member name is this with everything non-alphanumeric dropped, so what
+    // leads it is the first alphanumeric byte here -- or there is none, and the
+    // member would be declared with no name at all.
+    ptrdiff_t i = 0;
+    while (i < cname.n) {
+        char c = cname.p[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9')) break;
+        i++;
+    }
+    if (i == cname.n) return S("empty"); // as enum_member_name says EMPTY
+    if (cname.p[i] >= '0' && cname.p[i] <= '9')
+        cname = str_cat(ir->a, S("N"), cname); // nor can a digit lead one
+
+    // `kind` is always a sibling; `undecided` only in a union nothing can
+    // separate, which ir_plan_dispatch has yet to decide. Both are reserved
+    // here rather than running those two passes the other way round for it.
+    static const char *mine[] = {"kind", "undecided"};
+    for (size_t k = 0; k < sizeof mine / sizeof *mine; k++)
+        if (same_ident(cname, str_from(mine[k])))
+            return str_cat(ir->a, cname, S("_"));
+    return cname;
+}
+
 // Two names differing only in case or underscores are distinct types but share
 // an enum member prefix, so they count as a clash.
 // Variant names come from the branch types, so they can only be settled once
@@ -403,16 +434,23 @@ static void name_variants(Ir *ir)
         if (t->kind != T_UNION) continue;
         for (int32_t i = 0; i < t->un.n; i++) {
             Variant *v = &t->un.variants[i];
-            if (v->cname.n) continue;
-            if (v->disc_value.n) { v->cname = v->disc_value; continue; }
-
-            Str bn = ir->types[v->type].name;
-            if (bn.n > ir->prefix.n && str_eq((Str){bn.p, ir->prefix.n}, ir->prefix))
-                v->cname = str_cut(bn, ir->prefix.n);
-            else if (bn.n)
-                v->cname = bn;
-            else
-                v->cname = str_from(kind_name(ir->types[v->type].kind));
+            if (v->cname.n == 0) {
+                if (v->disc_value.n) {
+                    v->cname = v->disc_value;
+                } else {
+                    Str bn = ir->types[v->type].name;
+                    if (bn.n > ir->prefix.n &&
+                        str_eq((Str){bn.p, ir->prefix.n}, ir->prefix))
+                        v->cname = str_cut(bn, ir->prefix.n);
+                    else if (bn.n)
+                        v->cname = bn;
+                    else
+                        v->cname = str_from(kind_name(ir->types[v->type].kind));
+                }
+            }
+            // Every one of them, however it was arrived at: a `type` array
+            // spells its own branches, but a name from the schema does not.
+            v->cname = variant_cname(ir, v->cname);
         }
 
         // Branches that fell back to their kind can share a name, and a
