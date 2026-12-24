@@ -4,7 +4,6 @@
 //# Keep block-only dependencies inside the block. Unconditional references,
 //# including comments, prevent pruning. //# comments are not emitted.
 //# No include guard: the generated header's covers it. Include once per unit.
-// The caller owns the mutable input buffer and both arenas.
 
 #include <stddef.h>
 #include <stdint.h>
