@@ -433,6 +433,15 @@ static void emit_struct(E *e, TypeId id)
     sb_cstr(&e->b, "};\n\n");
 }
 
+// The runtime's sections are all banner-marked; the schema's own types are the
+// one section a reader came for, so they get the same treatment.
+static void emit_banner(E *e, const char *name)
+{
+    sb_fmt(&e->b, "\n// --- %s ", name);
+    for (ptrdiff_t n = (ptrdiff_t)strlen(name) + 8; n < 80; n++) sb_ch(&e->b, '-');
+    sb_ch(&e->b, '\n');
+}
+
 static void emit_union(E *e, TypeId id)
 {
     Type *t  = ir_at(e->ir, id);
@@ -658,6 +667,22 @@ static void emit_def(E *e, TypeId id)
         emit_deps(e, t->arr.elem);
         emit_slice(e, id);
         return;
+    // A definition can name a scalar as easily as a struct, and since the
+    // typedefs went there is no C name to give it -- uses of it get the
+    // underlying type. The name and what the schema said of it are left here,
+    // beside the first definition that names it, so looking one up still lands
+    // somewhere.
+    case T_RAW:
+    case T_STR:
+    case T_BYTES:
+    case T_BOOL:
+    case T_INT:
+    case T_NUM:
+        sb_fmt(&e->b, "\n// %S is ", t->name);
+        emit_ref(e, id, "");
+        sb_cstr(&e->b, ".\n");
+        emit_doc(e, t->doc, "");
+        return;
     default:
         return;
     }
@@ -740,35 +765,7 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, values_h, e.prefix, lower, e.screaming);
     sb_ch(&e.b, '\n');
 
-    // Enums and opaque spans first: they have no dependencies, and every
-    // other definition may need them complete.
-    for (TypeId id = 1; id < (TypeId)ir->n; id++)
-        if (ir->types[id].kind == T_ENUM && ir->types[id].name.n)
-            emit_def(&e, id);
-    // A definition can name a scalar as easily as a struct, and C has no way
-    // to name one but a typedef. Uses of it get the underlying type; the name
-    // and what the schema said of it are kept here, so looking the name up
-    // still lands somewhere.
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        Type *t = &ir->types[id];
-        if (!t->name.n) continue;
-        switch (t->kind) {
-        case T_RAW:
-        case T_STR:
-        case T_BYTES:
-        case T_BOOL:
-        case T_INT:
-        case T_NUM:
-            sb_fmt(&e.b, "\n// %S is ", t->name);
-            emit_ref(&e, id, "");
-            sb_cstr(&e.b, ".\n");
-            emit_doc(&e, t->doc, "");
-            break;
-        default:
-            break;
-        }
-    }
-    sb_ch(&e.b, '\n');
+    emit_banner(&e, "types");
 
     // Then a forward declaration for the types in a cycle, which are exactly
     // the ones that can be named before they are defined: emit_deps walks a
@@ -788,7 +785,7 @@ Str emit_header(Ir *ir, Arena *a)
     // One decoder per definition. `buf` is rewritten in place and must outlive
     // every value read from it; failure goes through the hook, so there is no
     // return value to forget to check.
-    sb_ch(&e.b, '\n');
+    emit_banner(&e, "decode and encode");
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;

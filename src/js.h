@@ -92,17 +92,8 @@ struct JsRaw { const char *p; uint32_t n; };
 
 #endif
 
-enum JsSimpleTypes : uint8_t {
-    JS_SIMPLE_TYPES_ARRAY = 1, // "array"
-    JS_SIMPLE_TYPES_BOOLEAN, // "boolean"
-    JS_SIMPLE_TYPES_INTEGER, // "integer"
-    JS_SIMPLE_TYPES_NULL, // "null"
-    JS_SIMPLE_TYPES_NUMBER, // "number"
-    JS_SIMPLE_TYPES_OBJECT, // "object"
-    JS_SIMPLE_TYPES_STRING, // "string"
-};
 
-
+// --- types -------------------------------------------------------------------
 struct JsSchema;
 struct JsObject;
 struct JsObject_Defs;
@@ -123,6 +114,16 @@ struct JsSchema {
         struct JsObject *object;
         bool boolean;
     };
+};
+
+enum JsSimpleTypes : uint8_t {
+    JS_SIMPLE_TYPES_ARRAY = 1, // "array"
+    JS_SIMPLE_TYPES_BOOLEAN, // "boolean"
+    JS_SIMPLE_TYPES_INTEGER, // "integer"
+    JS_SIMPLE_TYPES_NULL, // "null"
+    JS_SIMPLE_TYPES_NUMBER, // "number"
+    JS_SIMPLE_TYPES_OBJECT, // "object"
+    JS_SIMPLE_TYPES_STRING, // "string"
 };
 
 struct JsObject_Type {
@@ -281,6 +282,7 @@ struct JsObject_Dependencies {
 };
 
 
+// --- decode and encode -------------------------------------------------------
 void js_decode_schema(char *buf, size_t n,
         struct JsArena *perm, struct JsArena *scratch,
         struct JsSchema *out);
