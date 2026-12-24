@@ -1,0 +1,5 @@
+{"type":"object","properties":{"v":{"anyOf":[{"$ref":"#/$defs/A"},{"$ref":"#/$defs/B"},{"$ref":"#/$defs/C"}],
+  "discriminator":{"propertyName":"t","mapping":{"kind":"#/$defs/A","1.0":"#/$defs/B","-":"#/$defs/C"}}}},
+ "$defs":{"A":{"type":"object","properties":{"t":{"type":"string"},"a":{"type":"string"}}},
+          "B":{"type":"object","properties":{"t":{"type":"string"},"b":{"type":"integer"}}},
+          "C":{"type":"object","properties":{"t":{"type":"string"},"c":{"type":"boolean"}}}}}

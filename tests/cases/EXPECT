@@ -14,7 +14,7 @@
 #
 # A `bug:` prefix means the row pins behaviour that is wrong. The row exists so
 # that fixing the bug fails the suite loudly: flip the row, do not delete it.
-# Nineteen of the twenty-nine rows carry it, which is the point of a corpus run.
+# Nineteen of the thirty-four rows carry it, which is the point of a corpus run.
 #
 # <evidence> is a substring and never a whole message, so that the position,
 # the source line and the note around it can be reworded without touching the
@@ -98,3 +98,24 @@ bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x"
 rt          anyof-discriminable-by-required   {"bar":2} -> {"bar":2}
 bug:rt      patternprops-overlap              {"fxo":[1,2]} -> !TYPE
 bug:rt      recursive-ref-nonobject           {"foo":false} -> !SYNTAX
+
+# --- defects from the naming pass, pinned correct rather than as bugs ---------
+# Each of these four was a defect and is fixed, so the rows are here to keep it
+# fixed. The first refuses: two definitions cannot share one C name, and the
+# header used to document the dropped name as an alias of the surviving type
+# with an unrelated type of that name beside it -- which compiled, and was
+# wrong. The next two did not compile at all. A discriminator mapping key is
+# arbitrary JSON text and reached a member declaration raw, so `1.0` and `-`
+# and a key colliding with the union's own `kind` each broke the header;
+# `typeof_unqual` is C23's and was in neither of the two keyword tables.
+#
+# Of the last two the round trip is the row that matters: \u0000 is left
+# undecoded on both sides now, so the comparison is against the eleven bytes the
+# runtime presents and not the six the generator used to decode them to. It read
+# !ENUM before, the enum being unable to match its own value.
+
+refuse      defs-alias-collides-with-def      both answer to
+clean       discriminator-key-not-an-identifier
+clean       property-named-typeof-unqual
+clean       enum-value-holds-nul
+rt          enum-value-holds-nul              {"e":"a\u0000b"} -> {"e":"a\u0000b"}
