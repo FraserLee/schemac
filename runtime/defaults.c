@@ -3,13 +3,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-// grow_ctx heads the block chain. Blocks never move; decoded values reference them.
+// grow_ctx heads the chain of blocks. Blocks never move, since decoded values
+// point into them.
 struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
 
 static int schemac__heap_grow(struct SchemacArena *a, size_t need)
 {
     struct Schemac__Block *last = (struct Schemac__Block *)a->grow_ctx;
-    size_t size = (last ? last->size : (size_t)1 << 16) * 2;
+    size_t size = last ? last->size * 2 : (size_t)1 << 17;
     while (size < need + sizeof(struct Schemac__Block)) size *= 2;
 
     struct Schemac__Block *b = (struct Schemac__Block *)malloc(size);
@@ -29,7 +30,8 @@ struct SchemacArena schemac_heap(void)
 
 void schemac_heap_free(struct SchemacArena *a)
 {
-    for (struct Schemac__Block *b = (struct Schemac__Block *)a->grow_ctx; b;) {
+    struct Schemac__Block *b = (struct Schemac__Block *)a->grow_ctx;
+    while (b) {
         struct Schemac__Block *prev = b->prev;
         free(b);
         b = prev;
