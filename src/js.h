@@ -2,31 +2,28 @@
 
        ./build/schemac -p Js -o src -r schemas/json-schema-2020-12/meta-applicator.json -r schemas/json-schema-2020-12/meta-content.json -r schemas/json-schema-2020-12/meta-core.json -r schemas/json-schema-2020-12/meta-format-annotation.json -r schemas/json-schema-2020-12/meta-meta-data.json -r schemas/json-schema-2020-12/meta-unevaluated.json -r schemas/json-schema-2020-12/meta-validation.json -r schemas/json-schema-2020-12/schema.json schemas/schemac-dialect.json
 
-   Requires <stdint.h>, <stddef.h> and <string.h>. In one C file:
+   In one C file, define any options, then:
 
-      #define JS_IMPLEMENTATION
-      #include "js.h"
+       #define JS_IMPLEMENTATION
+       #include "js.h"
 
-   Define options in the implementation unit.
-   JS_VALIDATE defaults to 0 with NDEBUG, 1 otherwise. Encoding checks
-   values; duplicate-key checks require validation. Without
-   JS_DEFAULTS you define js_fail and js_enc_fail. The licence
-   is at the foot of this file.
+       JS_VALIDATE 0|1    validate decoded input; 0 under NDEBUG, else 1
+       JS_PRETTY          multiline encoded output
+       JS_MAX_DEPTH 512   maximum nesting depth
+       JS_DEFAULTS        heap arenas and aborting failure hooks
 
-     JS_VALIDATE 0|1    validate decoded input
-     JS_PRETTY          multiline encoded output
-     JS_DEFAULTS        arena and failure hooks; define in one unit
-     JS_MAX_DEPTH 512   maximum nesting depth
+   Without JS_DEFAULTS, define the failure hooks declared below.
+   The licence is at the foot of this file.
 */
 #ifndef SCHEMAC_JS_H
 #define SCHEMAC_JS_H
 
+// --- types -------------------------------------------------------------------
 #include <stdint.h>
 
 // Raw JSON span; valid while the input buffer remains valid.
 struct JsRaw { const char *p; uint32_t n; };
 
-// --- types -------------------------------------------------------------------
 struct JsSchema;
 struct JsObject;
 struct JsObject_Defs;
@@ -282,25 +279,13 @@ void js_enc_fail(const char *what, enum JsErr err);
 }
 #endif
 
-/* The runtime below is internal to whichever translation unit
-   implements this: the compiler sees it and the decoders as one
-   unit, inlines across the boundary, and drops whatever this
-   schema never reaches. */
-#define SCHEMAC__JS_API [[maybe_unused]] static
-
+// --- runtime -----------------------------------------------------------------
 // NUL-terminated decoded string. Null p means absent; nonnull p with n == 0
 // means empty. Storage belongs to the input buffer or permanent arena.
 struct JsStr { char *p; uint32_t n; };
 
-// Runtime for generated decoders and encoders. The caller owns the mutable
-// input buffer and both arenas.
-
-#include <stddef.h>
-#include <stdint.h>
 #include <string.h>
 
-// Validation defaults off under NDEBUG. Define JS_VALIDATE=1 for
-// untrusted input, or set it explicitly to override the default.
 #ifndef JS_VALIDATE
 #  ifdef NDEBUG
 #    define JS_VALIDATE 0
@@ -412,17 +397,17 @@ struct Schemac__JsDec {
 
 // buf is modified during decoding and must outlive all decoded values.
 // Scanning starts on demand.
-SCHEMAC__JS_API void schemac__js_dec_init(struct Schemac__JsDec *d,
-                                          char *buf,
-                                          size_t n,
-                                          struct JsArena *perm,
-                                          struct JsArena *scratch);
+[[maybe_unused]] static void schemac__js_dec_init(struct Schemac__JsDec *d,
+                                                  char *buf,
+                                                  size_t n,
+                                                  struct JsArena *perm,
+                                                  struct JsArena *scratch);
 
 // Count the current container's members, scanning as needed.
-SCHEMAC__JS_API uint32_t schemac__js_count(struct Schemac__JsDec *d);
+[[maybe_unused]] static uint32_t schemac__js_count(struct Schemac__JsDec *d);
 
 // Checks that nothing follows the value the parse read. Validation only.
-SCHEMAC__JS_API void schemac__js_dec_finish(struct Schemac__JsDec *d);
+[[maybe_unused]] static void schemac__js_dec_finish(struct Schemac__JsDec *d);
 
 static inline void schemac__js_ws(struct Schemac__JsDec *d)
 {
@@ -445,19 +430,19 @@ static inline void schemac__js_byte(struct Schemac__JsDec *d, char c)
 
 // Decode and NUL-terminate a string in place, or in perm inside kept regions.
 // The writer never overtakes the reader.
-SCHEMAC__JS_API struct JsStr schemac__js_str(struct Schemac__JsDec *d);
-SCHEMAC__JS_API int64_t schemac__js_i64(struct Schemac__JsDec *d);
+[[maybe_unused]] static struct JsStr schemac__js_str(struct Schemac__JsDec *d);
+[[maybe_unused]] static int64_t schemac__js_i64(struct Schemac__JsDec *d);
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
 // Other values may differ by a few ulp due to repeated rounding.
-SCHEMAC__JS_API double schemac__js_f64(struct Schemac__JsDec *d);
-SCHEMAC__JS_API int schemac__js_bool(struct Schemac__JsDec *d);
+[[maybe_unused]] static double schemac__js_f64(struct Schemac__JsDec *d);
+[[maybe_unused]] static int schemac__js_bool(struct Schemac__JsDec *d);
 // Return the next value verbatim without modifying its bytes.
-SCHEMAC__JS_API struct JsRaw schemac__js_raw(struct Schemac__JsDec *d);
-SCHEMAC__JS_API void schemac__js_skip(struct Schemac__JsDec *d);
+[[maybe_unused]] static struct JsRaw schemac__js_raw(struct Schemac__JsDec *d);
+[[maybe_unused]] static void schemac__js_skip(struct Schemac__JsDec *d);
 
 // Read an object key without modifying input. Escaped keys use scratch.
 // The result is not guaranteed to be NUL-terminated.
-SCHEMAC__JS_API struct JsStr schemac__js_key(struct Schemac__JsDec *d);
+[[maybe_unused]] static struct JsStr schemac__js_key(struct Schemac__JsDec *d);
 
 // --- encoding ----------------------------------------------------------------
 
@@ -502,15 +487,18 @@ static inline void schemac__js_putc(struct Schemac__JsEnc *e, char c)
     e->len++;
 }
 
-SCHEMAC__JS_API void schemac__js_enc_cstr(struct Schemac__JsEnc *e,
-                                          const char *s);
-SCHEMAC__JS_API void schemac__js_enc_u64(struct Schemac__JsEnc *e, uint64_t v);
-SCHEMAC__JS_API void schemac__js_enc_i64(struct Schemac__JsEnc *e, int64_t v);
-SCHEMAC__JS_API void schemac__js_enc_f64(struct Schemac__JsEnc *e, double v);
+[[maybe_unused]] static void schemac__js_enc_cstr(struct Schemac__JsEnc *e,
+                                                  const char *s);
+[[maybe_unused]] static void schemac__js_enc_u64(struct Schemac__JsEnc *e,
+                                                 uint64_t v);
+[[maybe_unused]] static void schemac__js_enc_i64(struct Schemac__JsEnc *e,
+                                                 int64_t v);
+[[maybe_unused]] static void schemac__js_enc_f64(struct Schemac__JsEnc *e,
+                                                 double v);
 // Write a raw span, removing insignificant whitespace. With validation enabled,
 // reject malformed JSON through the encoding failure hook.
-SCHEMAC__JS_API void schemac__js_enc_raw(struct Schemac__JsEnc *e,
-                                         struct JsRaw r);
+[[maybe_unused]] static void schemac__js_enc_raw(struct Schemac__JsEnc *e,
+                                                 struct JsRaw r);
 
 #endif // SCHEMAC_JS_H
 
@@ -519,8 +507,7 @@ SCHEMAC__JS_API void schemac__js_enc_raw(struct Schemac__JsEnc *e,
 extern "C" {
 #endif
 
-// Heap-backed arena and aborting failure hooks.
-// Blocks are linked through grow_ctx. Freeing resets the arena for reuse.
+// Heap arenas chain their blocks through grow_ctx; freeing resets for reuse.
 struct JsArena js_heap(void);
 void js_heap_free(struct JsArena *a);
 
@@ -900,11 +887,11 @@ static void schemac__js_scan_step(struct Schemac__JsDec *d)
     if (d->scan_depth == 0) d->scan_done = 1;
 }
 
-SCHEMAC__JS_API void schemac__js_dec_init(struct Schemac__JsDec *d,
-                                          char *buf,
-                                          size_t n,
-                                          struct JsArena *perm,
-                                          struct JsArena *scratch)
+[[maybe_unused]] static void schemac__js_dec_init(struct Schemac__JsDec *d,
+                                                  char *buf,
+                                                  size_t n,
+                                                  struct JsArena *perm,
+                                                  struct JsArena *scratch)
 {
     *d = (struct Schemac__JsDec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
@@ -944,7 +931,7 @@ static struct Schemac__JsCount *schemac__js_container_at_cursor(
     return &d->counts[slot];
 }
 
-SCHEMAC__JS_API uint32_t schemac__js_count(struct Schemac__JsDec *d)
+[[maybe_unused]] static uint32_t schemac__js_count(struct Schemac__JsDec *d)
 {
     schemac__js_ws(d);
     struct Schemac__JsCount *c = schemac__js_container_at_cursor(d);
@@ -952,7 +939,7 @@ SCHEMAC__JS_API uint32_t schemac__js_count(struct Schemac__JsDec *d)
 }
 
 // Parsing and scanning validated the value; check for trailing data.
-SCHEMAC__JS_API void schemac__js_dec_finish(struct Schemac__JsDec *d)
+[[maybe_unused]] static void schemac__js_dec_finish(struct Schemac__JsDec *d)
 {
 #if JS_VALIDATE
     schemac__js_ws(d);
@@ -1002,7 +989,7 @@ static struct JsStr schemac__js_str_kept(struct Schemac__JsDec *d)
     return schemac__js_str(&tmp);
 }
 
-SCHEMAC__JS_API struct JsStr schemac__js_str(struct Schemac__JsDec *d)
+[[maybe_unused]] static struct JsStr schemac__js_str(struct Schemac__JsDec *d)
 {
     schemac__js_ws(d);
     if (d->keep_depth) return schemac__js_str_kept(d);
@@ -1101,7 +1088,7 @@ static inline void schemac__js_number_head(struct Schemac__JsDec *d)
 #endif
 }
 
-SCHEMAC__JS_API int64_t schemac__js_i64(struct Schemac__JsDec *d)
+[[maybe_unused]] static int64_t schemac__js_i64(struct Schemac__JsDec *d)
 {
     schemac__js_ws(d);
     int neg = 0;
@@ -1145,7 +1132,7 @@ static const double schemac__js_pow10_exact[] = {
 #define SCHEMAC__JS_POW10_EXACT_MAX       22
 #define SCHEMAC__JS_MANTISSA_EXACT_DIGITS 19
 
-SCHEMAC__JS_API double schemac__js_f64(struct Schemac__JsDec *d)
+[[maybe_unused]] static double schemac__js_f64(struct Schemac__JsDec *d)
 {
     schemac__js_ws(d);
     const char *start = d->p;
@@ -1242,7 +1229,7 @@ SCHEMAC__JS_API double schemac__js_f64(struct Schemac__JsDec *d)
     return neg ? -v : v;
 }
 
-SCHEMAC__JS_API int schemac__js_bool(struct Schemac__JsDec *d)
+[[maybe_unused]] static int schemac__js_bool(struct Schemac__JsDec *d)
 {
     schemac__js_ws(d);
     if (d->end - d->p >= 4 && memcmp(d->p, "true", 4) == 0) {
@@ -1268,7 +1255,7 @@ static bool schemac__js_skip_string(struct Schemac__JsDec *d)
 }
 
 // Walks one value without writing anything, keeping the count cursor in step.
-SCHEMAC__JS_API void schemac__js_skip(struct Schemac__JsDec *d)
+[[maybe_unused]] static void schemac__js_skip(struct Schemac__JsDec *d)
 {
     schemac__js_ws(d);
     if (d->p >= d->end) {
@@ -1291,7 +1278,7 @@ SCHEMAC__JS_API void schemac__js_skip(struct Schemac__JsDec *d)
     }
 }
 
-SCHEMAC__JS_API struct JsStr schemac__js_key(struct Schemac__JsDec *d)
+[[maybe_unused]] static struct JsStr schemac__js_key(struct Schemac__JsDec *d)
 {
     schemac__js_ws(d);
     char    *start   = d->p;
@@ -1310,7 +1297,7 @@ SCHEMAC__JS_API struct JsStr schemac__js_key(struct Schemac__JsDec *d)
     return schemac__js_str(&tmp);
 }
 
-SCHEMAC__JS_API struct JsRaw schemac__js_raw(struct Schemac__JsDec *d)
+[[maybe_unused]] static struct JsRaw schemac__js_raw(struct Schemac__JsDec *d)
 {
     schemac__js_ws(d);
     const char *start = d->p;
@@ -1322,14 +1309,17 @@ SCHEMAC__JS_API struct JsRaw schemac__js_raw(struct Schemac__JsDec *d)
 
 #ifndef JS_PRETTY
 
-SCHEMAC__JS_API void schemac__js_enc_open(struct Schemac__JsEnc *e, char open)
+[[maybe_unused]] static void schemac__js_enc_open(struct Schemac__JsEnc *e,
+                                                  char open)
 { schemac__js_putc(e, open); }
-SCHEMAC__JS_API void schemac__js_enc_close(struct Schemac__JsEnc *e, char close)
+[[maybe_unused]] static void schemac__js_enc_close(struct Schemac__JsEnc *e,
+                                                   char close)
 { schemac__js_putc(e, close); }
-SCHEMAC__JS_API void schemac__js_enc_colon(struct Schemac__JsEnc *e)
+[[maybe_unused]] static void schemac__js_enc_colon(struct Schemac__JsEnc *e)
 { schemac__js_putc(e, ':'); }
 
-SCHEMAC__JS_API void schemac__js_enc_next(struct Schemac__JsEnc *e, int first)
+[[maybe_unused]] static void schemac__js_enc_next(struct Schemac__JsEnc *e,
+                                                  int first)
 {
     if (!first) schemac__js_putc(e, ',');
 }
@@ -1345,7 +1335,8 @@ static void schemac__js_newline(struct Schemac__JsEnc *e, int d)
     for (size_t i = 0; i < col; i++) schemac__js_putc(e, ' ');
 }
 
-SCHEMAC__JS_API void schemac__js_enc_open(struct Schemac__JsEnc *e, char open)
+[[maybe_unused]] static void schemac__js_enc_open(struct Schemac__JsEnc *e,
+                                                  char open)
 {
     if (e->depth < SCHEMAC__JS_ENC_NEST) e->col[e->depth] = e->len - e->line;
     e->depth++;
@@ -1354,20 +1345,22 @@ SCHEMAC__JS_API void schemac__js_enc_open(struct Schemac__JsEnc *e, char open)
 }
 
 // Prefix each member after the first with a separator.
-SCHEMAC__JS_API void schemac__js_enc_next(struct Schemac__JsEnc *e, int first)
+[[maybe_unused]] static void schemac__js_enc_next(struct Schemac__JsEnc *e,
+                                                  int first)
 {
     if (first) return;
     schemac__js_newline(e, e->depth - 1);
     schemac__js_put(e, ", ", 2);
 }
 
-SCHEMAC__JS_API void schemac__js_enc_close(struct Schemac__JsEnc *e, char close)
+[[maybe_unused]] static void schemac__js_enc_close(struct Schemac__JsEnc *e,
+                                                   char close)
 {
     schemac__js_newline(e, --e->depth);
     schemac__js_putc(e, close);
 }
 
-SCHEMAC__JS_API void schemac__js_enc_colon(struct Schemac__JsEnc *e)
+[[maybe_unused]] static void schemac__js_enc_colon(struct Schemac__JsEnc *e)
 {
     schemac__js_put(e, ": ", 2);
 }
@@ -1385,8 +1378,8 @@ static void schemac__js_esc(struct Schemac__JsEnc *e, unsigned char c)
     schemac__js_put(e, u, m ? 2 : 6);
 }
 
-SCHEMAC__JS_API void schemac__js_enc_cstr(struct Schemac__JsEnc *e,
-                                          const char *s)
+[[maybe_unused]] static void schemac__js_enc_cstr(struct Schemac__JsEnc *e,
+                                                  const char *s)
 {
     schemac__js_putc(e, '"');
     for (const char *run = s;; s++) {
@@ -1405,14 +1398,16 @@ SCHEMAC__JS_API void schemac__js_enc_cstr(struct Schemac__JsEnc *e,
     schemac__js_putc(e, '"');
 }
 
-SCHEMAC__JS_API void schemac__js_enc_u64(struct Schemac__JsEnc *e, uint64_t v)
+[[maybe_unused]] static void schemac__js_enc_u64(struct Schemac__JsEnc *e,
+                                                 uint64_t v)
 {
     char buf[20], *p = buf + sizeof buf;
     do *--p = (char)('0' + v % 10); while (v /= 10);
     schemac__js_put(e, p, (size_t)(buf + sizeof buf - p));
 }
 
-SCHEMAC__JS_API void schemac__js_enc_i64(struct Schemac__JsEnc *e, int64_t v)
+[[maybe_unused]] static void schemac__js_enc_i64(struct Schemac__JsEnc *e,
+                                                 int64_t v)
 {
     if (v < 0) schemac__js_putc(e, '-');
     schemac__js_enc_u64(e, v < 0 ? -(uint64_t)v : (uint64_t)v);
@@ -1422,7 +1417,8 @@ SCHEMAC__JS_API void schemac__js_enc_i64(struct Schemac__JsEnc *e, int64_t v)
 #include <stdlib.h>
 
 // The shortest of 15, 16 or 17 significant digits that reads back exactly.
-SCHEMAC__JS_API void schemac__js_enc_f64(struct Schemac__JsEnc *e, double v)
+[[maybe_unused]] static void schemac__js_enc_f64(struct Schemac__JsEnc *e,
+                                                 double v)
 {
     if (!(v >= -DBL_MAX && v <= DBL_MAX))
         SCHEMAC__JS_ENC_FAIL("an infinity or a NaN", JS_ERR_RANGE);
@@ -1438,7 +1434,8 @@ SCHEMAC__JS_API void schemac__js_enc_f64(struct Schemac__JsEnc *e, double v)
 }
 
 // Raw spans are scanned between p and end; none is NUL-terminated.
-SCHEMAC__JS_API const char *schemac__js_raw_ws(const char *p, const char *end)
+[[maybe_unused]] static const char *schemac__js_raw_ws(const char *p,
+                                                       const char *end)
 {
     while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
         p++;
@@ -1534,15 +1531,14 @@ static const char *schemac__js_raw_copy(struct Schemac__JsEnc *e,
     return p;
 }
 
-SCHEMAC__JS_API void schemac__js_enc_raw(struct Schemac__JsEnc *e,
-                                         struct JsRaw r)
+[[maybe_unused]] static void schemac__js_enc_raw(struct Schemac__JsEnc *e,
+                                                 struct JsRaw r)
 {
     schemac__js_raw_check(r);
     schemac__js_raw_copy(e, r.p, r.p + r.n);
 }
 
 #ifdef JS_DEFAULTS
-
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -3483,15 +3479,6 @@ size_t js_encode_schema(const struct JsSchema *v, char *out, size_t cap)
     schemac__js_enc_Schema(&e, v);
     return e.len;
 }
-
-#undef SCHEMAC__JS_API
-#undef SCHEMAC__JS_NEW
-#undef SCHEMAC__JS_ONES
-#undef SCHEMAC__JS_HIGHS
-#undef SCHEMAC__JS_ENC_NEST
-#undef SCHEMAC__JS_ONCE
-#undef SCHEMAC__JS_POW10_EXACT_MAX
-#undef SCHEMAC__JS_MANTISSA_EXACT_DIGITS
 
 #endif // SCHEMAC__JS_IMPLEMENTED
 #endif // JS_IMPLEMENTATION

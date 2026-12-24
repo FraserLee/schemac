@@ -180,18 +180,15 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
     }
 }
 
+static bool starts(const char *p, const char *lit)
+{
+    return strncmp(p, lit, strlen(lit)) == 0;
+}
+
 // Replace runtime prefixes token by token.
 static void emit_runtime(Sb *b, const char *src, const Names *nm,
                          const Opt *opts, int32_t n_opt)
 {
-    // Quoted includes refer to runtime files embedded separately; drop them
-    // with the blank line that sets them apart.
-    static const char include[] = "#include \"";
-    enum { INCLUDE = sizeof include - 1 };
-    // emit_header places these where the header first needs them.
-    static const char *const placed[] = {"#include <stddef.h>\n",
-                                         "#include <stdint.h>\n"};
-    // The runtime is private to the implementing unit.
     static const char api[] = "SCHEMAC__API";
     enum { API = sizeof api - 1 };
 
@@ -203,14 +200,18 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
         }
         if (jump) { p = jump; continue; }
         // Omit runtime maintenance notes and markers.
-        if (strncmp(p, "//#", 3) == 0)              { p = line_end(p); }
-        else if (strncmp(p, include, INCLUDE) == 0) {
+        if (starts(p, "//#")) p = line_end(p);
+        // Quoted includes name runtime files embedded separately; drop them
+        // with the blank line that sets them apart.
+        else if (starts(p, "#include \"")) {
             p = line_end(p);
             if (*p == '\n') p++;
         }
-        else if (!strncmp(p, placed[0], strlen(placed[0])) ||
-                 !strncmp(p, placed[1], strlen(placed[1]))) { p = line_end(p); }
-        else if (strncmp(p, api, API) == 0 && !ident_char(p[API])) {
+        // emit_header places these where the header first needs them.
+        else if (starts(p, "#include <stddef.h>\n") ||
+                 starts(p, "#include <stdint.h>\n")) p = line_end(p);
+        // The runtime is private to the implementing unit.
+        else if (starts(p, api) && !ident_char(p[API])) {
             sb_cstr(b, "[[maybe_unused]] static");
             p += API;
         }
