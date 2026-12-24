@@ -57,22 +57,15 @@ static inline void *schemac__alloc(struct SchemacArena *a, size_t size,
                                   size_t align, size_t n)
 {
     size_t want = size * n;
-    if (n && want / n != size) {
-        SCHEMAC__FAIL(a->beg, SCHEMAC_ERR_SPACE);
-        return NULL;
-    }
+    if (n && want / n != size) SCHEMAC__FAIL(a->beg, SCHEMAC_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
     if (want + pad > (size_t)(a->end - a->beg)) {
-        if (!a->grow || !a->grow(a, want + align)) {
+        if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__FAIL(a->beg, SCHEMAC_ERR_SPACE);
-            return NULL;
-        }
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-        if (want + pad > (size_t)(a->end - a->beg)) {
+        if (want + pad > (size_t)(a->end - a->beg))
             SCHEMAC__FAIL(a->beg, SCHEMAC_ERR_SPACE);
-            return NULL;
-        }
     }
     char *p = a->beg + pad;
     a->beg += pad + want;
