@@ -268,9 +268,37 @@ static void test_narrow_integer_does_not_wrap(void)
     CHECK(last_err == EX_ERR_RANGE);
 }
 
+static void test_hostile_schema_text(void)
+{
+    // Names and values that are also C. The header compiling at all is most of
+    // this test; what is left is that the bytes still mean what they said.
+    LOAD("{\"a\\\"b\":\"one\",\"back\\\\slash\":\"two\","
+         "\"a*/ int injected; /*b\":\"three\",\"quoted\":\"nl \\na\","
+         "\"tied\":\"q'x\"}");
+    ExHostile v = {0};
+    ex_decode_hostile(buf, len, &perm, &scratch, &v);
+    CHECK(v.a_b.n == 3 && memcmp(v.a_b.p, "one", 3) == 0);
+    CHECK(EX_HOSTILE_HAS_BACK_SLASH(v));
+    CHECK(v.back_slash.n == 3 && memcmp(v.back_slash.p, "two", 3) == 0);
+    CHECK(v.a___int_injected____b.n == 5);
+    CHECK(v.quoted == EX_HOSTILE_QUOTED_NL_A);
+    // The byte that separates these three is the one a char literal cannot
+    // hold raw, so the dispatch on it is where an unescaped one would show.
+    CHECK(v.tied == EX_HOSTILE_TIED_Q_X);
+
+    {
+        LOAD("{\"a\\\"b\":\"x\",\"a*/ int injected; /*b\":\"y\","
+             "\"tied\":\"q\\\\x\"}");
+        ExHostile w = {0};
+        ex_decode_hostile(buf, len, &perm, &scratch, &w);
+        CHECK(w.tied == EX_HOSTILE_TIED_Q_X_2);
+    }
+}
+
 int main(void)
 {
     test_null_everywhere();
+    test_hostile_schema_text();
     test_narrow_integer_does_not_wrap();
     test_null_is_a_branch();
     test_tuple();

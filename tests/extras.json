@@ -265,6 +265,51 @@
           "format": "int32"
         }
       }
+    },
+    "Hostile": {
+      "description": "Schema text is also C.\rA carriage return ends a comment line, a trailing backslash \\\nsplices the next one in, and */ closes a block comment.",
+      "type": "object",
+      "properties": {
+        "a\"b": {
+          "type": "string",
+          "description": "a quote \" in the name, and a trailing one \\"
+        },
+        "back\\slash": {
+          "type": "string"
+        },
+        "a*/ int injected; /*b": {
+          "type": "string"
+        },
+        "quoted": {
+          "description": "values no C literal holds raw",
+          "enum": [
+            "dq \"",
+            "sq '",
+            "nl \na",
+            "bs \\",
+            "end */",
+            "nul \u0000a",
+            "del a",
+            "café"
+          ]
+        },
+        "tied": {
+          "description": "told apart by the one byte a C char literal cannot hold raw",
+          "enum": [
+            "q'x",
+            "q\\x",
+            "qax"
+          ]
+        },
+        "defaulted": {
+          "type": "string",
+          "default": "x\" */ \\"
+        }
+      },
+      "required": [
+        "a\"b",
+        "a*/ int injected; /*b"
+      ]
     }
   }
 }
