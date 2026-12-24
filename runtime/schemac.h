@@ -48,14 +48,13 @@ struct SchemacArena {
 };
 
 // Fixed arena over caller-owned memory.
-static inline struct SchemacArena schemac_arena(void *mem, size_t n)
-{
+static inline struct SchemacArena schemac_arena(void *mem, size_t n) {
     return (struct SchemacArena){.beg = (char *)mem, .end = (char *)mem + n};
 }
 
-static inline void *schemac__alloc(struct SchemacArena *a, size_t size,
-                                  size_t align, size_t n)
-{
+static inline void *schemac__alloc(
+    struct SchemacArena *a, size_t size, size_t align, size_t n
+) {
     size_t want = size * n;
     if (n && want / n != size) SCHEMAC__FAIL(a->beg, SCHEMAC_ERR_SPACE);
 
@@ -124,9 +123,11 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-SCHEMAC__API void schemac__dec_init(struct Schemac__Dec *d, char *buf, size_t n,
-                                   struct SchemacArena *perm,
-                                   struct SchemacArena *scratch);
+SCHEMAC__API void schemac__dec_init(struct Schemac__Dec *d,
+                                    char *buf,
+                                    size_t n,
+                                    struct SchemacArena *perm,
+                                    struct SchemacArena *scratch);
 
 //#opt schemac__count
 // Count the current container's members, scanning as needed.
@@ -136,20 +137,17 @@ SCHEMAC__API uint32_t schemac__count(struct Schemac__Dec *d);
 // Checks that nothing follows the value the parse read. Validation only.
 SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d);
 
-static inline char *schemac__ws_end(char *p, char *end)
-{
+static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)
         if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') break;
     return p;
 }
 
-static inline void schemac__ws(struct Schemac__Dec *d)
-{
+static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
 }
 
-static inline void schemac__byte(struct Schemac__Dec *d, char c)
-{
+static inline void schemac__byte(struct Schemac__Dec *d, char c) {
 #if SCHEMAC_VALIDATE
     if (d->p >= d->end || *d->p != c) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
 #else
@@ -160,23 +158,23 @@ static inline void schemac__byte(struct Schemac__Dec *d, char c)
 
 // Decode and NUL-terminate a string in place: the writer never overtakes the
 // reader.
-SCHEMAC__API struct SchemacStr   schemac__str  (struct Schemac__Dec *d);
+SCHEMAC__API struct SchemacStr schemac__str(struct Schemac__Dec *d);
 //#opt schemac__i64
-SCHEMAC__API int64_t             schemac__i64  (struct Schemac__Dec *d);
+SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d);
 //#end
 //#opt schemac__u64
-SCHEMAC__API uint64_t            schemac__u64  (struct Schemac__Dec *d);
+SCHEMAC__API uint64_t schemac__u64(struct Schemac__Dec *d);
 //#end
 //#opt schemac__f64
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
 // Other values may differ by a few ulp due to repeated rounding.
-SCHEMAC__API double              schemac__f64  (struct Schemac__Dec *d);
+SCHEMAC__API double schemac__f64(struct Schemac__Dec *d);
 //#end
 //#opt schemac__bool
-SCHEMAC__API int                 schemac__bool (struct Schemac__Dec *d);
+SCHEMAC__API int schemac__bool(struct Schemac__Dec *d);
 //#end
 //#opt schemac__null
-SCHEMAC__API void                schemac__null (struct Schemac__Dec *d);
+SCHEMAC__API void schemac__null(struct Schemac__Dec *d);
 //#end
 //#opt schemac__bytes
 // base64, decoded over its own string: four characters become three bytes.
@@ -184,27 +182,26 @@ SCHEMAC__API struct SchemacBytes schemac__bytes(struct Schemac__Dec *d);
 //#end
 //#opt schemac__raw
 // Return the next value verbatim without modifying its bytes.
-SCHEMAC__API struct SchemacRaw   schemac__raw  (struct Schemac__Dec *d);
+SCHEMAC__API struct SchemacRaw schemac__raw(struct Schemac__Dec *d);
 //#end
-SCHEMAC__API void                schemac__skip (struct Schemac__Dec *d);
+SCHEMAC__API void schemac__skip(struct Schemac__Dec *d);
 
 // Read an object key without modifying input. Escaped keys use scratch.
 // The result is not guaranteed to be NUL-terminated.
-SCHEMAC__API struct SchemacStr   schemac__key  (struct Schemac__Dec *d);
+SCHEMAC__API struct SchemacStr schemac__key(struct Schemac__Dec *d);
 
 //#opt schemac__mark
 //# Keep mark and release in the same optional block.
 // Saved parse and count cursors for rereading a value.
 struct Schemac__Mark { char *p; uint32_t count_at; };
 
-static inline struct Schemac__Mark schemac__mark(struct Schemac__Dec *d)
-{
+static inline struct Schemac__Mark schemac__mark(struct Schemac__Dec *d) {
     return (struct Schemac__Mark){d->p, d->count_at};
 }
 
-static inline void schemac__release(struct Schemac__Dec *d,
-                                   struct Schemac__Mark m)
-{
+static inline void schemac__release(
+    struct Schemac__Dec *d, struct Schemac__Mark m
+) {
     d->p = m.p;
     d->count_at = m.count_at;
 }
@@ -216,8 +213,7 @@ static inline void schemac__release(struct Schemac__Dec *d,
 // are skipped without copying; the original object remains available to encode.
 SCHEMAC__API struct SchemacRaw schemac__keep(struct Schemac__Dec *d);
 
-static inline void schemac__keep_end(struct Schemac__Dec *d)
-{
+static inline void schemac__keep_end(struct Schemac__Dec *d) {
     d->keep_depth--;
 }
 //#end
@@ -225,9 +221,9 @@ static inline void schemac__keep_end(struct Schemac__Dec *d)
 //#opt schemac__key_cstr
 // Copy a key to perm as a C string. Escaped keys live in scratch, and others
 // may lie in a preserved region.
-static inline const char *schemac__key_cstr(struct Schemac__Dec *d,
-                                           struct SchemacStr k)
-{
+static inline const char *schemac__key_cstr(
+    struct Schemac__Dec *d, struct SchemacStr k
+) {
     char *copy = SCHEMAC__NEW(d->perm, char, k.n + 1);
     memcpy(copy, k.p, k.n);
     copy[k.n] = '\0';
@@ -237,15 +233,16 @@ static inline const char *schemac__key_cstr(struct Schemac__Dec *d,
 
 //#opt schemac__peek_tag
 // Read an object's string tag without modifying input or advancing the cursor.
-SCHEMAC__API struct SchemacStr schemac__peek_tag(struct Schemac__Dec *d,
-                                                const char *key,
-                                                uint32_t key_n);
+SCHEMAC__API struct SchemacStr schemac__peek_tag(
+    struct Schemac__Dec *d, const char *key, uint32_t key_n
+);
 //#end
 //#opt schemac__peek_keys
 // Return a bit per matching key without advancing the cursor.
 SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
-                                        const char *const *keys,
-                                        const uint32_t *lens, uint32_t n);
+                                         const char *const *keys,
+                                         const uint32_t *lens,
+                                         uint32_t n);
 //#end
 //#opt schemac__extent
 // The bounds of the container at the cursor, opening and closing bracket
@@ -275,8 +272,7 @@ SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
 
 //#opt schemac__is_null
 // Consume null and return true if present.
-static inline int schemac__is_null(struct Schemac__Dec *d)
-{
+static inline int schemac__is_null(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->end - d->p < 4 || memcmp(d->p, "null", 4) != 0) return 0;
     d->p += 4;
@@ -305,13 +301,13 @@ struct Schemac__Enc {
 };
 
 // Write to out; use null with zero capacity to measure output.
-static inline struct Schemac__Enc schemac__enc(char *out, size_t cap)
-{
+static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
     return (struct Schemac__Enc){.p = out, .cap = cap};
 }
 
-static inline void schemac__put(struct Schemac__Enc *e, const char *s, size_t n)
-{
+static inline void schemac__put(
+    struct Schemac__Enc *e, const char *s, size_t n
+) {
     if (e->len < e->cap) {
         size_t room = e->cap - e->len;
         memcpy(e->p + e->len, s, n < room ? n : room);
@@ -319,8 +315,7 @@ static inline void schemac__put(struct Schemac__Enc *e, const char *s, size_t n)
     e->len += n;
 }
 
-static inline void schemac__putc(struct Schemac__Enc *e, char c)
-{
+static inline void schemac__putc(struct Schemac__Enc *e, char c) {
     if (e->len < e->cap) e->p[e->len] = c;
     e->len++;
 }
@@ -336,8 +331,9 @@ SCHEMAC__API void schemac__enc_i64(struct Schemac__Enc *e, int64_t v);
 SCHEMAC__API void schemac__enc_f64(struct Schemac__Enc *e, double v);
 //#end
 //#opt schemac__enc_bytes
-SCHEMAC__API void schemac__enc_bytes(struct Schemac__Enc *e,
-                                    struct SchemacBytes b);
+SCHEMAC__API void schemac__enc_bytes(
+    struct Schemac__Enc *e, struct SchemacBytes b
+);
 //#end
 //#opt schemac__enc_raw
 // Write a raw span, removing insignificant whitespace. With validation enabled,
@@ -349,8 +345,9 @@ SCHEMAC__API void schemac__enc_raw(struct Schemac__Enc *e, struct SchemacRaw r);
 // Write raw object members except keys in skip. Declared fields have already
 // been written from the struct. Update first to track comma insertion.
 SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
-                                         struct SchemacRaw r,
-                                         const char *const *skip,
-                                         const uint32_t *lens,
-                                         uint32_t n_skip, int *first);
+                                          struct SchemacRaw r,
+                                          const char *const *skip,
+                                          const uint32_t *lens,
+                                          uint32_t n_skip,
+                                          int *first);
 //#end
