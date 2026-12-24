@@ -82,7 +82,7 @@ Against another generator
 
 protobuf-c 1.5.2 on bufbuild/mcp-proto, buf's own Protobuf rendering of this
 schema, rewritten to proto2 because protobuf-c refuses proto3 `optional`. It
-reads the protobuf wire format, not JSON, so what each generator emits is the
+reads the protobuf wire format, not JSON, so what each generator emits is one
 comparable part. The decoder reads one tools/list response and a field of it:
 
                       schemac     protobuf-c
@@ -95,6 +95,18 @@ comparable part. The decoder reads one tools/list response and a field of it:
 
 schemac's decoder checks const, enum, bounds and required; protobuf-c checks
 nothing, so some of the difference above is work it does not do.
+
+The other comparable part is reaching those structs from JSON, which is what
+MCP speaks. On the 60 KB response above:
+
+    schemac, from JSON                     38 us
+    protobuf-c, from wire bytes            98 us
+    protobuf-c, from JSON via a message   756 us
+
+The last row is the middle one plus protobuf's own JSON parser, 500 us of it,
+and a serialize. buf's conversion does not model resultType, ttlMs,
+cacheScope, a tool's icons or _meta, or the $schema and type inside a tool's
+schemas, so that row carries 8% less of the response than schemac does.
 
 MIT licensed; see LICENSE, and schemac.1 for the manual.
 
