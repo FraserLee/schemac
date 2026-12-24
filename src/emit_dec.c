@@ -208,7 +208,7 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
     if (t->tup.rest != NO_TYPE) {
         sb_fmt(d->b, "%s    %S.rest.n = n - %d;\n", ind, lv, (int)t->tup.n);
         sb_fmt(d->b, "%s    %S.rest.v = %S.rest.n ? %S__NEW(d->perm,"
-                     " __typeof__(*%S.rest.v), %S.rest.n) : NULL;\n",
+                     " typeof(*%S.rest.v), %S.rest.n) : NULL;\n",
                ind, lv, lv, d->screaming, lv, lv);
         sb_fmt(d->b, "%s    for (uint32_t i = 0; i < %S.rest.n; i++) {\n", ind, lv);
         sb_fmt(d->b, "%s        %S_byte(d, ',');\n", ind, d->lower);
@@ -228,7 +228,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 
     sb_fmt(d->b, "%s{\n%s    uint32_t n = %S_count(d);\n", ind, ind, d->lower);
     sb_fmt(d->b, "%s    %S.n = n;\n", ind, lv);
-    sb_fmt(d->b, "%s    %S.v = %S__NEW(d->perm, __typeof__(*%S.v), n);\n",
+    sb_fmt(d->b, "%s    %S.v = %S__NEW(d->perm, typeof(*%S.v), n);\n",
            ind, lv, d->screaming, lv);
     sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '{');\n", ind, d->lower, d->lower);
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
@@ -282,7 +282,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         // the only place a struct needs the scanner at all.
         sb_fmt(d->b, "%s    uint32_t extra_cap = %S_count(d);\n", ind, d->lower);
         sb_fmt(d->b, "%s    %S.extra.v = extra_cap ? %S__NEW(d->perm,"
-                     " __typeof__(*%S.extra.v), extra_cap) : NULL;\n",
+                     " typeof(*%S.extra.v), extra_cap) : NULL;\n",
                ind, lv, d->screaming, lv);
     }
     if (n_required)
@@ -563,11 +563,11 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s        break;\n", ind);
         }
         sb_fmt(d->b, "%s    default:\n", ind);
-        sb_fmt(d->b, "%s        %S.kind = (__typeof__(%S.kind))0;\n", ind, lv, lv);
+        sb_fmt(d->b, "%s        %S.kind = (enum %SKind)0;\n", ind, lv, t->name);
         sb_fmt(d->b, "%s        %S.undecided = %S_raw(d);\n", ind, lv, d->lower);
         sb_fmt(d->b, "%s        break;\n%s    }\n%s}\n", ind, ind, ind);
         sb_cstr(d->b, "#else\n");
-        sb_fmt(d->b, "%s%S.kind = (__typeof__(%S.kind))0;\n", ind, lv, lv);
+        sb_fmt(d->b, "%s%S.kind = (enum %SKind)0;\n", ind, lv, t->name);
         sb_fmt(d->b, "%s%S.undecided = %S_raw(d);\n", ind, lv, d->lower);
         sb_cstr(d->b, "#endif\n");
         return;

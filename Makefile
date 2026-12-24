@@ -53,10 +53,10 @@ build/test_%: tests/test_%.c $(LIB) | build
 build/test_runtime: tests/test_runtime.c runtime/schemac.c | build
 	$(CC) $(STD) -g -O1 $(SAN) -Iruntime -o $@ $^
 
-# Built but not run: they need each other on both ends of a pipe, and the point
-# of building them here is that an example of an API that changed stops
-# compiling. The header comment in each says how to run the pair. Assigned
-# above `check`, which expands its prerequisites where it is read.
+# Run against each other by tests/examples.sh, over a pipe and a fifo, because
+# building them proved not to be enough: the pair was failing at runtime for
+# several commits while this stayed green. Assigned above `check`, which expands
+# its prerequisites where it is read.
 EXAMPLES := build/ex_server build/ex_client
 
 build/ex_%: examples/%.c build/mcp.h
@@ -90,6 +90,7 @@ check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
 check: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
 check: $(TESTBIN) $(GENBIN) $(EXAMPLES)
 	@for t in $(TESTBIN) $(GENBIN); do printf '%-28s' "$$t"; ./$$t || exit 1; done
+	@printf '%-28s' "examples"; ./tests/examples.sh build || exit 1
 
 # Generated output has to be valid, warning-free C23 on real schemas, and has
 # to decode real messages. Each test defines <PREFIX>_IMPLEMENTATION itself.
