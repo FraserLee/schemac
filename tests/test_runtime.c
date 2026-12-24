@@ -399,6 +399,44 @@ static void test_bytes_roundtrip(void)
 
 // The limit is where it says it is: test_rejects takes it from above, this
 // from below, so neither an off-by-one nor a silently lowered cap passes.
+static size_t scan_scratch(const char *text)
+{
+    WITH(text, d);
+    schemac_dec_finish(&d); // the scan is lazy, so make it run
+    return (size_t)(scratch.beg - scratch_mem);
+}
+
+static void test_scratch_is_sized_by_containers(void)
+{
+    // The count table used to reserve a slot per input byte, so scratch cost
+    // twelve bytes for every byte of document however few containers it held.
+    static char sparse[3000], padded[3000], dense[3000];
+    int         n = 0;
+
+    sparse[n++] = '[';
+    sparse[n++] = '"';
+    while (n < 100) sparse[n++] = 'x';
+    sparse[n++] = '"';
+    sparse[n++] = ']';
+
+    n = 0;
+    padded[n++] = '[';
+    padded[n++] = '"';
+    while (n < (int)sizeof padded - 3) padded[n++] = 'x';
+    padded[n++] = '"';
+    padded[n++] = ']';
+
+    n = 0;
+    dense[n++] = '[';
+    while (n < 100) { dense[n++] = '['; dense[n++] = ']'; dense[n++] = ','; }
+    dense[n - 1] = ']';
+
+    // Thirty times the bytes, the same one container: no scratch at all.
+    CHECK(scan_scratch(sparse) == scan_scratch(padded));
+    // Containers are what it is paid for.
+    CHECK(scan_scratch(dense) > scan_scratch(padded));
+}
+
 static void test_accepts_just_under_the_depth_limit(void)
 {
     static char deep[2 * SCHEMAC_MAX_DEPTH + 8];
@@ -475,6 +513,7 @@ int main(void)
     test_raw_splices_compacted();
     test_raw_validation();
     test_bytes_roundtrip();
+    test_scratch_is_sized_by_containers();
     test_accepts_just_under_the_depth_limit();
     test_rejects();
 

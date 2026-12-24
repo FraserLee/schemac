@@ -909,6 +909,25 @@ static void js__scan_literal(struct Js__Dec *d, const char *lit, size_t n)
     d->scan_p += n;
 }
 
+// Room for one more container. The table is sized by what the scan finds, not
+// by the length of the document: a 60 KB message holding 622 containers wants
+// 7 KB of them, and reserving a slot per byte wanted 700.
+//
+// Doubling copies, because the arena cannot resize in place and the entries
+// have to stay contiguous for the cursor to walk. Every read goes through
+// d->counts, so moving them is invisible to the scan in progress.
+static void js__counts_room(struct Js__Dec *d)
+{
+    if (d->count_n < d->count_cap) return;
+
+    uint32_t cap = d->count_cap ? d->count_cap * 2 : 16;
+    struct Js__Count *p =
+        JS__NEW(d->scratch, struct Js__Count, cap);
+    if (d->count_n) memcpy(p, d->counts, (size_t)d->count_n * sizeof *p);
+    d->counts    = p;
+    d->count_cap = cap;
+}
+
 // Advances until the scanner is past `until_past`, or until `until_slot` has
 // closed, whichever was asked for. Suspending between calls is what lets it run
 // exactly as far ahead as the parse needs; running a whole advance in one call
@@ -983,10 +1002,7 @@ static void js__scan_step(struct Js__Dec *d)
             JS__FAIL(d->scan_p, JS_ERR_DEPTH);
             return;
         }
-        if (d->count_n >= d->count_cap) {
-            JS__FAIL(d->scan_p, JS_ERR_SPACE);
-            return;
-        }
+        js__counts_room(d);
         uint32_t slot = d->count_n++;
         d->counts[slot].at = (uint32_t)(d->scan_p - d->base);
         d->counts[slot].n  = UINT32_MAX;
@@ -1020,15 +1036,11 @@ static void js__scan_step(struct Js__Dec *d)
 JS__API void js_dec_init(struct Js__Dec *d, char *buf, size_t n,
                    struct JsArena *perm, struct JsArena *scratch)
 {
-    // One slot per byte: a container costs at least its opening bracket, so a
-    // document cannot hold more containers than it has bytes.
-    uint32_t cap = (uint32_t)n + 1;
-
+    // The count table starts empty and grows as containers are found, so a
+    // document with none reserves none.
     *d = (struct Js__Dec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
         .scan_p = buf,
-        .counts = JS__NEW(scratch, struct Js__Count, cap),
-        .count_cap = cap,
         .open_slot = JS__NEW(scratch, uint32_t, JS_MAX_DEPTH),
         .open_len  = JS__NEW(scratch, uint32_t, JS_MAX_DEPTH),
         .open_obj  = JS__NEW(scratch, uint8_t,  JS_MAX_DEPTH),

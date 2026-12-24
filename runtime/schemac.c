@@ -253,6 +253,25 @@ static void schemac__scan_literal(struct Schemac__Dec *d, const char *lit, size_
     d->scan_p += n;
 }
 
+// Room for one more container. The table is sized by what the scan finds, not
+// by the length of the document: a 60 KB message holding 622 containers wants
+// 7 KB of them, and reserving a slot per byte wanted 700.
+//
+// Doubling copies, because the arena cannot resize in place and the entries
+// have to stay contiguous for the cursor to walk. Every read goes through
+// d->counts, so moving them is invisible to the scan in progress.
+static void schemac__counts_room(struct Schemac__Dec *d)
+{
+    if (d->count_n < d->count_cap) return;
+
+    uint32_t cap = d->count_cap ? d->count_cap * 2 : 16;
+    struct Schemac__Count *p =
+        SCHEMAC__NEW(d->scratch, struct Schemac__Count, cap);
+    if (d->count_n) memcpy(p, d->counts, (size_t)d->count_n * sizeof *p);
+    d->counts    = p;
+    d->count_cap = cap;
+}
+
 // Advances until the scanner is past `until_past`, or until `until_slot` has
 // closed, whichever was asked for. Suspending between calls is what lets it run
 // exactly as far ahead as the parse needs; running a whole advance in one call
@@ -327,10 +346,7 @@ static void schemac__scan_step(struct Schemac__Dec *d)
             SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_DEPTH);
             return;
         }
-        if (d->count_n >= d->count_cap) {
-            SCHEMAC__FAIL(d->scan_p, SCHEMAC_ERR_SPACE);
-            return;
-        }
+        schemac__counts_room(d);
         uint32_t slot = d->count_n++;
         d->counts[slot].at = (uint32_t)(d->scan_p - d->base);
         d->counts[slot].n  = UINT32_MAX;
@@ -364,15 +380,11 @@ static void schemac__scan_step(struct Schemac__Dec *d)
 SCHEMAC__API void schemac_dec_init(struct Schemac__Dec *d, char *buf, size_t n,
                    struct SchemacArena *perm, struct SchemacArena *scratch)
 {
-    // One slot per byte: a container costs at least its opening bracket, so a
-    // document cannot hold more containers than it has bytes.
-    uint32_t cap = (uint32_t)n + 1;
-
+    // The count table starts empty and grows as containers are found, so a
+    // document with none reserves none.
     *d = (struct Schemac__Dec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
         .scan_p = buf,
-        .counts = SCHEMAC__NEW(scratch, struct Schemac__Count, cap),
-        .count_cap = cap,
         .open_slot = SCHEMAC__NEW(scratch, uint32_t, SCHEMAC_MAX_DEPTH),
         .open_len  = SCHEMAC__NEW(scratch, uint32_t, SCHEMAC_MAX_DEPTH),
         .open_obj  = SCHEMAC__NEW(scratch, uint8_t,  SCHEMAC_MAX_DEPTH),
