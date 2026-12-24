@@ -343,8 +343,18 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                             fmt(d, "$                    ", str_from(ind), (Str){0}).p);
                 sb_fmt(d->b, "%s                }\n", ind);
             } else if (f->nullable) {
-                sb_fmt(d->b, "%s                if (!%S_is_null(d))\n", ind, d->lower);
-                decode_into(d, f->type, target, deeper.p);
+                // A required member still records its null: without the bit a
+                // null is indistinguishable from an empty string or a zero.
+                sb_fmt(d->b, "%s                if (%S_is_null(d)) {\n",
+                       ind, d->lower);
+                sb_fmt(d->b, "%s                    %S_%S_SET_NULL_%S(%S);\n",
+                       ind, d->screaming, up,
+                       schemac_screaming(d->a, f->cname), lv);
+                sb_fmt(d->b, "%s                } else {\n", ind);
+                decode_into(d, f->type, target,
+                            fmt(d, "$                    ", str_from(ind),
+                                (Str){0}).p);
+                sb_fmt(d->b, "%s                }\n", ind);
             } else {
                 decode_into(d, f->type, target, field_ind.p);
             }

@@ -84,12 +84,12 @@ every document. Timed on an equivalent rewrite: `$defs` renamed to
 Against raw JSON parsers, which only parse. These are different documents from
 the table above -- a 225-byte request and a 64 KB response, where that table
 used a 222-byte one and a 60 KB one -- so the figures are not comparable across
-the two sections. A 225-byte message takes 170 ns and a 64 KB one 50 us, so 1.9-2.2x slower than yyjson and 1.9-2.4x slower than
+the two sections. A 225-byte message takes 170 ns and a 64 KB one 50 us, so 1.9-2.4x slower than yyjson and 1.9-2.4x slower than
 simdjson On-Demand filling comparable fields, and 3.3x faster than cJSON. The
 input is read twice -- a structural scan, then the parse -- which is what sizes
 arrays exactly and makes skipping a container a lookup. The scan is where the
-remaining time goes, and most of the gap is the implementation rather than the
-format: on the small message yyjson fills a struct from JSON faster than
+remaining time goes, and most of the gap to protobuf is the implementation
+rather than the format: on the small message yyjson fills a struct from JSON faster than
 protobuf decodes the binary equivalent.
 
 Against schema-to-code generators, same payloads, time per document: quicktype

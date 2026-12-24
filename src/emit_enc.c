@@ -150,12 +150,16 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%S%S_enc_colon(e);\n", inner, n->lower);
 
         Str member = join(n, "$.@", v, f->cname);
-        if (f->nullable && !f->required) {
-            sb_fmt(n->b, "%Sif (%S_%S_NULL_%S(%S)) %S_put(e, \"null\", 4);\n",
-                   inner, n->screaming, up, schemac_screaming(n->a, f->cname), v,
-                   n->lower);
-            sb_fmt(n->b, "%Selse\n", inner);
+        if (f->nullable) {
+            // Braced: a composite encodes as several statements, and an
+            // unbraced else would guard only the first of them -- which wrote
+            // null and then the closing bracket of the array it skipped.
+            sb_fmt(n->b, "%Sif (%S_%S_NULL_%S(%S)) {\n",
+                   inner, n->screaming, up, schemac_screaming(n->a, f->cname), v);
+            sb_fmt(n->b, "%S    %S_put(e, \"null\", 4);\n", inner, n->lower);
+            sb_fmt(n->b, "%S} else {\n", inner);
             encode_value(n, f->type, member, deep.p);
+            sb_fmt(n->b, "%S}\n", inner);
         } else {
             encode_value(n, f->type, member,
                          join(n, "$", inner, (Str){0}).p);
@@ -226,9 +230,21 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
                      join(n, "$.@", v, schemac_snake(n->a, var->cname)), deep.p);
         sb_fmt(n->b, "%s    break;\n", ind);
     }
-    if (t->un.disc == DISC_NONE)
-        sb_fmt(n->b, "%sdefault: %S_enc_raw(e, %S.undecided); break;\n", ind,
-               n->lower, v);
+    // Tag 0 means no branch was ever chosen. Writing one anyway would read a
+    // member that holds nothing, so an undecided union either gives back the
+    // bytes it kept or says it cannot be written.
+    if (t->un.disc == DISC_NONE) {
+        sb_fmt(n->b, "%scase %S_%S_NONE:\n", ind, n->screaming, up);
+        sb_fmt(n->b, "%s    %S_enc_raw(e, %S.undecided);\n", ind, n->lower, v);
+        sb_fmt(n->b, "%s    break;\n", ind);
+    } else {
+        sb_fmt(n->b, "%sdefault:\n", ind);
+        sb_fmt(n->b, "#if %S_VALIDATE\n", n->screaming);
+        sb_fmt(n->b, "%s    %S__FAIL((const char *)0, %S_ERR_AMBIGUOUS);\n",
+               ind, n->screaming, n->screaming);
+        sb_fmt(n->b, "#endif\n");
+        sb_fmt(n->b, "%s    break;\n", ind);
+    }
     sb_fmt(n->b, "%s}\n", ind);
 }
 

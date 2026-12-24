@@ -223,8 +223,22 @@ static bool optional_fields(const Type *t)
 static bool nullable_fields(const Type *t)
 {
     for (int32_t i = 0; i < t->st.n; i++)
-        if (t->st.fields[i].nullable && !t->st.fields[i].required) return true;
+        if (t->st.fields[i].nullable) return true;
     return false;
+}
+
+static int32_t count_nullable(const Type *t)
+{
+    int32_t n = 0;
+    for (int32_t i = 0; i < t->st.n; i++) n += t->st.fields[i].nullable;
+    return n;
+}
+
+// A required member needs no presence bit but still needs a null bit, so a
+// struct can want bits without having an optional member at all.
+static bool wants_bits(const Type *t)
+{
+    return optional_fields(t) || nullable_fields(t);
 }
 
 static int32_t count_optional(const Type *t)
@@ -234,12 +248,11 @@ static int32_t count_optional(const Type *t)
     return n;
 }
 
-// One bit per optional member, then one more per member that can also be
-// null, in as many 64-bit words as that needs.
+// One bit per optional member, then one per member that can be null, in as
+// many 64-bit words as that needs.
 static int32_t presence_bits(const Type *t)
 {
-    int32_t n = count_optional(t);
-    return nullable_fields(t) ? n * 2 : n;
+    return count_optional(t) + count_nullable(t);
 }
 
 static int32_t presence_words(const Type *t)
@@ -275,7 +288,7 @@ static void emit_struct(E *e, TypeId id)
     emit_doc(e, t->doc, "");
     sb_fmt(&e->b, "struct %S {\n", t->name);
 
-    if (optional_fields(t)) {
+    if (wants_bits(t)) {
         int32_t words = presence_words(t);
         if (words == 1) sb_cstr(&e->b, "    uint64_t present;\n");
         else            sb_fmt(&e->b, "    uint64_t present[%d];\n", words);
@@ -304,7 +317,7 @@ static void emit_struct(E *e, TypeId id)
                       "    %SRaw raw;\n", e->prefix);
     sb_cstr(&e->b, "};\n");
 
-    if (optional_fields(t)) {
+    if (wants_bits(t)) {
         int32_t words = presence_words(t);
         int32_t n_opt = count_optional(t);
         sb_ch(&e->b, '\n');
@@ -314,15 +327,13 @@ static void emit_struct(E *e, TypeId id)
             if (t->st.fields[i].required) continue;
             emit_bit(e, up, S("HAS"), t->st.fields[i].cname, bit++, words);
         }
-        if (nullable_fields(t)) {
-            bit = 0;
-            for (int32_t i = 0; i < t->st.n; i++) {
-                if (t->st.fields[i].required) continue;
-                if (t->st.fields[i].nullable)
-                    emit_bit(e, up, S("NULL"), t->st.fields[i].cname,
-                             n_opt + bit, words);
-                bit++;
-            }
+        // Null bits are packed densely over every nullable member, required or
+        // not, so they do not follow the optional members' numbering.
+        bit = 0;
+        for (int32_t i = 0; i < t->st.n; i++) {
+            if (!t->st.fields[i].nullable) continue;
+            emit_bit(e, up, S("NULL"), t->st.fields[i].cname, n_opt + bit++,
+                     words);
         }
     }
     sb_ch(&e->b, '\n');
@@ -334,8 +345,12 @@ static void emit_union(E *e, TypeId id)
     Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
+    // Tag 0 is no branch at all, so a zeroed value reads as undecided rather
+    // than as the first branch -- which the encoder would then write out by
+    // reading a member that was never filled in.
     sb_fmt(&e->b, "typedef enum : uint%d_t {\n",
-           t->un.n <= 256 ? 8 : t->un.n <= 65536 ? 16 : 32);
+           t->un.n + 1 <= 256 ? 8 : t->un.n + 1 <= 65536 ? 16 : 32);
+    sb_fmt(&e->b, "    %S_%S_NONE = 0,\n", e->screaming, up);
     for (int32_t i = 0; i < t->un.n; i++)
         sb_fmt(&e->b, "    %S_%S_%S,\n", e->screaming, up,
                schemac_screaming(e->a, t->un.variants[i].cname));
