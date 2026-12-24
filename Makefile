@@ -14,6 +14,7 @@ RUNTIME := $(wildcard runtime/*.[ch])
 LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
+           build/mcp_two_versions \
            build/mcp_choose build/extras build/meta build/two_headers
 
 .PHONY: all check clean bootstrap
@@ -89,6 +90,15 @@ check: $(TESTBIN) $(GENBIN) $(EXAMPLES)
 # to decode real messages. Each test defines <PREFIX>_IMPLEMENTATION itself.
 build/mcp.h: build/schemac schemas/mcp/schema.json
 	./build/schemac -p Mcp -o build schemas/mcp/schema.json
+
+# The last widely deployed MCP release, which is what traffic in the wild still
+# speaks. Written against draft-07, so it also exercises `definitions` and the
+# older vocabulary that the 2020-12 meta-schema deliberately still carries.
+build/mcp6.h: build/schemac schemas/mcp/2025-06-18/schema.json
+	./build/schemac -p Mcp6 -o build schemas/mcp/2025-06-18/schema.json
+
+build/mcp_two_versions: tests/mcp_two_versions.c build/mcp.h build/mcp6.h
+	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ $<
 
 build/mcp_traffic: tests/mcp_traffic.c build/mcp.h
 	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/mcp_traffic.c
