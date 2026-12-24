@@ -119,8 +119,7 @@ static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n,
 
 // Each branch is the keys it must have and the keys it cannot; two branches
 // are separable when no document satisfies both. One distinguishing key
-// cannot express "a request without an id", a pair of masks can, and the
-// test is an AND in each direction.
+// cannot express "a request without an id", a pair of masks can.
 static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
 {
     Str    *keys   = New(ir->a, Str, 64);

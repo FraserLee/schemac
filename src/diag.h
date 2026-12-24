@@ -1,11 +1,6 @@
 // Where in a schema document something went wrong, said the way a compiler
 // says it: file:line:column, the source line quoted, a caret under the token,
 // and the JSON Pointer that reaches it.
-//
-// None of this needs the decoder's cooperation. The one pointer it hands the
-// failure hook is enough, because the document text carries the rest: walking
-// it from the start to that offset recovers the containers the offset is
-// inside, and with them the keyword whose constraint failed.
 #ifndef SCHEMAC_DIAG_H
 #define SCHEMAC_DIAG_H
 

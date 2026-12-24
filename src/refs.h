@@ -6,9 +6,8 @@
 #include "base.h"
 #include "js.h"
 
-// The schema reader hands back NUL-terminated strings into the document
-// buffer; the generator works in slices. An absent keyword is a null pointer,
-// and reads here as the empty slice.
+// The schema reader hands back NUL-terminated strings, the generator works in
+// slices. An absent keyword is a null pointer, and reads here as empty.
 static inline Str str_of(const char *s) { return s ? str_from(s) : (Str){0}; }
 
 typedef struct {

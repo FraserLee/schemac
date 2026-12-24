@@ -7,8 +7,7 @@
 
 // --- the documents -----------------------------------------------------------
 
-// Chained rather than counted: the generator reads one document and whatever
-// -r adds, a test reads one per case, and neither wants a cap to run into.
+// Chained rather than counted: no cap to run into.
 typedef struct Doc Doc;
 struct Doc {
     Doc        *prev;
@@ -253,7 +252,7 @@ enum { QUOTE = 78 }; // columns of the source line; a minified one is thousands
             w.line, w.span + 1, (int)m.n, m.p);
 
     // A window around the caret, since one line of a minified schema is the
-    // whole document. A line that fits is quoted whole.
+    // whole document.
     Str       line = w.line_text;
     ptrdiff_t from = 0;
     if (line.n > QUOTE && w.span > QUOTE / 2) from = w.span - QUOTE / 2;

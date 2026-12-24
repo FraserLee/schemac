@@ -114,11 +114,9 @@ Str uri_resolve(Arena *a, Str base, Str ref)
 
 // --- schema slots ------------------------------------------------------------
 //
-// Every keyword of an object whose value holds schemas. Both walks below --
-// recording anchors, resolving a JSON Pointer -- need the same list, and what
-// a slot holds travels with it, since a pointer token after a map or array
-// keyword is a key or an index rather than a keyword. The five schema maps
-// decode to the same two arrays under five names, so one case serves them.
+// Every keyword of an object whose value holds schemas. What a slot holds
+// travels with it, since a pointer token after a map or array keyword is a
+// key or an index rather than a keyword of its own.
 
 typedef enum : uint8_t { AT_NONE, AT_SCHEMA, AT_ARRAY, AT_MAP, AT_DEPS } At;
 
@@ -260,9 +258,8 @@ static Str unescape_token(Arena *a, Str tok)
     return sb_done(&b, a);
 }
 
-// A reference that cannot be resolved is reported against the keyword holding
-// it: the string the decoder handed back points into its own document, so
-// `ref.p` places it without anything being threaded down to here.
+// The string the decoder handed back points into its own document, so `ref.p`
+// places the error without anything being threaded down to here.
 [[noreturn]] static void ref_die(Str ref, Sb *msg, Str note)
 {
     diag_die(diag_at(ref.p), msg, note);
@@ -352,9 +349,8 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
             cur = (Slot){.at = AT_SCHEMA, .v = arr->v[idx]};
             break;
         }
-        // The two maps are one case apart from where a dependency keeps its
-        // schema, so both gather their keys the same way -- and only once the
-        // lookup has missed, since the hit is every other step of every $ref.
+        // Keys are gathered only once the lookup has missed, since the hit
+        // is every other step of every $ref.
         case AT_MAP: {
             const struct JsProperties *m = cur.v;
             cur = (Slot){0};
@@ -404,8 +400,7 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
     return cur.v;
 }
 
-// Candidates for a reference that missed: the anchors of one document, and the
-// documents loaded, as they were recorded.
+// Candidates for a reference that missed.
 static int32_t anchors_in(Refs *r, Str doc_uri, Str *out)
 {
     int32_t n = 0;
