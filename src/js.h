@@ -26,9 +26,6 @@ extern "C" {
 #define SCHEMAC_JS_H
 
 #include <stdint.h>
-#include <stddef.h>
-
-struct JsArena;
 
 // Raw JSON span; valid while the input buffer remains valid.
 struct JsRaw { const char *p; uint32_t n; };
@@ -221,14 +218,6 @@ struct JsObject_Dependencies {
     };
 };
 
-// --- decode and encode -------------------------------------------------------
-void js_decode_schema(char *buf, size_t n,
-        struct JsArena *perm, struct JsArena *scratch,
-        struct JsSchema *out);
-
-size_t js_encode_schema(const struct JsSchema *v, char *out,
-        size_t cap);
-
 // Expose nested enum tags for C++.
 #ifdef __cplusplus
 #  if __cplusplus >= 202002L
@@ -255,6 +244,18 @@ using JsObject_TypeKind = JsObject_Type::JsObject_TypeKind;
 using JsObject_DependenciesKind = JsObject_Dependencies::JsObject_DependenciesKind;
 using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_DiscriminatorKind;
 #endif
+
+// --- decode and encode -------------------------------------------------------
+#include <stddef.h>
+
+struct JsArena;
+
+void js_decode_schema(char *buf, size_t n,
+        struct JsArena *perm, struct JsArena *scratch,
+        struct JsSchema *out);
+
+size_t js_encode_schema(const struct JsSchema *v, char *out,
+        size_t cap);
 
 /* The runtime below is internal to whichever translation unit
    implements this: the compiler sees it and the decoders as one

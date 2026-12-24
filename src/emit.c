@@ -871,7 +871,7 @@ Str emit_header(Ir *ir, Arena *a)
 
     sb_fmt(&e.b, "#ifndef SCHEMAC_%S_H\n#define SCHEMAC_%S_H\n\n",
            e.screaming, e.screaming);
-    sb_fmt(&e.b, "#include <stdint.h>\n#include <stddef.h>\n\n");
+    sb_fmt(&e.b, "#include <stdint.h>\n\n");
 
     // Build public declarations first to find which span types they need.
     Sb outer = e.b;
@@ -890,8 +890,10 @@ Str emit_header(Ir *ir, Arena *a)
     if (cycles) sb_ch(&e.b, '\n');
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) emit_def(&e, id);
+    emit_cxx_tags(&e);
+    Str defs = sb_done(&e.b, a);
 
-    emit_banner(&e, "decode and encode");
+    e.b = sb_new(a);
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
@@ -911,22 +913,27 @@ Str emit_header(Ir *ir, Arena *a)
                schemac_entry(ir, a, "encode", t->name), t->name);
     }
 
-    emit_cxx_tags(&e);
-
-    Str types = sb_done(&e.b, a);
+    Str protos = sb_done(&e.b, a);
     e.b = outer;
 
-    // Place spans used by public types above them; keep private spans below.
-    bool below[MAX_OPT];
+    // Place spans where public declarations first need them: above the types,
+    // above the prototypes, or below with the private runtime.
+    bool want[MAX_OPT], mid[MAX_OPT], below[MAX_OPT];
     for (int32_t i = 0; i < n_val; i++) {
-        Str      s  = opt_emitted(a, &nm, opts[i].sym);
-        bool     up = find(types.p, types.p + types.n, s);
-        below[i]    = opts[i].want && !up;
-        opts[i].want = up;
+        Str s = opt_emitted(a, &nm, opts[i].sym);
+        want[i]  = opts[i].want;
+        opts[i].want = find(defs.p, defs.p + defs.n, s);
+        mid[i]   = want[i] && !opts[i].want && find(protos.p, protos.p + protos.n, s);
+        below[i] = want[i] && !opts[i].want && !mid[i];
     }
     emit_runtime(&e.b, values_h, &nm, opts, n_opt);
+    sb_str(&e.b, defs);
 
-    sb_str(&e.b, types);
+    emit_banner(&e, "decode and encode");
+    sb_cstr(&e.b, "#include <stddef.h>\n\n");
+    for (int32_t i = 0; i < n_val; i++) opts[i].want = mid[i];
+    emit_runtime(&e.b, values_h, &nm, opts, n_opt);
+    sb_str(&e.b, protos);
 
     sb_fmt(&e.b,
         "\n/* The runtime below is internal to whichever translation unit\n"
