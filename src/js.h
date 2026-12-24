@@ -371,7 +371,8 @@ enum JsErr {
 
 // Supplied by the caller; may log, longjmp, or abort, but must not return
 // normally if it wants the decode abandoned. Generated code calls it instead of
-// threading an error return through every function.
+// threading an error return through every function. `at` is a position in the
+// input buffer: an encode has none to give and reports through the hook below.
 void js_fail(const char *at, enum JsErr err);
 
 #ifndef JS__FAIL
@@ -1773,9 +1774,7 @@ JS__API void js_enc_f64(struct Js__Enc *e, double v)
     // syntactically fine and overflows. Encoding has to cope rather than spin,
     // since the digit loops below never terminate on an infinity.
     if (!(v > -DBL_MAX && v < DBL_MAX)) {
-#if JS_VALIDATE
-        JS__FAIL((const char *)0, JS_ERR_RANGE);
-#endif
+        JS__ENC_FAIL("an infinity or a NaN", JS_ERR_RANGE);
         js_put(e, "null", 4);
         return;
     }
@@ -1819,9 +1818,11 @@ JS__API void js_enc_f64(struct Js__Enc *e, double v)
 static void js__check_span(struct JsRaw r)
 {
     // No bytes is not a well-formed value, and the span of a member left unset
-    // is a null pointer, which may not have even a zero added to it.
+    // is a null pointer, which may not have even a zero added to it. Reported
+    // as what it is -- a value of the caller's that cannot be written -- since
+    // there is no position in it to point at.
     if (!r.n) {
-        JS__FAIL(r.p, JS_ERR_SYNTAX);
+        JS__ENC_FAIL("a raw span", JS_ERR_SYNTAX);
         return;
     }
     const char *p = r.p, *end = r.p + r.n;
@@ -2061,14 +2062,16 @@ void js_fail(const char *at, enum JsErr err)
     abort();
 }
 
-// Two codes reach here and no more, so they are spelled out: a number to look
+// Four codes reach here and no more, so they are spelled out: a number to look
 // up is the wrong answer to "which value, and what was wrong with it".
 void js_enc_fail(const char *what, enum JsErr err)
 {
     // No continuation line: the prefix rewrite changes every name's width and
     // would leave an aligned one ragged in the generated header.
     const char *why = "nothing set";
-    if (err == JS_ERR_DUPLICATE) why = "would be written twice";
+    if (err == JS_ERR_DUPLICATE)   why = "would be written twice";
+    else if (err == JS_ERR_RANGE)  why = "JSON cannot spell it";
+    else if (err == JS_ERR_SYNTAX) why = "not well-formed JSON";
     fprintf(stderr, "js: cannot encode %s: %s\n", what, why);
     abort();
 }

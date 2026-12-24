@@ -15,12 +15,25 @@ static jmp_buf  trap;
 static int      trapped;
 static enum SchemacErr  last_err;
 
+static const char *last_what;
+
 void schemac_fail(const char *at, enum SchemacErr err)
 {
     (void)at;
     last_err = err;
     if (trapped) longjmp(trap, 1);
     fprintf(stderr, "\n  unexpected failure, err=%d", (int)err);
+    abort();
+}
+
+// The encode direction names the value instead of pointing into a buffer it
+// has not got.
+void schemac_enc_fail(const char *what, enum SchemacErr err)
+{
+    last_what = what;
+    last_err  = err;
+    if (trapped) longjmp(trap, 1);
+    fprintf(stderr, "\n  unexpected encode failure: %s, err=%d", what, (int)err);
     abort();
 }
 
@@ -362,6 +375,35 @@ static void test_encoder_numbers(void)
     CHECK(strcmp(out, "42") == 0);
 }
 
+// 1e400 is well-formed JSON and overflows, so a decode can put an infinity in a
+// struct that an encode is then asked to write. JSON cannot spell one, and the
+// failure is about this program's value rather than about anyone's bytes: it
+// goes to the encode hook, which takes a name, and not to the decode hook,
+// which would take a position that does not exist.
+static void test_encode_refuses_an_infinity(void)
+{
+    double inf;
+    {
+        WITH("1e400", d);
+        inf = schemac_f64(&d);
+        CHECK(inf > 1e308);
+    }
+
+    char out[32];
+    checks++;
+    trapped = 1;
+    if (setjmp(trap) == 0) {
+        struct Schemac__Enc e = schemac_enc(out, sizeof out);
+        schemac_enc_f64(&e, inf);
+        failures++;
+        fprintf(stderr, "\n  encoded an infinity as %.*s", (int)e.len, out);
+    } else {
+        CHECK(last_err == SCHEMAC_ERR_RANGE);
+        CHECK(last_what && *last_what); // a name, never an offset
+    }
+    trapped = 0;
+}
+
 static void test_raw_splices_compacted(void)
 {
     // A span carrying newlines must not break a line-delimited transport.
@@ -383,6 +425,22 @@ static void test_raw_validation(void)
     struct Schemac__Enc ok = schemac_enc(sink, sizeof sink);
     schemac_enc_raw(&ok, (struct SchemacRaw){"{\"a\": [1, 2]}", 13});
     CHECK(ok.len == 11); // whitespace dropped on the way through
+
+    // A span with no bytes is the one malformed case with no byte to blame --
+    // a member left unset carries a null pointer -- so it reports as a value
+    // that cannot be written rather than as input that cannot be read.
+    checks++;
+    trapped = 1;
+    if (setjmp(trap) == 0) {
+        struct Schemac__Enc e = schemac_enc(sink, sizeof sink);
+        schemac_enc_raw(&e, (struct SchemacRaw){0});
+        failures++;
+        fprintf(stderr, "\n  spliced an unset span");
+    } else {
+        CHECK(last_err == SCHEMAC_ERR_SYNTAX);
+        CHECK(last_what && *last_what);
+    }
+    trapped = 0;
 
     const char *bad[] = {"{\"a\":}", "{\"a\":1", "[1,2] junk"};
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
@@ -654,6 +712,7 @@ int main(void)
     test_encoder_reports_length();
     test_encoder_escapes();
     test_encoder_numbers();
+    test_encode_refuses_an_infinity();
     test_raw_splices_compacted();
     test_raw_validation();
     test_bytes_roundtrip();

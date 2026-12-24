@@ -45,14 +45,16 @@ void schemac_fail(const char *at, enum SchemacErr err)
     abort();
 }
 
-// Two codes reach here and no more, so they are spelled out: a number to look
+// Four codes reach here and no more, so they are spelled out: a number to look
 // up is the wrong answer to "which value, and what was wrong with it".
 void schemac_enc_fail(const char *what, enum SchemacErr err)
 {
     // No continuation line: the prefix rewrite changes every name's width and
     // would leave an aligned one ragged in the generated header.
     const char *why = "nothing set";
-    if (err == SCHEMAC_ERR_DUPLICATE) why = "would be written twice";
+    if (err == SCHEMAC_ERR_DUPLICATE)   why = "would be written twice";
+    else if (err == SCHEMAC_ERR_RANGE)  why = "JSON cannot spell it";
+    else if (err == SCHEMAC_ERR_SYNTAX) why = "not well-formed JSON";
     fprintf(stderr, "schemac: cannot encode %s: %s\n", what, why);
     abort();
 }

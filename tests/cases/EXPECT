@@ -14,7 +14,7 @@
 #
 # A `bug:` prefix means the row pins behaviour that is wrong. The row exists so
 # that fixing the bug fails the suite loudly: flip the row, do not delete it.
-# Nineteen of the twenty-eight rows carry it, which is the point of a corpus run.
+# Nineteen of the twenty-nine rows carry it, which is the point of a corpus run.
 #
 # <evidence> is a substring and never a whole message, so that the position,
 # the source line and the note around it can be reworded without touching the
@@ -29,9 +29,9 @@
 # resources; `items: [...]` for 124 suite cases.
 
 # --- schemac refuses the schema -----------------------------------------------
-# The first four refuse for a reason they now state plainly -- `minItems: 1` on
-# a schema array is the 2020-12 meta-schema's own rule -- and their rows are
-# here to keep the reason stated. The rest refuse schemas they should accept:
+# The first five refuse for a reason they now state plainly -- `minItems: 1` on
+# a schema array is the 2020-12 meta-schema's own rule, and 1e400 is a number
+# no double holds -- and their rows are here to keep the reason stated. The rest refuse schemas they should accept:
 # five older-draft spellings that #27 is to support, and `maxItems: 2.0`,
 # which 2020-12's own value model makes an integer. The $ref row blames the
 # wrong thing: the typed schema reader drops keywords it does not know, so a
@@ -41,6 +41,7 @@ refuse      empty-oneof                       oneOf: needs at least one subschem
 refuse      empty-anyof                       anyOf: needs at least one subschema
 refuse      empty-allof                       allOf: needs at least one subschema
 refuse      over-256-properties               more than 256 properties
+refuse      number-outside-a-double           outside what a double can hold
 bug:refuse  items-array-form                  items: this dialect does not take an array
 bug:refuse  required-true-draft3              required: this dialect does not take true
 bug:refuse  exclusive-maximum-boolean         exclusiveMaximum: this dialect does not take true

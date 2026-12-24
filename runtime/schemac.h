@@ -60,12 +60,28 @@ enum SchemacErr {
 
 // Supplied by the caller; may log, longjmp, or abort, but must not return
 // normally if it wants the decode abandoned. Generated code calls it instead of
-// threading an error return through every function.
+// threading an error return through every function. `at` is a position in the
+// input buffer: an encode has none to give and reports through the hook below.
 void schemac_fail(const char *at, enum SchemacErr err);
 
 #ifndef SCHEMAC__FAIL
 #  define SCHEMAC__FAIL(at, err) schemac_fail((at), (err))
 #endif
+//#opt schemac_enc_fail
+//# Never emitted: a generated header declares this itself, with the contract
+//# spelled out, between the runtime's declarations and its implementation --
+//# so no generated line names <prefix>_enc_fail and the block is always
+//# dropped, which is why the blank line above it is inside it. It is here for
+//# the standalone build, which has only this file. If the pruning ever keeps
+//# the block, the cost is a second declaration of the same function and an
+//# #ifndef that finds its macro already defined.
+
+void schemac_enc_fail(const char *what, enum SchemacErr err);
+
+#ifndef SCHEMAC__ENC_FAIL
+#  define SCHEMAC__ENC_FAIL(what, err) schemac_enc_fail((what), (err))
+#endif
+//#end
 
 // --- memory ------------------------------------------------------------------
 

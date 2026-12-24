@@ -1251,9 +1251,7 @@ SCHEMAC__API void schemac_enc_f64(struct Schemac__Enc *e, double v)
     // syntactically fine and overflows. Encoding has to cope rather than spin,
     // since the digit loops below never terminate on an infinity.
     if (!(v > -DBL_MAX && v < DBL_MAX)) {
-#if SCHEMAC_VALIDATE
-        SCHEMAC__FAIL((const char *)0, SCHEMAC_ERR_RANGE);
-#endif
+        SCHEMAC__ENC_FAIL("an infinity or a NaN", SCHEMAC_ERR_RANGE);
         schemac_put(e, "null", 4);
         return;
     }
@@ -1323,9 +1321,11 @@ SCHEMAC__API void schemac_enc_bytes(struct Schemac__Enc *e, struct SchemacBytes 
 static void schemac__check_span(struct SchemacRaw r)
 {
     // No bytes is not a well-formed value, and the span of a member left unset
-    // is a null pointer, which may not have even a zero added to it.
+    // is a null pointer, which may not have even a zero added to it. Reported
+    // as what it is -- a value of the caller's that cannot be written -- since
+    // there is no position in it to point at.
     if (!r.n) {
-        SCHEMAC__FAIL(r.p, SCHEMAC_ERR_SYNTAX);
+        SCHEMAC__ENC_FAIL("a raw span", SCHEMAC_ERR_SYNTAX);
         return;
     }
     const char *p = r.p, *end = r.p + r.n;
