@@ -16,8 +16,8 @@ static char buf[1 << 14];
 
 int main(void)
 {
-    struct Mcp6Arena perm    = mcp6_heap();
-    struct Mcp6Arena scratch = mcp6_heap();
+    struct Arena perm    = heap();
+    struct Arena scratch = heap();
 
     static const char init[] =
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":"
@@ -32,8 +32,8 @@ int main(void)
     CHECK(strcmp(req.params.clientInfo.name, "probe") == 0);
 
     // Both headers must work independently in one translation unit.
-    struct McpArena perm2    = mcp_heap();
-    struct McpArena scratch2 = mcp_heap();
+    struct Arena perm2    = heap();
+    struct Arena scratch2 = heap();
 
     static const char tool[] =
         "{\"name\":\"add\",\"inputSchema\":{\"type\":\"object\"}}";
@@ -43,9 +43,9 @@ int main(void)
     mcp_decode_tool(buf, sizeof tool - 1, &perm2, &scratch2, &t);
     CHECK(strcmp(t.name, "add") == 0);
 
-    mcp6_heap_free(&perm);
-    mcp6_heap_free(&scratch);
-    mcp_heap_free(&perm2);
-    mcp_heap_free(&scratch2);
+    heap_free(&perm);
+    heap_free(&scratch);
+    heap_free(&perm2);
+    heap_free(&scratch2);
     return check_report();
 }

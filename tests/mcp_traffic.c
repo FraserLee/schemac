@@ -41,12 +41,12 @@ static char perm_mem[1 << 22], scratch_mem[1 << 22];
 static char buf[1 << 16];
 
 #define LOAD(text)                                                             \
-    struct McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);             \
-    struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);    \
+    struct Arena perm = arena(perm_mem, sizeof perm_mem);                      \
+    struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);             \
     size_t   len     = strlen(text);                                           \
     memcpy(buf, (text), len + 1)
 
-static int raweq(struct McpRaw r, const char *want)
+static int raweq(struct Raw r, const char *want)
 {
     return r.n == strlen(want) && memcmp(r.p, want, r.n) == 0;
 }
@@ -212,8 +212,8 @@ static void test_near_miss_key_is_unknown(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        struct McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
-        struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
+        struct Arena perm = arena(perm_mem, sizeof perm_mem);
+        struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
         const char *msg = "{\"nQme\":\"x\",\"inputSchema\":{\"type\":\"object\"}}";
         size_t   n = strlen(msg);
         memcpy(buf, msg, n + 1);
@@ -232,8 +232,8 @@ static void test_missing_required_member(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        struct McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
-        struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
+        struct Arena perm = arena(perm_mem, sizeof perm_mem);
+        struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
         const char *msg = "{\"title\":\"no name or schema here\"}";
         size_t   n = strlen(msg);
         memcpy(buf, msg, n + 1);
@@ -264,10 +264,9 @@ static void test_truncated_input_stays_in_bounds(void)
             size_t   n     = strlen(cut[i]);
             char    *exact = (char *)malloc(n);
             memcpy(exact, cut[i], n);
-            struct McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
-            struct McpArena scratch =
-                mcp_arena(scratch_mem, sizeof scratch_mem);
-            struct McpTool  tool    = {0};
+            struct Arena   perm    = arena(perm_mem, sizeof perm_mem);
+            struct Arena   scratch = arena(scratch_mem, sizeof scratch_mem);
+            struct McpTool tool    = {0};
             mcp_decode_tool(exact, n, &perm, &scratch, &tool);
             free(exact);
             failures++;
@@ -329,9 +328,8 @@ static void test_rejects_malformed(void)
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {
-            struct McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
-            struct McpArena scratch =
-                mcp_arena(scratch_mem, sizeof scratch_mem);
+            struct Arena perm    = arena(perm_mem, sizeof perm_mem);
+            struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
             size_t   n       = strlen(bad[i]);
             memcpy(buf, bad[i], n + 1);
             struct McpTool tool = {0};
@@ -397,8 +395,8 @@ static const char tools_list[] = {
 static size_t decode_tools_list(void)
 {
     size_t len = sizeof tools_list - 1;
-    struct McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
-    struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
+    struct Arena perm    = arena(perm_mem, sizeof perm_mem);
+    struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
     memcpy(buf, tools_list, len + 1); // a decode rewrites what it is given
 
     struct McpListToolsResultResponse r;
@@ -448,8 +446,8 @@ static void test_roundtrip_tool(void)
     out[need] = 0;
 
     // Compare decoded values; encoding normalizes member order and whitespace.
-    struct McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
-    struct McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
+    struct Arena p2 = arena(perm_mem, sizeof perm_mem);
+    struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
     struct McpTool back = {0};
     mcp_decode_tool(again, need, &p2, &s2, &back);
@@ -490,8 +488,8 @@ static void test_open_object_survives_a_round_trip(void)
     CHECK(object_types == 1);
 
     // What comes back decodes to the same thing.
-    struct McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
-    struct McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
+    struct Arena p2 = arena(perm_mem, sizeof perm_mem);
+    struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
     struct McpTool back = {0};
     mcp_decode_tool(again, need, &p2, &s2, &back);
@@ -513,8 +511,8 @@ static void test_roundtrip_union_and_array(void)
     size_t need = mcp_encode_call_tool_result(&r, out, sizeof out);
     out[need] = 0;
 
-    struct McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
-    struct McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
+    struct Arena p2 = arena(perm_mem, sizeof perm_mem);
+    struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
     struct McpCallToolResult back = {0};
     mcp_decode_call_tool_result(again, need, &p2, &s2, &back);

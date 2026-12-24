@@ -19,6 +19,8 @@ Options:
 
 Without -p, shape.json produces shape.h and types retain their schema names.
 Use distinct prefixes when including multiple generated headers together.
+They share what no schema changes: struct Arena, Str, Bytes and Raw, and
+arena(), heap() and heap_free(), which -p leaves unprefixed.
 References resolve locally; the generator does not fetch documents.
 
 Schema to types
@@ -97,12 +99,12 @@ Usage
 #define SCHEMAC_DEFAULTS
 #include "mcp.h"
 
-struct McpArena data = mcp_heap();
+struct Arena data = heap();
 
 struct McpTool tool;
-struct McpArena scratch = mcp_heap();
+struct Arena scratch = heap();
 mcp_decode_tool(json, strlen(json), &data, &scratch, &tool);
-mcp_heap_free(&scratch);
+heap_free(&scratch);
 
 if (tool.title) use(tool.title);
 if (tool.has.outputSchema) use_schema(tool);

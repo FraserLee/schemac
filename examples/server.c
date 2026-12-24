@@ -74,7 +74,7 @@ static void reply_tools(struct McpRequestId id)
 }
 
 static void reply_call(const struct McpCallToolRequest *req,
-                       struct McpArena *perm, struct McpArena *scratch)
+                       struct Arena *perm, struct Arena *scratch)
 {
     assert(strcmp(req->params.name, "add") == 0);
 
@@ -123,8 +123,8 @@ int main(void)
         line[n] = 0;
 
         // Dispatch by method const and decode the selected branch parameters.
-        struct McpArena         perm    = mcp_heap();
-        struct McpArena         scratch = mcp_heap();
+        struct Arena            perm    = heap();
+        struct Arena            scratch = heap();
         struct McpClientRequest req     = {0};
         mcp_decode_client_request(line, n, &perm, &scratch, &req);
 
@@ -140,7 +140,7 @@ int main(void)
                     (int)req.kind);
         }
 
-        mcp_heap_free(&perm);
-        mcp_heap_free(&scratch);
+        heap_free(&perm);
+        heap_free(&scratch);
     }
 }

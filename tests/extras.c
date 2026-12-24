@@ -37,8 +37,8 @@ static char perm_mem[1 << 20], scratch_mem[1 << 20];
 static char buf[4096], out[4096];
 
 #define LOAD(text)                                                             \
-    struct ExArena perm = ex_arena(perm_mem, sizeof perm_mem);               \
-    struct ExArena scratch = ex_arena(scratch_mem, sizeof scratch_mem);      \
+    struct Arena perm = arena(perm_mem, sizeof perm_mem);                      \
+    struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);             \
     size_t  len     = strlen(text);                                            \
     memcpy(buf, (text), len + 1)
 
@@ -136,8 +136,8 @@ static void test_absent_null_and_value(void)
 
 static void decode_wide_int(void)
 {
-    struct ExArena p2 = ex_arena(perm_mem, sizeof perm_mem);
-    struct ExArena s2 = ex_arena(scratch_mem, sizeof scratch_mem);
+    struct Arena p2 = arena(perm_mem, sizeof perm_mem);
+    struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
     const char *text = "{\"narrow\":4294967297}";
     size_t n = strlen(text);
     memcpy(buf, text, n + 1);
@@ -147,8 +147,8 @@ static void decode_wide_int(void)
 
 static void decode_short_tuple(void)
 {
-    struct ExArena p2 = ex_arena(perm_mem, sizeof perm_mem);
-    struct ExArena s2 = ex_arena(scratch_mem, sizeof scratch_mem);
+    struct Arena p2 = arena(perm_mem, sizeof perm_mem);
+    struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
     const char *text = "[\"head\"]";
     size_t n = strlen(text);
     memcpy(buf, text, n + 1);

@@ -51,6 +51,11 @@ Initialize values built for encoding with
 .It Fl p Ar prefix
 Prefix generated identifiers and derive the header name from this prefix.
 Use distinct prefixes for headers included together.
+The runtime types and functions no schema changes, such as
+.Vt struct Arena
+and
+.Fn heap ,
+take no prefix and are shared between them.
 The prefix must be a C identifier starting with a letter.
 .It Fl o Ar dir
 Write to this existing directory; default is the current directory.
@@ -157,13 +162,13 @@ schemac -p Ex -o src schemas/examples/shape.json
 #define SCHEMAC_VALIDATE 1
 #include "ex.h"
 
-struct ExArena perm = ex_heap(), scratch = ex_heap();
+struct Arena perm = heap(), scratch = heap();
 struct ExShape shape;
 ex_decode_shape(json, len, &perm, &scratch, &shape);
 size_t needed = ex_encode_shape(&shape, out, capacity);
 /* Use shape before releasing its storage. */
-ex_heap_free(&scratch);
-ex_heap_free(&perm);
+heap_free(&scratch);
+heap_free(&perm);
 .Ed
 .Pp
 Load external reference documents:

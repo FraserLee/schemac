@@ -32,8 +32,8 @@ int main(void)
     size_t len = strlen(msg);
     memcpy(buf, msg, len + 1);
 
-    struct McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
-    struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
+    struct Arena perm    = arena(perm_mem, sizeof perm_mem);
+    struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
     struct McpTool  tool    = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
 

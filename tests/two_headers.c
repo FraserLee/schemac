@@ -27,9 +27,9 @@ int main(void)
     char msg[] = "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"}}";
     static char perm_mem[1 << 18], scratch_mem[1 << 18];
 
-    struct McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
-    struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
-    struct McpTool  tool    = {0};
+    struct Arena   perm    = arena(perm_mem, sizeof perm_mem);
+    struct Arena   scratch = arena(scratch_mem, sizeof scratch_mem);
+    struct McpTool tool    = {0};
     mcp_decode_tool(msg, sizeof msg - 1, &perm, &scratch, &tool);
 
     Count c = {hex4(1)};

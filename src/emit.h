@@ -17,6 +17,7 @@ Str align_comments (Arena *a, Str text);
 
 // Schema identifiers use the optional -p prefix; runtime identifiers and macros use the
 // nonempty module name. Internals also carry schemac, out of the user's way.
+// Runtime names no schema can change are spelled alike in every header instead.
 typedef struct {
     Str prefix;    // Mcp, or empty: the schema's types
     Str tag;       // MCP_, or empty: the schema's enumerators
@@ -42,8 +43,7 @@ Str  schemac_bare      (Ir *ir, Str name);  // strips the prefix
 bool schemac_indirect  (Ir *ir, TypeId id); // a pointer, to close a cycle
 bool schemac_has_fn    (const Type *t);     // a named composite: gets a
                                             // definition and two functions
-void schemac_emit_ref  (Ir *ir, Sb *b, TypeId id, Str prefix,
-                        const char *indent);
+void schemac_emit_ref  (Ir *ir, Sb *b, TypeId id, const char *indent);
 
 // Return the nullable-pointer suffix ("", ".p", or ".v") for self-tracking members, or
 // null if a presence bit is required.

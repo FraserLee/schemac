@@ -19,6 +19,10 @@ static const char hooks_h[] = {
 #embed "../runtime/hooks.h"
     , 0
 };
+static const char arena_h[] = {
+#embed "../runtime/arena.h"
+    , 0
+};
 static const char runtime_h[] = {
 #embed "../runtime/schemac.h"
     , 0
@@ -119,13 +123,6 @@ static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
     return n;
 }
 
-// Spell the placeholder at p, a casing of "schemac", and set *len to the bytes
-// it replaces. Public names take the module: schemac_heap becomes mcp_heap.
-// Internals add it: schemac__ws, SCHEMAC__FAIL and Schemac__Dec become
-// schemac__mcp_ws, SCHEMAC__MCP_FAIL and Schemac__McpDec. Hooks the caller
-// defines keep the placeholder too: schemac_fail_hook, schemac_mcp_fail_hook.
-// Options the caller defines keep it alone, shared by every header in the
-// unit: SCHEMAC_VALIDATE.
 static bool is_own(const char *p)
 {
     return strncmp(p, "schemac", 7) == 0 || strncmp(p, "SCHEMAC", 7) == 0 ||
@@ -150,29 +147,82 @@ static bool is_option(const char *p)
     return false;
 }
 
-static Str own_name(const Names *nm, const char *p, ptrdiff_t *len)
+// The module's names, and those every header spells alike: whatever the
+// shared runtime files mention.
+#define MAX_SHARED 128
+
+typedef struct {
+    Names   nm;
+    Str     shared[MAX_SHARED];
+    int32_t n_shared;
+} Spell;
+
+static Str ident_at(const char *p)
 {
-    char k = p[0] == 's' ? 's' : p[1] == 'C' ? 'S' : 'P';
+    const char *q = p;
+    while (ident_char(*q)) q++;
+    return (Str){(char *)p, q - p};
+}
+
+static bool is_shared(const Spell *sp, Str name)
+{
+    for (int32_t i = 0; i < sp->n_shared; i++)
+        if (str_eq(sp->shared[i], name)) return true;
+    return false;
+}
+
+static void add_shared(Spell *sp, const char *src)
+{
+    for (const char *p = src; *p;) {
+        if (strncmp(p, "//#", 3) == 0) { p = line_end(p); continue; }
+        if (!is_own(p) || (p > src && ident_char(p[-1]))) { p++; continue; }
+        Str name = ident_at(p);
+        if (name.n > 7 && !is_shared(sp, name)) { // not "schemac.h"
+            if (sp->n_shared == MAX_SHARED)
+                die("runtime: more than %d shared names", MAX_SHARED);
+            sp->shared[sp->n_shared++] = name;
+        }
+        p += name.n;
+    }
+}
+
+// Spell the placeholder at p, a casing of "schemac", and set *len to the bytes
+// it replaces. Shared internals keep it as they are: schemac__ws. Shared
+// public names drop it: SchemacArena and schemac_heap become Arena and heap.
+// Options the caller defines keep it: SCHEMAC_VALIDATE. Otherwise names take
+// the module. Hooks the caller defines: schemac_mcp_fail_hook. Public names:
+// McpErr, MCP_ERR_TYPE, mcp_member. Internals: schemac__mcp_byte,
+// SCHEMAC__MCP_FAIL and Schemac__McpMark.
+static Str own_name(const Spell *sp, const char *p, ptrdiff_t *len)
+{
+    const Names *nm = &sp->nm;
+    char k        = p[0] == 's' ? 's' : p[1] == 'C' ? 'S' : 'P';
+    bool internal = strncmp(p + 7, "__", 2) == 0;
     *len = 7;
+    if (k == 'S' && is_option(p)) return (Str){(char *)p, 7};
+    if (is_shared(sp, ident_at(p))) {
+        if (internal) return (Str){(char *)p, 7};
+        *len = k == 'P' ? 7 : 8;
+        return (Str){0};
+    }
     if (k == 's' && is_hook(p)) return nm->hook;
-    if (k == 'S' && is_option(p)) return S("SCHEMAC");
-    if (strncmp(p + 7, "__", 2) != 0)
+    if (!internal)
         return k == 's' ? nm->lower : k == 'S' ? nm->screaming : nm->prefix;
     *len = k == 'P' ? 9 : 8;
     return k == 's' ? nm->fn : k == 'S' ? nm->mac : nm->ty;
 }
 
 // Symbols without the placeholder, like DBL_MAX for <float.h>, stay as they are.
-static Str opt_emitted(Arena *a, const Names *nm, Str sym)
+static Str opt_emitted(Arena *a, const Spell *sp, Str sym)
 {
     if (!is_own(sym.p)) return sym;
     ptrdiff_t len;
-    Str       own = own_name(nm, sym.p, &len);
+    Str       own = own_name(sp, sym.p, &len);
     return str_cat(a, own, str_cut(sym, len));
 }
 
 static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
-                         const Names *nm, const char *const *srcs,
+                         const Spell *sp, const char *const *srcs,
                          int32_t n_src)
 {
     // Seed from generated code and unconditional runtime text.
@@ -187,7 +237,7 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
     Str always = sb_done(&fixed, a);
 
     for (int32_t i = 0; i < n; i++) {
-        Str want = opt_emitted(a, nm, opts[i].sym);
+        Str want = opt_emitted(a, sp, opts[i].sym);
         opts[i].want = find(code.p, code.p + code.n, want) ||
                        find(always.p, always.p + always.n, opts[i].sym);
     }
@@ -208,7 +258,7 @@ static bool starts(const char *p, const char *lit)
 }
 
 // Replace runtime prefixes token by token.
-static void emit_runtime(Sb *b, const char *src, const Names *nm,
+static void emit_runtime(Sb *b, const char *src, const Spell *sp,
                          const Opt *opts, int32_t n_opt)
 {
     static const char api[] = "SCHEMAC__API";
@@ -239,7 +289,7 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
         }
         else if (is_own(p)) {
             ptrdiff_t len;
-            sb_str(b, own_name(nm, p, &len));
+            sb_str(b, own_name(sp, p, &len));
             p += len;
         }
         else sb_ch(b, *p++);
@@ -472,9 +522,9 @@ static bool emit_ref(E *e, TypeId id, const char *indent);
 
 #define GAP(ptr) ((ptr) ? "" : " ")
 
-void schemac_emit_ref(Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent)
+void schemac_emit_ref(Ir *ir, Sb *b, TypeId id, const char *indent)
 {
-    E e = {.ir = ir, .b = *b, .prefix = prefix};
+    E e = {.ir = ir, .b = *b};
     emit_ref(&e, id, indent ? indent : "");
     *b = e.b;
 }
@@ -500,8 +550,8 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
     case T_INT:
     case T_NUM:   sb_cstr(&e->b, num_ctype(t->num.repr));     return false;
     case T_STR:   sb_cstr(&e->b, "const char *");             return true;
-    case T_BYTES: sb_fmt(&e->b, "struct %SBytes", e->prefix); return false;
-    case T_RAW:   sb_fmt(&e->b, "struct %SRaw", e->prefix);   return false;
+    case T_BYTES: sb_cstr(&e->b, "struct Bytes");             return false;
+    case T_RAW:   sb_cstr(&e->b, "struct Raw");               return false;
     case T_ARRAY: {
         sb_cstr(&e->b, "struct { ");
         bool ptr = emit_ref(e, t->arr.elem, indent);
@@ -605,8 +655,8 @@ static void emit_struct(E *e, TypeId id)
                schemac_indirect(e->ir, t->st.extra) ? "*" : "");
     }
     if (t->st.keep_raw)
-        sb_fmt(&e->b, "\n    // the whole object, for lossless echo\n"
-                      "    struct %SRaw raw;\n", e->prefix);
+        sb_cstr(&e->b, "\n    // the whole object, for lossless echo\n"
+                       "    struct Raw raw;\n");
 
     // Required nullable members need null bits but no presence bits.
     emit_bank(e, t, "has", false);
@@ -857,7 +907,11 @@ static Str squeeze_blanks(Arena *a, Str s)
 
 Str emit_header(Ir *ir, Arena *a)
 {
-    Names nm = schemac_names(ir, a);
+    Spell sp = {.nm = schemac_names(ir, a)};
+    add_shared(&sp, values_h);
+    add_shared(&sp, arena_h);
+    add_shared(&sp, defaults_h);
+    Names nm = sp.nm;
     E     e  = {
         .ir        = ir,
         .a         = a,
@@ -883,8 +937,9 @@ Str emit_header(Ir *ir, Arena *a)
     n_opt = runtime_opts(runtime_c, opts, n_opt);
     n_opt = runtime_opts(err_h, opts, n_opt);
     n_opt = runtime_opts(defaults_c, opts, n_opt);
-    const char *srcs[] = {values_h, runtime_h, runtime_c, err_h, defaults_c};
-    runtime_keep(a, opts, n_opt, code, &nm, srcs, 5);
+    const char *srcs[] = {values_h, arena_h,    runtime_h, runtime_c,
+                          err_h,    defaults_h, defaults_c};
+    runtime_keep(a, opts, n_opt, code, &sp, srcs, 7);
 
     // Escape argv before embedding it in a comment.
     Sb cmd = sb_new(a);
@@ -930,10 +985,9 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(&e.b, "void %S(char *buf, size_t n, struct %SArena *perm, "
-                     "struct %SArena *scratch, struct %S *out);\n",
-               schemac_entry(ir, a, "decode", t->name),
-               e.prefix, e.prefix, t->name);
+        sb_fmt(&e.b, "void %S(char *buf, size_t n, struct Arena *perm, "
+                     "struct Arena *scratch, struct %S *out);\n",
+               schemac_entry(ir, a, "decode", t->name), t->name);
     }
 
     sb_ch(&e.b, '\n');
@@ -951,14 +1005,14 @@ Str emit_header(Ir *ir, Arena *a)
     // above the prototypes, or below with the private runtime.
     bool want[MAX_OPT], mid[MAX_OPT], below[MAX_OPT];
     for (int32_t i = 0; i < n_val; i++) {
-        Str s = opt_emitted(a, &nm, opts[i].sym);
+        Str s = opt_emitted(a, &sp, opts[i].sym);
         want[i]  = opts[i].want;
-        opts[i].want = find(defs.p, defs.p + defs.n, s);
+        opts[i].want = want[i] && find(defs.p, defs.p + defs.n, s);
         mid[i]   = want[i] && !opts[i].want && find(protos.p, protos.p + protos.n, s);
         below[i] = want[i] && !opts[i].want && !mid[i];
     }
     Sb pub = sb_new(a);
-    emit_runtime(&pub, values_h, &nm, opts, n_opt);
+    emit_runtime(&pub, values_h, &sp, opts, n_opt);
     sb_str(&pub, defs);
     Str  types = sb_done(&pub, a);
     bool ints  = uses_stdint(types);
@@ -969,30 +1023,32 @@ Str emit_header(Ir *ir, Arena *a)
     emit_banner(&e, "decode and encode");
     sb_cstr(&e.b, "#include <stddef.h>\n\n");
     for (int32_t i = 0; i < n_val; i++) opts[i].want = mid[i];
-    emit_runtime(&e.b, values_h, &nm, opts, n_opt);
-    emit_runtime(&e.b, err_h, &nm, opts, n_opt);
+    emit_runtime(&e.b, values_h, &sp, opts, n_opt);
+    emit_runtime(&e.b, arena_h, &sp, opts, 0);
+    sb_ch(&e.b, '\n');
+    emit_runtime(&e.b, err_h, &sp, opts, n_opt);
     sb_cstr(&e.b, "\n" EXTERN_C_BEGIN "\n");
     sb_str(&e.b, protos);
     sb_ch(&e.b, '\n');
-    emit_runtime(&e.b, hooks_h, &nm, opts, 0);
+    emit_runtime(&e.b, hooks_h, &sp, opts, 0);
     sb_cstr(&e.b, "\n" EXTERN_C_END);
 
     emit_banner(&e, "runtime");
     if (!ints) sb_cstr(&e.b, "#include <stdint.h>\n\n");
     for (int32_t i = 0; i < n_val; i++) opts[i].want = below[i];
-    emit_runtime(&e.b, values_h, &nm, opts, n_opt);
-    emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
+    emit_runtime(&e.b, values_h, &sp, opts, n_opt);
+    emit_runtime(&e.b, runtime_h, &sp, opts, n_opt);
 
     sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
     sb_cstr(&e.b, "#ifdef SCHEMAC_DEFAULTS\n");
-    emit_runtime(&e.b, defaults_h, &nm, opts, 0);
+    emit_runtime(&e.b, defaults_h, &sp, opts, 0);
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n\n", e.screaming);
-    emit_runtime(&e.b, runtime_c, &nm, opts, n_opt);
+    emit_runtime(&e.b, runtime_c, &sp, opts, n_opt);
     sb_ch(&e.b, '\n');
     sb_cstr(&e.b, "#ifdef SCHEMAC_DEFAULTS\n");
-    emit_runtime(&e.b, defaults_c, &nm, opts, n_opt);
+    emit_runtime(&e.b, defaults_c, &sp, opts, n_opt);
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_str(&e.b, code);

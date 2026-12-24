@@ -35,8 +35,8 @@ int main(void)
     // Poison arena memory to expose uninitialized reads, including array extras.
     static char mem[1 << 22];
     memset(mem, 0xbe, sizeof mem);
-    struct ScArena perm = sc_arena(mem, sizeof mem / 2);
-    struct ScArena scratch = sc_arena(mem + sizeof mem / 2, sizeof mem / 2);
+    struct Arena perm = arena(mem, sizeof mem / 2);
+    struct Arena scratch = arena(mem + sizeof mem / 2, sizeof mem / 2);
 
     static CASE_TYPE v;
     CASE_DECODE(in, sizeof in, &perm, &scratch, &v);

@@ -2,6 +2,8 @@
 //# Static, so units implementing different headers never collide.
 #include "schemac.h"
 
+#ifndef SCHEMAC__HEAP
+#define SCHEMAC__HEAP
 #include <stdlib.h>
 
 // Heap arenas chain their blocks through grow_ctx; freeing resets for reuse.
@@ -36,3 +38,4 @@ static inline void schemac_heap_free(struct SchemacArena *a) {
     }
     *a = schemac_heap();
 }
+#endif

@@ -7,7 +7,7 @@ typedef struct {
     Ir    *ir;
     Arena *a;
     Sb    *b;
-    Str    prefix, tag, screaming, fn, mac, ty, lower;
+    Str    tag, screaming, fn, mac, ty, lower;
     // Whether any union here can be chosen, and so whether objects must note
     // themselves for a chooser to read siblings from.
     bool   choosers;
@@ -128,7 +128,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
 
         if (narrow(t)) {
             sb_fmt(d->b, "%s%S = (", ind, lv);
-            schemac_emit_ref(d->ir, d->b, id, d->prefix, ind);
+            schemac_emit_ref(d->ir, d->b, id, ind);
             sb_cstr(d->b, ")wide;\n");
         }
         return;
@@ -183,7 +183,7 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
     Type *t  = ir_at(d->ir, id);
     Str   up = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
 
-    sb_fmt(d->b, "%sstruct %SStr s = %S_str(d);\n", ind, d->prefix, d->fn);
+    sb_fmt(d->b, "%sstruct Str s = %S_str(d);\n", ind, d->fn);
 
     // Use object-key dispatch planning for enum constants.
     int8_t byte = ir_min_byte(t->en.values, t->en.n);
@@ -225,7 +225,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
         Type *e = ir_at(d->ir, t->arr.elem);
         sb_fmt(d->b, "struct %S *", e->name);
     } else {
-        schemac_emit_ref(d->ir, d->b, t->arr.elem, d->prefix, ind);
+        schemac_emit_ref(d->ir, d->b, t->arr.elem, ind);
     }
     sb_cstr(d->b, ", n);\n");
     sb_fmt(d->b, "%s%S_ws(d);\n", ind, d->fn);
@@ -349,7 +349,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // Note the object that a chooser below here reads siblings from, and put
     // the enclosing one back on the way out.
     if (d->choosers) {
-        sb_fmt(d->b, "%sstruct %SRaw outer = d->obj;\n", ind, d->prefix);
+        sb_fmt(d->b, "%sstruct Raw outer = d->obj;\n", ind);
         sb_fmt(d->b, "%sd->obj = %S_extent(d);\n", ind, d->fn);
     }
     sb_fmt(d->b, "%s%S_byte(d, '{');\n", ind, d->fn);
@@ -361,7 +361,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    %S_FAIL(d->p, %S_ERR_UNKNOWN);\n#endif\n",
                ind, d->mac, d->screaming);
     if (keyless) sb_fmt(d->b, "%s    %S_key(d);\n", ind, d->fn);
-    else sb_fmt(d->b, "%s    struct %SStr k = %S_key(d);\n", ind, d->prefix, d->fn);
+    else sb_fmt(d->b, "%s    struct Str k = %S_key(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
 
@@ -612,7 +612,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
         // Branches alike at this level carry the tag inside a member they
         // share: read it there, then put the cursor back.
         if (t->un.nest_key.n) {
-            sb_fmt(d->b, "%sstruct %SStr tag = {};\n%s{\n", ind, d->prefix, ind);
+            sb_fmt(d->b, "%sstruct Str tag = {};\n%s{\n", ind, ind);
             sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind,
                    d->ty, d->fn);
             sb_fmt(d->b, "%s    if (%S_enter(d, \"%Q\", %d))\n"
@@ -621,8 +621,8 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
                    ind, d->fn, t->un.disc_prop, (int)t->un.disc_prop.n);
             sb_fmt(d->b, "%s    %S_release(d, here);\n%s}\n", ind, d->fn, ind);
         } else {
-            sb_fmt(d->b, "%sstruct %SStr tag = %S_peek_tag(d, \"%Q\", %d);\n",
-                   ind, d->prefix, d->fn, t->un.disc_prop,
+            sb_fmt(d->b, "%sstruct Str tag = %S_peek_tag(d, \"%Q\", %d);\n",
+                   ind, d->fn, t->un.disc_prop,
                    (int)t->un.disc_prop.n);
         }
         int32_t n_tags = 0;
@@ -712,7 +712,7 @@ static void emit_chooser(D *d, TypeId id, Str lv, const char *ind, Str chooser)
                  "%s// bytes; %S_member(d, \"k\", 1) reads a sibling of it.\n",
            ind, chooser, ind, d->lower);
     sb_fmt(d->b, "%sstruct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
-    sb_fmt(d->b, "%sstruct %SRaw span = %S_raw(d);\n", ind, d->prefix, d->fn);
+    sb_fmt(d->b, "%sstruct Raw span = %S_raw(d);\n", ind, d->fn);
     // A chooser deciding from a sibling has no use for the span itself.
     sb_fmt(d->b, "%s(void)span;\n", ind);
     sb_fmt(d->b, "%s%S_release(d, here);\n", ind, d->fn);
@@ -971,7 +971,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b)
 {
     Names nm = schemac_names(ir, a);
     D     d  = {
-        .ir = ir, .a = a, .b = b, .prefix = nm.prefix, .tag = nm.tag,
+        .ir = ir, .a = a, .b = b, .tag = nm.tag,
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
         .lower = nm.lower,
     };
@@ -1011,10 +1011,9 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(b, "void %S(char *buf, size_t n, struct %SArena *perm, "
-                  "struct %SArena *scratch, struct %S *out)\n{\n",
-               schemac_entry(ir, a, "decode", t->name),
-               d.prefix, d.prefix, t->name);
+        sb_fmt(b, "void %S(char *buf, size_t n, struct Arena *perm, "
+                  "struct Arena *scratch, struct %S *out)\n{\n",
+               schemac_entry(ir, a, "decode", t->name), t->name);
         sb_fmt(b, "    struct %SDec d;\n"
                   "    %S_dec_init(&d, buf, n, perm, scratch);\n",
                d.ty, d.fn);

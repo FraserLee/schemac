@@ -8,7 +8,7 @@ typedef struct {
     Ir    *ir;
     Arena *a;
     Sb    *b;
-    Str    prefix, tag, screaming, fn, mac, ty;
+    Str    tag, screaming, fn, mac, ty;
 } N;
 
 static void encode_value(N *n, TypeId id, Str v, const char *ind);
@@ -364,7 +364,7 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b)
 {
     Names nm = schemac_names(ir, a);
     N     n  = {
-        .ir = ir, .a = a, .b = b, .prefix = nm.prefix, .tag = nm.tag,
+        .ir = ir, .a = a, .b = b, .tag = nm.tag,
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
     };
 

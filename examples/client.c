@@ -92,8 +92,8 @@ static void ask_add(int64_t a, int64_t b)
 
 int main(void)
 {
-    struct McpArena perm    = mcp_heap();
-    struct McpArena scratch = mcp_heap();
+    struct Arena perm    = heap();
+    struct Arena scratch = heap();
 
     ask_discover();
     ask_tools();
@@ -131,6 +131,6 @@ int main(void)
             result->content.v[0].text_content.text,
             result->isError ? " (error)" : "");
 
-    mcp_heap_free(&perm);
-    mcp_heap_free(&scratch);
+    heap_free(&perm);
+    heap_free(&scratch);
 }

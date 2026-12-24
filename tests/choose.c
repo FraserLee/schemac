@@ -35,7 +35,7 @@ static struct McpServerResult decode(const char *msg)
 {
     size_t n = strlen(msg);
     memcpy(b, msg, n + 1);
-    struct McpArena p = mcp_arena(pm, sizeof pm), s = mcp_arena(sm, sizeof sm);
+    struct Arena p = arena(pm, sizeof pm), s = arena(sm, sizeof sm);
     struct McpServerResult r = {0};
     mcp_decode_server_result(b, n, &p, &s, &r);
     return r;
