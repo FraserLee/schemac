@@ -96,25 +96,25 @@ struct Schemac__Count {
 
 // Stack entry for an open container.
 struct Schemac__Open {
-    uint32_t slot; // its entry in the count table
+    uint32_t slot;     // its entry in the count table
     uint32_t len : 31; // members taken so far
-    uint32_t obj : 1; // opened with '{' rather than '['
+    uint32_t obj : 1;  // opened with '{' rather than '['
 };
 
 struct Schemac__Dec {
-    char                  *p, *end;
-    char                  *base; // counts are offsets from here
-    struct SchemacArena   *perm, *scratch;
+    char *p, *end;
+    char *base; // counts are offsets from here
+    struct SchemacArena *perm, *scratch;
 
     // Container counts and extents, scanned on demand, and the scan's stack.
     struct Schemac__Count *counts;
-    uint32_t               count_n, count_cap, count_at;
-    struct Schemac__Open  *open;
-    uint32_t               open_cap;
+    uint32_t count_n, count_cap, count_at;
+    struct Schemac__Open *open;
+    uint32_t open_cap;
 //#opt schemac__keep
 
     // Nonzero inside preserved regions; decoded values must not overwrite input.
-    uint32_t               keep_depth;
+    uint32_t keep_depth;
 //#end
 
     // The innermost object being decoded, which a chooser reads siblings from.

@@ -637,7 +637,7 @@ SCHEMAC__API struct SchemacStr schemac__peek_tag(
     if (d->p >= d->end || *d->p != '{') return found;
 
     struct Schemac__Mark m = schemac__mark(d);
-    uint32_t             n = schemac__count(d);
+    uint32_t n = schemac__count(d);
     d->p++;
     for (uint32_t i = 0; i < n; i++) {
         schemac__ws(d);
@@ -673,7 +673,7 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
     uint64_t seen = 0;
 
     struct Schemac__Mark m = schemac__mark(d);
-    uint32_t             n = schemac__count(d);
+    uint32_t n = schemac__count(d);
     d->p++;
     for (uint32_t i = 0; i < n; i++) {
         schemac__ws(d);
@@ -816,7 +816,7 @@ SCHEMAC__API struct SchemacRaw schemac__raw(struct Schemac__Dec *d) {
 //#opt schemac__keep
 SCHEMAC__API struct SchemacRaw schemac__keep(struct Schemac__Dec *d) {
     struct Schemac__Mark here = schemac__mark(d);
-    struct SchemacRaw    r    = schemac__raw(d);
+    struct SchemacRaw r = schemac__raw(d);
     schemac__release(d, here);
     d->keep_depth++;
     return r;
@@ -828,10 +828,10 @@ SCHEMAC__API struct SchemacRaw schemac__keep(struct Schemac__Dec *d) {
 
 // Decode the JSON string first, as text is, then shrink it in place.
 SCHEMAC__API struct SchemacBytes schemac__bytes(struct Schemac__Dec *d) {
-    struct SchemacStr s     = schemac__str(d);
-    unsigned char    *start = (unsigned char *)s.p, *w = start;
-    uint32_t          acc   = 0;
-    int               bits  = 0;
+    struct SchemacStr s = schemac__str(d);
+    unsigned char *start = (unsigned char *)s.p, *w = start;
+    uint32_t       acc   = 0;
+    int            bits  = 0;
 
     for (const char *r = s.p; r < s.p + s.n; r++) {
         char c = *r;
