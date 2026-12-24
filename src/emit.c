@@ -300,6 +300,16 @@ Str schemac_json(Arena *a, Str text)
     Sb b = sb_new(a);
     for (ptrdiff_t i = 0; i < text.n; i++) {
         unsigned char c = (unsigned char)text.p[i];
+        // \u0000 is here as its six literal bytes, the one escape neither this
+        // generator nor the runtime decodes, and it goes back out as those six.
+        // Escaping the backslash instead would write \\u0000, which is a
+        // backslash and five characters, not a NUL.
+        if (c == '\\' && text.n - i >= 6 &&
+            memcmp(text.p + i + 1, "u0000", 5) == 0) {
+            sb_str(&b, (Str){text.p + i, 6});
+            i += 5;
+            continue;
+        }
         switch (c) {
         case '"':  sb_cstr(&b, "\\\""); continue;
         case '\\': sb_cstr(&b, "\\\\"); continue;

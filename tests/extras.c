@@ -306,17 +306,21 @@ static void test_hostile_schema_text(void)
     }
 }
 
-// Built rather than decoded, because the encode direction is the one at issue
-// and this value has no way in: the schema loader reads \u0000 as a NUL byte
-// and the runtime leaves the six characters alone, so the two never meet.
-static void test_hostile_enum_encodes_escaped(void)
+// \u0000 is the only way a JSON string can hold U+0000, and a NUL in the middle
+// of the bytes would end the string early for every reader of them, so neither
+// side decodes it: the runtime hands back those six characters, and the enum the
+// generator wrote compares against the same six. Decoded rather than built,
+// because the two agreeing is the whole of the test -- the generator used to
+// read \u0000 as a NUL byte here, so the comparison was 6 bytes against 11 and
+// this value had no way in at all.
+static void test_hostile_enum_nul_round_trips(void)
 {
-    struct ExHostile v = {
-        .a_b                   = "x",
-        .a___int_injected____b = "y",
-        .has.quoted            = true,
-        .quoted                = EX_HOSTILE_QUOTED_NUL_A,
-    };
+    LOAD("{\"a\\\"b\":\"x\",\"a*/ int injected; /*b\":\"y\","
+         "\"quoted\":\"nul \\u0000a\"}");
+    struct ExHostile v = {0};
+    ex_decode_hostile(buf, len, &perm, &scratch, &v);
+    CHECK(v.has.quoted);
+    CHECK(v.quoted == EX_HOSTILE_QUOTED_NUL_U0000A);
 
     size_t n = ex_encode_hostile(&v, out, sizeof out);
     CHECK(n < sizeof out);
@@ -362,7 +366,7 @@ int main(void)
 {
     test_null_everywhere();
     test_hostile_schema_text();
-    test_hostile_enum_encodes_escaped();
+    test_hostile_enum_nul_round_trips();
     test_enum_zero_is_unset();
     test_narrow_integer_does_not_wrap();
     test_null_is_a_branch();

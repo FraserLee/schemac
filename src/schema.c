@@ -448,6 +448,16 @@ static Str unquote(Arena *a, struct JsRaw raw)
         case 'u': {
             uint32_t cp = hex4(in.p + i + 1);
             i += 4;
+            // The one escape left undecoded, because the runtime leaves it
+            // undecoded: a NUL in the middle of the bytes would end the string
+            // early for every reader of them. A value the decoder hands back as
+            // six characters has to be compared against six, or the memcmp the
+            // enum generates can never match what arrives.
+            if (cp == 0) {
+                memcpy(out + w, in.p + i - 5, 6); // w is at or before the '\\'
+                w += 6;
+                break;
+            }
             if (cp >= 0xD800 && cp <= 0xDBFF) { // surrogate pair
                 cp = 0x10000 + ((cp - 0xD800) << 10)
                    + (hex4(in.p + i + 3) - 0xDC00);
