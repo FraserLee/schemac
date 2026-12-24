@@ -60,6 +60,7 @@ static void scan_string(JshgDec *d)
     }
     d->scan_p++;
     for (;;) {
+        d->scan_p = (char *)jshg_run_end(d->scan_p, d->end);
         if (d->scan_p >= d->end) {
             JSHG_FAIL(d->scan_p, JSHG_ERR_SYNTAX);
             return;
@@ -972,6 +973,68 @@ static const char esc_table[256] = {
     ['"'] = 1, ['\\'] = 1,
 };
 
+#ifdef JSHG_COMPACT
+
+JSHG_API void jshg_enc_open(JshgEnc *e, char open)   { jshg_putc(e, open); }
+JSHG_API void jshg_enc_close(JshgEnc *e, char close) { jshg_putc(e, close); }
+JSHG_API void jshg_enc_colon(JshgEnc *e)             { jshg_putc(e, ':'); }
+
+JSHG_API void jshg_enc_next(JshgEnc *e, int first)
+{
+    if (!first) jshg_putc(e, ',');
+}
+
+#else
+
+static uint16_t jshg_column(const JshgEnc *e)
+{
+    size_t col = e->len - e->line;
+    return col > UINT16_MAX ? UINT16_MAX : (uint16_t)col;
+}
+
+static void jshg_indent_to(JshgEnc *e, uint16_t col)
+{
+    jshg_putc(e, '\n');
+    e->line = e->len;
+    for (uint16_t i = 0; i < col; i++) jshg_putc(e, ' ');
+}
+
+static uint16_t jshg_level(const JshgEnc *e, int depth)
+{
+    return e->col[depth < JSHG_ENC_NEST ? depth : JSHG_ENC_NEST - 1];
+}
+
+JSHG_API void jshg_enc_open(JshgEnc *e, char open)
+{
+    if (e->depth < JSHG_ENC_NEST) e->col[e->depth] = jshg_column(e);
+    e->depth++;
+    jshg_putc(e, open);
+    jshg_putc(e, ' ');
+}
+
+// Leading separator: the first member gets none, the rest start their line
+// with one, so every member reads the same way down the column.
+JSHG_API void jshg_enc_next(JshgEnc *e, int first)
+{
+    if (first) return;
+    jshg_indent_to(e, jshg_level(e, e->depth - 1));
+    jshg_put(e, ", ", 2);
+}
+
+JSHG_API void jshg_enc_close(JshgEnc *e, char close)
+{
+    e->depth--;
+    jshg_indent_to(e, jshg_level(e, e->depth));
+    jshg_putc(e, close);
+}
+
+JSHG_API void jshg_enc_colon(JshgEnc *e)
+{
+    jshg_put(e, ": ", 2);
+}
+
+#endif
+
 JSHG_API void jshg_enc_chars(JshgEnc *e, const char *s, size_t n)
 {
     jshg_putc(e, '"');
@@ -1243,7 +1306,7 @@ JSHG_API void jshg_enc_raw_except(JshgEnc *e, JshgRaw r, const char *const *skip
             if (key_n == lens[i] && memcmp(key, skip[i], key_n) == 0) declared = true;
 
         if (!declared) {
-            if (!*first) jshg_putc(e, ',');
+            jshg_enc_next(e, *first);
             *first = 0;
             jshg_putc(e, '"');
             jshg_put(e, key, key_n);

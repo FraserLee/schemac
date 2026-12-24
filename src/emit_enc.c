@@ -71,12 +71,12 @@ static void encode_array(N *n, TypeId id, Str v, const char *ind)
     Type *t = ir_at(n->ir, id);
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
-    sb_fmt(n->b, "%s%S_putc(e, '[');\n", ind, n->lower);
+    sb_fmt(n->b, "%s%S_enc_open(e, '[');\n", ind, n->lower);
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, v);
-    sb_fmt(n->b, "%s    if (i) %S_putc(e, ',');\n", ind, n->lower);
+    sb_fmt(n->b, "%s    %S_enc_next(e, i == 0);\n", ind, n->lower);
     encode_value(n, t->arr.elem, join(n, "$.v[i]", v, (Str){0}), deep.p);
     sb_fmt(n->b, "%s}\n", ind);
-    sb_fmt(n->b, "%s%S_putc(e, ']');\n", ind, n->lower);
+    sb_fmt(n->b, "%s%S_enc_close(e, ']');\n", ind, n->lower);
 }
 
 static void encode_map(N *n, TypeId id, Str v, const char *ind)
@@ -84,14 +84,14 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
     Type *t = ir_at(n->ir, id);
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
-    sb_fmt(n->b, "%s%S_putc(e, '{');\n", ind, n->lower);
+    sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->lower);
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, v);
-    sb_fmt(n->b, "%s    if (i) %S_putc(e, ',');\n", ind, n->lower);
+    sb_fmt(n->b, "%s    %S_enc_next(e, i == 0);\n", ind, n->lower);
     sb_fmt(n->b, "%s    %S_enc_str(e, %S.v[i].k);\n", ind, n->lower, v);
-    sb_fmt(n->b, "%s    %S_putc(e, ':');\n", ind, n->lower);
+    sb_fmt(n->b, "%s    %S_enc_colon(e);\n", ind, n->lower);
     encode_value(n, t->map.val, join(n, "$.v[i].v", v, (Str){0}), deep.p);
     sb_fmt(n->b, "%s}\n", ind);
-    sb_fmt(n->b, "%s%S_putc(e, '}');\n", ind, n->lower);
+    sb_fmt(n->b, "%s%S_enc_close(e, '}');\n", ind, n->lower);
 }
 
 static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
@@ -99,19 +99,19 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     Type *t    = ir_at(n->ir, id);
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
-    sb_fmt(n->b, "%s%S_putc(e, '[');\n", ind, n->lower);
+    sb_fmt(n->b, "%s%S_enc_open(e, '[');\n", ind, n->lower);
     for (int32_t i = 0; i < t->tup.n; i++) {
-        if (i) sb_fmt(n->b, "%s%S_putc(e, ',');\n", ind, n->lower);
+        sb_fmt(n->b, "%s%S_enc_next(e, %d);\n", ind, n->lower, i == 0);
         encode_value(n, t->tup.fields[i].type,
                      join(n, "$.@", v, t->tup.fields[i].cname), ind);
     }
     if (t->tup.rest != NO_TYPE) {
         sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.rest.n; i++) {\n", ind, v);
-        sb_fmt(n->b, "%s    %S_putc(e, ',');\n", ind, n->lower);
+        sb_fmt(n->b, "%s    %S_enc_next(e, 0);\n", ind, n->lower);
         encode_value(n, t->tup.rest, join(n, "$.rest.v[i]", v, (Str){0}), deep.p);
         sb_fmt(n->b, "%s}\n", ind);
     }
-    sb_fmt(n->b, "%s%S_putc(e, ']');\n", ind, n->lower);
+    sb_fmt(n->b, "%s%S_enc_close(e, ']');\n", ind, n->lower);
 }
 
 static void encode_struct(N *n, TypeId id, Str v, const char *ind)
@@ -120,7 +120,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     Str   up = jshg_screaming(n->a, jshg_bare(n->ir, t->name));
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
-    sb_fmt(n->b, "%s%S_putc(e, '{');\n", ind, n->lower);
+    sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->lower);
     bool any_optional = false;
     for (int32_t i = 0; i < t->st.n; i++)
         any_optional |= !t->st.fields[i].required;
@@ -139,13 +139,14 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                    n->screaming, up, jshg_screaming(n->a, f->cname));
 
         if (track_first) {
-            sb_fmt(n->b, "%Sif (!first) %S_putc(e, ',');\n", inner, n->lower);
+            sb_fmt(n->b, "%S%S_enc_next(e, first);\n", inner, n->lower);
             sb_fmt(n->b, "%Sfirst = 0;\n", inner);
-        } else if (i) {
-            sb_fmt(n->b, "%S%S_putc(e, ',');\n", inner, n->lower);
+        } else {
+            sb_fmt(n->b, "%S%S_enc_next(e, %d);\n", inner, n->lower, i == 0);
         }
-        sb_fmt(n->b, "%S%S_put(e, \"\\\"%S\\\":\", %d);\n", inner, n->lower,
-               f->json, (int)f->json.n + 3);
+        sb_fmt(n->b, "%S%S_put(e, \"\\\"%S\\\"\", %d);\n", inner, n->lower,
+               f->json, (int)f->json.n + 2);
+        sb_fmt(n->b, "%S%S_enc_colon(e);\n", inner, n->lower);
 
         Str member = join(n, "$.@", v, f->cname);
         if (f->nullable && !f->required) {
@@ -184,7 +185,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             sb_fmt(n->b, "%s    %S_putc(e, ',');\n", ind, n->lower);
         }
         sb_fmt(n->b, "%s    %S_enc_str(e, %S.extra.v[i].k);\n", ind, n->lower, v);
-        sb_fmt(n->b, "%s    %S_putc(e, ':');\n", ind, n->lower);
+        sb_fmt(n->b, "%s    %S_enc_colon(e);\n", ind, n->lower);
         encode_value(n, t->st.extra, join(n, "$.extra.v[i].v", v, (Str){0}),
                      deep.p);
         sb_fmt(n->b, "%s}\n", ind);
@@ -206,7 +207,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                ind, n->lower, v, (int)t->st.n);
     }
 
-    sb_fmt(n->b, "%s%S_putc(e, '}');\n", ind, n->lower);
+    sb_fmt(n->b, "%s%S_enc_close(e, '}');\n", ind, n->lower);
 }
 
 static void encode_union(N *n, TypeId id, Str v, const char *ind)

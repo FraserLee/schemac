@@ -244,9 +244,30 @@ static inline int jshg_is_null(JshgDec *d)
 
 // snprintf-style: always reports the length the output needs, writing only
 // what fits. Never allocates.
+// Output is laid out Elm style by default: the separator leads the line, so
+// each member sits with its own comma and adding one touches a single line.
+//
+//     { "name": "get_weather"
+//     , "inputSchema":
+//       { "type": "object"
+//       }
+//     }
+//
+// Define JSHG_COMPACT for no whitespace at all. A line-delimited transport --
+// JSON-RPC over stdio, NDJSON -- needs that, since the layout below contains
+// newlines.
+enum { JSHG_ENC_NEST = 32 };
+
 typedef struct {
     char  *p;
     size_t cap, len;
+
+    // Where each open container began, so members line up under it the way
+    // Elm lays out a record. Past JSHG_ENC_NEST levels the column is reused,
+    // which costs alignment and nothing else.
+    size_t line;
+    uint16_t col[JSHG_ENC_NEST];
+    int      depth;
 } JshgEnc;
 
 static inline void jshg_put(JshgEnc *e, const char *s, size_t n)

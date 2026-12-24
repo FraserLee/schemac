@@ -13,7 +13,8 @@ SRC     := $(wildcard src/*.c)
 RUNTIME := $(wildcard runtime/*.[ch])
 LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
-GENBIN  := build/mcp_traffic build/mcp_trusted build/extras build/meta
+GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
+           build/extras build/meta
 
 .PHONY: all check clean
 all: build/jshg
@@ -44,11 +45,16 @@ build/mcp.h: build/jshg schemas/mcp/schema.json
 	./build/jshg -p Mcp -o build schemas/mcp/schema.json
 
 build/mcp_traffic: tests/mcp_traffic.c build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/mcp_traffic.c
+	$(CC) $(STD) -g -O1 $(SAN) -DMCP_COMPACT -Ibuild -o $@ tests/mcp_traffic.c
 
 # The same messages decoded by the build that assumes they match the schema.
 build/mcp_trusted: tests/mcp_traffic.c build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -DMCP_VALIDATE=0 -Ibuild -o $@ tests/mcp_traffic.c
+	$(CC) $(STD) -g -O1 $(SAN) -DMCP_VALIDATE=0 -DMCP_COMPACT -Ibuild -o $@ \
+		tests/mcp_traffic.c
+
+# The default layout, which the other two switch off.
+build/mcp_layout: tests/layout.c build/mcp.h
+	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/layout.c
 
 # Paths the MCP spec has no example of: typed extras, bounds, integer widths,
 # tuples, patternProperties, and absent-vs-null-vs-value.
