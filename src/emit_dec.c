@@ -333,13 +333,10 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s%Sraw = %S_keep(d);\n", ind, m, d->fn);
 
     if (t->st.extra != NO_TYPE) {
-        // Use the input member count as an allocation bound for extra members.
-        sb_fmt(d->b, "%s%Sextra.n = 0;\n", ind, m);
-        // Scan once for an upper bound on extra members.
-        sb_fmt(d->b, "%suint32_t extra_cap = %S_count(d);\n", ind, d->fn);
-        sb_fmt(d->b, "%s%Sextra.v = extra_cap ? %S_NEW(d->perm,"
-                     " __typeof__(*%Sextra.v), extra_cap) : NULL;\n",
-               ind, m, d->mac, m);
+        // The input's member count bounds the extra members.
+        sb_fmt(d->b, "%s%Sextra.v = %S_NEW(d->perm, __typeof__(*%Sextra.v),"
+                     " %S_count(d));\n",
+               ind, m, d->mac, m, d->fn);
     }
     if (t->st.n)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%suint64_t seen[%d] = {0};\n#endif\n",
@@ -829,7 +826,7 @@ static bool has_locals(const D *d, const Type *t)
     case T_ENUM: case T_ARRAY: case T_MAP: case T_TUPLE: case T_UNION:
         return true;
     case T_STRUCT:
-        return t->st.n || t->st.extra != NO_TYPE || d->choosers;
+        return t->st.n || d->choosers;
     default:
         return narrow(t);
     }
