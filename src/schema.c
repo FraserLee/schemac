@@ -5,6 +5,8 @@
 #define JS_VALIDATE 1
 #include "schema.h"
 
+#include "diag.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,29 +30,144 @@ static void   lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, S
 
 // --- the schema reader -------------------------------------------------------
 
-// The document being decoded. A decode either completes or dies, so one at a
-// time is all this ever needs.
-static const char *doc_path;
-static const char *doc_start;
+// The JSON type of what is written at the failure, which is all a decoder ever
+// disagrees with the author about.
+static Str found_kind(char c)
+{
+    switch (c) {
+    case '{': return S("an object");
+    case '[': return S("an array");
+    case '"': return S("a string");
+    case 't': return S("true");
+    case 'f': return S("false");
+    case 'n': return S("null");
+    default:
+        return c == '-' || (c >= '0' && c <= '9') ? S("a number") : S("this");
+    }
+}
+
+// The two arrays the meta-schema requires to be non-empty: schemaArray, which
+// allOf, anyOf, oneOf and prefixItems all $ref, and `type`'s own.
+static Str empty_array(Str key)
+{
+    return str_eq(key, S("type")) ? S("needs at least one type name")
+                                  : S("needs at least one subschema");
+}
+
+// A keyword whose type belongs to an older draft says which draft the author
+// was writing, and that is worth saying: each of these is a real migration, and
+// naming it is the difference between a fix and a search.
+static Str older_draft(Where w)
+{
+    bool flag = w.found == 't' || w.found == 'f';
+    if (str_eq(w.key, S("items")) && w.found == '[')
+        return S("2020-12 spells a tuple prefixItems, and items is what "
+                 "follows one");
+    if (str_eq(w.key, S("required")) && flag)
+        return S("draft-03 marked each property; 2020-12 lists the names on "
+                 "the object that holds them");
+    if (flag && (str_eq(w.key, S("exclusiveMaximum")) ||
+                 str_eq(w.key, S("exclusiveMinimum"))))
+        return S("draft-04 made it a flag beside maximum; 2020-12 makes it the "
+                 "bound itself");
+    if (str_eq(w.parent, S("dependencies")) && w.found == '{')
+        return S("dependencies lists property names; dependentSchemas is the "
+                 "one that takes a schema");
+    return (Str){0};
+}
+
+static void named(Sb *b, Str key)
+{
+    if (key.n) sb_fmt(b, "%S: ", key);
+}
+
+// What went wrong, in the terms the schema was written in. The error code says
+// which check failed and the document says what it was applied to; together
+// they name a constraint. RANGE on an empty array under `oneOf` is the
+// meta-schema's minItems on schemaArray, and reporting that as "a number out of
+// range" was the whole of the problem.
+static void explain(Sb *b, Where w, enum JsErr err)
+{
+    // The two codes disagree with the document about which of them applies. A
+    // well-formed value of the wrong type reads as malformed JSON to a decoder
+    // watching for another type's first byte; a byte that begins no value at
+    // all reads as the wrong type to one that was expecting a digit. Each is
+    // reported as what is written rather than as what was looked for.
+    if (err == JS_ERR_SYNTAX && w.value_slot && w.is_value) err = JS_ERR_TYPE;
+    else if (err == JS_ERR_TYPE && !w.is_value)             err = JS_ERR_SYNTAX;
+
+    switch (err) {
+    case JS_ERR_SYNTAX:
+        if ((w.found == '}' || w.found == ']') && w.before == ',')
+            sb_cstr(b, "a trailing comma");
+        else
+            sb_cstr(b, "malformed JSON");
+        return;
+
+    case JS_ERR_TYPE:
+        named(b, w.key);
+        // A number is quoted rather than called one. Most of the keywords that
+        // refuse a number do take one, and the spelling is the whole
+        // complaint: maxItems reads 2, and 2.0 is the same value written as a
+        // fraction. "does not take a number" would deny what it does take.
+        sb_fmt(b, "this dialect does not take %S here",
+               w.found == '-' || (w.found >= '0' && w.found <= '9')
+                   ? w.token : found_kind(w.found));
+        return;
+
+    case JS_ERR_RANGE:
+        named(b, w.key);
+        if (w.found == '[')      sb_str(b, empty_array(w.key));
+        else if (w.found == '-') sb_cstr(b, "must not be negative");
+        else                     sb_cstr(b, "does not fit in a 64-bit integer");
+        return;
+
+    case JS_ERR_ENUM:
+        named(b, w.key);
+        if (str_eq(w.key, S("type")))
+            sb_cstr(b, "not one of the seven JSON type names");
+        else
+            sb_cstr(b, "not a value this keyword allows");
+        return;
+
+    case JS_ERR_AMBIGUOUS:
+        named(b, w.key);
+        sb_fmt(b, "a schema is an object or a boolean, and this is %S",
+               found_kind(w.found));
+        return;
+
+    case JS_ERR_UTF8:
+        sb_cstr(b, "invalid UTF-8");
+        return;
+    case JS_ERR_DEPTH:
+        sb_cstr(b, "nested too deep");
+        return;
+    case JS_ERR_SPACE:
+        sb_cstr(b, "the schema does not fit in memory");
+        return;
+    case JS_ERR_MISSING:
+        named(b, w.key);
+        sb_cstr(b, "missing a keyword it requires");
+        return;
+    case JS_ERR_UNKNOWN:
+        named(b, w.key);
+        sb_cstr(b, "not a keyword this dialect allows");
+        return;
+    case JS_ERR_DUPLICATE:
+        named(b, w.key);
+        sb_cstr(b, "written twice in one object");
+        return;
+    }
+}
 
 // A malformed schema is the author's mistake, and the generator has nothing to
 // carry on with, so it says where it gave up and stops.
 void js_fail(const char *at, enum JsErr err)
 {
-    static const char *why[] = {
-        [JS_ERR_SYNTAX]    = "malformed JSON",
-        [JS_ERR_DEPTH]     = "nested too deep",
-        [JS_ERR_UTF8]      = "invalid UTF-8",
-        [JS_ERR_TYPE]      = "a keyword has the wrong type",
-        [JS_ERR_MISSING]   = "a required keyword is missing",
-        [JS_ERR_UNKNOWN]   = "a keyword this dialect does not allow",
-        [JS_ERR_ENUM]      = "a keyword has a value it does not allow",
-        [JS_ERR_RANGE]     = "a number out of range",
-        [JS_ERR_AMBIGUOUS] = "neither an object nor a boolean",
-        [JS_ERR_SPACE]     = "the schema does not fit in memory",
-        [JS_ERR_DUPLICATE] = "a keyword appears twice",
-    };
-    die("%s:%td: %s", doc_path, at - doc_start, why[err]);
+    Where w = diag_at(at);
+    Sb    b = diag_msg();
+    explain(&b, w, err);
+    diag_die(w, &b, older_draft(w));
 }
 
 // The generator never encodes a schema, but js.h's public entry points are
@@ -79,8 +196,14 @@ struct JsSchema *schema_read(Arena *a, Str text, const char *path)
     struct JsArena   scratch = {.grow = arena_grow, .grow_ctx = a};
     struct JsSchema *doc     = New(a, struct JsSchema, 1);
 
-    doc_path  = path;
-    doc_start = text.p;
+    // The decoder unescapes strings over the buffer it is handed, so what the
+    // author wrote is copied first: every diagnostic quotes and re-walks that
+    // copy. Unescaping only shortens a string within its own quotes, so an
+    // offset into one buffer is the same offset in the other.
+    Str pristine = {New(a, char, text.n), text.n};
+    memcpy(pristine.p, text.p, (size_t)text.n);
+    diag_document(a, path, text, pristine);
+
     js_decode_schema(text.p, (size_t)text.n, &perm, &scratch, doc);
     return doc;
 }
