@@ -1,0 +1,3 @@
+{"anyOf":[{"properties":{"radius":{"type":"number"}},"required":["radius"]},
+          {"properties":{"width":{"type":"number"},"height":{"type":"number"}},
+           "required":["width","height"]}]}

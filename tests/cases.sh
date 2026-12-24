@@ -11,7 +11,7 @@ set -u
 gen=${1:?usage: tests/cases.sh <schemac> <cases-dir>}
 dir=${2:?usage: tests/cases.sh <schemac> <cases-dir>}
 driver=$(dirname "$0")/case_rt.c
-# Otherwise an unreadable table is twenty-eight checks that pass by not running.
+# Otherwise an unreadable table is a whole gallery that passes by not running.
 [ -r "$dir/EXPECT" ] || { echo "tests/cases.sh: cannot read $dir/EXPECT" >&2
                           exit 1; }
 
@@ -54,6 +54,15 @@ generate() {
 compile() { # -> $ccout, and the status in $ccrc
     ccout=$($CC $STD -fsyntax-only -I"$out" "$work/tu.c" 2>&1)
     ccrc=$?
+}
+
+# Is <identifier> the name of something the type declarations declare? The
+# search is those declarations and not the whole header, because an identifier
+# reaches the rest of it as text too -- `bar` is also a JSON key the encoder
+# writes out -- and a row a renamed member would still satisfy pins nothing.
+declares() { # <identifier>
+    sed -n '/^\/\/ --- types /,/^\/\/ --- decode /p' "$out/sc.h" |
+        grep -qE "(^|[ *])$1 *([;:,=[]|$)"
 }
 
 # Decode the row's instance with the header's own entry point and re-encode it.
@@ -145,6 +154,15 @@ while read -r want name detail; do
     nodec)
         grep -q '^void sc_decode_' "$out/sc.h" &&
             bad "the header now declares a public decoder"
+        ;;
+    ident|noident)
+        if [ -z "$detail" ]; then
+            bad "the row needs an identifier"
+        elif declares "$detail"; then
+            [ "$want" = noident ] && bad "the types declare \"$detail\""
+        else
+            [ "$want" = ident ] && bad "the types declare no \"$detail\""
+        fi
         ;;
     rt)
         case $detail in
