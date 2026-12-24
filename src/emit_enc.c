@@ -345,19 +345,20 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b)
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
     };
 
-    for (TypeId id = 1; id < (TypeId)ir->n; id++)
-        if (schemac_has_fn(&ir->types[id]))
+    CodecOrder o = schemac_codec_order(ir, a);
+    for (int32_t i = 0; i < o.n; i++)
+        if (o.proto[o.ids[i]])
             sb_fmt(b, "[[maybe_unused]] static void %S(struct %SEnc *e, "
-                      "const struct %S *v);\n",
-                   enc_fn(&n, id), n.ty, ir->types[id].name);
+                      "const struct %S *v);\n", enc_fn(&n, o.ids[i]),
+                   n.ty, ir->types[o.ids[i]].name);
     sb_ch(b, '\n');
 
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        Type *t = &ir->types[id];
-        if (!schemac_has_fn(t)) continue;
+    for (int32_t i = 0; i < o.n; i++) {
+        TypeId id = o.ids[i];
+        Type  *t  = &ir->types[id];
         sb_fmt(b, "[[maybe_unused]] static void %S(struct %SEnc *e, "
-                  "const struct %S *v)\n{\n",
-               enc_fn(&n, id), n.ty, t->name);
+                  "const struct %S *v)\n{\n", enc_fn(&n, id),
+               n.ty, t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
             sb_cstr(b, "    (void)v;\n");
         encode_body(&n, id, S("(*v)"), "    ");
