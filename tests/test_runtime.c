@@ -62,7 +62,6 @@ static void test_the_scan_runs_only_where_it_is_asked_to(void)
     // Scan containers on demand to determine counts and boundaries.
     WITH("{\"a\":[1,2,3],\"b\":{\"c\":[4]},\"tail\":\"x\"}", d);
     CHECK(d.count_n == 0);
-    CHECK(d.scan_p == d.base);
 
     schemac__byte(&d, '{');
     struct SchemacStr k = schemac__key(&d);
@@ -76,7 +75,7 @@ static void test_the_scan_runs_only_where_it_is_asked_to(void)
     // Sizing the array scans that array, and stops at its close.
     CHECK(schemac__count(&d) == 3);
     CHECK(d.count_n == 1);
-    CHECK(d.scan_p == d.base + 12); // one past the ']'
+    CHECK(d.counts[0].end == 12); // one past the ']', and no further
     schemac__skip(&d);               // the extent is already known
 
     // Stepping over the next member scans it, and the array nested in it, so

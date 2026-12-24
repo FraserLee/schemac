@@ -90,9 +90,9 @@ static inline void *schemac__alloc(struct SchemacArena *a, size_t size,
 
 // Container bounds and member count, indexed by input offset.
 struct Schemac__Count {
-    uint32_t at; // offset of the opening bracket
+    uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
-    uint32_t n; // members; UINT32_MAX until the container closes
+    uint32_t n;   // members
 };
 
 // Stack entry for an open container.
@@ -107,14 +107,11 @@ struct Schemac__Dec {
     char                  *base; // for reporting offsets
     struct SchemacArena   *perm, *scratch;
 
-    // Iterative scanner for container counts and extents, run on demand.
-    char                  *scan_p;
+    // Container counts and extents, scanned on demand, and the scan's stack.
     struct Schemac__Count *counts;
     uint32_t               count_n, count_cap, count_at;
     struct Schemac__Open  *open;
     uint32_t               open_cap;
-    int                    scan_depth;
-    uint8_t                scan_done;
 
     // Nonzero inside preserved regions; decoded values must not overwrite input.
     uint32_t               keep_depth;
@@ -132,13 +129,16 @@ SCHEMAC__API uint32_t schemac__count(struct Schemac__Dec *d);
 // Checks that nothing follows the value the parse read. Validation only.
 SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d);
 
+static inline char *schemac__ws_end(char *p, char *end)
+{
+    for (; p < end; p++)
+        if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') break;
+    return p;
+}
+
 static inline void schemac__ws(struct Schemac__Dec *d)
 {
-    while (d->p < d->end) {
-        char c = *d->p;
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') break;
-        d->p++;
-    }
+    d->p = schemac__ws_end(d->p, d->end);
 }
 
 static inline void schemac__byte(struct Schemac__Dec *d, char c)
