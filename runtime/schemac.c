@@ -704,6 +704,30 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
 }
 //#end
 
+//#opt schemac__enter
+SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
+                                uint32_t key_n)
+{
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '{') return false;
+
+    uint32_t n = schemac__count(d);
+    d->p++;
+    for (uint32_t i = 0; i < n; i++) {
+        schemac__ws(d);
+        struct SchemacStr k = schemac__key(d);
+        schemac__ws(d);
+        schemac__byte(d, ':');
+        schemac__ws(d);
+        if (k.n == key_n && memcmp(k.p, key, key_n) == 0) return true;
+        schemac__skip(d);
+        schemac__ws(d);
+        if (i + 1 < n) schemac__byte(d, ',');
+    }
+    return false;
+}
+//#end
+
 //#opt schemac__raw
 SCHEMAC__API struct SchemacRaw schemac__raw(struct Schemac__Dec *d)
 {

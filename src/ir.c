@@ -594,6 +594,7 @@ void ir_dump(Ir *ir, Sb *b)
         case T_UNION: {
             static const char *how[] = {"token", "tag", "keys", "NONE"};
             sb_fmt(b, "      <by %s", how[t->un.disc]);
+            if (t->un.nest_key.n) sb_fmt(b, " in %S", t->un.nest_key);
             if (t->un.disc_prop.n) sb_fmt(b, " %S", t->un.disc_prop);
             sb_cstr(b, ">\n");
             for (int32_t i = 0; i < t->un.n; i++) {

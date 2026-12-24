@@ -167,6 +167,65 @@ static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
     return true;
 }
 
+// The type of a required object member, or NO_TYPE. An optional member decides
+// nothing, since its absence leaves every branch standing.
+static TypeId member_type(Ir *ir, TypeId id, Str key)
+{
+    Type *t = ir_at(ir, id);
+    if (t->kind != T_STRUCT) return NO_TYPE;
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (str_eq(t->st.fields[i].json, key))
+            return t->st.fields[i].required ? t->st.fields[i].type : NO_TYPE;
+    return NO_TYPE;
+}
+
+// Branches alike at this level may still differ inside a member they share.
+// Run the same tag and key rules over a shadow union of the member types, and
+// on success record the member to read them through.
+static bool plan_nested(Ir *ir, Type *u, const int32_t *group, int32_t n,
+                        Str key)
+{
+    Type shadow = {.kind = T_UNION};
+    shadow.un.variants = New(ir->a, Variant, n);
+    shadow.un.n        = n;
+    for (int32_t i = 0; i < n; i++) {
+        TypeId mt = member_type(ir, u->un.variants[group[i]].type, key);
+        if (mt == NO_TYPE || ir_at(ir, mt)->kind != T_STRUCT) return false;
+        shadow.un.variants[i] = (Variant){.type = mt, .tokens = TOK_OBJ};
+    }
+
+    int32_t *all = New(ir->a, int32_t, n);
+    for (int32_t i = 0; i < n; i++) all[i] = i;
+
+    Type *first = ir_at(ir, shadow.un.variants[0].type);
+    for (int32_t f = 0; f < first->st.n; f++) {
+        Str inner = first->st.fields[f].json;
+        if (!tag_separates(ir, &shadow, all, n, inner)) continue;
+        for (int32_t i = 0; i < n; i++) {
+            Variant *v = &u->un.variants[group[i]];
+            v->disc_values =
+                const_values(ir, shadow.un.variants[i].type, inner, &v->n_disc);
+        }
+        u->un.disc_prop = inner;
+        u->un.nest_key  = key;
+        u->un.disc      = DISC_TAG;
+        return true;
+    }
+
+    if (keys_separate(ir, &shadow, all, n)) {
+        for (int32_t i = 0; i < n; i++) {
+            u->un.variants[group[i]].need = shadow.un.variants[i].need;
+            u->un.variants[group[i]].deny = shadow.un.variants[i].deny;
+        }
+        u->un.keys     = shadow.un.keys;
+        u->un.n_keys   = shadow.un.n_keys;
+        u->un.nest_key = key;
+        u->un.disc     = DISC_KEYS;
+        return true;
+    }
+    return false;
+}
+
 static void plan_union(Ir *ir, Type *u)
 {
     for (int32_t i = 0; i < u->un.n; i++)
@@ -222,6 +281,10 @@ static void plan_union(Ir *ir, Type *u)
         return;
     }
     if (keys_separate(ir, u, objs, n_objs)) { u->un.disc = DISC_KEYS; return; }
+
+    // Alike at this level: look through each member they all require.
+    for (int32_t f = 0; f < first->st.n; f++)
+        if (plan_nested(ir, u, objs, n_objs, first->st.fields[f].json)) return;
 
     u->un.disc = DISC_NONE;
 }

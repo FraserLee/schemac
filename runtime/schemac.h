@@ -243,6 +243,13 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
                                         const char *const *keys,
                                         const uint32_t *lens, uint32_t n);
 //#end
+//#opt schemac__enter
+// Leave the cursor on the value of `key`, so a peek reads that member instead
+// of the object holding it. Returns false, cursor unspecified, when the member
+// is absent. Mark before, release after.
+SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
+                                uint32_t key_n);
+//#end
 
 //#opt schemac__is_null
 // Consume null and return true if present.

@@ -97,6 +97,46 @@ static void test_tag_beside_other_tokens(Arena *a)
     CHECK(str_eq(u->un.disc_prop, S("t")));
 }
 
+static void test_nested_keys(Arena *a)
+{
+    // Alike at the top level: both require the same two keys and the same
+    // const type. Only the shape of `items` tells them apart.
+    Ir ir = lower_text(a,
+        "{\"$defs\":{"
+        "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/P\"},{\"$ref\":\"#/$defs/Q\"}]},"
+        "  \"P\":{\"type\":\"object\",\"required\":[\"t\",\"items\"],\"properties\":{"
+        "        \"t\":{\"const\":\"array\"},"
+        "        \"items\":{\"type\":\"object\",\"required\":[\"enum\"],"
+        "          \"properties\":{\"enum\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}}},"
+        "  \"Q\":{\"type\":\"object\",\"required\":[\"t\",\"items\"],\"properties\":{"
+        "        \"t\":{\"const\":\"array\"},"
+        "        \"items\":{\"type\":\"object\",\"required\":[\"anyOf\"],"
+        "          \"properties\":{\"anyOf\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}}}"
+        "}}");
+    Type *u = by_name(&ir, "TU");
+    CHECK(u->un.disc == DISC_KEYS);
+    CHECK(str_eq(u->un.nest_key, S("items")));
+}
+
+static void test_nesting_needs_a_required_member(Arena *a)
+{
+    // The same shapes, but `items` is optional, so its absence leaves both
+    // branches standing and nothing below it can decide.
+    Ir ir = lower_text(a,
+        "{\"$defs\":{"
+        "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/P\"},{\"$ref\":\"#/$defs/Q\"}]},"
+        "  \"P\":{\"type\":\"object\",\"required\":[\"t\"],\"properties\":{"
+        "        \"t\":{\"const\":\"array\"},"
+        "        \"items\":{\"type\":\"object\",\"required\":[\"enum\"],"
+        "          \"properties\":{\"enum\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}}},"
+        "  \"Q\":{\"type\":\"object\",\"required\":[\"t\"],\"properties\":{"
+        "        \"t\":{\"const\":\"array\"},"
+        "        \"items\":{\"type\":\"object\",\"required\":[\"anyOf\"],"
+        "          \"properties\":{\"anyOf\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}}}"
+        "}}");
+    CHECK(by_name(&ir, "TU")->un.nest_key.n == 0);
+}
+
 static void test_optional_tag_is_no_tag(Arena *a)
 {
     // An absent property selects nothing, so a const that callers may omit is
@@ -228,6 +268,8 @@ int main(void)
     test_tag_beside_other_tokens(&a);
     test_optional_tag_is_no_tag(&a);
     test_enum_tag(&a);
+    test_nested_keys(&a);
+    test_nesting_needs_a_required_member(&a);
     test_keys_with_subset_branch(&a);
     test_ambiguous(&a);
     test_explicit_discriminator_wins(&a);

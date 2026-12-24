@@ -485,8 +485,22 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     }
 
     if (t->un.disc == DISC_TAG) {
-        sb_fmt(d->b, "%sstruct %SStr tag = %S_peek_tag(d, \"%Q\", %d);\n", ind,
-               d->prefix, d->fn, t->un.disc_prop, (int)t->un.disc_prop.n);
+        // Branches alike at this level carry the tag inside a member they
+        // share: read it there, then put the cursor back.
+        if (t->un.nest_key.n) {
+            sb_fmt(d->b, "%sstruct %SStr tag = {};\n%s{\n", ind, d->prefix, ind);
+            sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind,
+                   d->ty, d->fn);
+            sb_fmt(d->b, "%s    if (%S_enter(d, \"%Q\", %d))\n"
+                         "%s        tag = %S_peek_tag(d, \"%Q\", %d);\n",
+                   ind, d->fn, t->un.nest_key, (int)t->un.nest_key.n,
+                   ind, d->fn, t->un.disc_prop, (int)t->un.disc_prop.n);
+            sb_fmt(d->b, "%s    %S_release(d, here);\n%s}\n", ind, d->fn, ind);
+        } else {
+            sb_fmt(d->b, "%sstruct %SStr tag = %S_peek_tag(d, \"%Q\", %d);\n",
+                   ind, d->prefix, d->fn, t->un.disc_prop,
+                   (int)t->un.disc_prop.n);
+        }
         int32_t n_tags = 0;
         for (int32_t i = 0; i < t->un.n; i++)
             if (t->un.variants[i].tokens == (1u << 0))
@@ -527,8 +541,19 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     for (int32_t k = 0; k < t->un.n_keys; k++)
         sb_fmt(d->b, "%s%d", k ? ", " : "", (int)t->un.keys[k].n);
     sb_cstr(d->b, "};\n");
-    sb_fmt(d->b, "%suint64_t have = %S_peek_keys(d, keys, lens, %d);\n", ind,
-           d->fn, (int)t->un.n_keys);
+    if (t->un.nest_key.n) {
+        sb_fmt(d->b, "%suint64_t have = 0;\n%s{\n", ind, ind);
+        sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty,
+               d->fn);
+        sb_fmt(d->b, "%s    if (%S_enter(d, \"%Q\", %d))\n"
+                     "%s        have = %S_peek_keys(d, keys, lens, %d);\n",
+               ind, d->fn, t->un.nest_key, (int)t->un.nest_key.n,
+               ind, d->fn, (int)t->un.n_keys);
+        sb_fmt(d->b, "%s    %S_release(d, here);\n%s}\n", ind, d->fn, ind);
+    } else {
+        sb_fmt(d->b, "%suint64_t have = %S_peek_keys(d, keys, lens, %d);\n", ind,
+               d->fn, (int)t->un.n_keys);
+    }
 
     bool first = true;
     for (int32_t i = 0; i < t->un.n; i++) {

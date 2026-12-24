@@ -110,6 +110,9 @@ typedef struct {
             DiscKind disc;
             Str     *keys; // the branches' combined key universe
             int32_t  n_keys;
+            // Where branches are alike at this level, the member whose
+            // contents the rule reads instead. Empty to read the object itself.
+            Str      nest_key;
         } un;
 
         struct { // T_TUPLE
