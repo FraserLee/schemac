@@ -75,11 +75,21 @@ Ajv and the Rust crate validate that 60 KB response in 3-5 us. We also check
 less -- no `pattern`, and a union is dispatched to one branch rather than
 evaluated against every one.
 
-Against raw JSON parsers, which only parse: a 225-byte message takes 257 ns and
-a 64 KB one 63 us, so 2.7x slower than yyjson and 3x slower than simdjson
-On-Demand filling comparable fields, and 2x faster than cJSON. The input is
-read twice -- a structural scan, then the parse -- which is what sizes arrays
-exactly and makes skipping a container a lookup.
+Against raw JSON parsers, which only parse: a 225-byte message takes 170 ns and
+a 64 KB one 50 us, so 1.9-2.2x slower than yyjson and 1.9-2.4x slower than
+simdjson On-Demand filling comparable fields, and 3.3x faster than cJSON. The
+input is read twice -- a structural scan, then the parse -- which is what sizes
+arrays exactly and makes skipping a container a lookup. The scan is where the
+remaining time goes, and most of the gap is the implementation rather than the
+format: on the small message yyjson fills a struct from JSON faster than
+protobuf decodes the binary equivalent.
+
+Against schema-to-code generators, same payloads, time per document: quicktype
+over cJSON takes 2.0 us and 242 us, Go encoding/json with hand-written structs
+1.4 us and 289 us, and Rust serde with hand-written structs 222 ns and 83 us --
+52 us if it skips capturing the embedded tool schemas, which we keep as raw
+spans. Protobuf C++ reads a binary equivalent in 106 ns and 12 us, checking no
+required members or constants.
 
 MIT licensed; see LICENSE, and schemac.1 for the manual.
 
