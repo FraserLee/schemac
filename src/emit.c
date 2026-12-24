@@ -434,7 +434,6 @@ static void emit_union(E *e, TypeId id)
     Type *t  = ir_at(e->ir, id);
     Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
-    emit_doc(e, t->doc, "");
     // Tag 0 is no branch at all, so a zeroed value reads as undecided rather
     // than as the first branch -- which the encoder would then write out by
     // reading a member that was never filled in.
@@ -446,6 +445,8 @@ static void emit_union(E *e, TypeId id)
                schemac_screaming(e->a, t->un.variants[i].cname));
     sb_cstr(&e->b, "};\n\n");
 
+    // The description is of the value, not of its tag.
+    emit_doc(e, t->doc, "");
     emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n    enum %SKind kind;\n    union {\n",
            t->name, t->name);
