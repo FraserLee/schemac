@@ -318,7 +318,7 @@ SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d) {
             r += 4;
             // Preserve \u0000 as six bytes so C strings round-trip without truncation.
             if (cp == 0) {
-                memcpy(w, r - 6, 6); // w is at or before the backslash
+                memmove(w, r - 6, 6); // w is at or before the backslash
                 w += 6;
                 break;
             }
