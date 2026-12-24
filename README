@@ -85,22 +85,29 @@ Apple M4 Pro, clang 17, -O2 -DNDEBUG. Decoding into typed, schema-checked
 structs, against libraries filling comparable fields. Minimum per decode over
 1000 interleaved rounds measuring process CPU time, two full runs.
 
-    225 B tools/call           ns      64.6 KB tools/list      us
-    ours, validating          272      ours, validating      64.9
-    ours, trusted             214      ours, trusted         55.6
-    yyjson in-situ + struct    72      yyjson in-situ         24.0
-    simdjson On-Demand         89      simdjson On-Demand     18.9
-    cJSON + struct            525      cJSON                   147
+    filling comparable fields     225 B, ns    64.6 KB, us
+    ours, validating                    257           63.5
+    ours, trusted                       214           53.5
+    yyjson in-situ + struct              73           23.5
+    simdjson On-Demand + struct           88           18.9
+    cJSON + struct                      511            145
 
-So: 2.6x slower than yyjson on a large document, 3.6x on a small one, and
-about 2x faster than cJSON. simdjson is 3x faster again.
+So: 2.7x slower than yyjson on a large document and 3.5x on a small one,
+3x slower than simdjson On-Demand, and about 2x faster than cJSON. Turning
+validation off saves 16-18%; it skips checks, not a walk.
 
 The gap is that the input is read twice, a byte at a time -- a structural scan
 and then the parse -- in both builds. The scan exists so arrays are sized
 exactly once, with no growth and no reallocation; the alternative trades that
 walk for copies. It is a design choice, and the per-byte speed of each walk is
-a separate implementation matter: our scan alone costs about 38 us where
-yyjson validates and builds a whole DOM in 18.
+a separate implementation matter: the scan is around 59% of a validating
+decode, where yyjson validates and builds an entire DOM in 18 us.
+
+The one thing not worth hand-optimising was key matching. Dispatch is on the
+least that separates the keys a schema permits -- a length and one byte, which
+suffices for every object in the MCP spec -- and when validation is on, the
+rest of the key is confirmed with memcmp against a literal, which clang folds
+into a single load and compare with no call.
 
 What is actually in place is strings and base64, which are unescaped and
 decoded inside the caller's buffer with no copies. Open objects kept for
