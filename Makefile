@@ -81,7 +81,7 @@ gallery: $(GALLERY)
 H ?= build/examples/point.h
 .PHONY: types
 types: $(H)
-	@awk '/^\/\/ --- types/{p=1} /^\/\/ Runtime for generated/{p=0} p' $(H)
+	@awk '/^\/\/ --- types/{p=1} /^\/\* The runtime below/{p=0} p' $(H)
 
 build/examples/%.h: schemas/examples/%.json build/schemac
 	@mkdir -p build/examples
