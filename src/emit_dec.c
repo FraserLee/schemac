@@ -90,41 +90,46 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         return;
     case T_INT:
     case T_NUM: {
-        const char *reader = t->kind == T_NUM ? "f64"
-                           : (t->num.repr == NUM_U32 || t->num.repr == NUM_U64)
-                               ? "u64" : "i64";
+        bool        is_u   = t->num.repr == NUM_U32 || t->num.repr == NUM_U64;
+        bool        is32   = t->num.repr == NUM_I32;
+        const char *reader = t->kind == T_NUM ? "f64" : is_u ? "u64" : "i64";
+        Str         at     = lv;
         if (narrow(t)) {
-            bool is32 = t->num.repr == NUM_I32;
             sb_fmt(d->b, "%s%s wide = %S_%s(d);\n", ind,
                    is32 ? "int64_t" : "uint64_t", d->fn, reader);
-            sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-            if (is32)
-                sb_fmt(d->b, "%sif (wide < INT32_MIN || wide > INT32_MAX)"
-                             " %S_FAIL(d->p, %S_ERR_RANGE);\n",
-                       ind, d->mac, d->screaming);
-            else
-                sb_fmt(d->b, "%sif (wide > UINT32_MAX)"
-                             " %S_FAIL(d->p, %S_ERR_RANGE);\n",
-                       ind, d->mac, d->screaming);
-            sb_cstr(d->b, "#endif\n");
+            at = S("wide");
+        } else {
+            // The readers return the member's type, except for float.
+            sb_fmt(d->b, "%s%S = %s%S_%s(d);\n", ind, lv,
+                   t->num.repr == NUM_F32 ? "(float)" : "", d->fn, reader);
+        }
+
+        // A narrowed read checks the type's own range where no bound is tighter.
+        const char *lo_lim = narrow(t) && is32 ? "INT32_MIN" : nullptr;
+        const char *hi_lim = !narrow(t) ? nullptr : is32 ? "INT32_MAX" : "UINT32_MAX";
+        double      top    = is32 ? INT32_MAX : UINT32_MAX;
+        bool lo = t->num.has_min && !(is_u && t->num.min <= 0) &&
+                  !(lo_lim && t->num.min < INT32_MIN);
+        bool hi = t->num.has_max && !(hi_lim && t->num.max > top);
+        Sb   c  = sb_new(d->a);
+        if (lo && hi && t->num.min == t->num.max) {
+            sb_fmt(&c, "%S != %f", at, t->num.min);
+        } else {
+            if (lo)          sb_fmt(&c, "%S < %f", at, t->num.min);
+            else if (lo_lim) sb_fmt(&c, "%S < %s", at, lo_lim);
+            if (c.len && (hi || hi_lim)) sb_cstr(&c, " || ");
+            if (hi)          sb_fmt(&c, "%S > %f", at, t->num.max);
+            else if (hi_lim) sb_fmt(&c, "%S > %s", at, hi_lim);
+        }
+        if (c.len)
+            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (%S) %S_FAIL(d->p, %S_ERR_RANGE);\n"
+                         "#endif\n",
+                   ind, sb_done(&c, d->a), d->mac, d->screaming);
+
+        if (narrow(t)) {
             sb_fmt(d->b, "%s%S = (", ind, lv);
             schemac_emit_ref(d->ir, d->b, id, d->prefix, ind);
             sb_cstr(d->b, ")wide;\n");
-        } else {
-            sb_fmt(d->b, "%s%S = (", ind, lv);
-            schemac_emit_ref(d->ir, d->b, id, d->prefix, ind);
-            sb_fmt(d->b, ")%S_%s(d);\n", d->fn, reader);
-        }
-
-        if (t->num.has_min || t->num.has_max) {
-            sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-            if (t->num.has_min)
-                sb_fmt(d->b, "%s    if (%S < %f) %S_FAIL(d->p, %S_ERR_RANGE);\n",
-                       ind, lv, t->num.min, d->mac, d->screaming);
-            if (t->num.has_max)
-                sb_fmt(d->b, "%s    if (%S > %f) %S_FAIL(d->p, %S_ERR_RANGE);\n",
-                       ind, lv, t->num.max, d->mac, d->screaming);
-            sb_cstr(d->b, "#endif\n");
         }
         return;
     }

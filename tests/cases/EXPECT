@@ -17,7 +17,7 @@
 #
 # A `bug:` prefix means the row pins behaviour that is wrong. The row exists so
 # that fixing the bug fails the suite loudly: flip the row, do not delete it.
-# Eighteen of the fifty-one rows carry it, which is the point of a corpus run.
+# Seventeen of the fifty-one rows carry it, which is the point of a corpus run.
 #
 # <evidence> is a substring and never a whole message, so that the position,
 # the source line and the note around it can be reworded without touching the
@@ -58,7 +58,7 @@ bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subsch
 # compiles, which is the contrast if anyone fixes it.
 
 bug:nocc    null-required-in-inline-object    no member named 'is_null'
-bug:warn    int32-format-vs-maximum           always false
+clean       int32-format-vs-maximum
 bug:warn    empty-struct                      empty struct is a GNU extension
 
 # --- the header compiles and there is nothing in it to call -------------------
