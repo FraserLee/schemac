@@ -1,5 +1,7 @@
 #include "ir.h"
 
+#include "diag.h"
+
 #include <string.h>
 
 // How eagerly a shared subschema gets hoisted out of its use site and given a
@@ -75,16 +77,16 @@ void ir_intern(Ir *ir, Str canonical, TypeId id)
     *s = (DedupSlot){h, canonical, id};
 }
 
-void ir_add_alias(Ir *ir, TypeId id, Str name)
+void ir_add_alias(Ir *ir, TypeId id, Str name, const char *at)
 {
     Type *t = ir_at(ir, id);
     for (int32_t i = 0; i < t->n_aliases; i++)
-        if (str_eq(t->aliases[i], name)) return;
+        if (str_eq(t->aliases[i].name, name)) return;
     // Aliases are few -- a handful across a whole schema -- so a fresh copy per
     // addition costs less than carrying a capacity around.
-    Str *grown = New(ir->a, Str, t->n_aliases + 1);
+    Alias *grown = New(ir->a, Alias, t->n_aliases + 1);
     for (int32_t i = 0; i < t->n_aliases; i++) grown[i] = t->aliases[i];
-    grown[t->n_aliases] = name;
+    grown[t->n_aliases] = (Alias){name, at};
     t->aliases = grown;
     t->n_aliases++;
 }
@@ -375,7 +377,7 @@ static bool name_taken(const Ir *ir, Str name, TypeId except)
         if (i == except) continue;
         if (same_ident(ir->types[i].name, name)) return true;
         for (int32_t k = 0; k < ir->types[i].n_aliases; k++)
-            if (same_ident(ir->types[i].aliases[k], name)) return true;
+            if (same_ident(ir->types[i].aliases[k].name, name)) return true;
 
         // A union also spells <name>Kind, which is a type of its own and can
         // land on a struct called that, in either direction.
@@ -551,14 +553,14 @@ void ir_assign_names(Ir *ir)
             if (!u->is_def || u->name.n == 0) continue;
             for (int32_t x = 0; x <= t->n_aliases; x++)
                 for (int32_t y = 0; y <= u->n_aliases; y++) {
-                    Str nx = x ? t->aliases[x - 1] : t->name;
-                    if (!same_ident(nx, y ? u->aliases[y - 1] : u->name)) continue;
-                    die("definitions %.*s and %.*s both answer to %.*s, give or "
-                        "take case and underscores, and one C name reaches one "
-                        "type",
-                        (int)t->path.n, t->path.p,
-                        (int)u->path.n, u->path.p,
-                        (int)nx.n, nx.p);
+                    Alias a = x ? t->aliases[x - 1] : (Alias){t->name, t->at};
+                    Alias b = y ? u->aliases[y - 1] : (Alias){u->name, u->at};
+                    if (!same_ident(a.name, b.name)) continue;
+                    Sb m = diag_msg();
+                    sb_fmt(&m, "definitions %S and %S both answer to %S, give or "
+                               "take case and underscores, and one C name "
+                               "reaches one type", t->path, u->path, a.name);
+                    diag_die(diag_at(b.at), &m, (Str){0});
                 }
         }
     }
@@ -573,10 +575,11 @@ void ir_assign_names(Ir *ir)
         for (TypeId j = 1; j < (TypeId)ir->n; j++) {
             if (j == id || !ir->types[j].is_def) continue;
             if (!same_ident(ir->types[j].name, kind)) continue;
-            die("definition %.*s is a union, so it also spells %.*s, which "
-                "definition %.*s already claims",
-                (int)t->path.n, t->path.p, (int)kind.n, kind.p,
-                (int)ir->types[j].path.n, ir->types[j].path.p);
+            Sb m = diag_msg();
+            sb_fmt(&m, "definition %S is a union, so it also spells %S, which "
+                       "definition %S already claims",
+                   t->path, kind, ir->types[j].path);
+            diag_die(diag_at(ir->types[j].at), &m, (Str){0});
         }
     }
 
@@ -622,7 +625,7 @@ void ir_dump(Ir *ir, Sb *b)
         sb_fmt(b, "#%d %s", (int)id, kind_name(t->kind));
         if (t->name.n)  sb_fmt(b, " %S", t->name);
         for (int32_t i = 0; i < t->n_aliases; i++)
-            sb_fmt(b, " = %S", t->aliases[i]);
+            sb_fmt(b, " = %S", t->aliases[i].name);
         if (t->is_def)  sb_cstr(b, " [def]");
         if (t->in_cycle)sb_cstr(b, " [cyclic]");
         sb_fmt(b, " uses=%d", t->uses);

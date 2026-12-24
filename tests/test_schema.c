@@ -28,7 +28,7 @@ static TypeId by_name(Ir *ir, const char *name)
     for (TypeId i = 1; i < (TypeId)ir->n; i++) {
         if (str_eq(ir->types[i].name, str_from(name))) return i;
         for (int32_t k = 0; k < ir->types[i].n_aliases; k++)
-            if (str_eq(ir->types[i].aliases[k], str_from(name))) return i;
+            if (str_eq(ir->types[i].aliases[k].name, str_from(name))) return i;
     }
     die("test looked for type %s, which the lowering did not produce", name);
 }
@@ -120,7 +120,7 @@ static void test_dedup_and_uses(Arena *a)
     // names: the second becomes an alias rather than a duplicate struct.
     CHECK(by_name(&ir, "TBis") == by_name(&ir, "TB"));
     CHECK(ir_at(&ir, by_name(&ir, "TB"))->n_aliases == 1);
-    CHECK(str_eq(ir_at(&ir, by_name(&ir, "TB"))->aliases[0], S("TBis")));
+    CHECK(str_eq(ir_at(&ir, by_name(&ir, "TB"))->aliases[0].name, S("TBis")));
 }
 
 static void test_cycles(Arena *a)

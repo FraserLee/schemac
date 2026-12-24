@@ -1204,12 +1204,14 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
             // appearing earlier.
             if (t->name.n == 0) {
                 t->name = cname;
+                t->at   = name.p;
             } else if (!str_eq(t->name, cname)) {
                 if (str_eq(path, t->path)) {
-                    ir_add_alias(ir, id, t->name);
+                    ir_add_alias(ir, id, t->name, t->at);
                     t->name = cname;
+                    t->at   = name.p;
                 } else {
-                    ir_add_alias(ir, id, cname);
+                    ir_add_alias(ir, id, cname, name.p);
                 }
             }
         }

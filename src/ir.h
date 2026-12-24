@@ -38,6 +38,13 @@ typedef enum : uint8_t {
     NUM_F32,
 } NumRepr;
 
+// A definition's C name, with the document byte its key starts at. Only a
+// diagnostic reads `at`; it is what diag_at wants to place a caret.
+typedef struct {
+    Str         name;
+    const char *at;
+} Alias;
+
 typedef struct {
     Str     json; // key as it appears in the document
     Str     cname; // sanitised C identifier
@@ -75,13 +82,15 @@ typedef struct {
     Str       name; // C type name; empty while inline
     Str       doc;
     Str       path; // where it was first found
+    const char *at; // the document byte that path's last key starts at
     int32_t   uses; // how many places reference it
     bool      is_def; // came from $defs, so always named
     bool      in_cycle; // must be named: cannot nest forever
     bool      must_name; // an array element or map value, so never nested
 
-    // Definition names that lowered to this same type, emitted as typedefs.
-    Str      *aliases;
+    // Another definition's name for this same type, kept with where it was
+    // written so a collision between two of them can be placed.
+    Alias    *aliases;
     int32_t   n_aliases;
 
     union {
@@ -169,7 +178,7 @@ void    ir_mark_cycles (Ir *ir);
 // inline at their single use site. Must run after ir_mark_cycles.
 void    ir_assign_names (Ir *ir);
 
-void    ir_add_alias (Ir *ir, TypeId id, Str name);
+void    ir_add_alias (Ir *ir, TypeId id, Str name, const char *at);
 
 // Works out how each union is told apart and how each object's keys are
 // dispatched. Reports the unions it could not separate.

@@ -497,7 +497,7 @@ static void emit_aliases(E *e, const Type *t)
 {
     for (int32_t i = 0; i < t->n_aliases; i++)
         sb_fmt(&e->b, "// %S: another $defs name for this same type.\n",
-               t->aliases[i]);
+               t->aliases[i].name);
 }
 
 // A bank of one-bit bools rather than a word of flags behind macros: a bitfield
