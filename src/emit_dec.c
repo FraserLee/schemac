@@ -202,11 +202,9 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s    %S_byte(d, '[');\n", ind, d->fn);
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
-
+    sb_fmt(d->b, "%s        if (i) %S_byte(d, ',');\n", ind, d->fn);
     decode_into(d, t->arr.elem, fmt(d, "$v[i]", m, (Str){0}), fmt(d, "$        ", str_from(ind), (Str){0}).p);
-
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->fn);
-    sb_fmt(d->b, "%s        if (i + 1 < n) %S_byte(d, ',');\n", ind, d->fn);
     sb_fmt(d->b, "%s    }\n", ind);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s    %S_byte(d, ']');\n", ind, d->fn);
@@ -265,17 +263,15 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    %Sn = n;\n", ind, m);
     sb_fmt(d->b, "%s    %Sv = %S_NEW(d->perm, __typeof__(*%Sv), n);\n",
            ind, m, d->mac, m);
-    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '{');\n", ind, d->fn, d->fn);
+    sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
+    sb_fmt(d->b, "%s    %S_byte(d, '{');\n", ind, d->fn);
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
-    sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->fn);
+    sb_fmt(d->b, "%s        if (i) %S_byte(d, ',');\n", ind, d->fn);
     sb_fmt(d->b, "%s        %Sv[i].k = %S_str(d).p;\n", ind, m, d->fn);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s        %S_byte(d, ':');\n", ind, d->fn);
-
     decode_into(d, t->map.val, fmt(d, "$v[i].v", m, (Str){0}), fmt(d, "$        ", str_from(ind), (Str){0}).p);
-
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->fn);
-    sb_fmt(d->b, "%s        if (i + 1 < n) %S_byte(d, ',');\n", ind, d->fn);
     sb_fmt(d->b, "%s    }\n", ind);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s    %S_byte(d, '}');\n", ind, d->fn);
