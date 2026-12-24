@@ -36,8 +36,8 @@ static bool starts_value(char c)
            c == 't' || c == 'f' || c == 'n' || c == '[' || c == '{';
 }
 
-// How far the token at `i` runs. A container is measured only to the end of its
-// line: a caret under three megabytes of minified schema helps nobody, and one
+// How far the token at `i` runs. A container is measured only to its line's
+// end: a caret under three megabytes of minified schema helps nobody, and one
 // line is the most that ever gets quoted.
 static ptrdiff_t token_len(Str t, ptrdiff_t i)
 {
@@ -48,10 +48,10 @@ static ptrdiff_t token_len(Str t, ptrdiff_t i)
             if (t.p[j] == '\\') j++; // whatever follows, it closes nothing
             j++;
         }
-        return (j < t.n ? j + 1 : t.n) - i; // an unterminated one ends the text
+        return (j < t.n ? j + 1 : t.n) - i; // unterminated ends the text
     }
     if (c == '[' || c == '{') {
-        // Brackets nest properly, so counting one kind reaches the right close.
+        // Brackets nest, so counting one kind reaches the right close.
         char    close = c == '[' ? ']' : '}';
         int32_t depth = 0;
         for (ptrdiff_t j = i; j < t.n && t.p[j] != '\n'; j++) {
@@ -93,9 +93,9 @@ typedef struct {
     bool      value_slot;
 } Walk;
 
-// Reads `text` as far as `stop`, keeping the containers it is inside. Anything
-// it cannot read ends the walk: a decode that failed on malformed input stopped
-// in the same place, and guessing past that point would only invent a path.
+// Reads `text` as far as `stop`, keeping the containers it is inside.
+// Anything it cannot read ends the walk: a decode that failed on malformed
+// input stopped in the same place, and guessing past it would invent a path.
 static Walk walk_to(Str text, ptrdiff_t stop)
 {
     Walk      w    = {.tok = -1};
@@ -195,12 +195,12 @@ Where diag_at(const char *at)
     // is no document to place, and the message stands on its own.
     if (!d) return (Where){0};
 
-    Str  t   = d->pristine;
-    Walk w   = walk_to(t, at - d->live.p);
+    Str       t   = d->pristine;
+    Walk      w   = walk_to(t, at - d->live.p);
     ptrdiff_t tok = w.tok >= 0 ? w.tok : at - d->live.p;
 
-    // The caret's line is the token's, which need not be the offset's: a string
-    // can begin several lines earlier than the byte complained about.
+    // The caret's line is the token's, not the offset's: a string can begin
+    // several lines earlier than the byte complained about.
     ptrdiff_t bol = tok, eol = tok;
     while (bol > 0 && t.p[bol - 1] != '\n') bol--;
     while (eol < t.n && t.p[eol] != '\n') eol++;
@@ -265,16 +265,16 @@ enum { QUOTE = 78 }; // columns of the source line; a minified one is thousands
     if (to < line.n) fputs("...", stderr);
     fputc('\n', stderr);
 
-    // Tabs are copied through rather than counted, so the caret lands under the
-    // token whatever the reader's tab stops are.
+    // Tabs are copied through rather than counted, so the caret lands under
+    // the token whatever the reader's tab stops are.
     fputs("    ", stderr);
     if (from) fputs("   ", stderr);
     for (ptrdiff_t i = from; i < w.span; i++)
         fputc(line.p[i] == '\t' ? '\t' : ' ', stderr);
     ptrdiff_t carets = w.span_n ? w.span_n : 1;
     if (w.span + carets > to) carets = to - w.span;
-    for (ptrdiff_t i = 0; i < (carets < 1 ? 1 : carets); i++)
-        fputc('^', stderr);
+    if (carets < 1) carets = 1;
+    for (ptrdiff_t i = 0; i < carets; i++) fputc('^', stderr);
     fputc('\n', stderr);
 
     if (w.pointer.n > 1)
