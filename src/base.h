@@ -93,7 +93,6 @@ Str read_file (Arena *a, const char *path);
 
 // --- diagnostics -------------------------------------------------------------
 
-[[noreturn]] void die  (const char *fmt, ...);
-             void warn (const char *fmt, ...);
+[[noreturn]] void die(const char *fmt, ...);
 
 #endif
