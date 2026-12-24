@@ -117,6 +117,10 @@ struct Schemac__Dec {
     // Nonzero inside preserved regions; decoded values must not overwrite input.
     uint32_t               keep_depth;
 //#end
+
+    // The innermost object being decoded, which a chooser reads siblings from.
+    // Only headers with a union to choose keep it up to date.
+    struct SchemacRaw      obj;
 };
 
 // buf is modified during decoding and must outlive all decoded values.
@@ -242,6 +246,19 @@ SCHEMAC__API struct SchemacStr schemac__peek_tag(struct Schemac__Dec *d,
 SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
                                         const char *const *keys,
                                         const uint32_t *lens, uint32_t n);
+//#end
+//#opt schemac__extent
+// The bounds of the container at the cursor, opening and closing bracket
+// included. The cursor does not move.
+SCHEMAC__API struct SchemacRaw schemac__extent(struct Schemac__Dec *d);
+//#end
+//#opt schemac_member
+// The raw value of a member of the object a chooser was called from, found
+// whatever order the members arrive in, or an empty span when it is absent.
+// Reads no tables, so it cannot disturb the decode it interrupts. Keys are
+// compared as written: an escaped key will not match.
+SCHEMAC__API struct SchemacRaw schemac_member(struct Schemac__Dec *d,
+                                             const char *key, uint32_t key_n);
 //#end
 //#opt schemac__bits
 // How many of these bits are set, for ranking branches by the keys they

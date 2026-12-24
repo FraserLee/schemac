@@ -186,14 +186,25 @@ static char *schemac__lit_end(char *p, char *end, const char *lit, size_t n)
     return p + n;
 }
 
-// Double a full scanner table in scratch. Old storage remains until the arena
-// resets; all reads use the current pointers in d.
-static void *schemac__grow_table(struct SchemacArena *a, const void *old,
+// Double a full scanner table in scratch. A table is normally the newest thing
+// in the arena, so doubling takes the bytes that follow it and the entries stay
+// put; otherwise the table moves and all reads use the current pointers in d.
+static void *schemac__grow_table(struct SchemacArena *a, void *old,
                                  uint32_t *cap, size_t size, size_t align)
 {
-    uint32_t n = *cap ? *cap * 2 : 16; // ordinary traffic never grows past 16
-    void    *p = schemac__alloc(a, size, align, n);
-    if (*cap) memcpy(p, old, *cap * size);
+    uint32_t n    = *cap ? *cap * 2 : 16;
+    size_t   have = (size_t)*cap * size;
+
+    // sizeof is a multiple of alignof, so the second half needs no padding.
+    if (have && (char *)old + have == a->beg
+        && have <= (size_t)(a->end - a->beg)) {
+        a->beg += have;
+        *cap = n;
+        return old;
+    }
+
+    void *p = schemac__alloc(a, size, align, n);
+    if (have) memcpy(p, old, have);
     *cap = n;
     return p;
 }
@@ -701,6 +712,82 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
     }
     schemac__release(d, m);
     return seen;
+}
+//#end
+
+//#opt schemac__extent
+SCHEMAC__API struct SchemacRaw schemac__extent(struct Schemac__Dec *d)
+{
+    schemac__ws(d);
+    struct Schemac__Count *c = schemac__container(d);
+    return (struct SchemacRaw){d->base + c->at, c->end - c->at};
+}
+//#end
+
+//#opt schemac_member
+// Step over one value using no table: a chooser's lookup must not touch the
+// scanner that the decode it interrupted is still reading.
+static const char *schemac__span_value(const char *p, const char *end)
+{
+    p = schemac__ws_end((char *)p, (char *)end);
+    if (p >= end) return p;
+
+    if (*p == '{' || *p == '[') {
+        int32_t depth = 0;
+        while (p < end) {
+            if (*p == '"') {
+                p = schemac__str_end((char *)p, (char *)end);
+                continue;
+            }
+            if (*p == '{' || *p == '[') depth++;
+            if (*p == '}' || *p == ']') {
+                if (--depth == 0) return p + 1;
+            }
+            p++;
+        }
+        return p;
+    }
+
+    switch (*p) {
+    case '"': return schemac__str_end((char *)p, (char *)end);
+    case 't': return schemac__lit_end((char *)p, (char *)end, "true", 4);
+    case 'f': return schemac__lit_end((char *)p, (char *)end, "false", 5);
+    case 'n': return schemac__lit_end((char *)p, (char *)end, "null", 4);
+    default:  return schemac__num_end((char *)p, (char *)end);
+    }
+}
+
+SCHEMAC__API struct SchemacRaw schemac_member(struct Schemac__Dec *d,
+                                             const char *key, uint32_t key_n)
+{
+    struct SchemacRaw found = {};
+    if (!d->obj.n) return found;
+
+    const char *p = d->obj.p, *end = d->obj.p + d->obj.n;
+    p = schemac__ws_end((char *)p, (char *)end);
+    if (p >= end || *p != '{') return found;
+    p++;
+
+    while (p < end) {
+        p = schemac__ws_end((char *)p, (char *)end);
+        if (p >= end || *p != '"') break;
+
+        const char *k = p + 1;
+        p = schemac__str_end((char *)p, (char *)end);
+        uint32_t kn = (uint32_t)(p - k - 1); // the closing quote is not the key
+
+        p = schemac__ws_end((char *)p, (char *)end);
+        if (p < end && *p == ':') p++;
+        const char *v = schemac__ws_end((char *)p, (char *)end);
+        p = schemac__span_value(v, end);
+
+        if (kn == key_n && memcmp(k, key, key_n) == 0)
+            return (struct SchemacRaw){v, (uint32_t)(p - v)};
+
+        p = schemac__ws_end((char *)p, (char *)end);
+        if (p < end && *p == ',') p++;
+    }
+    return found;
 }
 //#end
 

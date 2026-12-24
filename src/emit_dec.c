@@ -7,7 +7,10 @@ typedef struct {
     Ir    *ir;
     Arena *a;
     Sb    *b;
-    Str    prefix, tag, screaming, fn, mac, ty;
+    Str    prefix, tag, screaming, fn, mac, ty, lower;
+    // Whether any union here can be chosen, and so whether objects must note
+    // themselves for a chooser to read siblings from.
+    bool   choosers;
     // Number labels per emission because a function can inline the same type twice.
     int32_t label;
 } D;
@@ -289,6 +292,12 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    uint64_t seen[%d] = {0};\n#endif\n",
                ind, seen_words);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
+    // Note the object that a chooser below here reads siblings from, and put
+    // the enclosing one back on the way out.
+    if (d->choosers) {
+        sb_fmt(d->b, "%s    struct %SRaw outer = d->obj;\n", ind, d->prefix);
+        sb_fmt(d->b, "%s    d->obj = %S_extent(d);\n", ind, d->fn);
+    }
     sb_fmt(d->b, "%s    %S_byte(d, '{');\n", ind, d->fn);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s    while (d->p < d->end && *d->p != '}') {\n", ind);
@@ -418,6 +427,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_cstr(d->b, "#endif\n");
     }
     if (t->st.keep_raw) sb_fmt(d->b, "%s    %S_keep_end(d);\n", ind, d->fn);
+    if (d->choosers) sb_fmt(d->b, "%s    d->obj = outer;\n", ind);
     sb_fmt(d->b, "%s}\n", ind);
 }
 
@@ -641,11 +651,18 @@ static void emit_chooser(D *d, TypeId id, Str lv, const char *ind, Str chooser)
     Type *t    = ir_at(d->ir, id);
     Str   deep = fmt(d, "$        ", str_from(ind), (Str){0});
 
+    // Naming the helper here is also what keeps it in the header: the runtime
+    // emits only what the generated code refers to.
+    sb_fmt(d->b, "%s// %S(span, d) names the branch. The span is this value's\n"
+                 "%s// bytes; %S_member(d, \"k\", 1) reads a sibling of it.\n",
+           ind, chooser, ind, d->lower);
     sb_fmt(d->b, "%s{\n", ind);
     sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
     sb_fmt(d->b, "%s    struct %SRaw span = %S_raw(d);\n", ind, d->prefix, d->fn);
+    // A chooser deciding from a sibling has no use for the span itself.
+    sb_fmt(d->b, "%s    (void)span;\n", ind);
     sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
-    sb_fmt(d->b, "%s    switch (%S(span)) {\n", ind, chooser);
+    sb_fmt(d->b, "%s    switch (%S(span, d)) {\n", ind, chooser);
     for (int32_t i = 0; i < t->un.n; i++) {
         sb_fmt(d->b, "%s    case %S%S_%S:\n", ind, d->tag,
                schemac_screaming(d->a, schemac_bare(d->ir, t->name)),
@@ -695,8 +712,10 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind,
                d->ty, d->fn);
         sb_fmt(d->b, "%s    struct %SRaw span = %S_raw(d);\n", ind, d->prefix, d->fn);
+    // A chooser deciding from a sibling has no use for the span itself.
+    sb_fmt(d->b, "%s    (void)span;\n", ind);
         sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
-        sb_fmt(d->b, "%s    switch (%S(span)) {\n", ind, chooser);
+        sb_fmt(d->b, "%s    switch (%S(span, d)) {\n", ind, chooser);
         for (int32_t i = 0; i < t->un.n; i++) {
             sb_fmt(d->b, "%s    case %S%S_%S:\n", ind, d->tag,
                    schemac_screaming(d->a, schemac_bare(d->ir, t->name)),
@@ -807,7 +826,15 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b)
     D     d  = {
         .ir = ir, .a = a, .b = b, .prefix = nm.prefix, .tag = nm.tag,
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
+        .lower = nm.lower,
     };
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        const Type *t = &ir->types[id];
+        if (t->kind == T_UNION &&
+            (t->un.disc == DISC_BEST || t->un.disc == DISC_NONE))
+            d.choosers = true;
+    }
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];

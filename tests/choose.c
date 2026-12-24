@@ -1,7 +1,9 @@
-// Select ambiguous response branches using the pending request.
+// Overrule the ranking of a response's branches using the pending request.
 // Declare the callback before the header; define it after the branch constants.
+// This union is decoded on its own, with no object around it, so there is no
+// sibling to read and the decision comes from the caller's own state.
 int choose_server_result(const char *span, unsigned n);
-#define MCP_CHOOSE_SERVER_RESULT(span) choose_server_result((span).p, (span).n)
+#define MCP_CHOOSE_SERVER_RESULT(span, d) choose_server_result((span).p, (span).n)
 
 #define MCP_IMPLEMENTATION
 #include "mcp.h"
