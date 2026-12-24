@@ -217,7 +217,7 @@ Apple clang 17.0.0; Node 26.5.0; rustc 1.97.1; CPython 3.14.6; Go 1.26.4.
 
 ```text
                  load time  222B parse  60KB parse  peak             output
-schemac             1.6 ms    140 ns       34 us    36 KB  schema-typed | C structs
+schemac             1.6 ms    140 ns       34 us    24 KB  schema-typed | C structs
 datamodel-codegen   110 ms   1800 ns      170 us   320 KB  schema-typed | pydantic models
 go-jsonschema       4.6 ms   7600 ns     2200 us  1100 KB  schema-typed | Go structs
 quicktype           1.7 ms   2000 ns      180 us   190 KB       partial | C (cJSON data)
