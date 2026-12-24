@@ -44,44 +44,17 @@ extern "C" {
    schema never reaches. */
 #define JS__API [[maybe_unused]] static
 
-// The spans a decoded value is built out of. Split from the rest of the runtime
-// because the schema's own types are spelled in terms of these, and the
-// generator emits those first -- a reader opens the header for the types.
 #ifndef JS_VALUES_H
 #define JS_VALUES_H
 
 #include <stdint.h>
 
-// Handed to every entry point, and defined with the rest of the runtime, below
-// the schema's types. A pointer to it is all a declaration needs.
+// Handed to every entry point; a pointer to it is all a declaration needs.
 struct JsArena;
 
-// --- values ------------------------------------------------------------------
-//
-// A null pointer means the member was not in the document; a non-null one with
-// nothing behind it means it was there and empty. Every span works this way --
-// a string, a byte array, a raw region, an array, a map -- which is why none of
-// them carries a presence bit. The encoder reads the same invariant back: an
-// optional member with a null pointer is left out, and a required one with a
-// null pointer is a bug rather than an empty value.
-//
-// A decode zeroes every byte of the struct it writes into, padding included, so
-// a struct that holds nothing compares equal to a zeroed one.
-//
-// A JSON string member is a plain `const char *`. The decoder unescapes in
-// place and writes the terminator over the closing quote, so `"add"` goes in as
-// a literal and comes back out as one, with no length to carry. Inside a region
-// kept for a lossless echo it goes to perm instead, because there the input has
-// to survive as it arrived -- see js_keep.
-//
-// That leaves one escape undecoded: \u0000 stays as its six characters. A NUL
-// in the middle of the bytes would end the string early for every reader, so
-// those six pass straight back out instead and the document round-trips.
-// \u0000 is the only route to U+0000 in a JSON string -- a raw control byte is
-// invalid and refused -- so this is the whole of the exception.
-
 // Points into the input buffer, which the decoder rewrote in place. p[n] is
-// always '\0'.
+// always '\0'. A null p is a member the document did not carry, an empty one a
+// member that arrived empty -- which is why no span carries a presence bit.
 struct JsStr { char *p; uint32_t n; };
 // Base64 in the document, bytes here. Binary, so it holds NULs legitimately and
 // keeps its length.
@@ -893,12 +866,7 @@ static char *js__str_end(char *p, char *end, bool *escaped)
         return end;
     }
     p++;
-    for (;;) {
-        p = (char *)js__run_end(p, end, JS_VALIDATE);
-        if (p >= end) {
-            JS__FAIL(p, JS_ERR_SYNTAX);
-            return end;
-        }
+    while ((p = (char *)js__run_end(p, end, JS_VALIDATE)) < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"') return p + 1;
         if (c == '\\') {
@@ -908,6 +876,8 @@ static char *js__str_end(char *p, char *end, bool *escaped)
         }
         p = js__utf8_end(p, end);
     }
+    JS__FAIL(p, JS_ERR_SYNTAX);
+    return end;
 }
 
 // The end of a JSON number, held to the grammar: no leading zero, no bare
@@ -1219,60 +1189,43 @@ JS__API struct JsStr js_str(struct Js__Dec *d)
     if (d->keep_depth) return js__str_kept(d);
     js_byte(d, '"');
 
+    char *end = d->end; // nothing below moves it, and the scan reads it often
     char *start = d->p, *w = d->p, *r = d->p;
-    for (;;) {
+    while (1) {
         // Clean runs are the overwhelming majority, so move them in one go and
         // only decode at a backslash.
         char *run = r;
-        for (;;) {
-            r = (char *)js__run_end(r, d->end, JS_VALIDATE);
-            if (r >= d->end) break;
+        while ((r = (char *)js__run_end(r, end, JS_VALIDATE)) < end) {
             unsigned char c = (unsigned char)*r;
             if (c == '"' || c == '\\') break;
-            r = js__utf8_end(r, d->end); // a control byte, or multi-byte
+            r = js__utf8_end(r, end); // a control byte, or multi-byte
         }
         if (r > run) {
             if (w != run) memmove(w, run, (size_t)(r - run));
             w += r - run;
         }
-        if (r >= d->end) {
+        if (r >= end) {
             JS__FAIL(r, JS_ERR_SYNTAX);
             return (struct JsStr){};
         }
         if (*r == '"') break;
 
         r++; // past the backslash
-        if (r >= d->end) {
+        if (r >= end) {
             JS__FAIL(r, JS_ERR_SYNTAX);
             return (struct JsStr){};
         }
         switch (*r++) {
-        case '"':
-            *w++ = '"';
-            break;
-        case '\\':
-            *w++ = '\\';
-            break;
-        case '/':
-            *w++ = '/';
-            break;
-        case 'b':
-            *w++ = '\b';
-            break;
-        case 'f':
-            *w++ = '\f';
-            break;
-        case 'n':
-            *w++ = '\n';
-            break;
-        case 'r':
-            *w++ = '\r';
-            break;
-        case 't':
-            *w++ = '\t';
-            break;
+        case '"':  *w++ = '"';  break;
+        case '\\': *w++ = '\\'; break;
+        case '/':  *w++ = '/';  break;
+        case 'b':  *w++ = '\b'; break;
+        case 'f':  *w++ = '\f'; break;
+        case 'n':  *w++ = '\n'; break;
+        case 'r':  *w++ = '\r'; break;
+        case 't':  *w++ = '\t'; break;
         case 'u': {
-            if (r + 4 > d->end) {
+            if (r + 4 > end) {
                 JS__FAIL(r, JS_ERR_SYNTAX);
                 return (struct JsStr){};
             }
@@ -1290,7 +1243,7 @@ JS__API struct JsStr js_str(struct Js__Dec *d)
                 break;
             }
             if (cp >= 0xD800 && cp <= 0xDBFF) {
-                if (r + 6 > d->end || r[0] != '\\' || r[1] != 'u') {
+                if (r + 6 > end || r[0] != '\\' || r[1] != 'u') {
                     JS__FAIL(r, JS_ERR_UTF8);
                     return (struct JsStr){};
                 }
@@ -1538,21 +1491,11 @@ JS__API void js_skip(struct Js__Dec *d)
         if (c) d->p = d->base + c->end;
         return;
     }
-    case '"':
-        js__skip_string(d);
-        return;
-    case 't':
-        d->p = js__lit_end(d->p, d->end, "true", 4);
-        return;
-    case 'f':
-        d->p = js__lit_end(d->p, d->end, "false", 5);
-        return;
-    case 'n':
-        d->p = js__lit_end(d->p, d->end, "null", 4);
-        return;
-    default:
-        d->p = js__num_end(d->p, d->end);
-        return;
+    case '"': js__skip_string(d);                           return;
+    case 't': d->p = js__lit_end(d->p, d->end, "true", 4);  return;
+    case 'f': d->p = js__lit_end(d->p, d->end, "false", 5); return;
+    case 'n': d->p = js__lit_end(d->p, d->end, "null", 4);  return;
+    default:  d->p = js__num_end(d->p, d->end);             return;
     }
 }
 
@@ -1675,27 +1618,13 @@ static int js__nul_escape(const char *s)
 static void js__esc_one(struct Js__Enc *e, char c)
 {
     switch (c) {
-    case '"':
-        js_put(e, "\\\"", 2);
-        return;
-    case '\\':
-        js_put(e, "\\\\", 2);
-        return;
-    case '\b':
-        js_put(e, "\\b", 2);
-        return;
-    case '\f':
-        js_put(e, "\\f", 2);
-        return;
-    case '\n':
-        js_put(e, "\\n", 2);
-        return;
-    case '\r':
-        js_put(e, "\\r", 2);
-        return;
-    case '\t':
-        js_put(e, "\\t", 2);
-        return;
+    case '"':  js_put(e, "\\\"", 2); return;
+    case '\\': js_put(e, "\\\\", 2); return;
+    case '\b': js_put(e, "\\b", 2);  return;
+    case '\f': js_put(e, "\\f", 2);  return;
+    case '\n': js_put(e, "\\n", 2);  return;
+    case '\r': js_put(e, "\\r", 2);  return;
+    case '\t': js_put(e, "\\t", 2);  return;
     default: {
         static const char hex[] = "0123456789abcdef";
         char u[6] = {'\\', 'u', '0', '0', hex[(unsigned char)c >> 4],
@@ -1833,7 +1762,7 @@ static void js__check_span(struct JsRaw r)
     int         depth = 0;
     int         done = 0;
 
-    for (;;) {
+    while (1) {
         while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
 
         if (depth == 0 && done) {
@@ -1934,7 +1863,7 @@ JS__API void js_enc_raw_except(struct Js__Enc *e,
     if (p >= end || *p != '{') return; // not an object: nothing to merge
     p++;
 
-    for (;;) {
+    while (1) {
         while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
         if (p >= end || *p == '}') return;
 

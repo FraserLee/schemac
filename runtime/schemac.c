@@ -193,12 +193,7 @@ static char *schemac__str_end(char *p, char *end, bool *escaped)
         return end;
     }
     p++;
-    for (;;) {
-        p = (char *)schemac__run_end(p, end, SCHEMAC_VALIDATE);
-        if (p >= end) {
-            SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-            return end;
-        }
+    while ((p = (char *)schemac__run_end(p, end, SCHEMAC_VALIDATE)) < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"') return p + 1;
         if (c == '\\') {
@@ -208,6 +203,8 @@ static char *schemac__str_end(char *p, char *end, bool *escaped)
         }
         p = schemac__utf8_end(p, end);
     }
+    SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+    return end;
 }
 
 // The end of a JSON number, held to the grammar: no leading zero, no bare
@@ -519,60 +516,43 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
     if (d->keep_depth) return schemac__str_kept(d);
     schemac_byte(d, '"');
 
+    char *end = d->end; // nothing below moves it, and the scan reads it often
     char *start = d->p, *w = d->p, *r = d->p;
-    for (;;) {
+    while (1) {
         // Clean runs are the overwhelming majority, so move them in one go and
         // only decode at a backslash.
         char *run = r;
-        for (;;) {
-            r = (char *)schemac__run_end(r, d->end, SCHEMAC_VALIDATE);
-            if (r >= d->end) break;
+        while ((r = (char *)schemac__run_end(r, end, SCHEMAC_VALIDATE)) < end) {
             unsigned char c = (unsigned char)*r;
             if (c == '"' || c == '\\') break;
-            r = schemac__utf8_end(r, d->end); // a control byte, or multi-byte
+            r = schemac__utf8_end(r, end); // a control byte, or multi-byte
         }
         if (r > run) {
             if (w != run) memmove(w, run, (size_t)(r - run));
             w += r - run;
         }
-        if (r >= d->end) {
+        if (r >= end) {
             SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
             return (struct SchemacStr){};
         }
         if (*r == '"') break;
 
         r++; // past the backslash
-        if (r >= d->end) {
+        if (r >= end) {
             SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
             return (struct SchemacStr){};
         }
         switch (*r++) {
-        case '"':
-            *w++ = '"';
-            break;
-        case '\\':
-            *w++ = '\\';
-            break;
-        case '/':
-            *w++ = '/';
-            break;
-        case 'b':
-            *w++ = '\b';
-            break;
-        case 'f':
-            *w++ = '\f';
-            break;
-        case 'n':
-            *w++ = '\n';
-            break;
-        case 'r':
-            *w++ = '\r';
-            break;
-        case 't':
-            *w++ = '\t';
-            break;
+        case '"':  *w++ = '"';  break;
+        case '\\': *w++ = '\\'; break;
+        case '/':  *w++ = '/';  break;
+        case 'b':  *w++ = '\b'; break;
+        case 'f':  *w++ = '\f'; break;
+        case 'n':  *w++ = '\n'; break;
+        case 'r':  *w++ = '\r'; break;
+        case 't':  *w++ = '\t'; break;
         case 'u': {
-            if (r + 4 > d->end) {
+            if (r + 4 > end) {
                 SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
                 return (struct SchemacStr){};
             }
@@ -590,7 +570,7 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
                 break;
             }
             if (cp >= 0xD800 && cp <= 0xDBFF) {
-                if (r + 6 > d->end || r[0] != '\\' || r[1] != 'u') {
+                if (r + 6 > end || r[0] != '\\' || r[1] != 'u') {
                     SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
                     return (struct SchemacStr){};
                 }
@@ -879,21 +859,11 @@ SCHEMAC__API void schemac_skip(struct Schemac__Dec *d)
         if (c) d->p = d->base + c->end;
         return;
     }
-    case '"':
-        schemac__skip_string(d);
-        return;
-    case 't':
-        d->p = schemac__lit_end(d->p, d->end, "true", 4);
-        return;
-    case 'f':
-        d->p = schemac__lit_end(d->p, d->end, "false", 5);
-        return;
-    case 'n':
-        d->p = schemac__lit_end(d->p, d->end, "null", 4);
-        return;
-    default:
-        d->p = schemac__num_end(d->p, d->end);
-        return;
+    case '"': schemac__skip_string(d);                           return;
+    case 't': d->p = schemac__lit_end(d->p, d->end, "true", 4);  return;
+    case 'f': d->p = schemac__lit_end(d->p, d->end, "false", 5); return;
+    case 'n': d->p = schemac__lit_end(d->p, d->end, "null", 4);  return;
+    default:  d->p = schemac__num_end(d->p, d->end);             return;
     }
 }
 
@@ -1146,27 +1116,13 @@ static int schemac__nul_escape(const char *s)
 static void schemac__esc_one(struct Schemac__Enc *e, char c)
 {
     switch (c) {
-    case '"':
-        schemac_put(e, "\\\"", 2);
-        return;
-    case '\\':
-        schemac_put(e, "\\\\", 2);
-        return;
-    case '\b':
-        schemac_put(e, "\\b", 2);
-        return;
-    case '\f':
-        schemac_put(e, "\\f", 2);
-        return;
-    case '\n':
-        schemac_put(e, "\\n", 2);
-        return;
-    case '\r':
-        schemac_put(e, "\\r", 2);
-        return;
-    case '\t':
-        schemac_put(e, "\\t", 2);
-        return;
+    case '"':  schemac_put(e, "\\\"", 2); return;
+    case '\\': schemac_put(e, "\\\\", 2); return;
+    case '\b': schemac_put(e, "\\b", 2);  return;
+    case '\f': schemac_put(e, "\\f", 2);  return;
+    case '\n': schemac_put(e, "\\n", 2);  return;
+    case '\r': schemac_put(e, "\\r", 2);  return;
+    case '\t': schemac_put(e, "\\t", 2);  return;
     default: {
         static const char hex[] = "0123456789abcdef";
         char u[6] = {'\\', 'u', '0', '0', hex[(unsigned char)c >> 4],
@@ -1333,7 +1289,7 @@ static void schemac__check_span(struct SchemacRaw r)
     int         depth = 0;
     int         done = 0;
 
-    for (;;) {
+    while (1) {
         while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
 
         if (depth == 0 && done) {
@@ -1434,7 +1390,7 @@ SCHEMAC__API void schemac_enc_raw_except(struct Schemac__Enc *e,
     if (p >= end || *p != '{') return; // not an object: nothing to merge
     p++;
 
-    for (;;) {
+    while (1) {
         while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
         if (p >= end || *p == '}') return;
 
