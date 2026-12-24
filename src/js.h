@@ -356,7 +356,7 @@ static inline int js_is_null(struct Js__Dec *d)
 //     , "inputSchema": { "type": "object"
 //                      }
 //     }
-enum { JS_ENC_NEST = 32 };
+#define JS_ENC_NEST 32
 
 struct Js__Enc {
     char  *p;
@@ -1292,7 +1292,10 @@ static const double js__pow10_exact[] = {
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
-enum { JS__POW10_EXACT_MAX = 22, JS__MANTISSA_EXACT_DIGITS = 19 };
+// Macros, not enum constants: a generated header #undefs these on its way
+// out, and an enum constant cannot be undefined.
+#define JS__POW10_EXACT_MAX       22
+#define JS__MANTISSA_EXACT_DIGITS 19
 
 JS__API double js_f64(struct Js__Dec *d)
 {
@@ -3755,6 +3758,7 @@ size_t js_encode_schema(const struct JsSchema *v, char *out,
 #undef JS__HIGHS
 #undef JS__POW10_EXACT_MAX
 #undef JS__MANTISSA_EXACT_DIGITS
+#undef JS_ENC_NEST
 
 #endif // JS_IMPLEMENTED
 #endif // JS_IMPLEMENTATION

@@ -276,7 +276,7 @@ static inline int schemac_is_null(struct Schemac__Dec *d)
 //     , "inputSchema": { "type": "object"
 //                      }
 //     }
-enum { SCHEMAC_ENC_NEST = 32 };
+#define SCHEMAC_ENC_NEST 32
 
 struct Schemac__Enc {
     char  *p;

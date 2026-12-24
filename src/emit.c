@@ -759,9 +759,9 @@ Str emit_header(Ir *ir, Arena *a)
     // Nothing below needs these, and a caller should not inherit them.
     sb_fmt(&e.b, "\n#undef %S__API\n#undef %S__NEW\n#undef %S__ONES\n"
                  "#undef %S__HIGHS\n#undef %S__POW10_EXACT_MAX\n"
-                 "#undef %S__MANTISSA_EXACT_DIGITS\n",
+                 "#undef %S__MANTISSA_EXACT_DIGITS\n#undef %S_ENC_NEST\n",
            e.screaming, e.screaming, e.screaming, e.screaming, e.screaming,
-           e.screaming);
+           e.screaming, e.screaming);
     sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n"
                  "\n#ifdef __cplusplus\n}\n#endif\n",
            e.screaming, e.screaming);

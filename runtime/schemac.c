@@ -636,7 +636,10 @@ static const double schemac__pow10_exact[] = {
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
-enum { SCHEMAC__POW10_EXACT_MAX = 22, SCHEMAC__MANTISSA_EXACT_DIGITS = 19 };
+// Macros, not enum constants: a generated header #undefs these on its way
+// out, and an enum constant cannot be undefined.
+#define SCHEMAC__POW10_EXACT_MAX       22
+#define SCHEMAC__MANTISSA_EXACT_DIGITS 19
 
 SCHEMAC__API double schemac_f64(struct Schemac__Dec *d)
 {
