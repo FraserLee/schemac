@@ -106,7 +106,8 @@ typedef struct { const char *p; uint32_t n; } JshgRaw;
 // need a count ask for one.
 typedef struct {
     uint32_t at; // offset of the opening bracket
-    uint32_t n; // UINT32_MAX until the container closes
+    uint32_t end; // one past the closing bracket
+    uint32_t n; // members; UINT32_MAX until the container closes
 } JshgCount;
 
 typedef struct {

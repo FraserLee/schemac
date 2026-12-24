@@ -213,8 +213,22 @@ static void scan_literal(JshgDec *d, const char *lit, size_t n)
     d->scan_p += n;
 }
 
-// Advances the scanner by one member or one close, then returns. Suspending
-// between steps is what lets it run exactly as far ahead as the parse needs.
+// Advances until the scanner is past `until_past`, or until `until_slot` has
+// closed, whichever was asked for. Suspending between calls is what lets it run
+// exactly as far ahead as the parse needs; running a whole advance in one call
+// is what keeps that from costing a state reload per member.
+static void scan_step(JshgDec *d);
+
+static void scan_advance(JshgDec *d, const char *until_past, uint32_t until_slot)
+{
+    while (!d->scan_done) {
+        if (until_past && d->scan_p > until_past) return;
+        if (until_slot != UINT32_MAX && d->counts[until_slot].n != UINT32_MAX) return;
+        scan_step(d);
+    }
+}
+
+// Advances the scanner by one member or one close, then returns.
 static void scan_step(JshgDec *d)
 {
     if (d->scan_done) return;
@@ -234,6 +248,7 @@ static void scan_step(JshgDec *d)
 
         if (d->scan_p < d->end && *d->scan_p == close) {
             d->scan_p++;
+            d->counts[d->open_slot[top]].end = (uint32_t)(d->scan_p - d->base);
             d->counts[d->open_slot[top]].n = d->open_len[top];
             if (--d->scan_depth == 0) d->root_done = 1;
             return;
@@ -322,9 +337,11 @@ void jshg_dec_init(JshgDec *d, char *buf, size_t n,
     };
 }
 
-uint32_t jshg_count(JshgDec *d)
+// The entry for the container at the cursor, with the scanner driven far enough
+// to have closed it. Both the member count and the extent come from here, so
+// skipping a container costs a lookup rather than another walk over its bytes.
+static JshgCount *container_at_cursor(JshgDec *d)
 {
-    jshg_ws(d);
     uint32_t want = (uint32_t)(d->p - d->base);
 
     for (;;) {
@@ -335,21 +352,26 @@ uint32_t jshg_count(JshgDec *d)
 
         if (d->count_at < d->count_n && d->counts[d->count_at].at == want) {
             uint32_t slot = d->count_at;
-            while (d->counts[slot].n == UINT32_MAX) {
-                if (d->scan_done) {
-                    JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
-                    return 0;
-                }
-                scan_step(d);
+            scan_advance(d, NULL, slot);
+            if (d->counts[slot].n == UINT32_MAX) {
+                JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
+                return NULL;
             }
-            return d->counts[slot].n;
+            return &d->counts[slot];
         }
         if (d->scan_done) {
             JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
-            return 0;
+            return NULL;
         }
         scan_step(d);
     }
+}
+
+uint32_t jshg_count(JshgDec *d)
+{
+    jshg_ws(d);
+    JshgCount *c = container_at_cursor(d);
+    return c ? c->n : 0;
 }
 
 // Decoding rewrites strings in place, so the scanner has to have read a byte
@@ -360,13 +382,14 @@ uint32_t jshg_count(JshgDec *d)
 // scanner exactly one member ahead instead of a whole document ahead.
 static void scan_past_cursor(JshgDec *d)
 {
-    while (d->scan_p <= d->p && !d->scan_done) scan_step(d);
+    if (d->scan_p > d->p) return; // the common case: already ahead
+    scan_advance(d, d->p, UINT32_MAX);
 }
 
 void jshg_dec_finish(JshgDec *d)
 {
 #if JSHG_VALIDATE
-    while (!d->scan_done) scan_step(d);
+    scan_advance(d, NULL, UINT32_MAX);
 #else
     (void)d;
 #endif
