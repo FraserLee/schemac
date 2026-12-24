@@ -130,9 +130,21 @@ static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
     return n;
 }
 
+// How a block's symbol is spelled once emitted: schemac_f64 is mcp_f64 by the
+// time the generated code calls it, and SchemacRaw is McpRaw -- the same split
+// between the module's functions and the schema's types that emit_runtime
+// rewrites by.
+static Str opt_emitted(Arena *a, const Names *nm, Str sym)
+{
+    bool type = sym.p[0] == 'S';
+    return str_cat(a, type ? nm->prefix : nm->lower,
+                   str_cut(sym, S("schemac").n));
+}
+
 // Which blocks this schema reaches, from the generated code outwards.
-static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code, Str lower,
-                         const char *const *srcs, int32_t n_src)
+static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
+                         const Names *nm, const char *const *srcs,
+                         int32_t n_src)
 {
     // The seed is the generated code and every part of the runtime that is not
     // itself optional: enc_i64 is always emitted and calls enc_u64, so that
@@ -148,9 +160,7 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code, Str lower,
     Str always = sb_done(&fixed, a);
 
     for (int32_t i = 0; i < n; i++) {
-        // schemac_f64 is mcp_f64 by the time the generated code calls it; the
-        // runtime still spells it its own way.
-        Str want = str_cat(a, lower, str_cut(opts[i].sym, S("schemac").n));
+        Str want = opt_emitted(a, nm, opts[i].sym);
         opts[i].want = find(code.p, code.p + code.n, want) ||
                        find(always.p, always.p + always.n, opts[i].sym);
     }
@@ -876,6 +886,20 @@ static void emit_def(E *e, TypeId id)
 
 // --- header ------------------------------------------------------------------
 
+// A dropped optional block takes its own blank line with it but leaves the one
+// above it, so the seams between the emitted pieces collect runs of blank
+// lines. One is a paragraph break; two in a row is a hole.
+static Str squeeze_blanks(Arena *a, Str s)
+{
+    Sb        b  = sb_new(a);
+    ptrdiff_t nl = 0;
+    for (ptrdiff_t i = 0; i < s.n; i++) {
+        nl = s.p[i] == '\n' ? nl + 1 : 0;
+        if (nl < 3) sb_ch(&b, s.p[i]);
+    }
+    return sb_done(&b, a);
+}
+
 Str emit_header(Ir *ir, Arena *a)
 {
     Names nm = schemac_names(ir, a);
@@ -898,12 +922,15 @@ Str emit_header(Ir *ir, Arena *a)
     emit_encoders(ir, a, &gen);
     Str code = sb_done(&gen, a);
 
-    // Then which of the runtime's optional parts that code reaches.
+    // Then which of the runtime's optional parts that code reaches. The spans
+    // come first in opts so that their verdicts can be split below into the
+    // ones the types need above them and the ones only the runtime reaches.
     Opt     opts[MAX_OPT];
-    int32_t n_opt = runtime_opts(runtime_h, opts, 0);
+    int32_t n_val = runtime_opts(values_h, opts, 0);
+    int32_t n_opt = runtime_opts(runtime_h, opts, n_val);
     n_opt = runtime_opts(runtime_c, opts, n_opt);
-    const char *srcs[] = {runtime_h, runtime_c};
-    runtime_keep(a, opts, n_opt, code, lower, srcs, 2);
+    const char *srcs[] = {values_h, runtime_h, runtime_c};
+    runtime_keep(a, opts, n_opt, code, &nm, srcs, 3);
 
     // argv reaches the block comment below, and a path can hold anything.
     Sb cmd = sb_new(a);
@@ -955,18 +982,12 @@ Str emit_header(Ir *ir, Arena *a)
     sb_fmt(&e.b, "#ifndef %S_H\n#define %S_H\n#define %S_H_%S\n\n",
            e.screaming, e.screaming, e.screaming, e.module);
     sb_fmt(&e.b, "#include <stdint.h>\n#include <stddef.h>\n\n");
-    sb_fmt(&e.b,
-        "/* The runtime is internal to whichever translation unit implements\n"
-        "   this, so the compiler sees every decoder and the runtime it calls\n"
-        "   as one unit: it inlines across the boundary and drops whatever this\n"
-        "   schema never reaches. */\n"
-        "#define %S__API [[maybe_unused]] static\n\n", e.screaming);
 
-    // Only the spans and the arena's name, which the schema's own types and
-    // entry points are spelled in terms of. The rest of the runtime is declared
-    // below them: a reader opens this for the types.
-    emit_runtime(&e.b, values_h, &nm, opts, 0);
-    sb_ch(&e.b, '\n');
+    // The types and the entry points taking them are built before the spans
+    // they are spelled in terms of: which spans belong above them is read off
+    // this text, and the rest go down with the runtime.
+    Sb outer = e.b;
+    e.b = sb_new(a);
 
     emit_banner(&e, "types");
 
@@ -1012,10 +1033,33 @@ Str emit_header(Ir *ir, Arena *a)
 
     emit_cxx_tags(&e);
 
+    Str types = sb_done(&e.b, a);
+    e.b = outer;
+
+    // A span goes above the types if they name it, and stays with the runtime
+    // if only the runtime reaches it. One a header reaches nowhere is dropped.
+    bool below[MAX_OPT];
+    for (int32_t i = 0; i < n_val; i++) {
+        Str      s  = opt_emitted(a, &nm, opts[i].sym);
+        bool     up = find(types.p, types.p + types.n, s);
+        below[i]    = opts[i].want && !up;
+        opts[i].want = up;
+    }
+    emit_runtime(&e.b, values_h, &nm, opts, n_opt);
+
+    sb_str(&e.b, types);
+
     // Everything else the runtime declares: the arena's body, the error enum,
     // the decoder and encoder state, and the primitives the implementation
     // calls. None of it is needed to read the types or to call an entry point.
-    sb_ch(&e.b, '\n');
+    sb_fmt(&e.b,
+        "\n/* The runtime is internal to whichever translation unit implements\n"
+        "   this, so the compiler sees every decoder and the runtime it calls\n"
+        "   as one unit: it inlines across the boundary and drops whatever this\n"
+        "   schema never reaches. */\n"
+        "#define %S__API [[maybe_unused]] static\n\n", e.screaming);
+    for (int32_t i = 0; i < n_val; i++) opts[i].want = below[i];
+    emit_runtime(&e.b, values_h, &nm, opts, n_opt);
     emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
 
     // The encoders' own hook, separate from the decoders'. The two report
@@ -1095,6 +1139,6 @@ Str emit_header(Ir *ir, Arena *a)
         "   OTHER DEALINGS IN THE SOFTWARE.\n"
         "*/\n");
 
-    return sb_done(&e.b, a);
+    return squeeze_blanks(a, sb_done(&e.b, a));
 }
 

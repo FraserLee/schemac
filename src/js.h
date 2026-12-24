@@ -38,33 +38,12 @@ extern "C" {
 #include <stdint.h>
 #include <stddef.h>
 
-/* The runtime is internal to whichever translation unit implements
-   this, so the compiler sees every decoder and the runtime it calls
-   as one unit: it inlines across the boundary and drops whatever this
-   schema never reaches. */
-#define JS__API [[maybe_unused]] static
-
-#ifndef JS_VALUES_H
-#define JS_VALUES_H
-
-#include <stdint.h>
-
 // Handed to every entry point; a pointer to it is all a declaration needs.
 struct JsArena;
 
-// Points into the input buffer, which the decoder rewrote in place. p[n] is
-// always '\0'. A null p is a member the document did not carry, an empty one a
-// member that arrived empty -- which is why no span carries a presence bit.
-struct JsStr { char *p; uint32_t n; };
-// Base64 in the document, bytes here. Binary, so it holds NULs legitimately and
-// keeps its length.
-struct JsBytes { unsigned char *p; uint32_t n; };
 // Undecoded JSON, verbatim and not a string. Valid only as long as the input
 // buffer is.
 struct JsRaw { const char *p; uint32_t n; };
-
-#endif
-
 
 // --- types -------------------------------------------------------------------
 struct JsSchema;
@@ -254,7 +233,6 @@ struct JsObject_Dependencies {
     };
 };
 
-
 // --- decode and encode -------------------------------------------------------
 void js_decode_schema(char *buf, size_t n,
         struct JsArena *perm, struct JsArena *scratch,
@@ -290,6 +268,17 @@ using JsObject_DependenciesKind = JsObject_Dependencies::JsObject_DependenciesKi
 using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_DiscriminatorKind;
 #endif
 
+/* The runtime is internal to whichever translation unit implements
+   this, so the compiler sees every decoder and the runtime it calls
+   as one unit: it inlines across the boundary and drops whatever this
+   schema never reaches. */
+#define JS__API [[maybe_unused]] static
+
+// Points into the input buffer, which the decoder rewrote in place. p[n] is
+// always '\0'. A null p is a member the document did not carry, an empty one a
+// member that arrived empty -- which is why no span carries a presence bit.
+struct JsStr { char *p; uint32_t n; };
+
 // Runtime for generated decoders and encoders. Emitted into the generated
 // header with JS/js_ rewritten to the schema's prefix; also compiles
 // and is tested standalone.
@@ -302,8 +291,6 @@ using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_Discriminato
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-
-
 
 // Validation is an assertion about the peer, so it follows NDEBUG. Override
 // either way with -DJS_VALIDATE=1 or =0.
@@ -521,7 +508,6 @@ static inline void js_release(struct Js__Dec *d,
     d->count_at = m.count_at;
 }
 
-
 static inline void js_keep_end(struct Js__Dec *d)
 {
     d->keep_depth--;
@@ -543,7 +529,6 @@ static inline const char *js_key_cstr(struct Js__Dec *d,
     copy[k.n] = '\0';
     return copy;
 }
-
 
 // True when the next value is literally `null`, having consumed it if so.
 static inline int js_is_null(struct Js__Dec *d)
@@ -666,12 +651,9 @@ void js_heap_free(struct JsArena *a);
 #endif
 #endif
 
-
 #ifdef JS_IMPLEMENTATION
 #ifndef JS_IMPLEMENTED
 #define JS_IMPLEMENTED
-
-
 
 #include <float.h>
 
@@ -760,7 +742,6 @@ static inline const char *js__run_end(const char *p, const char *end,
     }
     return p;
 }
-
 
 // The byte after an escape sequence, its form checked. `p` is at the byte
 // after the backslash. A surrogate pair is one sequence: its low half is
@@ -1327,7 +1308,6 @@ JS__API int64_t js_i64(struct Js__Dec *d)
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
-
 // Powers of ten that a double holds exactly. Within this range a single
 // multiply or divide is correctly rounded, so the result is bit-exact.
 static const double js__pow10_exact[] = {
@@ -1458,7 +1438,6 @@ JS__API int js_bool(struct Js__Dec *d)
     return 0;
 }
 
-
 // --- spans -------------------------------------------------------------------
 
 // Walks a string without writing. The region may yet be handed back as a raw
@@ -1519,8 +1498,6 @@ JS__API struct JsStr js_key(struct Js__Dec *d)
     return js_str(&tmp);
 }
 
-
-
 JS__API struct JsRaw js_raw(struct Js__Dec *d)
 {
     js_ws(d);
@@ -1528,8 +1505,6 @@ JS__API struct JsRaw js_raw(struct Js__Dec *d)
     js_skip(d);
     return (struct JsRaw){start, (uint32_t)(d->p - start)};
 }
-
-
 
 // --- encoding ----------------------------------------------------------------
 
@@ -1741,7 +1716,6 @@ JS__API void js_enc_f64(struct Js__Enc *e, double v)
     js_enc_i64(e, exp);
 }
 
-
 #if JS_VALIDATE
 // Structural check for a span nobody decoded. It needs no counts and has no
 // arena to keep a stack in, so the nesting rides in two words: one bit per
@@ -1947,8 +1921,6 @@ JS__API void js_enc_raw(struct Js__Enc *e, struct JsRaw r)
 }
 
 #ifdef JS_DEFAULTS
-
-
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -3968,7 +3940,6 @@ size_t js_encode_schema(const struct JsSchema *v, char *out,
     js_enc_Schema(&e, v);
     return e.len;
 }
-
 
 #undef JS__API
 #undef JS__NEW
