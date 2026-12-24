@@ -9,35 +9,15 @@
       #define JS_IMPLEMENTATION
       #include "js.h"
 
-COMPILE-TIME OPTIONS
+COMPILE-TIME OPTIONS, all in the implementation unit
 
-  #define JS_VALIDATE 0 | 1
+  JS_VALIDATE 0|1    check the peer's bytes on decode; follows NDEBUG
+  JS_PRETTY          lay encoded output out Elm style, not one line
+  JS_DEFAULTS        arena and failure hook; define in exactly one unit
+  JS_MAX_DEPTH 512   how deep a document may nest before refusal
 
-     Whether a decode checks what it is given. Follows NDEBUG when
-     unset, so a release build trusts its input. Set it to 1 for a
-     server reading untrusted traffic. Implementation unit only.
-
-     It says nothing about the encoders. Trusting the peer and
-     trusting yourself are separate questions: what an encode checks
-     is your own value -- a required member left null, a union tag
-     never set -- and that is a bug in any build. Those checks are
-     always on.
-
-  #define JS_PRETTY
-
-     Lay encoded output out Elm style instead of on one line. Only
-     needed where JS_IMPLEMENTATION is.
-
-  #define JS_DEFAULTS
-
-     Supply a heap-backed arena and a failure hook that aborts, so
-     this works without you writing either. Define it in exactly one
-     translation unit. Without it you define js_fail yourself.
-
-  #define JS_MAX_DEPTH 512
-
-     How deeply a document may nest before it is refused.
-     Implementation unit only.
+  An encode checks your own values in every build.
+  Without JS_DEFAULTS you define js_fail yourself.
 
 LICENCE
 
