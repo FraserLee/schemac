@@ -351,6 +351,16 @@ static void emit_tuple(E *e, TypeId id)
     sb_cstr(&e->b, "};\n\n");
 }
 
+// The C type a named scalar stands for, ignoring the name itself.
+static void emit_ref_unnamed(E *e, TypeId id)
+{
+    Type *t = ir_at(e->ir, id);
+    Str   keep = t->name;
+    t->name = (Str){0};
+    emit_ref(e, id, "");
+    t->name = keep;
+}
+
 static void emit_slice(E *e, TypeId id)
 {
     Type *t = ir_at(e->ir, id);
@@ -577,12 +587,26 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++)
         if (ir->types[id].kind == T_ENUM && ir->types[id].name.n)
             emit_def(&e, id);
+    // A definition can name a scalar as easily as a struct, and then it needs
+    // a typedef of its own or every use of it dangles.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->kind == T_RAW && t->name.n) {
+        if (!t->name.n) continue;
+        switch (t->kind) {
+        case T_RAW:
+        case T_STR:
+        case T_BYTES:
+        case T_BOOL:
+        case T_INT:
+        case T_NUM:
             emit_doc(&e, t->doc, "");
-            sb_fmt(&e.b, "typedef %SRaw %S;\n", e.prefix, t->name);
+            sb_cstr(&e.b, "typedef ");
+            emit_ref_unnamed(&e, id);
+            sb_fmt(&e.b, " %S;\n", t->name);
             e.done[id] = true;
+            break;
+        default:
+            break;
         }
     }
     sb_ch(&e.b, '\n');
