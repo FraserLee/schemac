@@ -108,7 +108,7 @@ schema ingest, one 60 KB decode and exit.
     go-jsonschema           6.6 ms   8200 ns  2369 us  198 KB  Go structs
     jsonschema (Python)      72 ms  48000 ns  2747 us  180 KB  Python dicts
 
-    RapidJSON SAX           8.1 ms   2400 ns   580 us       0  n/a (validates)
+    RapidJSON SAX           8.1 ms   2400 ns   580 us       0  n/a (check only)
 
 quicktype 26.1.0, datamodel-code-generator 0.116 and go-jsonschema 0.24.1
 compile ahead of time as schemac does. Kept must stay live to read the
