@@ -5,6 +5,7 @@
 #include "schema.h"
 
 #include <string.h>
+#include <unistd.h>
 
 #include "check.h"
 
@@ -318,6 +319,40 @@ static void test_discriminator(Arena *a)
     CHECK(str_eq(ir_at(&ir, by_name(&ir, "TLegacy"))->un.disc_prop, S("type")));
 }
 
+// The generator has one warning, and this is where its rendering is pinned:
+// that it places itself like an error does, and that lowering carries on past
+// it. stderr goes to a file for the duration so a green suite stays quiet --
+// and only for the lowering, since CHECK reports through stderr too.
+static void test_pattern_warning(Arena *a)
+{
+    char  out[512];
+    int   saved = dup(2);
+    FILE *sink  = tmpfile();
+    fflush(stderr);
+    dup2(fileno(sink), 2);
+
+    Ir ir = lower_text(a,
+        "{\"$defs\":{\"Headers\":{\"type\":\"object\",\"patternProperties\":{"
+        "\"^x-\":{\"type\":\"string\"},\"^y-\":{\"type\":\"integer\"}}}}}");
+
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    rewind(sink);
+    out[fread(out, 1, sizeof out - 1, sink)] = 0;
+    fclose(sink);
+
+    CHECK(strstr(out, "<test>:1:") != nullptr);
+    CHECK(strstr(out, "warning: 2 patternProperties") != nullptr);
+    CHECK(strstr(out, "^^^^^") != nullptr); // under "^x-", quotes included
+    CHECK(strstr(out, "in #/$defs/Headers/patternProperties/^x-") != nullptr);
+
+    // Carried on, and the pattern the caret named is the one that typed it.
+    Type *h = ir_at(&ir, by_name(&ir, "THeaders"));
+    CHECK(h->kind == T_MAP);
+    CHECK(ir_at(&ir, h->map.val)->kind == T_STR);
+}
+
 int main(void)
 {
     Arena a = arena_new((size_t)1 << 28);
@@ -333,6 +368,7 @@ int main(void)
     test_names_are_unique(&a);
     test_conventions(&a);
     test_discriminator(&a);
+    test_pattern_warning(&a);
 
     return check_report();
 }
