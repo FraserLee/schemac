@@ -236,7 +236,10 @@ static void emit_struct(E *e, TypeId id)
         sb_cstr(&e->b, "    ");
         emit_ref(e, f->type, "    ");
         sb_fmt(&e->b, " %s%S;", jshg_indirect(e->ir, f->type) ? "*" : "", f->cname);
-        if (f->deprecated) sb_cstr(&e->b, " // deprecated by the schema");
+        if (f->deprecated)       sb_cstr(&e->b, " // deprecated");
+        if (f->read_only)        sb_cstr(&e->b, " // readOnly: never send this");
+        if (f->write_only)       sb_cstr(&e->b, " // writeOnly: never returned");
+        if (f->default_json.n)   sb_fmt(&e->b, " // default %S", f->default_json);
         sb_ch(&e->b, '\n');
     }
     if (t->st.extra != NO_TYPE) {
