@@ -105,6 +105,14 @@ static void explain(Sb *b, Where w, enum JsErr err)
         return;
 
     case JS_ERR_TYPE:
+        // At the root there is no keyword to name, because the document itself
+        // is not a schema -- these arrive as whole files that are something
+        // else, and naming the dialect would not say which.
+        if (!w.key.n && w.pointer.n <= 1) {
+            sb_fmt(b, "a schema is an object or a boolean, and this document "
+                      "is %S", found_kind(w.found));
+            return;
+        }
         named(b, w.key);
         // A number is quoted rather than called one. Most of the keywords that
         // refuse a number do take one, and the spelling is the whole
