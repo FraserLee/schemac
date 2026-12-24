@@ -880,27 +880,21 @@ Str emit_header(Ir *ir, Arena *a)
         "\n"
         "       %S\n"
         "\n"
-        "   Requires <stdint.h>, <stddef.h> and <string.h>. In one C file:\n"
+        "   In one C file, define any options, then:\n"
         "\n"
-        "      #define %S_IMPLEMENTATION\n"
-        "      #include \"%S.h\"\n"
+        "       #define %S_IMPLEMENTATION\n"
+        "       #include \"%S.h\"\n"
         "\n"
-        "   Define options in the implementation unit.\n"
-        "   %S_VALIDATE defaults to 0 with NDEBUG, 1 otherwise. Encoding checks\n"
-        "   values; duplicate-key checks require validation. Without\n"
-        "   %S_DEFAULTS you define %S_fail and %S_enc_fail. The licence\n"
-        "   is at the foot of this file.\n"
+        "       %S_VALIDATE 0|1    validate decoded input; 0 under NDEBUG, else 1\n"
+        "       %S_PRETTY          multiline encoded output\n"
+        "       %S_MAX_DEPTH 512   maximum nesting depth\n"
+        "       %S_DEFAULTS        heap arenas and aborting failure hooks\n"
         "\n"
-        "     %S_VALIDATE 0|1    validate decoded input\n"
-        "     %S_PRETTY          multiline encoded output\n"
-        "     %S_DEFAULTS        arena and failure hooks; define in one unit\n"
-        "     %S_MAX_DEPTH 512   maximum nesting depth\n"
-        "*/\n"
-        ,
-        lower, SCHEMAC_VERSION, command,
-        e.screaming, lower,
-        e.screaming, e.screaming, lower, lower,
-        e.screaming, e.screaming, e.screaming, e.screaming);
+        "   Without %S_DEFAULTS, define the failure hooks declared below.\n"
+        "   The licence is at the foot of this file.\n"
+        "*/\n",
+        lower, SCHEMAC_VERSION, command, e.screaming, lower,
+        e.screaming, e.screaming, e.screaming, e.screaming, e.screaming);
 
     sb_fmt(&e.b, "#ifndef SCHEMAC_%S_H\n#define SCHEMAC_%S_H\n\n",
            e.screaming, e.screaming);
