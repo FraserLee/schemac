@@ -736,36 +736,25 @@ SCHEMAC__API struct SchemacRaw schemac__keep(struct Schemac__Dec *d)
 //#opt schemac__bytes
 // --- base64 ------------------------------------------------------------------
 
+// Decode the JSON string first, as text is, then shrink it in place.
 SCHEMAC__API struct SchemacBytes schemac__bytes(struct Schemac__Dec *d)
 {
-    schemac__ws(d);
-    schemac__byte(d, '"');
+    struct SchemacStr s     = schemac__str(d);
+    unsigned char    *start = (unsigned char *)s.p, *w = start;
+    uint32_t          acc   = 0;
+    int               bits  = 0;
 
-    // Base64 decoding fits in place; preserved regions decode into perm.
-    unsigned char *w = (unsigned char *)d->p;
-    const char    *r = d->p;
-    uint32_t       acc = 0;
-    int            bits = 0;
-
-    if (d->keep_depth) {
-        const char *q = r;
-        while (q < d->end && *q != '"') q++;
-        w = SCHEMAC__NEW(d->perm, unsigned char, ((size_t)(q - r) + 3) / 4 * 3);
-    }
-    unsigned char *start = w;
-
-    while (r < d->end && *r != '"') {
-        char c = *r++;
+    for (const char *r = s.p; r < s.p + s.n; r++) {
+        char c = *r;
         int  v;
         if      (c >= 'A' && c <= 'Z') v = c - 'A';
         else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
         else if (c >= '0' && c <= '9') v = c - '0' + 52;
         else if (c == '+') v = 62;
         else if (c == '/') v = 63;
-        else if (c == '=') continue;
         else {
 #if SCHEMAC_VALIDATE
-            SCHEMAC__FAIL(r - 1, SCHEMAC_ERR_TYPE);
+            if (c != '=') SCHEMAC__FAIL(r, SCHEMAC_ERR_TYPE);
 #endif
             continue;
         }
@@ -776,8 +765,6 @@ SCHEMAC__API struct SchemacBytes schemac__bytes(struct Schemac__Dec *d)
             *w++ = (unsigned char)(acc >> bits);
         }
     }
-    d->p = (char *)r;
-    schemac__byte(d, '"');
     return (struct SchemacBytes){start, (uint32_t)(w - start)};
 }
 //#end

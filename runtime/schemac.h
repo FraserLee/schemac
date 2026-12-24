@@ -170,7 +170,7 @@ SCHEMAC__API int                 schemac__bool (struct Schemac__Dec *d);
 SCHEMAC__API void                schemac__null (struct Schemac__Dec *d);
 //#end
 //#opt schemac__bytes
-// base64, decoded in place: four characters become three bytes, so it fits.
+// base64, decoded over its own string: four characters become three bytes.
 SCHEMAC__API struct SchemacBytes schemac__bytes(struct Schemac__Dec *d);
 //#end
 //#opt schemac__raw

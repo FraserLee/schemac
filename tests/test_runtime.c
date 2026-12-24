@@ -327,6 +327,13 @@ static void test_base64_in_place(void)
     CHECK((char *)b.p >= input); // decoded over the text it came from
 }
 
+static void test_base64_may_escape_its_slash(void)
+{
+    WITH("\"\\/w==\"", d);
+    struct SchemacBytes b = schemac__bytes(&d);
+    CHECK(b.n == 1 && b.p[0] == 0xFF);
+}
+
 static void test_encoder_reports_length(void)
 {
     // snprintf semantics: the length needed is always reported, whatever fits
@@ -692,6 +699,7 @@ int main(void)
     test_raw_is_untouched();
     test_numbers();
     test_base64_in_place();
+    test_base64_may_escape_its_slash();
     test_encoder_reports_length();
     test_encoder_escapes();
     test_encoder_numbers();
