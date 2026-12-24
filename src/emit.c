@@ -980,9 +980,7 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, defaults_h, &nm, opts, 0);
     sb_cstr(&e.b, "\n" EXTERN_C_END "#endif\n\n");
 
-    sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n#ifndef %S_IMPLEMENTED\n"
-                 "#define %S_IMPLEMENTED\n\n",
-           e.screaming, e.mac, e.mac);
+    sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n\n", e.screaming);
     emit_runtime(&e.b, runtime_c, &nm, opts, n_opt);
     sb_ch(&e.b, '\n');
     sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n", e.screaming);
@@ -990,8 +988,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_str(&e.b, code);
-    sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n",
-           e.mac, e.screaming);
+    sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTATION\n", e.screaming);
 
     sb_cstr(&e.b,
         "\n/* LICENCE\n"

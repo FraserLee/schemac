@@ -495,8 +495,6 @@ void js_heap_free(struct JsArena *a);
 #endif
 
 #ifdef JS_IMPLEMENTATION
-#ifndef SCHEMAC__JS_IMPLEMENTED
-#define SCHEMAC__JS_IMPLEMENTED
 
 #include <float.h>
 
@@ -3216,7 +3214,6 @@ size_t js_encode_schema(const struct JsSchema *v, char *out, size_t cap) {
     return e.len;
 }
 
-#endif // SCHEMAC__JS_IMPLEMENTED
 #endif // JS_IMPLEMENTATION
 
 /* LICENCE
