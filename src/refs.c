@@ -1,5 +1,7 @@
 #include "refs.h"
 
+#include "diag.h"
+
 #include <string.h>
 
 Refs refs_new(Arena *a, int32_t cap)
@@ -129,6 +131,8 @@ typedef struct {
 
 #define SLOT(key, member, at) {S(key), offsetof(struct JsObject, member), at}
 
+enum { N_SLOTS = 21 }; // sized for the table below, which asserts the count
+
 static bool schema_slot(const struct JsObject *o, int i, Slot *s)
 {
     static const struct { Str key; size_t off; At at; } table[] = {
@@ -154,7 +158,8 @@ static bool schema_slot(const struct JsObject *o, int i, Slot *s)
         SLOT("definitions",           definitions,           AT_MAP),
         SLOT("dependencies",          dependencies,          AT_DEPS),
     };
-    if (i >= (int)(sizeof table / sizeof *table)) return false;
+    static_assert(sizeof table / sizeof *table == N_SLOTS);
+    if (i >= N_SLOTS) return false;
 
     // Every one of them is a pointer, so absence is a null and one read serves.
     void *v = *(void *const *)((const char *)o + table[i].off);
@@ -257,48 +262,102 @@ static Str unescape_token(Arena *a, Str tok)
     return sb_done(&b, a);
 }
 
+// Every reference that cannot be resolved is reported against the keyword that
+// holds it: the string the decoder handed back points into its own document, so
+// `ref.p` places it without anything being threaded down to here.
+[[noreturn]] static void ref_die(Str ref, Sb *msg, Str note)
+{
+    diag_die(diag_at(ref.p), msg, note);
+}
+
+// What the author probably meant, when one name they could have written is
+// close enough to read as a slip.
+static Str did_you_mean(Str want, const Str *names, int32_t n)
+{
+    Str near = diag_nearest(want, names, n);
+    if (!near.n) return (Str){0};
+
+    Sb b = diag_msg();
+    sb_fmt(&b, "the document has %S", near);
+    return diag_text(&b);
+}
+
 // A $ref names a schema, so a pointer that stops anywhere else is an error.
 static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
                                      Str pointer, Str whole)
 {
-    Slot cur = {.at = AT_SCHEMA, .v = root};
+    Slot cur  = {.at = AT_SCHEMA, .v = root};
+    Str  last = {0};
 
-    ptrdiff_t start = 0;
-    for (ptrdiff_t i = 0; i <= pointer.n; i++) {
-        if (i != pointer.n && pointer.p[i] != '/') continue;
-        Str tok = {pointer.p + start, i - start};
-        start   = i + 1;
-        if (tok.n == 0) continue;
-        tok = unescape_token(a, tok);
+    // RFC 6901: a pointer is a run of segments, each opened by a slash, and an
+    // empty one names the member whose key is the empty string. Dropping those
+    // instead would blame whichever later segment happened to fail.
+    for (ptrdiff_t i = 0; i < pointer.n;) {
+        ptrdiff_t start = ++i;
+        while (i < pointer.n && pointer.p[i] != '/') i++;
+        Str tok = last = unescape_token(a, (Str){pointer.p + start, i - start});
+
+        // What this step could have matched instead, for the suggestion.
+        Str    *cand   = nullptr;
+        int32_t n_cand = 0;
 
         switch (cur.at) {
         case AT_NONE:
             break;
+        // Only some of the vocabulary holds schemas, so a segment here either
+        // names one of those and finds it absent, or names something a $ref
+        // was never going to reach through. The two read nothing alike.
         case AT_SCHEMA: {
-            const struct JsSchema *at   = cur.v;
-            Slot                   slot = {0};
+            const struct JsSchema *at    = cur.v;
+            Slot                   slot  = {0};
+            bool                   known = false;
             cur = (Slot){0};
             if (at->kind == JS_SCHEMA_OBJECT)
                 for (int k = 0; schema_slot(at->object, k, &slot); k++) {
-                    if (slot.at == AT_NONE || !str_eq(slot.key, tok)) continue;
-                    cur = slot;
+                    if (!str_eq(slot.key, tok)) continue;
+                    known = true;
+                    if (slot.at != AT_NONE) cur = slot;
                     break;
                 }
-            break;
+            if (cur.at != AT_NONE) break;
+
+            // A keyword it knows but this schema does not carry is not a
+            // misspelling, so only the other case is worth a suggestion.
+            if (!known && at->kind == JS_SCHEMA_OBJECT) {
+                cand = New(a, Str, N_SLOTS);
+                for (int k = 0; schema_slot(at->object, k, &slot); k++)
+                    if (slot.at != AT_NONE) cand[n_cand++] = slot.key;
+            }
+            Sb b = diag_msg();
+            if (known) sb_fmt(&b, "$ref %S: this schema has no %S", whole, tok);
+            else       sb_fmt(&b, "$ref %S: %S is not a keyword that holds "
+                                  "subschemas", whole, tok);
+            ref_die(whole, &b, did_you_mean(tok, cand, n_cand));
         }
         case AT_ARRAY: {
             const struct JsSchemaArray *arr = cur.v;
             uint32_t                    idx = 0;
             for (ptrdiff_t k = 0; k < tok.n; k++) {
-                if (tok.p[k] < '0' || tok.p[k] > '9')
-                    die("$ref %.*s: bad array index", (int)whole.n, whole.p);
-                idx = idx * 10 + (uint32_t)(tok.p[k] - '0');
+                if (tok.p[k] >= '0' && tok.p[k] <= '9') {
+                    idx = idx * 10 + (uint32_t)(tok.p[k] - '0');
+                    continue;
+                }
+                Sb b = diag_msg();
+                sb_fmt(&b, "$ref %S: %S is not an array index", whole, tok);
+                ref_die(whole, &b, (Str){0});
             }
-            if (idx >= arr->n)
-                die("$ref %.*s: index past the end", (int)whole.n, whole.p);
+            if (tok.n == 0 || idx >= arr->n) {
+                Sb b = diag_msg();
+                sb_fmt(&b, "$ref %S: index %S, where the array holds %d",
+                       whole, tok, (int)arr->n);
+                ref_die(whole, &b, (Str){0});
+            }
             cur = (Slot){.at = AT_SCHEMA, .v = arr->v[idx]};
             break;
         }
+        // The two maps are one case apart from where a dependency keeps its
+        // schema, so both gather their keys the same way -- and only once the
+        // lookup has missed, since the hit is every other step of every $ref.
         case AT_MAP: {
             const struct JsProperties *m = cur.v;
             cur = (Slot){0};
@@ -306,6 +365,11 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
                 if (!str_eq(str_of(m->v[k].k), tok)) continue;
                 cur = (Slot){.at = AT_SCHEMA, .v = m->v[k].v};
                 break;
+            }
+            if (cur.at == AT_NONE) {
+                cand = New(a, Str, m->n);
+                for (uint32_t k = 0; k < m->n; k++)
+                    cand[n_cand++] = str_of(m->v[k].k);
             }
             break;
         }
@@ -318,17 +382,51 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
                     cur = (Slot){.at = AT_SCHEMA, .v = m->v[k].v->schema};
                 break;
             }
+            if (cur.at == AT_NONE) {
+                cand = New(a, Str, m->n);
+                for (uint32_t k = 0; k < m->n; k++)
+                    cand[n_cand++] = str_of(m->v[k].k);
+            }
             break;
         }
         }
-        if (cur.at == AT_NONE)
-            die("$ref %.*s: no member %.*s", (int)whole.n, whole.p,
-                (int)tok.n, tok.p);
+        if (cur.at == AT_NONE) {
+            Sb b = diag_msg();
+            if (tok.n) sb_fmt(&b, "$ref %S: no member %S", whole, tok);
+            else       sb_fmt(&b, "$ref %S: no member named \"\"", whole);
+            ref_die(whole, &b, did_you_mean(tok, cand, n_cand));
+        }
     }
 
-    if (cur.at != AT_SCHEMA)
-        die("$ref %.*s: pointer stops short of a schema", (int)whole.n, whole.p);
+    if (cur.at != AT_SCHEMA) {
+        Sb b = diag_msg();
+        sb_fmt(&b, "$ref %S: %S holds schemas rather than being one",
+               whole, last);
+        ref_die(whole, &b, (Str){0});
+    }
     return cur.v;
+}
+
+// The anchors of one document, and the documents loaded, as they were recorded:
+// a reference that missed was aiming at one of these.
+static int32_t anchors_in(Refs *r, Str doc_uri, Str *out)
+{
+    int32_t n = 0;
+    for (int32_t i = 0; i < r->n_ids; i++) {
+        ptrdiff_t hash = find_char(r->ids[i].uri, '#');
+        if (hash < 0) continue;
+        if (!str_eq((Str){r->ids[i].uri.p, hash}, doc_uri)) continue;
+        out[n++] = str_cut(r->ids[i].uri, hash + 1);
+    }
+    return n;
+}
+
+static int32_t documents_in(Refs *r, Str *out)
+{
+    int32_t n = 0;
+    for (int32_t i = 0; i < r->n_ids; i++)
+        if (find_char(r->ids[i].uri, '#') < 0) out[n++] = r->ids[i].uri;
+    return n;
 }
 
 static struct JsSchema *find_uri(Refs *r, Str uri)
@@ -354,14 +452,24 @@ struct JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
     }
 
     struct JsSchema *doc = find_uri(r, doc_uri);
-    if (!doc)
-        die("$ref %.*s: no document with id %.*s -- pass it with -r",
-            (int)ref.n, ref.p, (int)doc_uri.n, doc_uri.p);
+    if (!doc) {
+        Str    *cand = New(r->a, Str, r->n_ids);
+        int32_t n    = documents_in(r, cand);
+        Sb      b    = diag_msg();
+        sb_fmt(&b, "$ref %S: no document with id %S -- pass it with -r",
+               ref, doc_uri);
+        ref_die(ref, &b, did_you_mean(doc_uri, cand, n));
+    }
 
     *base_out = doc_uri;
     if (frag.n == 0) return doc;
-    if (frag.p[0] != '/')
-        die("$ref %.*s: no anchor %.*s", (int)ref.n, ref.p, (int)frag.n, frag.p);
+    if (frag.p[0] != '/') {
+        Str    *cand = New(r->a, Str, r->n_ids);
+        int32_t n    = anchors_in(r, doc_uri, cand);
+        Sb      b    = diag_msg();
+        sb_fmt(&b, "$ref %S: no anchor %S", ref, frag);
+        ref_die(ref, &b, did_you_mean(frag, cand, n));
+    }
     return walk_pointer(r->a, doc, frag, ref);
 }
 
@@ -373,5 +481,11 @@ struct JsSchema *refs_find_dynamic(Refs *r, Str ref, Str *base_out)
         *base_out = (Str){0};
         return r->dynamic[i].node;
     }
-    die("$dynamicRef %.*s: no $dynamicAnchor of that name", (int)ref.n, ref.p);
+
+    Str *cand = New(r->a, Str, r->n_dynamic);
+    for (int32_t i = 0; i < r->n_dynamic; i++) cand[i] = r->dynamic[i].uri;
+
+    Sb b = diag_msg();
+    sb_fmt(&b, "$dynamicRef %S: no $dynamicAnchor of that name", ref);
+    ref_die(ref, &b, did_you_mean(name, cand, r->n_dynamic));
 }
