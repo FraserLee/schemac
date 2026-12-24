@@ -19,7 +19,7 @@ The header depends on nothing but
 .In stddef.h
 and
 .In string.h ,
-and is generated with the command that produced it recorded at the top.
+and carries the command that produced it at the top.
 .Pp
 Decoding rewrites the buffer it is given, unescaping strings and decoding
 base64 where they sit, and allocates only from two bump arenas the caller
@@ -29,26 +29,29 @@ Encoding is snprintf-style: it returns the length needed, writes only what
 fits, and never allocates.
 .Pp
 Schema constructs map onto C as follows.
-An object becomes a struct, with optional members tracked by a presence
-bitmask and named macros.
-.Ic anyOf
-and
-.Ic oneOf
-become a tagged union.
-An array becomes a slice;
-.Ic prefixItems
-becomes a tuple with a tail.
-.Ic additionalProperties
-with a schema becomes a typed map, and an object with no declared members
-becomes an undecoded span of the original bytes.
-A string
+.Bl -tag -width "additionalProperties" -compact
+.It Ic object
+a struct; optional members sit in a
+.Va has
+bitfield and nullable ones in an
+.Va is_null
+bitfield, but a value that can express absence itself carries no bit
+.It Ic anyOf , oneOf
+a tagged union
+.It Ic array
+a slice
+.It Ic prefixItems
+a positional struct, with a tail where
+.Ic items
+allows one
+.It Ic additionalProperties
+with a schema, a slice of key/value pairs; an object with no declared members
+at all becomes an undecoded span of the original bytes
+.It Ic string
+.Vt const char * ,
+or a C enum where the schema gives an
 .Ic enum
-becomes a C enum.
-.Pp
-Where a union's branches cannot be told apart from the document alone,
-.Nm
-does not guess: see
-.Sx GENERATED HEADER .
+.El
 .Sh OPTIONS
 .Bl -tag -width "-r file"
 .It Fl p Ar prefix
@@ -75,21 +78,25 @@ Print the lowered type table and generate nothing.
 Define
 .Dv <PREFIX>_IMPLEMENTATION
 in exactly one translation unit before including the header.
-The header documents its own options; the ones that matter are
-.Dv <PREFIX>_VALIDATE ,
-which follows
+The header documents its own options:
+.Bl -tag -width "<PREFIX>_MAX_DEPTH" -compact
+.It Dv <PREFIX>_VALIDATE
+whether a decode checks what it is given; follows
 .Dv NDEBUG
-unless set and decides whether a decode checks what it is given,
-.Dv <PREFIX>_PRETTY ,
-which lays encoded output out over several lines instead of one, and
-.Dv <PREFIX>_DEFAULTS ,
-which supplies a heap-backed arena and a failure hook so that nothing has to be
-written by hand.
+unless set
+.It Dv <PREFIX>_PRETTY
+lay encoded output out over several lines instead of one
+.It Dv <PREFIX>_DEFAULTS
+supply a heap-backed arena and a failure hook, so neither has to be written by
+hand; define it in exactly one translation unit
+.It Dv <PREFIX>_MAX_DEPTH
+how deeply a document may nest before it is refused
+.El
 .Pp
 Without
 .Dv <PREFIX>_DEFAULTS
 the caller defines
-.Fn <prefix>_fail "const char *at" "<Prefix>Err err" ,
+.Fn <prefix>_fail "const char *at" "enum <Prefix>Err err" ,
 which generated code calls instead of returning errors.
 It must not return normally if the decode is to be abandoned.
 .Pp
@@ -110,12 +117,12 @@ schemac -p Mcp -o src schema.json
 #define MCP_DEFAULTS
 #include "mcp.h"
 
-McpHeap heap = {0};
-McpArena perm = mcp_heap(&heap), scratch = mcp_heap(&heap);
+struct McpHeap heap = {0};
+struct McpArena perm = mcp_heap(&heap), scratch = mcp_heap(&heap);
 
-McpTool tool = {0};
+struct McpTool tool = {0};
 mcp_decode_tool(json, len, &perm, &scratch, &tool);
-if (MCP_TOOL_HAS_TITLE(tool)) use(tool.title);
+if (tool.title) use(tool.title);
 .Ed
 .Pp
 Resolve a schema whose references point at other documents:
@@ -124,18 +131,8 @@ schemac -p Js -r meta/core.json -r meta/applicator.json schema.json
 .Ed
 .Sh STANDARDS
 JSON Schema 2020-12.
-Reference resolution follows
-.Rs
-.%R RFC 3986
-.Re
-and
-.Rs
-.%R RFC 6901
-.Re
-and documents are parsed per
-.Rs
-.%R RFC 8259
-.Re
+Reference resolution follows RFC 3986 and RFC 6901; documents are parsed per
+RFC 8259.
 .Pp
 Keywords that constrain a value without changing its type are checked where
 that is cheap and ignored otherwise;
@@ -145,9 +142,7 @@ is not checked, for want of a regular expression engine.
 A value needing more than 17 significant digits decodes to within a few units
 in the last place rather than exactly.
 .Pp
-.Ic if ,
-.Ic then ,
-.Ic else
+.Ic if , then , else
 and
 .Ic dependentSchemas
 cannot make a struct conditional, so their members join it as optional and the
