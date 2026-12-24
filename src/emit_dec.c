@@ -663,18 +663,18 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!schemac_has_fn(t)) continue;
-        sb_fmt(b, "[[maybe_unused]] static void %S(struct %SDec *d,\n"
-                  "        struct %S *out);\n", dec_fn(&d, id),
-               d.ty, t->name);
+        sb_fmt(b, "[[maybe_unused]] static void %S(struct %SDec *d, "
+                  "struct %S *out);\n",
+               dec_fn(&d, id), d.ty, t->name);
     }
     sb_ch(b, '\n');
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!schemac_has_fn(t)) continue;
-        sb_fmt(b, "[[maybe_unused]] static void %S(struct %SDec *d,\n"
-                  "        struct %S *out)\n{\n", dec_fn(&d, id),
-               d.ty, t->name);
+        sb_fmt(b, "[[maybe_unused]] static void %S(struct %SDec *d, "
+                  "struct %S *out)\n{\n",
+               dec_fn(&d, id), d.ty, t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
             sb_cstr(b, "    (void)out;\n");
         decode_body(&d, id, S("(*out)"), "    ");
@@ -685,9 +685,8 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(b, "void %S(char *buf, size_t n,\n"
-                  "        struct %SArena *perm, struct %SArena *scratch,\n"
-                  "        struct %S *out)\n{\n",
+        sb_fmt(b, "void %S(char *buf, size_t n, struct %SArena *perm, "
+                  "struct %SArena *scratch, struct %S *out)\n{\n",
                schemac_entry(ir, a, "decode", t->name),
                d.prefix, d.prefix, t->name);
         sb_fmt(b, "    struct %SDec d;\n"

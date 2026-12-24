@@ -910,9 +910,8 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(&e.b, "void %S(char *buf, size_t n,\n"
-                     "        struct %SArena *perm, struct %SArena *scratch,\n"
-                     "        struct %S *out);\n",
+        sb_fmt(&e.b, "void %S(char *buf, size_t n, struct %SArena *perm, "
+                     "struct %SArena *scratch, struct %S *out);\n",
                schemac_entry(ir, a, "decode", t->name),
                e.prefix, e.prefix, t->name);
     }
@@ -921,8 +920,7 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(&e.b, "size_t %S(const struct %S *v, char *out,\n"
-                     "        size_t cap);\n",
+        sb_fmt(&e.b, "size_t %S(const struct %S *v, char *out, size_t cap);\n",
                schemac_entry(ir, a, "encode", t->name), t->name);
     }
 

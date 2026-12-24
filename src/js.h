@@ -262,12 +262,13 @@ enum JsErr {
 extern "C" {
 #endif
 
-void js_decode_schema(char *buf, size_t n,
-        struct JsArena *perm, struct JsArena *scratch,
-        struct JsSchema *out);
+void js_decode_schema(char *buf,
+                      size_t n,
+                      struct JsArena *perm,
+                      struct JsArena *scratch,
+                      struct JsSchema *out);
 
-size_t js_encode_schema(const struct JsSchema *v, char *out,
-        size_t cap);
+size_t js_encode_schema(const struct JsSchema *v, char *out, size_t cap);
 
 // Caller-supplied decode failure hook. Must longjmp or abort to stop decoding.
 // at identifies the failure location; encoding uses the separate hook below.
@@ -335,8 +336,10 @@ static inline struct JsArena js_arena(void *mem, size_t n)
     return (struct JsArena){.beg = (char *)mem, .end = (char *)mem + n};
 }
 
-static inline void *schemac__js_alloc(struct JsArena *a, size_t size,
-                                  size_t align, size_t n)
+static inline void *schemac__js_alloc(struct JsArena *a,
+                                      size_t size,
+                                      size_t align,
+                                      size_t n)
 {
     size_t want = size * n;
     if (n && want / n != size) {
@@ -409,9 +412,11 @@ struct Schemac__JsDec {
 
 // buf is modified during decoding and must outlive all decoded values.
 // Scanning starts on demand.
-SCHEMAC__JS_API void schemac__js_dec_init(struct Schemac__JsDec *d, char *buf, size_t n,
-                                   struct JsArena *perm,
-                                   struct JsArena *scratch);
+SCHEMAC__JS_API void schemac__js_dec_init(struct Schemac__JsDec *d,
+                                          char *buf,
+                                          size_t n,
+                                          struct JsArena *perm,
+                                          struct JsArena *scratch);
 
 // Count the current container's members, scanning as needed.
 SCHEMAC__JS_API uint32_t schemac__js_count(struct Schemac__JsDec *d);
@@ -440,19 +445,19 @@ static inline void schemac__js_byte(struct Schemac__JsDec *d, char c)
 
 // Decode and NUL-terminate a string in place, or in perm inside kept regions.
 // The writer never overtakes the reader.
-SCHEMAC__JS_API struct JsStr   schemac__js_str  (struct Schemac__JsDec *d);
-SCHEMAC__JS_API int64_t             schemac__js_i64  (struct Schemac__JsDec *d);
+SCHEMAC__JS_API struct JsStr schemac__js_str(struct Schemac__JsDec *d);
+SCHEMAC__JS_API int64_t schemac__js_i64(struct Schemac__JsDec *d);
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
 // Other values may differ by a few ulp due to repeated rounding.
-SCHEMAC__JS_API double              schemac__js_f64  (struct Schemac__JsDec *d);
-SCHEMAC__JS_API int                 schemac__js_bool (struct Schemac__JsDec *d);
+SCHEMAC__JS_API double schemac__js_f64(struct Schemac__JsDec *d);
+SCHEMAC__JS_API int schemac__js_bool(struct Schemac__JsDec *d);
 // Return the next value verbatim without modifying its bytes.
-SCHEMAC__JS_API struct JsRaw   schemac__js_raw  (struct Schemac__JsDec *d);
-SCHEMAC__JS_API void                schemac__js_skip (struct Schemac__JsDec *d);
+SCHEMAC__JS_API struct JsRaw schemac__js_raw(struct Schemac__JsDec *d);
+SCHEMAC__JS_API void schemac__js_skip(struct Schemac__JsDec *d);
 
 // Read an object key without modifying input. Escaped keys use scratch.
 // The result is not guaranteed to be NUL-terminated.
-SCHEMAC__JS_API struct JsStr   schemac__js_key  (struct Schemac__JsDec *d);
+SCHEMAC__JS_API struct JsStr schemac__js_key(struct Schemac__JsDec *d);
 
 // --- encoding ----------------------------------------------------------------
 
@@ -477,7 +482,9 @@ static inline struct Schemac__JsEnc schemac__js_enc(char *out, size_t cap)
     return (struct Schemac__JsEnc){.p = out, .cap = cap};
 }
 
-static inline void schemac__js_put(struct Schemac__JsEnc *e, const char *s, size_t n)
+static inline void schemac__js_put(struct Schemac__JsEnc *e,
+                                   const char *s,
+                                   size_t n)
 {
     if (e->len < e->cap) {
         size_t room = e->cap - e->len;
@@ -492,16 +499,20 @@ static inline void schemac__js_putc(struct Schemac__JsEnc *e, char c)
     e->len++;
 }
 
-SCHEMAC__JS_API void schemac__js_enc_str(struct Schemac__JsEnc *e, struct JsStr s);
-SCHEMAC__JS_API void schemac__js_enc_cstr(struct Schemac__JsEnc *e, const char *s);
-SCHEMAC__JS_API void schemac__js_enc_chars(struct Schemac__JsEnc *e, const char *s,
-                                    size_t n);
+SCHEMAC__JS_API void schemac__js_enc_str(struct Schemac__JsEnc *e,
+                                         struct JsStr s);
+SCHEMAC__JS_API void schemac__js_enc_cstr(struct Schemac__JsEnc *e,
+                                          const char *s);
+SCHEMAC__JS_API void schemac__js_enc_chars(struct Schemac__JsEnc *e,
+                                           const char *s,
+                                           size_t n);
 SCHEMAC__JS_API void schemac__js_enc_i64(struct Schemac__JsEnc *e, int64_t v);
 SCHEMAC__JS_API void schemac__js_enc_u64(struct Schemac__JsEnc *e, uint64_t v);
 SCHEMAC__JS_API void schemac__js_enc_f64(struct Schemac__JsEnc *e, double v);
 // Write a raw span, removing insignificant whitespace. With validation enabled,
 // reject malformed JSON through the encoding failure hook.
-SCHEMAC__JS_API void schemac__js_enc_raw(struct Schemac__JsEnc *e, struct JsRaw r);
+SCHEMAC__JS_API void schemac__js_enc_raw(struct Schemac__JsEnc *e,
+                                         struct JsRaw r);
 
 #endif // SCHEMAC_JS_H
 
@@ -570,8 +581,9 @@ static inline uint64_t schemac__js_has_byte(uint64_t v, unsigned char c)
 }
 #endif
 
-static inline const char *schemac__js_run_end(const char *p, const char *end,
-                                           int validating)
+static inline const char *schemac__js_run_end(const char *p,
+                                              const char *end,
+                                              int validating)
 {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     while (end - p >= 8) {
@@ -776,9 +788,12 @@ static char *schemac__js_lit_end(char *p, char *end, const char *lit, size_t n)
 #define SCHEMAC__JS_SEED 16 // enough for ordinary traffic to never grow at all
 
 // Tables grow only when length equals capacity.
-static void *schemac__js_regrow(struct JsArena *a, const void *old,
-                             size_t size, size_t align, uint32_t have,
-                             uint32_t want)
+static void *schemac__js_regrow(struct JsArena *a,
+                                const void *old,
+                                size_t size,
+                                size_t align,
+                                uint32_t have,
+                                uint32_t want)
 {
     void *p = schemac__js_alloc(a, size, align, want);
     if (have) memcpy(p, old, (size_t)have * size);
@@ -887,8 +902,11 @@ static void schemac__js_scan_step(struct Schemac__JsDec *d)
     if (d->scan_depth == 0) d->scan_done = 1;
 }
 
-SCHEMAC__JS_API void schemac__js_dec_init(struct Schemac__JsDec *d, char *buf, size_t n,
-                   struct JsArena *perm, struct JsArena *scratch)
+SCHEMAC__JS_API void schemac__js_dec_init(struct Schemac__JsDec *d,
+                                          char *buf,
+                                          size_t n,
+                                          struct JsArena *perm,
+                                          struct JsArena *scratch)
 {
     *d = (struct Schemac__JsDec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
@@ -906,7 +924,8 @@ static void schemac__js_scan_here(struct Schemac__JsDec *d)
 }
 
 // Return the current container's count and extent, scanning if needed.
-static struct Schemac__JsCount *schemac__js_container_at_cursor(struct Schemac__JsDec *d)
+static struct Schemac__JsCount *schemac__js_container_at_cursor(
+    struct Schemac__JsDec *d)
 {
     uint32_t want = (uint32_t)(d->p - d->base);
 
@@ -1401,7 +1420,9 @@ static void schemac__js_esc_one(struct Schemac__JsEnc *e, char c)
     }
 }
 
-SCHEMAC__JS_API void schemac__js_enc_chars(struct Schemac__JsEnc *e, const char *s, size_t n)
+SCHEMAC__JS_API void schemac__js_enc_chars(struct Schemac__JsEnc *e,
+                                           const char *s,
+                                           size_t n)
 {
     schemac__js_putc(e, '"');
     size_t run = 0;
@@ -1425,11 +1446,13 @@ SCHEMAC__JS_API void schemac__js_enc_chars(struct Schemac__JsEnc *e, const char 
     schemac__js_putc(e, '"');
 }
 
-SCHEMAC__JS_API void schemac__js_enc_str(struct Schemac__JsEnc *e, struct JsStr s)
+SCHEMAC__JS_API void schemac__js_enc_str(struct Schemac__JsEnc *e,
+                                         struct JsStr s)
 { schemac__js_enc_chars(e, s.p, s.n); }
 
 // The escape scan also finds the NUL terminator.
-SCHEMAC__JS_API void schemac__js_enc_cstr(struct Schemac__JsEnc *e, const char *s)
+SCHEMAC__JS_API void schemac__js_enc_cstr(struct Schemac__JsEnc *e,
+                                          const char *s)
 {
     schemac__js_putc(e, '"');
     for (const char *run = s;;) {
@@ -1605,7 +1628,8 @@ static void schemac__js_check_span(struct JsRaw r)
 }
 #endif
 
-SCHEMAC__JS_API void schemac__js_enc_raw(struct Schemac__JsEnc *e, struct JsRaw r)
+SCHEMAC__JS_API void schemac__js_enc_raw(struct Schemac__JsEnc *e,
+                                         struct JsRaw r)
 {
 #if JS_VALIDATE
     schemac__js_check_span(r);
@@ -1689,34 +1713,45 @@ void js_enc_fail(const char *what, enum JsErr err)
 #endif
 
 [[maybe_unused]] static void schemac__js_dec_Schema(struct Schemac__JsDec *d,
-        struct JsSchema *out);
+                                                    struct JsSchema *out);
 [[maybe_unused]] static void schemac__js_dec_Object(struct Schemac__JsDec *d,
-        struct JsObject *out);
-[[maybe_unused]] static void schemac__js_dec_Object_Defs(struct Schemac__JsDec *d,
-        struct JsObject_Defs *out);
-[[maybe_unused]] static void schemac__js_dec_SchemaArray(struct Schemac__JsDec *d,
-        struct JsSchemaArray *out);
-[[maybe_unused]] static void schemac__js_dec_Properties(struct Schemac__JsDec *d,
-        struct JsProperties *out);
-[[maybe_unused]] static void schemac__js_dec_Object_PatternProperties(struct Schemac__JsDec *d,
-        struct JsObject_PatternProperties *out);
-[[maybe_unused]] static void schemac__js_dec_Object_Type(struct Schemac__JsDec *d,
-        struct JsObject_Type *out);
-[[maybe_unused]] static void schemac__js_dec_StringArray(struct Schemac__JsDec *d,
-        struct JsStringArray *out);
-[[maybe_unused]] static void schemac__js_dec_Object_Definitions(struct Schemac__JsDec *d,
-        struct JsObject_Definitions *out);
-[[maybe_unused]] static void schemac__js_dec_Object_Dependencies_2(struct Schemac__JsDec *d,
-        struct JsObject_Dependencies_2 *out);
-[[maybe_unused]] static void schemac__js_dec_Object_Dependencies(struct Schemac__JsDec *d,
-        struct JsObject_Dependencies *out);
-[[maybe_unused]] static void schemac__js_dec_Object_Discriminator(struct Schemac__JsDec *d,
-        struct JsObject_Discriminator *out);
-[[maybe_unused]] static void schemac__js_dec_Object_Discriminator_Alt(struct Schemac__JsDec *d,
-        struct JsObject_Discriminator_Alt *out);
+                                                    struct JsObject *out);
+[[maybe_unused]] static void schemac__js_dec_Object_Defs(
+    struct Schemac__JsDec *d,
+    struct JsObject_Defs *out);
+[[maybe_unused]] static void schemac__js_dec_SchemaArray(
+    struct Schemac__JsDec *d,
+    struct JsSchemaArray *out);
+[[maybe_unused]] static void schemac__js_dec_Properties(
+    struct Schemac__JsDec *d,
+    struct JsProperties *out);
+[[maybe_unused]] static void schemac__js_dec_Object_PatternProperties(
+    struct Schemac__JsDec *d,
+    struct JsObject_PatternProperties *out);
+[[maybe_unused]] static void schemac__js_dec_Object_Type(
+    struct Schemac__JsDec *d,
+    struct JsObject_Type *out);
+[[maybe_unused]] static void schemac__js_dec_StringArray(
+    struct Schemac__JsDec *d,
+    struct JsStringArray *out);
+[[maybe_unused]] static void schemac__js_dec_Object_Definitions(
+    struct Schemac__JsDec *d,
+    struct JsObject_Definitions *out);
+[[maybe_unused]] static void schemac__js_dec_Object_Dependencies_2(
+    struct Schemac__JsDec *d,
+    struct JsObject_Dependencies_2 *out);
+[[maybe_unused]] static void schemac__js_dec_Object_Dependencies(
+    struct Schemac__JsDec *d,
+    struct JsObject_Dependencies *out);
+[[maybe_unused]] static void schemac__js_dec_Object_Discriminator(
+    struct Schemac__JsDec *d,
+    struct JsObject_Discriminator *out);
+[[maybe_unused]] static void schemac__js_dec_Object_Discriminator_Alt(
+    struct Schemac__JsDec *d,
+    struct JsObject_Discriminator_Alt *out);
 
 [[maybe_unused]] static void schemac__js_dec_Schema(struct Schemac__JsDec *d,
-        struct JsSchema *out)
+                                                    struct JsSchema *out)
 {
     schemac__js_ws(d);
     switch (d->p < d->end ? *d->p : 0) {
@@ -1737,7 +1772,7 @@ void js_enc_fail(const char *what, enum JsErr err)
 }
 
 [[maybe_unused]] static void schemac__js_dec_Object(struct Schemac__JsDec *d,
-        struct JsObject *out)
+                                                    struct JsObject *out)
 {
     {
         memset(&(*out), 0, sizeof (*out));
@@ -2390,8 +2425,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_Object_Defs(struct Schemac__JsDec *d,
-        struct JsObject_Defs *out)
+[[maybe_unused]] static void schemac__js_dec_Object_Defs(
+    struct Schemac__JsDec *d,
+    struct JsObject_Defs *out)
 {
     {
         uint32_t n = schemac__js_count(d);
@@ -2413,8 +2449,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_SchemaArray(struct Schemac__JsDec *d,
-        struct JsSchemaArray *out)
+[[maybe_unused]] static void schemac__js_dec_SchemaArray(
+    struct Schemac__JsDec *d,
+    struct JsSchemaArray *out)
 {
     {
         uint32_t n = schemac__js_count(d);
@@ -2436,8 +2473,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_Properties(struct Schemac__JsDec *d,
-        struct JsProperties *out)
+[[maybe_unused]] static void schemac__js_dec_Properties(
+    struct Schemac__JsDec *d,
+    struct JsProperties *out)
 {
     {
         uint32_t n = schemac__js_count(d);
@@ -2459,8 +2497,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_Object_PatternProperties(struct Schemac__JsDec *d,
-        struct JsObject_PatternProperties *out)
+[[maybe_unused]] static void schemac__js_dec_Object_PatternProperties(
+    struct Schemac__JsDec *d,
+    struct JsObject_PatternProperties *out)
 {
     {
         uint32_t n = schemac__js_count(d);
@@ -2482,8 +2521,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_Object_Type(struct Schemac__JsDec *d,
-        struct JsObject_Type *out)
+[[maybe_unused]] static void schemac__js_dec_Object_Type(
+    struct Schemac__JsDec *d,
+    struct JsObject_Type *out)
 {
     schemac__js_ws(d);
     switch (d->p < d->end ? *d->p : 0) {
@@ -2595,8 +2635,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_StringArray(struct Schemac__JsDec *d,
-        struct JsStringArray *out)
+[[maybe_unused]] static void schemac__js_dec_StringArray(
+    struct Schemac__JsDec *d,
+    struct JsStringArray *out)
 {
     {
         uint32_t n = schemac__js_count(d);
@@ -2614,8 +2655,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_Object_Definitions(struct Schemac__JsDec *d,
-        struct JsObject_Definitions *out)
+[[maybe_unused]] static void schemac__js_dec_Object_Definitions(
+    struct Schemac__JsDec *d,
+    struct JsObject_Definitions *out)
 {
     {
         uint32_t n = schemac__js_count(d);
@@ -2637,8 +2679,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_Object_Dependencies_2(struct Schemac__JsDec *d,
-        struct JsObject_Dependencies_2 *out)
+[[maybe_unused]] static void schemac__js_dec_Object_Dependencies_2(
+    struct Schemac__JsDec *d,
+    struct JsObject_Dependencies_2 *out)
 {
     {
         uint32_t n = schemac__js_count(d);
@@ -2660,8 +2703,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_Object_Dependencies(struct Schemac__JsDec *d,
-        struct JsObject_Dependencies *out)
+[[maybe_unused]] static void schemac__js_dec_Object_Dependencies(
+    struct Schemac__JsDec *d,
+    struct JsObject_Dependencies *out)
 {
     schemac__js_ws(d);
     switch (d->p < d->end ? *d->p : 0) {
@@ -2683,8 +2727,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_Object_Discriminator(struct Schemac__JsDec *d,
-        struct JsObject_Discriminator *out)
+[[maybe_unused]] static void schemac__js_dec_Object_Discriminator(
+    struct Schemac__JsDec *d,
+    struct JsObject_Discriminator *out)
 {
     schemac__js_ws(d);
     switch (d->p < d->end ? *d->p : 0) {
@@ -2702,8 +2747,9 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-[[maybe_unused]] static void schemac__js_dec_Object_Discriminator_Alt(struct Schemac__JsDec *d,
-        struct JsObject_Discriminator_Alt *out)
+[[maybe_unused]] static void schemac__js_dec_Object_Discriminator_Alt(
+    struct Schemac__JsDec *d,
+    struct JsObject_Discriminator_Alt *out)
 {
     {
         memset(&(*out), 0, sizeof (*out));
@@ -2776,9 +2822,11 @@ void js_enc_fail(const char *what, enum JsErr err)
     }
 }
 
-void js_decode_schema(char *buf, size_t n,
-        struct JsArena *perm, struct JsArena *scratch,
-        struct JsSchema *out)
+void js_decode_schema(char *buf,
+                      size_t n,
+                      struct JsArena *perm,
+                      struct JsArena *scratch,
+                      struct JsSchema *out)
 {
     struct Schemac__JsDec d;
     schemac__js_dec_init(&d, buf, n, perm, scratch);
@@ -2787,34 +2835,45 @@ void js_decode_schema(char *buf, size_t n,
 }
 
 [[maybe_unused]] static void schemac__js_enc_Schema(struct Schemac__JsEnc *e,
-        const struct JsSchema *v);
+                                                    const struct JsSchema *v);
 [[maybe_unused]] static void schemac__js_enc_Object(struct Schemac__JsEnc *e,
-        const struct JsObject *v);
-[[maybe_unused]] static void schemac__js_enc_Object_Defs(struct Schemac__JsEnc *e,
-        const struct JsObject_Defs *v);
-[[maybe_unused]] static void schemac__js_enc_SchemaArray(struct Schemac__JsEnc *e,
-        const struct JsSchemaArray *v);
-[[maybe_unused]] static void schemac__js_enc_Properties(struct Schemac__JsEnc *e,
-        const struct JsProperties *v);
-[[maybe_unused]] static void schemac__js_enc_Object_PatternProperties(struct Schemac__JsEnc *e,
-        const struct JsObject_PatternProperties *v);
-[[maybe_unused]] static void schemac__js_enc_Object_Type(struct Schemac__JsEnc *e,
-        const struct JsObject_Type *v);
-[[maybe_unused]] static void schemac__js_enc_StringArray(struct Schemac__JsEnc *e,
-        const struct JsStringArray *v);
-[[maybe_unused]] static void schemac__js_enc_Object_Definitions(struct Schemac__JsEnc *e,
-        const struct JsObject_Definitions *v);
-[[maybe_unused]] static void schemac__js_enc_Object_Dependencies_2(struct Schemac__JsEnc *e,
-        const struct JsObject_Dependencies_2 *v);
-[[maybe_unused]] static void schemac__js_enc_Object_Dependencies(struct Schemac__JsEnc *e,
-        const struct JsObject_Dependencies *v);
-[[maybe_unused]] static void schemac__js_enc_Object_Discriminator(struct Schemac__JsEnc *e,
-        const struct JsObject_Discriminator *v);
-[[maybe_unused]] static void schemac__js_enc_Object_Discriminator_Alt(struct Schemac__JsEnc *e,
-        const struct JsObject_Discriminator_Alt *v);
+                                                    const struct JsObject *v);
+[[maybe_unused]] static void schemac__js_enc_Object_Defs(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Defs *v);
+[[maybe_unused]] static void schemac__js_enc_SchemaArray(
+    struct Schemac__JsEnc *e,
+    const struct JsSchemaArray *v);
+[[maybe_unused]] static void schemac__js_enc_Properties(
+    struct Schemac__JsEnc *e,
+    const struct JsProperties *v);
+[[maybe_unused]] static void schemac__js_enc_Object_PatternProperties(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_PatternProperties *v);
+[[maybe_unused]] static void schemac__js_enc_Object_Type(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Type *v);
+[[maybe_unused]] static void schemac__js_enc_StringArray(
+    struct Schemac__JsEnc *e,
+    const struct JsStringArray *v);
+[[maybe_unused]] static void schemac__js_enc_Object_Definitions(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Definitions *v);
+[[maybe_unused]] static void schemac__js_enc_Object_Dependencies_2(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Dependencies_2 *v);
+[[maybe_unused]] static void schemac__js_enc_Object_Dependencies(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Dependencies *v);
+[[maybe_unused]] static void schemac__js_enc_Object_Discriminator(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Discriminator *v);
+[[maybe_unused]] static void schemac__js_enc_Object_Discriminator_Alt(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Discriminator_Alt *v);
 
 [[maybe_unused]] static void schemac__js_enc_Schema(struct Schemac__JsEnc *e,
-        const struct JsSchema *v)
+                                                    const struct JsSchema *v)
 {
     switch ((*v).kind) {
     case JS_SCHEMA_OBJECT:
@@ -2830,7 +2889,7 @@ void js_decode_schema(char *buf, size_t n,
 }
 
 [[maybe_unused]] static void schemac__js_enc_Object(struct Schemac__JsEnc *e,
-        const struct JsObject *v)
+                                                    const struct JsObject *v)
 {
     schemac__js_enc_open(e, '{');
     int first = 1;
@@ -3316,8 +3375,9 @@ void js_decode_schema(char *buf, size_t n,
     schemac__js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void schemac__js_enc_Object_Defs(struct Schemac__JsEnc *e,
-        const struct JsObject_Defs *v)
+[[maybe_unused]] static void schemac__js_enc_Object_Defs(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Defs *v)
 {
     schemac__js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3329,8 +3389,9 @@ void js_decode_schema(char *buf, size_t n,
     schemac__js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void schemac__js_enc_SchemaArray(struct Schemac__JsEnc *e,
-        const struct JsSchemaArray *v)
+[[maybe_unused]] static void schemac__js_enc_SchemaArray(
+    struct Schemac__JsEnc *e,
+    const struct JsSchemaArray *v)
 {
     schemac__js_enc_open(e, '[');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3340,8 +3401,9 @@ void js_decode_schema(char *buf, size_t n,
     schemac__js_enc_close(e, ']');
 }
 
-[[maybe_unused]] static void schemac__js_enc_Properties(struct Schemac__JsEnc *e,
-        const struct JsProperties *v)
+[[maybe_unused]] static void schemac__js_enc_Properties(
+    struct Schemac__JsEnc *e,
+    const struct JsProperties *v)
 {
     schemac__js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3353,8 +3415,9 @@ void js_decode_schema(char *buf, size_t n,
     schemac__js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void schemac__js_enc_Object_PatternProperties(struct Schemac__JsEnc *e,
-        const struct JsObject_PatternProperties *v)
+[[maybe_unused]] static void schemac__js_enc_Object_PatternProperties(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_PatternProperties *v)
 {
     schemac__js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3366,8 +3429,9 @@ void js_decode_schema(char *buf, size_t n,
     schemac__js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void schemac__js_enc_Object_Type(struct Schemac__JsEnc *e,
-        const struct JsObject_Type *v)
+[[maybe_unused]] static void schemac__js_enc_Object_Type(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Type *v)
 {
     switch ((*v).kind) {
     case JS_OBJECT_TYPE_SIMPLE_TYPES:
@@ -3421,8 +3485,9 @@ void js_decode_schema(char *buf, size_t n,
     }
 }
 
-[[maybe_unused]] static void schemac__js_enc_StringArray(struct Schemac__JsEnc *e,
-        const struct JsStringArray *v)
+[[maybe_unused]] static void schemac__js_enc_StringArray(
+    struct Schemac__JsEnc *e,
+    const struct JsStringArray *v)
 {
     schemac__js_enc_open(e, '[');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3432,8 +3497,9 @@ void js_decode_schema(char *buf, size_t n,
     schemac__js_enc_close(e, ']');
 }
 
-[[maybe_unused]] static void schemac__js_enc_Object_Definitions(struct Schemac__JsEnc *e,
-        const struct JsObject_Definitions *v)
+[[maybe_unused]] static void schemac__js_enc_Object_Definitions(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Definitions *v)
 {
     schemac__js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3445,8 +3511,9 @@ void js_decode_schema(char *buf, size_t n,
     schemac__js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void schemac__js_enc_Object_Dependencies_2(struct Schemac__JsEnc *e,
-        const struct JsObject_Dependencies_2 *v)
+[[maybe_unused]] static void schemac__js_enc_Object_Dependencies_2(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Dependencies_2 *v)
 {
     schemac__js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3458,8 +3525,9 @@ void js_decode_schema(char *buf, size_t n,
     schemac__js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void schemac__js_enc_Object_Dependencies(struct Schemac__JsEnc *e,
-        const struct JsObject_Dependencies *v)
+[[maybe_unused]] static void schemac__js_enc_Object_Dependencies(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Dependencies *v)
 {
     switch ((*v).kind) {
     case JS_OBJECT_DEPENDENCIES_SCHEMA:
@@ -3474,8 +3542,9 @@ void js_decode_schema(char *buf, size_t n,
     }
 }
 
-[[maybe_unused]] static void schemac__js_enc_Object_Discriminator(struct Schemac__JsEnc *e,
-        const struct JsObject_Discriminator *v)
+[[maybe_unused]] static void schemac__js_enc_Object_Discriminator(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Discriminator *v)
 {
     switch ((*v).kind) {
     case JS_OBJECT_DISCRIMINATOR_STRING:
@@ -3490,8 +3559,9 @@ void js_decode_schema(char *buf, size_t n,
     }
 }
 
-[[maybe_unused]] static void schemac__js_enc_Object_Discriminator_Alt(struct Schemac__JsEnc *e,
-        const struct JsObject_Discriminator_Alt *v)
+[[maybe_unused]] static void schemac__js_enc_Object_Discriminator_Alt(
+    struct Schemac__JsEnc *e,
+    const struct JsObject_Discriminator_Alt *v)
 {
     schemac__js_enc_open(e, '{');
     int first = 1;
@@ -3519,8 +3589,7 @@ void js_decode_schema(char *buf, size_t n,
     schemac__js_enc_close(e, '}');
 }
 
-size_t js_encode_schema(const struct JsSchema *v, char *out,
-        size_t cap)
+size_t js_encode_schema(const struct JsSchema *v, char *out, size_t cap)
 {
     struct Schemac__JsEnc e = schemac__js_enc(out, cap);
     schemac__js_enc_Schema(&e, v);

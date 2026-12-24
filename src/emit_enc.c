@@ -347,17 +347,17 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++)
         if (schemac_has_fn(&ir->types[id]))
-            sb_fmt(b, "[[maybe_unused]] static void %S(struct %SEnc *e,\n"
-                      "        const struct %S *v);\n", enc_fn(&n, id),
-                   n.ty, ir->types[id].name);
+            sb_fmt(b, "[[maybe_unused]] static void %S(struct %SEnc *e, "
+                      "const struct %S *v);\n",
+                   enc_fn(&n, id), n.ty, ir->types[id].name);
     sb_ch(b, '\n');
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!schemac_has_fn(t)) continue;
-        sb_fmt(b, "[[maybe_unused]] static void %S(struct %SEnc *e,\n"
-                  "        const struct %S *v)\n{\n", enc_fn(&n, id),
-               n.ty, t->name);
+        sb_fmt(b, "[[maybe_unused]] static void %S(struct %SEnc *e, "
+                  "const struct %S *v)\n{\n",
+               enc_fn(&n, id), n.ty, t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
             sb_cstr(b, "    (void)v;\n");
         encode_body(&n, id, S("(*v)"), "    ");
@@ -367,8 +367,7 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(b, "size_t %S(const struct %S *v, char *out,\n"
-                  "        size_t cap)\n{\n",
+        sb_fmt(b, "size_t %S(const struct %S *v, char *out, size_t cap)\n{\n",
                schemac_entry(ir, a, "encode", t->name), t->name);
         sb_fmt(b, "    struct %SEnc e = %S_enc(out, cap);\n", n.ty,
                n.fn);
