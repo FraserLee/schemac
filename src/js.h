@@ -2012,6 +2012,12 @@ JS__API void js_enc_bytes(struct Js__Enc *e, struct JsBytes b)
 // levels is far past anything a hand-built span should reach.
 static void js__check_span(struct JsRaw r)
 {
+    // No bytes is not a well-formed value, and the span of a member left unset
+    // is a null pointer, which may not have even a zero added to it.
+    if (!r.n) {
+        JS__FAIL(r.p, JS_ERR_SYNTAX);
+        return;
+    }
     const char *p = r.p, *end = r.p + r.n;
     uint64_t    is_obj = 0, has_member = 0;
     int         depth = 0;
@@ -2108,6 +2114,10 @@ JS__API void js_enc_raw_except(struct Js__Enc *e,
                                           const uint32_t *lens,
                                           uint32_t n_skip, int *first)
 {
+    // Nothing kept, so nothing to merge back. Worth saying before `end` is
+    // formed: a struct built by hand leaves this span null, and a null pointer
+    // may not have even a zero added to it.
+    if (!r.n) return;
     const char *p = r.p, *end = r.p + r.n;
 
     while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
