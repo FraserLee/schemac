@@ -618,6 +618,50 @@ static void test_unique_items(void)
     CHECK(last_err == EX_ERR_DUPLICATE);
 }
 
+// A compound const and a mixed enum have no common C type, so they keep their
+// bytes and compare by JSON equality: spelling, key order and spacing are free.
+static void test_compound_const_and_mixed_enum(void)
+{
+    {
+        LOAD("{\"shape\":{\"a\":1,\"b\":[2,3]},\"any\":\"a\"}");
+        struct ExFixed v = {0};
+        ex_decode_fixed(buf, len, &perm, &scratch, &v);
+        // The span is the document's own bytes, not the literal's.
+        CHECK(v.shape.n == 17);
+        CHECK(memcmp(v.shape.p, "{\"a\":1,\"b\":[2,3]}", 17) == 0);
+    }
+    { // Members in another order, and 1.0 for 1.
+        LOAD("{\"shape\":{\"b\":[2,3],\"a\":1.0},\"any\":1}");
+        struct ExFixed v = {0};
+        ex_decode_fixed(buf, len, &perm, &scratch, &v);
+    }
+    { // Spacing the document chose, which the literal did not.
+        LOAD("{\"shape\":{ \"a\" : 1 , \"b\" : [ 2 , 3 ] },\"any\":true}");
+        struct ExFixed v = {0};
+        ex_decode_fixed(buf, len, &perm, &scratch, &v);
+    }
+    {
+        LOAD("{\"shape\":{\"a\":1,\"b\":[2,3]},\"any\":null}");
+        struct ExFixed v = {0};
+        ex_decode_fixed(buf, len, &perm, &scratch, &v);
+    }
+    { // Array order is part of the value, where member order is not.
+        LOAD("{\"shape\":{\"a\":1,\"b\":[3,2]},\"any\":\"a\"}");
+        struct ExFixed v = {0};
+        REJECTS(ex_decode_fixed(buf, len, &perm, &scratch, &v));
+    }
+    {
+        LOAD("{\"shape\":{\"a\":2,\"b\":[2,3]},\"any\":\"a\"}");
+        struct ExFixed v = {0};
+        REJECTS(ex_decode_fixed(buf, len, &perm, &scratch, &v));
+    }
+    {
+        LOAD("{\"shape\":{\"a\":1,\"b\":[2,3]},\"any\":\"b\"}");
+        struct ExFixed v = {0};
+        REJECTS(ex_decode_fixed(buf, len, &perm, &scratch, &v));
+    }
+}
+
 int main(void)
 {
     test_pinned_members();
@@ -637,6 +681,7 @@ int main(void)
     test_scalar_bounds();
     test_object_counts_and_dependencies();
     test_numeric_and_boolean_enums();
+    test_compound_const_and_mixed_enum();
     test_absent_null_and_value();
 
     return check_report();

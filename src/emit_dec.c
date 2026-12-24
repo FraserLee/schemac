@@ -202,6 +202,17 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     }
     case T_RAW:
         sb_fmt(d->b, "%s%S = %S_raw(d);\n", ind, lv, d->fn);
+        if (t->raw.n_allowed) {
+            sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+            sb_fmt(d->b, "%s    if (", ind);
+            for (int32_t i = 0; i < t->raw.n_allowed; i++)
+                sb_fmt(d->b, "%s!%S_json_eq(%S.p, %S.n, \"%Q\", %d)",
+                       i ? " && " : "", d->fn, lv, lv, t->raw.allowed[i],
+                       (int)t->raw.allowed[i].n);
+            sb_fmt(d->b, ") %S_FAIL(d->p, %S_ERR_ENUM);\n", d->mac,
+                   d->screaming);
+            sb_cstr(d->b, "#endif\n");
+        }
         return;
     case T_NULL:
         sb_fmt(d->b, "%s%S_null(d);\n", ind, d->fn);

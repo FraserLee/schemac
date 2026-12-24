@@ -166,6 +166,13 @@ typedef struct {
             int32_t  n_allowed;
         } num;
 
+        struct { // T_RAW
+            // const or enum literals, as the schema wrote them. Membership is
+            // JSON equality, so the spelling here need not match the document's.
+            Str     *allowed;
+            int32_t  n_allowed;
+        } raw;
+
         struct { // T_BOOL
             bool     only; // the value const or a one-member enum pins it to
             bool     has_only;

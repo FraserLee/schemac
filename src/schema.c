@@ -1066,8 +1066,12 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         case 'n':
         case '{':
         case '[':
-            // Retain composite and null constants as raw bytes.
-            t->kind = T_RAW;
+            // Retain composite and null constants as raw bytes, and compare the
+            // document against the literal by JSON equality.
+            t->kind          = T_RAW;
+            t->raw.n_allowed = 1;
+            t->raw.allowed   = New(l->a, Str, 1);
+            t->raw.allowed[0] = (Str){(char *)o->const_.p, o->const_.n};
             return id;
         default: {
             bool   is_int;
@@ -1109,6 +1113,16 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         t->kind         = T_BOOL;
         t->boo.has_only = saw[0] != saw[1];
         t->boo.only     = saw[1];
+        return id;
+    }
+    // A mixed enum has no common C type: keep the bytes and test membership.
+    if (o->enum_.n > 0) {
+        Type *t          = ir_at(l->ir, id);
+        t->kind          = T_RAW;
+        t->raw.n_allowed = (int32_t)o->enum_.n;
+        t->raw.allowed   = New(l->a, Str, o->enum_.n);
+        for (uint32_t i = 0; i < o->enum_.n; i++)
+            t->raw.allowed[i] = (Str){(char *)o->enum_.v[i].p, o->enum_.v[i].n};
         return id;
     }
     if (o->anyOf) {

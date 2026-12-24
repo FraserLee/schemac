@@ -249,6 +249,33 @@
       ],
       "additionalProperties": false
     },
+    "Fixed": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "const": {
+            "a": 1,
+            "b": [
+              2,
+              3
+            ]
+          }
+        },
+        "any": {
+          "enum": [
+            "a",
+            1,
+            true,
+            null
+          ]
+        }
+      },
+      "required": [
+        "shape",
+        "any"
+      ],
+      "additionalProperties": false
+    },
     "Picked": {
       "type": "object",
       "properties": {
