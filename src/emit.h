@@ -22,12 +22,12 @@ typedef struct {
     Str prefix;    // Mcp, or empty: the schema's types
     Str tag;       // MCP_, or empty: the schema's enumerators
     Str module;    // Mcp
-    Str lower;     // mcp: public functions, and the file name
+    Str lower;     // mcp: public functions, mcp_member, and the file name
     Str hook;      // schemac_mcp: caller-defined hooks, schemac_mcp_fail_hook
     Str screaming; // MCP: public macros, which stay unique either way
-    Str fn;        // schemac__mcp: internal functions, schemac__mcp_ws
+    Str fn;        // schemac__mcp: internal functions, schemac__mcp_byte
     Str mac;       // SCHEMAC__MCP: internal macros, SCHEMAC__MCP_FAIL
-    Str ty;        // Schemac__Mcp: internal types, Schemac__McpDec
+    Str ty;        // Schemac__Mcp: internal types, Schemac__McpMark
 } Names;
 
 Names schemac_names (Ir *ir, Arena *a);
