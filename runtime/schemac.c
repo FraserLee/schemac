@@ -323,6 +323,7 @@ static char *schemac__utf8_put(char *w, uint32_t cp)
     return w;
 }
 
+//#opt schemac__keep
 // Copy a preserved string to perm, then unescape it with the shared decoder.
 static struct SchemacStr schemac__str_kept(struct Schemac__Dec *d)
 {
@@ -339,11 +340,14 @@ static struct SchemacStr schemac__str_kept(struct Schemac__Dec *d)
     tmp.keep_depth = 0;
     return schemac__str(&tmp);
 }
+//#end
 
 SCHEMAC__API struct SchemacStr schemac__str(struct Schemac__Dec *d)
 {
     schemac__ws(d);
+//#opt schemac__keep
     if (d->keep_depth) return schemac__str_kept(d);
+//#end
     schemac__byte(d, '"');
 
     char *end = d->end; // nothing below moves it, and the scan reads it often

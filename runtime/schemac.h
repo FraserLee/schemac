@@ -112,9 +112,11 @@ struct Schemac__Dec {
     uint32_t               count_n, count_cap, count_at;
     struct Schemac__Open  *open;
     uint32_t               open_cap;
+//#opt schemac__keep
 
     // Nonzero inside preserved regions; decoded values must not overwrite input.
     uint32_t               keep_depth;
+//#end
 };
 
 // buf is modified during decoding and must outlive all decoded values.
