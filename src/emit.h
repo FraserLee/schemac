@@ -2,7 +2,7 @@
 #define SCHEMAC_EMIT_H
 
 // Bumped by hand; recorded in every generated header.
-#define SCHEMAC_VERSION "0.2"
+#define SCHEMAC_VERSION "0.3"
 
 #include "ir.h"
 
