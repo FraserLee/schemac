@@ -954,13 +954,6 @@ SCHEMAC__API struct SchemacBytes schemac__bytes(struct Schemac__Dec *d)
 
 // --- encoding ----------------------------------------------------------------
 
-// Bytes that must be escaped: the control range, plus quote and backslash.
-static const char schemac__esc_table[256] = {
-    1,1,1,1,1,1,1,1, 1,1,1,1,1,1,1,1,
-    1,1,1,1,1,1,1,1, 1,1,1,1,1,1,1,1,
-    ['"'] = 1, ['\\'] = 1,
-};
-
 #ifndef SCHEMAC_PRETTY
 
 SCHEMAC__API void schemac__enc_open(struct Schemac__Enc *e, char open)
@@ -1025,47 +1018,32 @@ SCHEMAC__API void schemac__enc_colon(struct Schemac__Enc *e)
 
 #endif
 
-// Recognize the preserved six-byte \u0000 escape. s starts at a backslash,
-// and the comparison stops at a terminator.
-static int schemac__nul_escape(const char *s)
+// Escape c: a quote, a backslash or a control character.
+static void schemac__esc(struct Schemac__Enc *e, unsigned char c)
 {
-    return s[1] == 'u' && s[2] == '0' && s[3] == '0' && s[4] == '0' &&
-           s[5] == '0';
+    static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
+    static const char hex[]  = "0123456789abcdef";
+    const char *m = (const char *)memchr(from, c, sizeof from - 1);
+    char u[6] = {'\\', m ? to[m - from] : 'u', '0', '0', hex[c >> 4],
+                 hex[c & 15]};
+    schemac__put(e, u, m ? 2 : 6);
 }
 
-static void schemac__esc_one(struct Schemac__Enc *e, char c)
-{
-    switch (c) {
-    case '"':  schemac__put(e, "\\\"", 2); return;
-    case '\\': schemac__put(e, "\\\\", 2); return;
-    case '\b': schemac__put(e, "\\b", 2);  return;
-    case '\f': schemac__put(e, "\\f", 2);  return;
-    case '\n': schemac__put(e, "\\n", 2);  return;
-    case '\r': schemac__put(e, "\\r", 2);  return;
-    case '\t': schemac__put(e, "\\t", 2);  return;
-    default: {
-        static const char hex[] = "0123456789abcdef";
-        char u[6] = {'\\', 'u', '0', '0', hex[(unsigned char)c >> 4],
-                     hex[c & 0xF]};
-        schemac__put(e, u, 6);
-    }
-    }
-}
-
-// The escape scan also finds the NUL terminator.
 SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s)
 {
     schemac__putc(e, '"');
-    for (const char *run = s;;) {
-        while (!schemac__esc_table[(unsigned char)*s]) s++;
-        if (*s == '\\' && schemac__nul_escape(s)) {
-            s += 6;
+    for (const char *run = s;; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c >= 0x20 && c != '"' && c != '\\') continue;
+        // Decoding keeps \u0000 escaped, so it passes through whole.
+        if (c == '\\' && strncmp(s, "\\u0000", 6) == 0) {
+            s += 5;
             continue;
         }
-        if (s > run) schemac__put(e, run, (size_t)(s - run));
-        if (!*s) break;
-        schemac__esc_one(e, *s++);
-        run = s;
+        schemac__put(e, run, (size_t)(s - run));
+        if (!c) break;
+        schemac__esc(e, c);
+        run = s + 1;
     }
     schemac__putc(e, '"');
 }
