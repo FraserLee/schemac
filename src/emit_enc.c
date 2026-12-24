@@ -83,7 +83,7 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
 
     // Reject unset or invalid enum values to avoid emitting a key without a value.
     Sb d = sb_new(n->a);
-    sb_fmt(&d, "%S_ENC_FAIL(\"%Q\", %S_ERR_MISSING); break;", n->mac,
+    sb_fmt(&d, "%S_ENC_FAIL(\"%Q\", %S_ERR_MISSING);", n->mac,
            schemac_bare(n->ir, t->name), n->screaming);
     Str fail = sb_done(&d, n->a);
     sb_fmt(n->b, "%sdefault:", ind);
@@ -279,31 +279,28 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     sb_fmt(n->b, "%s%S_enc_close(e, '}');\n", ind, n->fn);
 }
 
+// Unions are always named, so this is the whole body of their encoder.
 static void encode_union(N *n, TypeId id, Str v, const char *ind)
 {
-    Type *t  = ir_at(n->ir, id);
-    Str   m  = dot(n, v);
-    Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
+    Type *t    = ir_at(n->ir, id);
+    Str   m    = dot(n, v);
+    Str   up   = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
+    Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
-    Str body = str_from(ind);
-    Str deep = join(n, "$    ", body, (Str){0});
-
-    sb_fmt(n->b, "%Sswitch (%Skind) {\n", body, m);
+    sb_fmt(n->b, "%sswitch (%Skind) {\n", ind, m);
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *var = &t->un.variants[i];
-        sb_fmt(n->b, "%Scase %S%S_%S:\n", body, n->tag, up,
+        sb_fmt(n->b, "%scase %S%S_%S:\n", ind, n->tag, up,
                schemac_screaming(n->a, var->cname));
         encode_value(n, var->type,
                      join(n, "$@", m, schemac_snake(n->a, var->cname)), deep.p);
-        sb_fmt(n->b, "%S    break;\n", body);
+        sb_fmt(n->b, "%s    break;\n", ind);
     }
-    // Use the union type name in diagnostics; inline names encode the parent and
-    // member. Shared types have no unique root path.
-    sb_fmt(n->b, "%Sdefault:\n", body);
-    sb_fmt(n->b, "%S    %S_ENC_FAIL(\"%Q\", %S_ERR_MISSING);\n",
-           body, n->mac, schemac_bare(n->ir, t->name), n->screaming);
-    sb_fmt(n->b, "%S    break;\n", body);
-    sb_fmt(n->b, "%S}\n", body);
+    // Name the union type in diagnostics: shared types have no unique root path.
+    sb_fmt(n->b, "%sdefault:\n", ind);
+    sb_fmt(n->b, "%s    %S_ENC_FAIL(\"%Q\", %S_ERR_MISSING);\n",
+           ind, n->mac, schemac_bare(n->ir, t->name), n->screaming);
+    sb_fmt(n->b, "%s}\n", ind);
 }
 
 // --- dispatch ----------------------------------------------------------------
