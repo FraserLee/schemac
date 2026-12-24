@@ -18,7 +18,7 @@ COMPILE-TIME OPTIONS, all in the implementation unit
 
   A release build trusts its input: set JS_VALIDATE to 1 to read
   untrusted traffic. An encode checks your own values in every build,
-  bar the one that costs a scan: a key you add twice needs VALIDATE.
+  bar the one that costs a scan: a key you add twice needs JS_VALIDATE.
   Without JS_DEFAULTS you define js_fail and js_enc_fail.
 
 LICENCE
@@ -462,8 +462,7 @@ JS__API void js_enc_raw_except(struct Js__Enc *e,
 #endif
 
 enum JsSimpleTypes : uint8_t {
-    JS_SIMPLE_TYPES_NONE, // unset
-    JS_SIMPLE_TYPES_ARRAY, // "array"
+    JS_SIMPLE_TYPES_ARRAY = 1, // "array"
     JS_SIMPLE_TYPES_BOOLEAN, // "boolean"
     JS_SIMPLE_TYPES_INTEGER, // "integer"
     JS_SIMPLE_TYPES_NULL, // "null"
@@ -488,8 +487,7 @@ struct JsObject_Discriminator;
 struct JsObject_Discriminator_Alt;
 
 enum JsSchemaKind : uint8_t {
-    JS_SCHEMA_NONE = 0,
-    JS_SCHEMA_OBJECT,
+    JS_SCHEMA_OBJECT = 1,
     JS_SCHEMA_BOOLEAN,
 };
 
@@ -502,8 +500,7 @@ struct JsSchema {
 };
 
 enum JsObject_TypeKind : uint8_t {
-    JS_OBJECT_TYPE_NONE = 0,
-    JS_OBJECT_TYPE_SIMPLE_TYPES,
+    JS_OBJECT_TYPE_SIMPLE_TYPES = 1,
     JS_OBJECT_TYPE_ARRAY,
 };
 
@@ -526,8 +523,7 @@ struct JsObject_Discriminator_Alt {
 };
 
 enum JsObject_DiscriminatorKind : uint8_t {
-    JS_OBJECT_DISCRIMINATOR_NONE = 0,
-    JS_OBJECT_DISCRIMINATOR_STRING,
+    JS_OBJECT_DISCRIMINATOR_STRING = 1,
     JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT,
 };
 
@@ -649,8 +645,7 @@ struct JsObject_Dependencies_2 {
 };
 
 enum JsObject_DependenciesKind : uint8_t {
-    JS_OBJECT_DEPENDENCIES_NONE = 0,
-    JS_OBJECT_DEPENDENCIES_SCHEMA,
+    JS_OBJECT_DEPENDENCIES_SCHEMA = 1,
     JS_OBJECT_DEPENDENCIES_STRING_ARRAY,
 };
 
