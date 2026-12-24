@@ -167,11 +167,16 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code, Str lower,
 
 // Rewrites the runtime's own prefix to this schema's. Doing it by token keeps
 // one copy of the runtime rather than a generated one that nothing can test.
-static void emit_runtime(Sb *b, const char *src, Str prefix, Str lower,
-                         Str screaming, const Opt *opts, int32_t n_opt)
+static void emit_runtime(Sb *b, const char *src, const Names *nm,
+                         const Opt *opts, int32_t n_opt)
 {
     static const char own[] = "schemac";
     enum { OWN = sizeof own - 1 };
+    // The runtime's own name in its three spellings, and a fourth for its
+    // internal types: Schemac__Dec unprefixed would lead with the two
+    // underscores C reserves to the implementation, so those take the module
+    // name, which is never empty.
+    Str up = nm->screaming, mod = nm->module, pre = nm->prefix, low = nm->lower;
     // A quoted include names another runtime file, which is emitted here too.
     static const char include[] = "#include \"";
     enum { INCLUDE = sizeof include - 1 };
@@ -189,9 +194,10 @@ static void emit_runtime(Sb *b, const char *src, Str prefix, Str lower,
         // among them, and is no business of the header's reader.
         if (strncmp(p, "//#", 3) == 0)              { p = line_end(p); }
         else if (strncmp(p, include, INCLUDE) == 0) { while (*p && *p != '\n') p++; }
-        else if (strncmp(p, "SCHEMAC", OWN) == 0)   { sb_str(b, screaming); p += OWN; }
-        else if (strncmp(p, "Schemac", OWN) == 0)   { sb_str(b, prefix);    p += OWN; }
-        else if (strncmp(p, own, OWN) == 0)         { sb_str(b, lower);     p += OWN; }
+        else if (strncmp(p, "SCHEMAC", OWN) == 0)       { sb_str(b, up);  p += OWN; }
+        else if (strncmp(p, "Schemac__", OWN + 2) == 0) { sb_str(b, mod); p += OWN; }
+        else if (strncmp(p, "Schemac", OWN) == 0)       { sb_str(b, pre); p += OWN; }
+        else if (strncmp(p, own, OWN) == 0)             { sb_str(b, low); p += OWN; }
         else sb_ch(b, *p++);
     }
 }
@@ -271,7 +277,7 @@ Names schemac_names(Ir *ir, Arena *a)
     Str screaming = schemac_screaming(a, ir->module);
     return (Names){
         .prefix    = ir->prefix,
-        .tag       = str_cat(a, screaming, S("_")),
+        .tag       = ir->prefix.n ? str_cat(a, screaming, S("_")) : (Str){0},
         .module    = ir->module,
         .lower     = schemac_snake(a, ir->module),
         .screaming = screaming,
@@ -279,13 +285,17 @@ Names schemac_names(Ir *ir, Arena *a)
 }
 
 // Prefixed, an entry point joins the runtime's own functions and is spelled
-// like them: mcp_decode_tool.
+// like them: mcp_decode_tool. Bare, it is spelled after the struct it fills,
+// so that the two are read off one another: decode_Tool fills a struct Tool.
 Str schemac_entry(Ir *ir, Arena *a, const char *verb, Str name)
 {
     Str bare = schemac_bare(ir, name);
     Sb  b    = sb_new(a);
-    sb_fmt(&b, "%S_%s_%S", schemac_snake(a, ir->module), verb,
-           schemac_snake(a, bare));
+    if (ir->prefix.n)
+        sb_fmt(&b, "%S_%s_%S", schemac_snake(a, ir->module), verb,
+               schemac_snake(a, bare));
+    else
+        sb_fmt(&b, "%s_%S", verb, bare);
     return sb_done(&b, a);
 }
 
@@ -939,7 +949,7 @@ Str emit_header(Ir *ir, Arena *a)
     // diagnostic instead.
     sb_fmt(&e.b, "#if defined(%S_H) && !defined(%S_H_%S)\n", e.screaming,
            e.screaming, e.module);
-    sb_fmt(&e.b, "#error \"%S_H is already defined by a header whose prefix "
+    sb_fmt(&e.b, "#error \"%S_H is already defined by a header whose name "
                  "differs only in case\"\n#endif\n\n", e.screaming);
     sb_fmt(&e.b, "#ifndef %S_H\n#define %S_H\n#define %S_H_%S\n\n",
            e.screaming, e.screaming, e.screaming, e.module);
@@ -954,7 +964,7 @@ Str emit_header(Ir *ir, Arena *a)
     // Only the spans and the arena's name, which the schema's own types and
     // entry points are spelled in terms of. The rest of the runtime is declared
     // below them: a reader opens this for the types.
-    emit_runtime(&e.b, values_h, e.prefix, lower, e.screaming, opts, 0);
+    emit_runtime(&e.b, values_h, &nm, opts, 0);
     sb_ch(&e.b, '\n');
 
     emit_banner(&e, "types");
@@ -1005,7 +1015,7 @@ Str emit_header(Ir *ir, Arena *a)
     // the decoder and encoder state, and the primitives the implementation
     // calls. None of it is needed to read the types or to call an entry point.
     sb_ch(&e.b, '\n');
-    emit_runtime(&e.b, runtime_h, e.prefix, lower, e.screaming, opts, n_opt);
+    emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
 
     // The encoders' own hook, separate from the decoders'. The two report
     // different things: a decode failure is about bytes a peer sent and points
@@ -1031,7 +1041,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n#ifndef %S_DEFAULTS_DECLARED\n"
                  "#define %S_DEFAULTS_DECLARED\n",
            e.screaming, e.screaming, e.screaming);
-    emit_runtime(&e.b, defaults_h, e.prefix, lower, e.screaming, opts, 0);
+    emit_runtime(&e.b, defaults_h, &nm, opts, 0);
     sb_cstr(&e.b, "#endif\n#endif\n\n");
 
     // STB style: one header, with the implementation behind a macro that
@@ -1039,10 +1049,10 @@ Str emit_header(Ir *ir, Arena *a)
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n#ifndef %S_IMPLEMENTED\n"
                  "#define %S_IMPLEMENTED\n\n",
            e.screaming, e.screaming, e.screaming);
-    emit_runtime(&e.b, runtime_c, e.prefix, lower, e.screaming, opts, n_opt);
+    emit_runtime(&e.b, runtime_c, &nm, opts, n_opt);
     sb_ch(&e.b, '\n');
     sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n", e.screaming);
-    emit_runtime(&e.b, defaults_c, e.prefix, lower, e.screaming, opts, 0);
+    emit_runtime(&e.b, defaults_c, &nm, opts, 0);
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_str(&e.b, code);

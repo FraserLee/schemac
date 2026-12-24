@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #if defined(JS_H) && !defined(JS_H_Js)
-#error "JS_H is already defined by a header whose prefix differs only in case"
+#error "JS_H is already defined by a header whose name differs only in case"
 #endif
 
 #ifndef JS_H

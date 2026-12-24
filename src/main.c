@@ -12,8 +12,10 @@ static void usage(void)
 {
     fputs("usage: schemac [options] <schema.json>\n"
           "\n"
-          "  -o <dir>       write <prefix>.h here (default .)\n"
-          "  -p <prefix>    symbol and file prefix (default Schemac)\n"
+          "  -o <dir>       write <schema>.h here (default .)\n"
+          "  -p <prefix>    prefix the generated names, and name the header\n"
+          "                 after the prefix: what lets two of them share a\n"
+          "                 translation unit\n"
           "  -r <file>      load another schema document, for its $id\n"
           "  --dump-ir      print the lowered type table, generate nothing\n",
           stderr);
@@ -30,6 +32,27 @@ static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
     return str_cat(a, S("file:"), str_from(path));
 }
 
+// Whatever the names in a header are grouped under: the prefix where -p gave
+// one, and otherwise the schema's own file name. It names the file, the include
+// guard and every other macro, and the runtime's internal types are spelled
+// from it, so it has to be an identifier even where nothing else is prefixed.
+static Str module_of(Arena *a, const char *prefix, const char *path)
+{
+    if (prefix) return str_from(prefix);
+
+    Str       base = str_from(path);
+    ptrdiff_t cut  = base.n;
+    while (cut > 0 && base.p[cut - 1] != '/') cut--;
+    base = str_cut(base, cut);
+    for (ptrdiff_t i = base.n; i-- > 0;)
+        if (base.p[i] == '.') { base.n = i; break; } // the extension
+
+    Str name = schemac_pascal(a, base);
+    if (!name.n || (name.p[0] >= '0' && name.p[0] <= '9'))
+        die("cannot name a header after %s: pass -p <prefix>", path);
+    return name;
+}
+
 // --- main --------------------------------------------------------------------
 
 int main(int argc, char **argv)
@@ -38,7 +61,7 @@ int main(int argc, char **argv)
     const char *outdir  = ".";
     const char *also[64];
     int         n_also  = 0;
-    const char *prefix  = "Schemac";
+    const char *prefix  = nullptr;
     bool        dump_ir = false;
 
     for (int i = 1; i < argc; i++) {
@@ -59,19 +82,23 @@ int main(int argc, char **argv)
 
     // The prefix is pasted into every generated identifier, so it has to be a
     // valid one, and not start with an underscore: C reserves those.
-    for (const char *c = prefix; *c; c++) {
-        bool ok = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
-                  (*c >= '0' && *c <= '9') || (*c == '_' && c != prefix);
-        if (!ok) die("prefix %s is not a C identifier", prefix);
+    if (prefix) {
+        if (!*prefix) die("the prefix is empty");
+        for (const char *c = prefix; *c; c++) {
+            bool ok = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+                      (*c >= '0' && *c <= '9') || (*c == '_' && c != prefix);
+            if (!ok) die("prefix %s is not a C identifier", prefix);
+        }
+        if (*prefix >= '0' && *prefix <= '9')
+            die("prefix %s starts with a digit", prefix);
     }
-    if (*prefix >= '0' && *prefix <= '9')
-        die("prefix %s starts with a digit", prefix);
 
     Arena            a    = arena_new((size_t)1 << 30);
     Str              text = read_file(&a, path);
     struct JsSchema *root = schema_read(&a, text, path);
 
-    Ir   ir   = ir_new(&a, str_from(prefix), str_from(prefix));
+    Ir   ir   = ir_new(&a, prefix ? str_from(prefix) : (Str){0},
+                       module_of(&a, prefix, path));
     Refs refs = refs_new(&a, 1 << 12);
 
     // Recorded in the header, so whoever finds it can regenerate it.

@@ -85,9 +85,7 @@ types: $(H)
 
 build/examples/%.h: schemas/examples/%.json build/schemac
 	@mkdir -p build/examples
-	./build/schemac \
-		-p $(shell echo $* | awk '{print toupper(substr($$0,1,1)) substr($$0,2)}') \
-		-o build/examples $<
+	./build/schemac -o build/examples $<
 
 # die() exits 1, so the sanitizers must exit with something else -- otherwise a
 # real memory bug inside a rejection test reads as a correct rejection.
