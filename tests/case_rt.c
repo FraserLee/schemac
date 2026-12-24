@@ -8,13 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Headers declare only the errors they can raise; cases.sh lists them.
 static const char *const errname[] = {
-    [SC_ERR_SYNTAX] = "SYNTAX",       [SC_ERR_DEPTH] = "DEPTH",
-    [SC_ERR_UTF8] = "UTF8",           [SC_ERR_TYPE] = "TYPE",
-    [SC_ERR_MISSING] = "MISSING",     [SC_ERR_UNKNOWN] = "UNKNOWN",
-    [SC_ERR_ENUM] = "ENUM",           [SC_ERR_RANGE] = "RANGE",
-    [SC_ERR_AMBIGUOUS] = "AMBIGUOUS", [SC_ERR_SPACE] = "SPACE",
-    [SC_ERR_DUPLICATE] = "DUPLICATE",
+#include "errname.h"
 };
 
 void sc_fail(const char *at, enum ScErr err)

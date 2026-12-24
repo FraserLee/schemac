@@ -845,8 +845,10 @@ Str emit_header(Ir *ir, Arena *a)
     int32_t n_val = runtime_opts(values_h, opts, 0);
     int32_t n_opt = runtime_opts(runtime_h, opts, n_val);
     n_opt = runtime_opts(runtime_c, opts, n_opt);
-    const char *srcs[] = {values_h, runtime_h, runtime_c};
-    runtime_keep(a, opts, n_opt, code, &nm, srcs, 3);
+    n_opt = runtime_opts(err_h, opts, n_opt);
+    n_opt = runtime_opts(defaults_c, opts, n_opt);
+    const char *srcs[] = {values_h, runtime_h, runtime_c, err_h, defaults_c};
+    runtime_keep(a, opts, n_opt, code, &nm, srcs, 5);
 
     // Escape argv before embedding it in a comment.
     Sb cmd = sb_new(a);
@@ -944,7 +946,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "#include <stddef.h>\n\n");
     for (int32_t i = 0; i < n_val; i++) opts[i].want = mid[i];
     emit_runtime(&e.b, values_h, &nm, opts, n_opt);
-    emit_runtime(&e.b, err_h, &nm, opts, 0);
+    emit_runtime(&e.b, err_h, &nm, opts, n_opt);
     sb_cstr(&e.b, "\n" EXTERN_C_BEGIN "\n");
     sb_str(&e.b, protos);
     sb_ch(&e.b, '\n');
@@ -972,7 +974,7 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, runtime_c, &nm, opts, n_opt);
     sb_ch(&e.b, '\n');
     sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n", e.screaming);
-    emit_runtime(&e.b, defaults_c, &nm, opts, 0);
+    emit_runtime(&e.b, defaults_c, &nm, opts, n_opt);
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_str(&e.b, code);

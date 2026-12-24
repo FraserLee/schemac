@@ -66,6 +66,8 @@ roundtrip() { # <instance> -> $rtout, status in $rtrc
            sed -n 's/.*struct \(Sc[A-Za-z0-9_]*\) \*out);/\1/p')
 
     printf '%s' "$1" > "$out/instance.json"
+    sed -n '/^enum ScErr {/,/^};/s/^ *SC_ERR_\([A-Z0-9]*\).*/[SC_ERR_\1] = "\1",/p' \
+        "$out/sc.h" > "$out/errname.h"
     # -fno-sanitize-recover so that a `!ub` row reads the same run from a bare
     # shell as it does under check's UBSAN_OPTIONS.
     rtout=$($CC $STD -g -O1 $SAN -fno-sanitize-recover=all -I"$out" \

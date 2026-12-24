@@ -88,7 +88,7 @@ static inline void *schemac__alloc(struct SchemacArena *a, size_t size,
 #define SCHEMAC__NEW(a, T, n) ((T *)schemac__alloc((a), sizeof(T), alignof(T), (n)))
 
 // --- decoding ----------------------------------------------------------------
-// Validation rejects duplicate declared members with SCHEMAC_ERR_DUPLICATE.
+// Validation rejects duplicate declared members.
 // Without validation, the last declared value wins. Map entries and unknown
 // members of open objects retain duplicates.
 
