@@ -1056,43 +1056,23 @@ SCHEMAC__API void schemac__enc_i64(struct Schemac__Enc *e, int64_t v)
 //#end
 
 //#opt schemac__enc_f64
+#include <stdio.h>
+#include <stdlib.h>
+
+// The shortest of 15, 16 or 17 significant digits that reads back exactly.
 SCHEMAC__API void schemac__enc_f64(struct Schemac__Enc *e, double v)
 {
-    // Reject nonfinite values: JSON cannot encode them.
-    if (!(v > -DBL_MAX && v < DBL_MAX)) {
+    if (!(v >= -DBL_MAX && v <= DBL_MAX))
         SCHEMAC__ENC_FAIL("an infinity or a NaN", SCHEMAC_ERR_RANGE);
-        schemac__put(e, "null", 4);
-        return;
-    }
-
-    // Encode integral values exactly.
-    if (v == (double)(int64_t)v && v > -1e15 && v < 1e15) {
-        schemac__enc_i64(e, (int64_t)v);
-        return;
-    }
-    char tmp[32];
+    char buf[32];
     int  n = 0;
-    double a = v < 0 ? -v : v;
-    if (v < 0) tmp[n++] = '-';
-    // 17 significant digits round-trip any double.
-    int exp = 0;
-    while (a >= 10) {
-        a /= 10;
-        exp++;
+    for (int digits = 15; digits <= 17; digits++) {
+        n = snprintf(buf, sizeof buf, "%.*g", digits, v);
+        if (strtod(buf, NULL) == v) break;
     }
-    while (a > 0 && a < 1) {
-        a *= 10;
-        exp--;
-    }
-    for (int i = 0; i < 17 && n < 24; i++) {
-        int digit = (int)a;
-        tmp[n++] = (char)('0' + digit);
-        if (i == 0) tmp[n++] = '.';
-        a = (a - digit) * 10;
-    }
-    schemac__put(e, tmp, (size_t)n);
-    schemac__putc(e, 'e');
-    schemac__enc_i64(e, exp);
+    // A locale may spell the decimal point as a comma; JSON may not.
+    for (int i = 0; i < n; i++) if (buf[i] == ',') buf[i] = '.';
+    schemac__put(e, buf, (size_t)n);
 }
 //#end
 

@@ -17,7 +17,7 @@
 #
 # A `bug:` prefix means the row pins behaviour that is wrong. The row exists so
 # that fixing the bug fails the suite loudly: flip the row, do not delete it.
-# Nineteen of the forty-seven rows carry it, which is the point of a corpus run.
+# Eighteen of the forty-seven rows carry it, which is the point of a corpus run.
 #
 # <evidence> is a substring and never a whole message, so that the position,
 # the source line and the note around it can be reworded without touching the
@@ -89,8 +89,8 @@ bug:rt      patternprops-duplicated-by-raw    {"a":"1","xy":"2"} -> {"a":"1","xy
 bug:rt      open-object-drops-unknown         {"foo":1,"quux":true} -> {"foo":1}
 bug:rt      dependent-schemas-unknown         {"baz":1} -> {}
 bug:rt      int32-format-vs-maximum           {"n":3000000000} -> !RANGE
-bug:rt      number-round-trip                 {"x":24.9} -> {"x":2.4899999999999997e1}
-bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":2.4899999999999993e1}
+rt          number-round-trip                 {"x":24.9} -> {"x":24.9}
+bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
 
 # --- limitations, pinned so that a change to them is deliberate ---------------
 # With no regex engine, patternProperties routes by nothing: {"fxo":[1,2]} goes
