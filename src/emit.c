@@ -900,11 +900,16 @@ Str emit_header(Ir *ir, Arena *a)
         "       %S_MAX_DEPTH 512   maximum nesting depth\n"
         "       %S_DEFAULTS        heap arenas and aborting failure hooks\n"
         "\n"
-        "   Without %S_DEFAULTS, define the failure hooks declared below.\n"
+        "   Without %S_DEFAULTS, define the failure hooks, which must not return:\n"
+        "\n"
+        "       [[noreturn]] void %S_fail_hook(const char *at, enum %SErr err);\n"
+        "       [[noreturn]] void %S_enc_fail_hook(const char *what, enum %SErr err);\n"
+        "\n"
         "   The licence is at the foot of this file.\n"
         "*/\n",
         lower, SCHEMAC_VERSION, command, e.screaming, lower,
-        e.screaming, e.screaming, e.screaming, e.screaming, e.screaming);
+        e.screaming, e.screaming, e.screaming, e.screaming, e.screaming,
+        nm.hook, e.prefix, nm.hook, e.prefix);
 
     sb_fmt(&e.b, "#ifndef SCHEMAC_%S_H\n#define SCHEMAC_%S_H\n\n",
            e.screaming, e.screaming);
