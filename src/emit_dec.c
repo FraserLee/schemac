@@ -205,15 +205,17 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
     sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
-    if (t->arr.min_items > 0 || t->arr.max_items >= 0) {
-        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-        if (t->arr.min_items > 0)
-            sb_fmt(d->b, "%sif (n < %l) %S_FAIL(d->p, %S_ERR_RANGE);\n",
-                   ind, t->arr.min_items, d->mac, d->screaming);
-        if (t->arr.max_items >= 0)
-            sb_fmt(d->b, "%sif (n > %l) %S_FAIL(d->p, %S_ERR_RANGE);\n",
-                   ind, t->arr.max_items, d->mac, d->screaming);
-        sb_cstr(d->b, "#endif\n");
+    int64_t lo = t->arr.min_items, hi = t->arr.max_items;
+    if (lo > 0 || hi >= 0) {
+        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (", ind);
+        if (lo == hi) {
+            sb_fmt(d->b, "n != %l", lo);
+        } else {
+            if (lo > 0)            sb_fmt(d->b, "n < %l", lo);
+            if (lo > 0 && hi >= 0) sb_cstr(d->b, " || ");
+            if (hi >= 0)           sb_fmt(d->b, "n > %l", hi);
+        }
+        sb_fmt(d->b, ") %S_FAIL(d->p, %S_ERR_RANGE);\n#endif\n", d->mac, d->screaming);
     }
     sb_fmt(d->b, "%s%Sn = n;\n", ind, m);
     // Allocate even empty arrays to distinguish [] from absence; only alignment padding
