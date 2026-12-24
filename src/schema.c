@@ -24,6 +24,24 @@ static void   lower_object(L *l, TypeId id, Json *schema, Str path, Str base);
 
 // --- identifiers -------------------------------------------------------------
 
+// Names differing only in case or underscores collide once they become enum
+// members or macro names.
+static bool same_ident(Str a, Str b)
+{
+    ptrdiff_t i = 0, j = 0;
+    for (;;) {
+        while (i < a.n && a.p[i] == '_') i++;
+        while (j < b.n && b.p[j] == '_') j++;
+        if (i == a.n || j == b.n) return i == a.n && j == b.n;
+        char x = a.p[i], y = b.p[j];
+        if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+        if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+        if (x != y) return false;
+        i++;
+        j++;
+    }
+}
+
 static bool is_c_keyword(Str s)
 {
     static const char *kw[] = {
@@ -328,9 +346,29 @@ static void lower_enum(L *l, Type *t, const Json *values)
     t->en.values= New(l->a, Str, t->en.n);
     for (int32_t i = 0; i < values->arr.n; i++) {
         const Json *v = &values->arr.v[i];
-
         t->en.values[i] = v->str;
         t->en.names[i]  = enum_member_name(l->a, v->str);
+
+        // Distinct values can reduce to the same identifier, so later ones
+        // are numbered.
+        for (int32_t j = 0; j < i; j++) {
+            if (!same_ident(t->en.names[j], t->en.names[i])) continue;
+            for (int32_t suffix = 2;; suffix++) {
+                Sb b = sb_new(l->a);
+                sb_str(&b, t->en.names[i]);
+                sb_ch(&b, '_');
+                sb_i64(&b, suffix);
+                Str candidate = sb_done(&b, l->a);
+                bool taken = false;
+                for (int32_t k = 0; k < i; k++)
+                    if (same_ident(t->en.names[k], candidate)) taken = true;
+                if (!taken) {
+                    t->en.names[i] = candidate;
+                    break;
+                }
+            }
+            break;
+        }
     }
 }
 
@@ -470,11 +508,11 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
         };
     }
 
-    // Two members can sanitise to the same identifier -- GitHub's reaction
-    // counts are called "+1" and "-1" -- so later collisions are numbered.
+    // Two members can sanitise to the same identifier, so later collisions
+    // are numbered.
     for (int32_t i = 0; i < acc.nprops; i++) {
         for (int32_t j = 0; j < i; j++) {
-            if (!str_eq(fields[i].cname, fields[j].cname)) continue;
+            if (!same_ident(fields[i].cname, fields[j].cname)) continue;
             for (int32_t suffix = 2;; suffix++) {
                 Sb b = sb_new(l->a);
                 sb_str(&b, fields[i].cname);
@@ -483,7 +521,7 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
                 Str candidate = sb_done(&b, l->a);
                 bool taken = false;
                 for (int32_t k = 0; k < i; k++)
-                    if (str_eq(fields[k].cname, candidate)) taken = true;
+                    if (same_ident(fields[k].cname, candidate)) taken = true;
                 if (!taken) {
                     fields[i].cname = candidate;
                     break;
@@ -823,9 +861,9 @@ void schema_lower(Ir *ir, Json *root, Str base, Refs *refs, LowerOpts opts)
 
             Str cname = def_cname(a, ir->prefix, name);
             // Identical definitions share one type; the extra names become
-            // typedefs. The type's own path picks the real name, so that a
-            // definition which is only a $ref to another (MCP's ClientResult
-            // -> Result) does not claim it by appearing earlier.
+            // typedefs. The type's own path picks the real name, so a
+            // definition that is only a $ref to another does not claim it by
+            // appearing earlier.
             if (t->name.n == 0) {
                 t->name = cname;
             } else if (!str_eq(t->name, cname)) {

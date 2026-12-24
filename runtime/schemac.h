@@ -179,10 +179,10 @@ static inline void schemac_byte(Schemac__Dec *d, char c)
 SCHEMAC__API SchemacStr   schemac_str(Schemac__Dec *d);
 SCHEMAC__API int64_t   schemac_i64(Schemac__Dec *d);
 SCHEMAC__API uint64_t  schemac_u64(Schemac__Dec *d);
-// Bit-exact when the value has at most 17 significant digits and an exponent
-// within +/-22, which covers everything a schema realistically carries; outside
-// that it is within a few ulp. Correct rounding everywhere would mean a
-// 128-bit power table, which is more code than this is worth.
+// Bit-exact when the mantissa fits in 2^53 -- any 15 digits -- and the
+// exponent is within +/-22. Outside that it is within a few ulp: above 2^53
+// the mantissa rounds once on the way to a double and again when scaled.
+// Correct rounding everywhere would mean a 128-bit power table.
 SCHEMAC__API double    schemac_f64(Schemac__Dec *d);
 SCHEMAC__API int       schemac_bool(Schemac__Dec *d);
 SCHEMAC__API void      schemac_null(Schemac__Dec *d);

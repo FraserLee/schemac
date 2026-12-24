@@ -257,6 +257,46 @@ static void test_missing_required_member(void)
 #endif
 
 #if MCP_VALIDATE
+// A truncated document must be refused without reading past the buffer. The
+// buffer here is allocated to the exact length, so there is no slack for an
+// over-read to hide in.
+static void test_truncated_input_stays_in_bounds(void)
+{
+    static const char *cut[] = {
+        "{\"name\":\"t\"", "{\"name\":", "{\"name\"", "{",
+        "{\"name\":\"t\",", "{\"inputSchema\":{\"type\":\"object\"",
+        "{\"icons\":[", "{\"icons\":[{",
+    };
+    for (size_t i = 0; i < sizeof cut / sizeof *cut; i++) {
+        checks++;
+        trapped = 1;
+        if (setjmp(trap) == 0) {
+            size_t   n     = strlen(cut[i]);
+            char    *exact = (char *)malloc(n);
+            memcpy(exact, cut[i], n);
+            McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
+            McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
+            McpTool  tool    = {0};
+            mcp_decode_tool(exact, n, &perm, &scratch, &tool);
+            free(exact);
+            failures++;
+            fprintf(stderr, "\n  accepted truncated input: %s", cut[i]);
+        }
+        trapped = 0;
+    }
+}
+
+// An escaped key is unescaped into scratch rather than over the input, and
+// that copy must not drag the scanner across it.
+static void test_escaped_key(void)
+{
+    LOAD("{\"\\u006eame\":\"t\",\"inputSchema\":{\"type\":\"object\"}}");
+
+    McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    CHECK(streq(tool.name, "t"));
+}
+
 static void test_rejects_malformed(void)
 {
     const char *bad[] = {
@@ -457,6 +497,10 @@ int main(void)
     test_near_miss_key_is_unknown();
     current_test = "test_missing_required_member";
     test_missing_required_member();
+    current_test = "test_truncated_input_stays_in_bounds";
+    test_truncated_input_stays_in_bounds();
+    current_test = "test_escaped_key";
+    test_escaped_key();
     current_test = "test_rejects_malformed";
     test_rejects_malformed();
 #endif

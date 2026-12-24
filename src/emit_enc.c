@@ -287,6 +287,8 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
         if (!has_fn(t)) continue;
         sb_fmt(b, "static void %S(%S__Enc *e, const %S *v)\n{\n", enc_fn(&n, id),
                ir->prefix, t->name);
+        if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
+            sb_cstr(b, "    (void)v;\n");
         encode_body(&n, id, S("(*v)"), "    ");
         sb_cstr(b, "}\n\n");
     }

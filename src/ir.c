@@ -269,10 +269,8 @@ static void append_pascal(Sb *b, Str seg)
 }
 
 // A type reached from many places should not be named after whichever of them
-// happened to be lowered first: `{const: "2.0"}` appears under 36 different
-// requests, and calling it McpCallToolRequest_Jsonrpc tells the reader
-// something false. Shared types take just the leaf segment -- McpJsonrpc --
-// and the collision pass sorts out the rest.
+// was lowered first, which would tell a reader something false. Shared types
+// take just the leaf segment, and the collision pass sorts out the rest.
 static Str name_from_path(Ir *ir, Str path, bool leaf_only)
 {
     Sb b = sb_new(ir->a);
@@ -337,17 +335,35 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
     return sb_done(&b, ir->a);
 }
 
+static bool same_ident(Str a, Str b)
+{
+    ptrdiff_t i = 0, j = 0;
+    for (;;) {
+        while (i < a.n && a.p[i] == '_') i++;
+        while (j < b.n && b.p[j] == '_') j++;
+        if (i == a.n || j == b.n) return i == a.n && j == b.n;
+        char x = a.p[i], y = b.p[j];
+        if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+        if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+        if (x != y) return false;
+        i++;
+        j++;
+    }
+}
+
 static bool name_taken(const Ir *ir, Str name, TypeId except)
 {
     for (TypeId i = 1; i < (TypeId)ir->n; i++) {
         if (i == except) continue;
-        if (str_eq(ir->types[i].name, name)) return true;
+        if (same_ident(ir->types[i].name, name)) return true;
         for (int32_t k = 0; k < ir->types[i].n_aliases; k++)
-            if (str_eq(ir->types[i].aliases[k], name)) return true;
+            if (same_ident(ir->types[i].aliases[k], name)) return true;
     }
     return false;
 }
 
+// Two names differing only in case or underscores are distinct types but share
+// an enum member prefix, so they count as a clash.
 // Variant names come from the branch types, so they can only be settled once
 // those have names. An unnamed inline branch falls back to its kind, which is
 // what distinguishes it in a union of scalars.
@@ -369,6 +385,21 @@ static void name_variants(Ir *ir)
             else
                 v->cname = str_from(kind_name(ir->types[v->type].kind));
         }
+
+        // Branches that fell back to their kind can share a name, and a
+        // variant name becomes an enum member, so later ones are numbered.
+        for (int32_t i = 0; i < t->un.n; i++) {
+            for (int32_t j = 0; j < i; j++) {
+                if (!same_ident(t->un.variants[i].cname, t->un.variants[j].cname))
+                    continue;
+                Sb b = sb_new(ir->a);
+                sb_str(&b, t->un.variants[i].cname);
+                sb_ch(&b, '_');
+                sb_i64(&b, i);
+                t->un.variants[i].cname = sb_done(&b, ir->a);
+                break;
+            }
+        }
     }
 }
 
@@ -381,8 +412,19 @@ void ir_assign_names(Ir *ir)
         TypeId elem = t->kind == T_ARRAY ? t->arr.elem
                     : t->kind == T_MAP   ? t->map.val : NO_TYPE;
         if (elem == NO_TYPE) continue;
-        TypeKind ek = ir->types[elem].kind;
-        if (ek == T_STRUCT || ek == T_UNION) ir->types[elem].must_name = true;
+        // Any composite: an anonymous one would be minted afresh wherever it
+        // is written out, and two anonymous structs are distinct types.
+        switch (ir->types[elem].kind) {
+        case T_STRUCT:
+        case T_UNION:
+        case T_TUPLE:
+        case T_ARRAY:
+        case T_MAP:
+            ir->types[elem].must_name = true;
+            break;
+        default:
+            break;
+        }
     }
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {

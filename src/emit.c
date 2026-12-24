@@ -19,14 +19,13 @@ typedef struct {
     Ir   *ir;
     Arena *a;
     Sb    b;
-    Str   prefix; // Mcp
-    Str   screaming; // MCP
+    Str   prefix; // as given, e.g. Mcp
+    Str   screaming; // upper case, e.g. MCP
     bool *done;
 } E;
 
-// Rewrites the runtime's own prefix to the schema's: SCHEMAC -> MCP, Schemac -> Mcp,
-// schemac -> mcp. Doing it by token keeps one copy of the runtime rather than a
-// generated one that nothing can test.
+// Rewrites the runtime's own prefix to this schema's. Doing it by token keeps
+// one copy of the runtime rather than a generated one that nothing can test.
 static void emit_runtime(Sb *b, const char *src, Str prefix, Str lower,
                          Str screaming)
 {
@@ -46,8 +45,8 @@ static void emit_runtime(Sb *b, const char *src, Str prefix, Str lower,
 
 // --- names -------------------------------------------------------------------
 
-// McpTextContent -> MCP_TEXT_CONTENT, breaking on case transitions and on runs
-// of capitals so that JSONRPCRequest comes out as JSONRPC_REQUEST.
+// TextContent -> TEXT_CONTENT, breaking on case transitions and on runs of
+// capitals so that JSONRPCRequest comes out as JSONRPC_REQUEST.
 Str schemac_screaming(Arena *a, Str s)
 {
     Sb   b    = sb_new(a);
@@ -74,12 +73,29 @@ Str schemac_screaming(Arena *a, Str s)
     return sb_done(&b, a);
 }
 
+// Member names come through here, so this is where a name that lands on a C
+// keyword gets out of its way.
+static bool is_keyword(Str s)
+{
+    static const char *kw[] = {
+        "alignas","alignof","auto","bool","break","case","char","const",
+        "constexpr","continue","default","do","double","else","enum","extern",
+        "false","float","for","goto","if","inline","int","long","nullptr",
+        "register","restrict","return","short","signed","sizeof","static",
+        "static_assert","struct","switch","thread_local","true","typedef",
+        "typeof","union","unsigned","void","volatile","while",
+    };
+    for (size_t i = 0; i < sizeof kw / sizeof *kw; i++)
+        if (str_eq(s, str_from(kw[i]))) return true;
+    return false;
+}
+
 Str schemac_snake(Arena *a, Str s)
 {
     Str up = schemac_screaming(a, s);
     for (ptrdiff_t i = 0; i < up.n; i++)
         if (up.p[i] >= 'A' && up.p[i] <= 'Z') up.p[i] = (char)(up.p[i] - 'A' + 'a');
-    return up;
+    return is_keyword(up) ? str_cat(a, up, S("_")) : up;
 }
 
 // Name without the prefix, for building member and tag names.
@@ -215,8 +231,7 @@ static int32_t count_optional(const Type *t)
 }
 
 // One bit per optional member, then one more per member that can also be
-// null. Stored in as many 64-bit words as that needs; GitHub and Stripe both
-// have objects past a single word.
+// null, in as many 64-bit words as that needs.
 static int32_t presence_bits(const Type *t)
 {
     int32_t n = count_optional(t);
@@ -344,8 +359,7 @@ static void emit_enum(E *e, TypeId id)
     Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
-    // Wide enough for the members: Stripe has a category list past 256, which
-    // a uint8_t enum wraps silently.
+    // Wide enough for the members: a uint8_t tag wraps silently past 256.
     sb_fmt(&e->b, "typedef enum : uint%d_t {\n",
            t->en.n <= 256 ? 8 : t->en.n <= 65536 ? 16 : 32);
     for (int32_t i = 0; i < t->en.n; i++)

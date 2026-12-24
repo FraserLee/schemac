@@ -836,6 +836,9 @@ SCHEMAC__API SchemacStr schemac_key(Schemac__Dec *d)
     Schemac__Dec tmp = *d;
     tmp.p   = copy;
     tmp.end = copy + n + 2;
+    // The copy is not the input, so the scanner must not be driven across it:
+    // park it at the end so schemac_str finds nothing to wait for.
+    tmp.scan_p = tmp.end;
     return schemac_str(&tmp);
 }
 

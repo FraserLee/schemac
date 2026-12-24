@@ -8,9 +8,9 @@
 Str emit_header (Ir *ir, Arena *a);
 
 // Shared between the header and body emitters so the names they generate agree.
-Str  schemac_screaming (Arena *a, Str s); // McpTextContent -> MCP_TEXT_CONTENT
-Str  schemac_snake     (Arena *a, Str s); // McpTextContent -> mcp_text_content
-Str  schemac_bare      (Ir *ir, Str name); // McpTool -> Tool
+Str  schemac_screaming (Arena *a, Str s); // TextContent -> TEXT_CONTENT
+Str  schemac_snake     (Arena *a, Str s); // TextContent -> text_content
+Str  schemac_bare      (Ir *ir, Str name); // strips the prefix
 bool schemac_indirect  (Ir *ir, TypeId id); // stored as a pointer to close a cycle
 void schemac_emit_ref  (Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent);
 

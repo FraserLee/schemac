@@ -10,6 +10,9 @@ typedef struct {
     Arena *a;
     Sb    *b;
     Str    prefix, lower, screaming;
+    // Labels are function-scoped, and one function can inline the same deduped
+    // type twice, so they are numbered per emission rather than per type.
+    int32_t label;
 } D;
 
 static void decode_into(D *d, TypeId id, Str lv, const char *ind);
@@ -215,6 +218,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     Type *t  = ir_at(d->ir, id);
     Str   up = t->name.n ? schemac_screaming(d->a, schemac_bare(d->ir, t->name)) : (Str){0};
     Str   deeper = fmt(d, "$            ", str_from(ind), (Str){0});
+    int32_t label = d->label++;
 
     int32_t n_required = 0;
     for (int32_t i = 0; i < t->st.n; i++) n_required += t->st.fields[i].required;
@@ -293,7 +297,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                              "%s                if (memcmp(k.p, \"%S\", %d) != 0)"
                              " goto unknown_%d;\n"
                              "#endif\n",
-                       d->screaming, ind, f->json, (int)len, (int)id);
+                       d->screaming, ind, f->json, (int)len, label);
 
             Str   target = fmt(d, "$.@", lv, f->cname);
             Str   field_ind = fmt(d, "$                ", str_from(ind), (Str){0});
@@ -329,10 +333,10 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s            }\n", ind);
         }
         // A key of the right length that matched no field.
-        sb_fmt(d->b, "%s            goto unknown_%d;\n", ind, (int)id);
+        sb_fmt(d->b, "%s            goto unknown_%d;\n", ind, label);
     }
-    sb_fmt(d->b, "%s        default: goto unknown_%d;\n", ind, (int)id);
-    sb_fmt(d->b, "%s        unknown_%d:\n", ind, (int)id);
+    sb_fmt(d->b, "%s        default: goto unknown_%d;\n", ind, label);
+    sb_fmt(d->b, "%s        unknown_%d:\n", ind, label);
 
     // An unknown key is skipped, not rejected: omitting additionalProperties is
     // the norm rather than a statement about what may appear.
@@ -358,7 +362,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s            break;\n%s        }\n", ind, ind);
 
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
-    sb_fmt(d->b, "%s        if (*d->p != ',') break;\n", ind);
+    sb_fmt(d->b, "%s        if (d->p >= d->end || *d->p != ',') break;\n", ind);
     sb_fmt(d->b, "%s        d->p++;\n", ind);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s    }\n", ind);
@@ -621,6 +625,8 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
 
         sb_fmt(b, "static void %S(%S__Dec *d, %S *out)\n{\n", dec_fn(&d, id),
                ir->prefix, t->name);
+        if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
+            sb_cstr(b, "    (void)out;\n");
         decode_body(&d, id, S("(*out)"), "    ");
         sb_cstr(b, "}\n\n");
     }
