@@ -130,11 +130,13 @@ typedef struct {
             Field   *fields; // one per prefixItems entry, positional
             int32_t  n;
             TypeId   rest; // `items` beyond the prefix, or NO_TYPE
+            bool     unique; // uniqueItems, which prefixItems does not excuse
         } tup;
 
         struct { // T_ARRAY
             TypeId   elem;
             int64_t  min_items, max_items; // max_items < 0 when unbounded
+            bool     unique; // uniqueItems; absent reads as no constraint
         } arr;
 
         struct { // T_MAP

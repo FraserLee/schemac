@@ -277,6 +277,11 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
         }
         sb_fmt(d->b, ") %S_FAIL(d->p, %S_ERR_RANGE);\n#endif\n", d->mac, d->screaming);
     }
+    // Checked over the raw elements, before any of them is unescaped.
+    if (t->arr.unique)
+        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (!%S_unique_items(d))\n"
+                     "%s    %S_FAIL(d->p, %S_ERR_DUPLICATE);\n#endif\n",
+               ind, d->fn, ind, d->mac, d->screaming);
     sb_fmt(d->b, "%s%Sn = n;\n", ind, m);
     // Allocate even empty arrays to distinguish [] from absence; only alignment padding
     // is consumed.
@@ -316,6 +321,10 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
     if (!rest)
         sb_fmt(d->b, "%sif (n > %d) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                (int)t->tup.n, d->mac, d->screaming);
+    if (t->tup.unique)
+        sb_fmt(d->b, "%s    if (!%S_unique_items(d))\n"
+                     "%s        %S_FAIL(d->p, %S_ERR_DUPLICATE);\n",
+               ind, d->fn, ind, d->mac, d->screaming);
     sb_cstr(d->b, "#endif\n");
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s%S_byte(d, '[');\n", ind, d->fn);

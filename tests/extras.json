@@ -101,6 +101,64 @@
       "minContains": 1,
       "maxContains": 3
     },
+    "Unique": {
+      "type": "object",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "scores": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "uniqueItems": true
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "a": {
+                "type": "integer"
+              },
+              "b": {
+                "type": "integer"
+              }
+            }
+          },
+          "uniqueItems": true
+        },
+        "mixed": {
+          "description": "Untyped items, so the check sees the bytes and nothing else.",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "dups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pair": {
+          "description": "prefixItems does not excuse the array from uniqueItems.",
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "uniqueItems": true
+        }
+      }
+    },
     "PropNames": {
       "type": "object",
       "propertyNames": {

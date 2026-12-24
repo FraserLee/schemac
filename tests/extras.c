@@ -561,6 +561,63 @@ static void test_numeric_and_boolean_enums(void)
     }
 }
 
+static void decode_unique(const char *text)
+{
+    LOAD(text);
+    struct ExUnique v = {0};
+    ex_decode_unique(buf, len, &perm, &scratch, &v);
+}
+
+// uniqueItems is checked over the raw elements, so it holds whatever they
+// lower to and sees past the spelling the document happens to use.
+static void test_unique_items(void)
+{
+    {
+        LOAD("{\"names\":[\"a\",\"\\u0062\"],\"scores\":[1,1.5,2e0],"
+             "\"rows\":[{\"a\":1,\"b\":2},{\"b\":2,\"a\":1,\"c\":3}],"
+             "\"mixed\":[1,\"1\",true,null,[1,2],[2,1],{\"a\":1}],"
+             "\"dups\":[\"x\",\"x\"]}");
+        struct ExUnique v = {0};
+        ex_decode_unique(buf, len, &perm, &scratch, &v);
+        CHECK(v.names.n == 2);
+        CHECK(strcmp(v.names.v[1], "b") == 0); // and the bytes still unescaped
+        CHECK(v.scores.n == 3);
+        CHECK(v.rows.n == 2);
+        CHECK(v.mixed.n == 7);
+        CHECK(v.dups.n == 2); // without the keyword, repeats are kept
+    }
+    {
+        LOAD("{\"pair\":[1,2]}");
+        struct ExUnique v = {0};
+        ex_decode_unique(buf, len, &perm, &scratch, &v);
+        CHECK(v.pair._0 == 1);
+    }
+
+    // Strings by their text, not their escapes.
+    REJECTS(decode_unique("{\"names\":[\"a\",\"\\u0061\"]}"));
+    CHECK(last_err == EX_ERR_DUPLICATE);
+
+    // Numbers by value, not by spelling.
+    REJECTS(decode_unique("{\"scores\":[1,1.000]}"));
+    CHECK(last_err == EX_ERR_DUPLICATE);
+    REJECTS(decode_unique("{\"scores\":[0.05,5e-2]}"));
+    CHECK(last_err == EX_ERR_DUPLICATE);
+
+    // Objects by their members, whatever order they are written in.
+    REJECTS(decode_unique("{\"rows\":[{\"a\":1,\"b\":2},{\"b\":2,\"a\":1}]}"));
+    CHECK(last_err == EX_ERR_DUPLICATE);
+
+    // Raw elements, where whitespace and nesting are all the check has to go on.
+    REJECTS(decode_unique("{\"mixed\":[{\"a\":[1]}, { \"a\" : [ 1.0 ] }]}"));
+    CHECK(last_err == EX_ERR_DUPLICATE);
+    REJECTS(decode_unique("{\"mixed\":[null,null]}"));
+    CHECK(last_err == EX_ERR_DUPLICATE);
+
+    // prefixItems names the positions; it does not excuse them from the check.
+    REJECTS(decode_unique("{\"pair\":[1,1]}"));
+    CHECK(last_err == EX_ERR_DUPLICATE);
+}
+
 int main(void)
 {
     test_pinned_members();
@@ -573,6 +630,7 @@ int main(void)
     test_null_is_a_branch();
     test_tuple();
     test_pattern_properties();
+    test_unique_items();
     test_conditional_members_are_optional();
     test_typed_extras();
     test_bounds_and_widths();

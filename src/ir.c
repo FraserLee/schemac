@@ -663,6 +663,7 @@ void ir_dump(Ir *ir, Sb *b)
                 dump_ref(ir, b, t->tup.fields[i].type);
                 sb_ch(b, '\n');
             }
+            if (t->tup.unique) sb_cstr(b, "      unique\n");
             if (t->tup.rest != NO_TYPE) {
                 sb_cstr(b, "      rest: ");
                 dump_ref(ir, b, t->tup.rest);
@@ -673,6 +674,7 @@ void ir_dump(Ir *ir, Sb *b)
             sb_cstr(b, "      elem: ");
             dump_ref(ir, b, t->arr.elem);
             if (t->arr.max_items >= 0) sb_fmt(b, "  max=%l", t->arr.max_items);
+            if (t->arr.unique) sb_cstr(b, "  unique");
             sb_ch(b, '\n');
             break;
         case T_MAP:

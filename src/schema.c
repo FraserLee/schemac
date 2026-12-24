@@ -692,6 +692,7 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
     t->tup.fields = fields;
     t->tup.n     = (int32_t)prefix->n;
     t->tup.rest  = rest;
+    t->tup.unique = o->has.uniqueItems && o->uniqueItems;
 }
 
 static void lower_array(L *l, TypeId id, const struct JsObject *o, Str path, Str base)
@@ -714,6 +715,7 @@ static void lower_array(L *l, TypeId id, const struct JsObject *o, Str path, Str
     t->arr.elem      = elem;
     t->arr.min_items = o->has.minItems ? o->minItems : 0;
     t->arr.max_items = o->has.maxItems ? o->maxItems : -1;
+    t->arr.unique    = o->has.uniqueItems && o->uniqueItems;
 }
 
 // Lower nullable two-branch member unions to a type plus a null bit.
