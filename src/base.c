@@ -119,6 +119,33 @@ void sb_f64(Sb *b, double v)
     sb_str(b, (Str){tmp, n});
 }
 
+// Schema text reaching a generated literal is still code to the C tokenizer: a
+// quote or a backslash ends the literal, a newline ends the line. Octal is
+// fixed width where hex is not -- "\x41" "B" is a letter and a letter, "\x41B"
+// one character -- so a byte without a short escape takes three digits and can
+// never swallow the one after it. Escaping both quotes keeps the result good
+// inside '...' as well, where a stray byte would otherwise be a multi-character
+// literal the compiler only warns about.
+static void sb_escaped(Sb *b, Str s)
+{
+    for (ptrdiff_t i = 0; i < s.n; i++) {
+        unsigned char c = (unsigned char)s.p[i];
+        switch (c) {
+        case '"':  sb_cstr(b, "\\\"");  continue;
+        case '\'': sb_cstr(b, "\\'");   continue;
+        case '\\': sb_cstr(b, "\\\\");  continue;
+        case '\n': sb_cstr(b, "\\n");   continue;
+        case '\r': sb_cstr(b, "\\r");   continue;
+        case '\t': sb_cstr(b, "\\t");   continue;
+        }
+        if (c >= 0x20 && c < 0x7f) { sb_ch(b, (char)c); continue; }
+        sb_ch(b, '\\');
+        sb_ch(b, (char)('0' + (c >> 6)));
+        sb_ch(b, (char)('0' + ((c >> 3) & 7)));
+        sb_ch(b, (char)('0' + (c & 7)));
+    }
+}
+
 void sb_fmt(Sb *b, const char *fmt, ...)
 {
     va_list ap;
@@ -128,6 +155,7 @@ void sb_fmt(Sb *b, const char *fmt, ...)
         switch (*++p) {
         case 's': sb_cstr(b, va_arg(ap, const char *));      break;
         case 'S': sb_str(b, va_arg(ap, Str));                break;
+        case 'Q': sb_escaped(b, va_arg(ap, Str));            break;
         case 'd': sb_i64(b, va_arg(ap, int));                break;
         case 'l': sb_i64(b, va_arg(ap, int64_t));            break;
         case 'f': sb_f64(b, va_arg(ap, double));             break;

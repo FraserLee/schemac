@@ -122,8 +122,9 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
         Str v = t->en.values[i];
         sb_fmt(d->b, "%s    %sif (", ind, i ? "else " : "");
         sb_fmt(d->b, "s.n == %d", (int)v.n);
-        if (byte >= 0) sb_fmt(d->b, " && s.p[%d] == '%c'", (int)byte, v.p[byte]);
-        sb_fmt(d->b, "\n#if %S_VALIDATE\n%s        && memcmp(s.p, \"%S\", %d) == 0\n"
+        if (byte >= 0)
+            sb_fmt(d->b, " && s.p[%d] == '%Q'", (int)byte, (Str){&v.p[byte], 1});
+        sb_fmt(d->b, "\n#if %S_VALIDATE\n%s        && memcmp(s.p, \"%Q\", %d) == 0\n"
                      "#endif\n%s       ) %S = %S_%S_%S;\n",
                d->screaming, ind, v, (int)v.n, ind, lv,
                d->screaming, up, t->en.names[i]);
@@ -312,10 +313,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             emitted[j] = true;
 
             if (t->st.key_byte >= 0)
-                sb_fmt(d->b, "%s            if (k.p[%d] == '%c') {\n",
-                       ind, (int)t->st.key_byte, f->json.p[t->st.key_byte]);
+                sb_fmt(d->b, "%s            if (k.p[%d] == '%Q') {\n",
+                       ind, (int)t->st.key_byte,
+                       (Str){&f->json.p[t->st.key_byte], 1});
             else if (t->st.key_byte == -2)
-                sb_fmt(d->b, "%s            if (memcmp(k.p, \"%S\", %d) == 0) {\n",
+                sb_fmt(d->b, "%s            if (memcmp(k.p, \"%Q\", %d) == 0) {\n",
                        ind, f->json, (int)len);
             else
                 sb_fmt(d->b, "%s            {\n", ind);
@@ -325,7 +327,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             // of the key still has to be confirmed.
             if (t->st.key_byte != -2)
                 sb_fmt(d->b, "#if %S_VALIDATE\n"
-                             "%s                if (memcmp(k.p, \"%S\", %d) != 0)"
+                             "%s                if (memcmp(k.p, \"%Q\", %d) != 0)"
                              " goto unknown_%d;\n"
                              "#endif\n",
                        d->screaming, ind, f->json, (int)len, label);
@@ -412,10 +414,13 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // Required members are checked once, when the object closes.
     if (n_required) {
         sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
-        sb_fmt(d->b, "%s    /* ", ind);
-        for (int32_t i = 0; i < t->st.n; i++)
-            if (t->st.fields[i].required) sb_fmt(d->b, "%S ", t->st.fields[i].json);
-        sb_cstr(d->b, "*/\n");
+        sb_fmt(d->b, "%s    //", ind);
+        for (int32_t i = 0; i < t->st.n; i++) {
+            if (!t->st.fields[i].required) continue;
+            sb_ch(d->b, ' ');
+            schemac_comment(d->b, t->st.fields[i].json);
+        }
+        sb_ch(d->b, '\n');
         for (int32_t w = 0; w < req_words; w++) {
             int32_t bits = n_required - w * 64;
             uint64_t all = bits >= 64 ? ~UINT64_C(0) : (UINT64_C(1) << bits) - 1;
@@ -477,7 +482,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     }
 
     if (t->un.disc == DISC_TAG) {
-        sb_fmt(d->b, "%s%SStr tag = %S_peek_tag(d, \"%S\", %d);\n", ind,
+        sb_fmt(d->b, "%s%SStr tag = %S_peek_tag(d, \"%Q\", %d);\n", ind,
                d->prefix, d->lower, t->un.disc_prop, (int)t->un.disc_prop.n);
         Str    *tags = New(d->a, Str, t->un.n);
         int32_t n_tags = 0;
@@ -494,10 +499,10 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s%sif (tag.n == %d", ind, first ? "" : "else ",
                    (int)v->disc_value.n);
             if (tbyte >= 0)
-                sb_fmt(d->b, " && tag.p[%d] == '%c'", (int)tbyte,
-                       v->disc_value.p[tbyte]);
+                sb_fmt(d->b, " && tag.p[%d] == '%Q'", (int)tbyte,
+                       (Str){&v->disc_value.p[tbyte], 1});
             sb_fmt(d->b, "\n#if %S_VALIDATE\n"
-                         "%s    && memcmp(tag.p, \"%S\", %d) == 0\n"
+                         "%s    && memcmp(tag.p, \"%Q\", %d) == 0\n"
                          "#endif\n%s   ) {\n",
                    d->screaming, ind, v->disc_value, (int)v->disc_value.n, ind);
             decode_branch(d, id, i, lv, deep.p);
@@ -512,7 +517,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     // DISC_KEYS: which keys are present decides the branch.
     sb_fmt(d->b, "%sstatic const char *const keys[] = {", ind);
     for (int32_t k = 0; k < t->un.n_keys; k++)
-        sb_fmt(d->b, "%s\"%S\"", k ? ", " : "", t->un.keys[k]);
+        sb_fmt(d->b, "%s\"%Q\"", k ? ", " : "", t->un.keys[k]);
     sb_cstr(d->b, "};\n");
     sb_fmt(d->b, "%sstatic const uint32_t lens[] = {", ind);
     for (int32_t k = 0; k < t->un.n_keys; k++)

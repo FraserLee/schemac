@@ -60,7 +60,9 @@ void sb_i64  (Sb *b, int64_t v);
 void sb_f64  (Sb *b, double v);
 Str  sb_done (Sb *b, Arena *a); // flatten to one Str
 
-// %s char*, %S Str, %d int, %l int64_t, %f double, %c char, %% percent.
+// %s char*, %S Str, %d int, %l int64_t, %f double, %c char, %% percent, and
+// %Q a Str escaped to go inside a generated "..." or '...' -- schema text has
+// no business reaching a literal any other way.
 // Deliberately not printf: no format-string surprises, no varargs promotion
 // bugs from passing a Str where %s was meant.
 void sb_fmt  (Sb *b, const char *fmt, ...);

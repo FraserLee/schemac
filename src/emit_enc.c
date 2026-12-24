@@ -38,7 +38,7 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
 
     sb_fmt(n->b, "%sswitch (%S) {\n", ind, v);
     for (int32_t i = 0; i < t->en.n; i++)
-        sb_fmt(n->b, "%scase %S_%S_%S: %S_put(e, \"\\\"%S\\\"\", %d); break;\n",
+        sb_fmt(n->b, "%scase %S_%S_%S: %S_put(e, \"\\\"%Q\\\"\", %d); break;\n",
                ind, n->screaming, up, t->en.names[i], n->lower,
                t->en.values[i], (int)t->en.values[i].n + 2);
     sb_fmt(n->b, "%s}\n", ind);
@@ -145,7 +145,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         } else {
             sb_fmt(n->b, "%S%S_enc_next(e, %d);\n", inner, n->lower, i == 0);
         }
-        sb_fmt(n->b, "%S%S_put(e, \"\\\"%S\\\"\", %d);\n", inner, n->lower,
+        sb_fmt(n->b, "%S%S_put(e, \"\\\"%Q\\\"\", %d);\n", inner, n->lower,
                f->json, (int)f->json.n + 2);
         sb_fmt(n->b, "%S%S_enc_colon(e);\n", inner, n->lower);
 
@@ -176,7 +176,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             sb_fmt(n->b, "#if %S_VALIDATE\n", n->screaming);
             for (int32_t f = 0; f < t->st.n; f++)
                 sb_fmt(n->b, "%s    if (%S.extra.v[i].k.n == %d &&"
-                             " memcmp(%S.extra.v[i].k.p, \"%S\", %d) == 0)\n"
+                             " memcmp(%S.extra.v[i].k.p, \"%Q\", %d) == 0)\n"
                              "%s        %S__FAIL(%S.extra.v[i].k.p, %S_ERR_DUPLICATE);\n",
                        ind, v, (int)t->st.fields[f].json.n, v,
                        t->st.fields[f].json, (int)t->st.fields[f].json.n,
@@ -201,7 +201,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     if (t->st.keep_raw) {
         sb_fmt(n->b, "%sstatic const char *const declared[] = {", ind);
         for (int32_t i = 0; i < t->st.n; i++)
-            sb_fmt(n->b, "%s\"%S\"", i ? ", " : "", t->st.fields[i].json);
+            sb_fmt(n->b, "%s\"%Q\"", i ? ", " : "", t->st.fields[i].json);
         sb_fmt(n->b, "%s};\n", t->st.n ? "" : "0");
         sb_fmt(n->b, "%sstatic const uint32_t declared_n[] = {", ind);
         for (int32_t i = 0; i < t->st.n; i++)
