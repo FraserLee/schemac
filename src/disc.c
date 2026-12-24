@@ -81,31 +81,41 @@ static bool declares(Ir *ir, TypeId id, Str key)
     return false;
 }
 
-// Recognize tags as single-member enums lowered from const properties.
-static Str const_value(Ir *ir, TypeId id, Str key)
+// Recognize tags as the enums lowered from const and enum properties. A const
+// gives one value, an enum several; either way the branch is selected by any of
+// them. The property must be required, or its absence decides nothing.
+static Str *const_values(Ir *ir, TypeId id, Str key, int32_t *n)
 {
+    *n = 0;
     Type *t = ir_at(ir, id);
-    if (t->kind != T_STRUCT) return (Str){0};
+    if (t->kind != T_STRUCT) return NULL;
     for (int32_t i = 0; i < t->st.n; i++) {
         if (!str_eq(t->st.fields[i].json, key)) continue;
+        if (!t->st.fields[i].required) return NULL;
         Type *f = ir_at(ir, t->st.fields[i].type);
-        return (f->kind == T_ENUM && f->en.n == 1) ? f->en.values[0]
-                                                   : (Str){0};
+        if (f->kind != T_ENUM) return NULL;
+        *n = f->en.n;
+        return f->en.values;
     }
-    return (Str){0};
+    return NULL;
 }
 
-// Every branch in `group` carries a distinct constant at `key`.
+// Every branch in `group` carries values at `key` that no sibling shares.
 static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n,
                           Str key)
 {
     const Variant *vs = u->un.variants;
     for (int32_t i = 0; i < n; i++) {
-        Str vi = const_value(ir, vs[group[i]].type, key);
-        if (vi.n == 0) return false;
-        for (int32_t j = i + 1; j < n; j++)
-            if (str_eq(vi, const_value(ir, vs[group[j]].type, key)))
-                return false;
+        int32_t ni;
+        Str    *vi = const_values(ir, vs[group[i]].type, key, &ni);
+        if (ni == 0) return false;
+        for (int32_t j = i + 1; j < n; j++) {
+            int32_t nj;
+            Str    *vj = const_values(ir, vs[group[j]].type, key, &nj);
+            for (int32_t a = 0; a < ni; a++)
+                for (int32_t b = 0; b < nj; b++)
+                    if (str_eq(vi[a], vj[b])) return false;
+        }
     }
     return true;
 }
@@ -163,10 +173,12 @@ static void plan_union(Ir *ir, Type *u)
         u->un.variants[i].tokens = tokens_of(ir, u->un.variants[i].type, 0);
 
     if (u->un.disc_prop.n) {
-        for (int32_t i = 0; i < u->un.n; i++)
-            if (u->un.variants[i].disc_value.n == 0)
-                u->un.variants[i].disc_value =
-                    const_value(ir, u->un.variants[i].type, u->un.disc_prop);
+        for (int32_t i = 0; i < u->un.n; i++) {
+            Variant *v = &u->un.variants[i];
+            if (v->n_disc == 0)
+                v->disc_values =
+                    const_values(ir, v->type, u->un.disc_prop, &v->n_disc);
+        }
         u->un.disc = DISC_TAG;
         return;
     }
@@ -202,9 +214,10 @@ static void plan_union(Ir *ir, Type *u)
         Str key = first->st.fields[f].json;
         if (!tag_separates(ir, u, objs, n_objs, key)) continue;
         u->un.disc_prop = key;
-        for (int32_t i = 0; i < n_objs; i++)
-            u->un.variants[objs[i]].disc_value =
-                const_value(ir, u->un.variants[objs[i]].type, key);
+        for (int32_t i = 0; i < n_objs; i++) {
+            Variant *v = &u->un.variants[objs[i]];
+            v->disc_values = const_values(ir, v->type, key, &v->n_disc);
+        }
         u->un.disc = DISC_TAG;
         return;
     }

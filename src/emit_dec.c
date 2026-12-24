@@ -451,6 +451,21 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind)
     decode_into(d, v->type, fmt(d, "$.@", lv, schemac_snake(d->a, v->cname)), ind);
 }
 
+// One test against the peeked tag: its length, the byte that separates it from
+// the others where one exists, and the whole value when validating.
+static void emit_tag_test(D *d, Str val, int8_t tbyte, bool paren,
+                          const char *ind)
+{
+    sb_fmt(d->b, "%stag.n == %d", paren ? "(" : "", (int)val.n);
+    if (tbyte >= 0)
+        sb_fmt(d->b, " && tag.p[%d] == '%Q'", (int)tbyte,
+               (Str){&val.p[tbyte], 1});
+    sb_fmt(d->b, "\n#if %S_VALIDATE\n"
+                 "%s         && memcmp(tag.p, \"%Q\", %d) == 0\n"
+                 "#endif\n%s        %s",
+           d->screaming, ind, val, (int)val.n, ind, paren ? ")" : "");
+}
+
 // The object branches, once the opening token has ruled out the others.
 static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
 {
@@ -472,27 +487,28 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     if (t->un.disc == DISC_TAG) {
         sb_fmt(d->b, "%sstruct %SStr tag = %S_peek_tag(d, \"%Q\", %d);\n", ind,
                d->prefix, d->fn, t->un.disc_prop, (int)t->un.disc_prop.n);
-        Str    *tags = New(d->a, Str, t->un.n);
         int32_t n_tags = 0;
         for (int32_t i = 0; i < t->un.n; i++)
-            if (t->un.variants[i].tokens == (1u << 0) &&
-                t->un.variants[i].disc_value.n)
-                tags[n_tags++] = t->un.variants[i].disc_value;
+            if (t->un.variants[i].tokens == (1u << 0))
+                n_tags += t->un.variants[i].n_disc;
+        Str *tags = New(d->a, Str, n_tags);
+        n_tags = 0;
+        for (int32_t i = 0; i < t->un.n; i++)
+            if (t->un.variants[i].tokens == (1u << 0))
+                for (int32_t k = 0; k < t->un.variants[i].n_disc; k++)
+                    tags[n_tags++] = t->un.variants[i].disc_values[k];
         int8_t tbyte = ir_min_byte(tags, n_tags);
 
         bool first = true;
         for (int32_t i = 0; i < t->un.n; i++) {
             Variant *v = &t->un.variants[i];
-            if (v->tokens != (1u << 0) || v->disc_value.n == 0) continue;
-            sb_fmt(d->b, "%s%sif (tag.n == %d", ind, first ? "" : "else ",
-                   (int)v->disc_value.n);
-            if (tbyte >= 0)
-                sb_fmt(d->b, " && tag.p[%d] == '%Q'", (int)tbyte,
-                       (Str){&v->disc_value.p[tbyte], 1});
-            sb_fmt(d->b, "\n#if %S_VALIDATE\n"
-                         "%s    && memcmp(tag.p, \"%Q\", %d) == 0\n"
-                         "#endif\n%s   ) {\n",
-                   d->screaming, ind, v->disc_value, (int)v->disc_value.n, ind);
+            if (v->tokens != (1u << 0) || v->n_disc == 0) continue;
+            sb_fmt(d->b, "%s%sif (", ind, first ? "" : "else ");
+            for (int32_t k = 0; k < v->n_disc; k++) {
+                if (k) sb_fmt(d->b, "\n%s    || ", ind);
+                emit_tag_test(d, v->disc_values[k], tbyte, v->n_disc > 1, ind);
+            }
+            sb_cstr(d->b, ") {\n");
             decode_branch(d, id, i, lv, deep.p);
             sb_fmt(d->b, "%s}\n", ind);
             first = false;

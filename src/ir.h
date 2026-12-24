@@ -66,7 +66,10 @@ typedef struct {
     Str     cname; // variant tag suffix
     Str     doc;
     TypeId  type;
-    Str      disc_value; // DISC_TAG: the constant that selects it
+    // DISC_TAG: the constants that select it. A const property gives one, an
+    // enum of strings several.
+    Str     *disc_values;
+    int32_t  n_disc;
     unsigned tokens; // JSON tokens this branch can open with
     // DISC_KEYS masks over Type.un.keys: required keys present, undeclared keys absent.
     uint64_t need, deny;

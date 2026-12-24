@@ -790,9 +790,15 @@ static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, 
         TypeId want = *cache_slot(
             l, refs_find(l->refs, str_of(alt->mapping.v[i].v), base, &mbase));
         if (want == NO_TYPE) continue;
-        for (int32_t v = 0; v < t->un.n; v++)
-            if (t->un.variants[v].type == want)
-                t->un.variants[v].disc_value = str_of(alt->mapping.v[i].k);
+        for (int32_t v = 0; v < t->un.n; v++) {
+            Variant *var = &t->un.variants[v];
+            if (var->type != want) continue;
+            // Several mapping keys may name one branch.
+            Str *vals = New(l->a, Str, var->n_disc + 1);
+            for (int32_t k = 0; k < var->n_disc; k++) vals[k] = var->disc_values[k];
+            vals[var->n_disc++] = str_of(alt->mapping.v[i].k);
+            var->disc_values = vals;
+        }
     }
 }
 

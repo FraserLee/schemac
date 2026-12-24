@@ -37,6 +37,12 @@ static Variant *variant(Type *u, const char *cname)
     die("no variant named %s", cname);
 }
 
+// A branch selected by exactly one tag value.
+static bool disc_is(const Variant *v, Str want)
+{
+    return v->n_disc == 1 && str_eq(v->disc_values[0], want);
+}
+
 // --- cases -------------------------------------------------------------------
 
 static void test_token(Arena *a)
@@ -69,8 +75,8 @@ static void test_tag(Arena *a)
     Type *u = by_name(&ir, "TU");
     CHECK(u->un.disc == DISC_TAG);
     CHECK(str_eq(u->un.disc_prop, S("kind")));
-    CHECK(str_eq(variant(u, "A")->disc_value, S("a")));
-    CHECK(str_eq(variant(u, "B")->disc_value, S("b")));
+    CHECK(disc_is(variant(u, "A"), S("a")));
+    CHECK(disc_is(variant(u, "B"), S("b")));
 }
 
 static void test_tag_beside_other_tokens(Arena *a)
@@ -79,14 +85,50 @@ static void test_tag_beside_other_tokens(Arena *a)
     // so a tag still settles the object branches among themselves.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
-        "  \"A\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"a\",\"type\":\"string\"}}},"
-        "  \"B\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"b\",\"type\":\"string\"}}},"
+        "  \"A\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"a\",\"type\":\"string\"}},"
+        "        \"required\":[\"t\"]},"
+        "  \"B\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"b\",\"type\":\"string\"}},"
+        "        \"required\":[\"t\"]},"
         "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/A\"},{\"$ref\":\"#/$defs/B\"},"
         "                   {\"type\":\"array\",\"items\":{\"type\":\"string\"}}]}"
         "}}");
     Type *u = by_name(&ir, "TU");
     CHECK(u->un.disc == DISC_TAG);
     CHECK(str_eq(u->un.disc_prop, S("t")));
+}
+
+static void test_optional_tag_is_no_tag(Arena *a)
+{
+    // An absent property selects nothing, so a const that callers may omit is
+    // not a discriminator: {} satisfies both branches.
+    Ir ir = lower_text(a,
+        "{\"$defs\":{"
+        "  \"A\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"a\",\"type\":\"string\"}}},"
+        "  \"B\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"b\",\"type\":\"string\"}}},"
+        "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/A\"},{\"$ref\":\"#/$defs/B\"}]}"
+        "}}");
+    CHECK(by_name(&ir, "TU")->un.disc != DISC_TAG);
+}
+
+static void test_enum_tag(Arena *a)
+{
+    // A branch may answer to several constants: enum where a sibling has const.
+    Ir ir = lower_text(a,
+        "{\"$defs\":{"
+        "  \"N\":{\"type\":\"object\",\"properties\":"
+        "        {\"t\":{\"enum\":[\"integer\",\"number\"]}},\"required\":[\"t\"]},"
+        "  \"S\":{\"type\":\"object\",\"properties\":"
+        "        {\"t\":{\"const\":\"string\"}},\"required\":[\"t\"]},"
+        "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/N\"},{\"$ref\":\"#/$defs/S\"}]}"
+        "}}");
+    Type *u = by_name(&ir, "TU");
+    CHECK(u->un.disc == DISC_TAG);
+    CHECK(str_eq(u->un.disc_prop, S("t")));
+    Variant *n = variant(u, "N");
+    CHECK(n->n_disc == 2);
+    CHECK(str_eq(n->disc_values[0], S("integer")));
+    CHECK(str_eq(n->disc_values[1], S("number")));
+    CHECK(disc_is(variant(u, "S"), S("string")));
 }
 
 static void test_keys_with_subset_branch(Arena *a)
@@ -152,8 +194,8 @@ static void test_explicit_discriminator_wins(Arena *a)
     Type *u = by_name(&ir, "TU");
     CHECK(u->un.disc == DISC_TAG);
     CHECK(str_eq(u->un.disc_prop, S("s")));
-    CHECK(str_eq(variant(u, "first")->disc_value, S("first")));
-    CHECK(str_eq(variant(u, "second")->disc_value, S("second")));
+    CHECK(disc_is(variant(u, "first"), S("first")));
+    CHECK(disc_is(variant(u, "second"), S("second")));
 }
 
 static void test_key_dispatch(Arena *a)
@@ -184,6 +226,8 @@ int main(void)
     test_token(&a);
     test_tag(&a);
     test_tag_beside_other_tokens(&a);
+    test_optional_tag_is_no_tag(&a);
+    test_enum_tag(&a);
     test_keys_with_subset_branch(&a);
     test_ambiguous(&a);
     test_explicit_discriminator_wins(&a);

@@ -417,8 +417,10 @@ static void name_variants(Ir *ir)
         for (int32_t i = 0; i < t->un.n; i++) {
             Variant *v = &t->un.variants[i];
             if (v->cname.n == 0) {
-                if (v->disc_value.n) {
-                    v->cname = v->disc_value;
+                // Name after the tag only when it is the branch's one value;
+                // a set of them names nothing in particular.
+                if (v->n_disc == 1) {
+                    v->cname = v->disc_values[0];
                 } else {
                     Str bn = ir->types[v->type].name;
                     if (bn.n > ir->prefix.n &&
@@ -597,8 +599,8 @@ void ir_dump(Ir *ir, Sb *b)
             for (int32_t i = 0; i < t->un.n; i++) {
                 sb_fmt(b, "      | %S = ", t->un.variants[i].cname);
                 dump_ref(ir, b, t->un.variants[i].type);
-                if (t->un.variants[i].disc_value.n)
-                    sb_fmt(b, "  \"%S\"", t->un.variants[i].disc_value);
+                for (int32_t v = 0; v < t->un.variants[i].n_disc; v++)
+                    sb_fmt(b, "  \"%S\"", t->un.variants[i].disc_values[v]);
                 if (t->un.disc == DISC_KEYS)
                     for (int32_t k = 0; k < t->un.n_keys; k++) {
                         if (t->un.variants[i].need & (1ull << k))

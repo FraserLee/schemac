@@ -345,7 +345,8 @@ static void test_discriminator(Arena *a)
     TypeId dir = by_name(&ir, "TDir");
     for (int32_t i = 0; i < c->un.n; i++)
         if (c->un.variants[i].type == dir)
-            CHECK(str_eq(c->un.variants[i].disc_value, S("array")));
+            CHECK(c->un.variants[i].n_disc == 1 &&
+                  str_eq(c->un.variants[i].disc_values[0], S("array")));
 
     CHECK(str_eq(ir_at(&ir, by_name(&ir, "TLegacy"))->un.disc_prop, S("type")));
 }
