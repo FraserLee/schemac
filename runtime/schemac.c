@@ -301,7 +301,7 @@ static void *schemac__regrow(struct SchemacArena *a, const void *old,
 
 // Cast like SCHEMAC__NEW, because a generated header also compiles as C++.
 #define SCHEMAC__REGROW(a, T, p, have, want)                                   \
-    ((T *)schemac__regrow((a), (p), sizeof(T), _Alignof(T), (have), (want)))
+    ((T *)schemac__regrow((a), (p), sizeof(T), alignof(T), (have), (want)))
 
 static void schemac__counts_room(struct Schemac__Dec *d)
 {
@@ -537,14 +537,14 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
         }
         if (r >= d->end) {
             SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
-            return (struct SchemacStr){0};
+            return (struct SchemacStr){};
         }
         if (*r == '"') break;
 
         r++; // past the backslash
         if (r >= d->end) {
             SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
-            return (struct SchemacStr){0};
+            return (struct SchemacStr){};
         }
         switch (*r++) {
         case '"':
@@ -574,7 +574,7 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
         case 'u': {
             if (r + 4 > d->end) {
                 SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
-                return (struct SchemacStr){0};
+                return (struct SchemacStr){};
             }
             uint32_t cp = schemac__hex4(r);
             r += 4;
@@ -592,25 +592,25 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
             if (cp >= 0xD800 && cp <= 0xDBFF) {
                 if (r + 6 > d->end || r[0] != '\\' || r[1] != 'u') {
                     SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
-                    return (struct SchemacStr){0};
+                    return (struct SchemacStr){};
                 }
                 uint32_t lo = schemac__hex4(r + 2);
                 if (lo < 0xDC00 || lo > 0xDFFF) {
                     SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
-                    return (struct SchemacStr){0};
+                    return (struct SchemacStr){};
                 }
                 cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                 r += 6;
             } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
                 SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
-                return (struct SchemacStr){0};
+                return (struct SchemacStr){};
             }
             w = schemac__utf8_put(w, cp);
             break;
         }
         default:
             SCHEMAC__FAIL(r - 1, SCHEMAC_ERR_SYNTAX);
-            return (struct SchemacStr){0};
+            return (struct SchemacStr){};
         }
     }
 
@@ -913,7 +913,7 @@ SCHEMAC__API struct SchemacStr schemac_peek_tag(struct Schemac__Dec *d,
                                                 const char *key, uint32_t key_n)
 {
     struct Schemac__Mark m = schemac_mark(d);
-    struct SchemacStr  found = {0};
+    struct SchemacStr  found = {};
 
     schemac_ws(d);
     if (d->p >= d->end || *d->p != '{') { schemac_release(d, m); return found;

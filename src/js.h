@@ -170,7 +170,7 @@ static inline void *js_alloc(struct JsArena *a, size_t size,
     return p;
 }
 
-#define JS__NEW(a, T, n) ((T *)js_alloc((a), sizeof(T), alignof(T), (n)))
+#define JS__NEW(a, T, n) ((T *)js_alloc((a), sizeof(T), _Alignof(T), (n)))
 
 // --- values ------------------------------------------------------------------
 //
@@ -477,13 +477,9 @@ struct JsObject_Defs;
 struct JsSchemaArray;
 struct JsProperties;
 struct JsObject_PatternProperties;
-struct JsObject_Type;
-struct JsStringArray;
 struct JsObject_Definitions;
 struct JsObject_Dependencies_2;
 struct JsObject_Dependencies;
-struct JsObject_Discriminator;
-struct JsObject_Discriminator_Alt;
 
 enum JsSchemaKind : uint8_t {
     JS_SCHEMA_OBJECT = 1,
@@ -1002,7 +998,7 @@ static void *js__regrow(struct JsArena *a, const void *old,
 
 // Cast like JS__NEW, because a generated header also compiles as C++.
 #define JS__REGROW(a, T, p, have, want)                                   \
-    ((T *)js__regrow((a), (p), sizeof(T), alignof(T), (have), (want)))
+    ((T *)js__regrow((a), (p), sizeof(T), _Alignof(T), (have), (want)))
 
 static void js__counts_room(struct Js__Dec *d)
 {
@@ -1238,14 +1234,14 @@ JS__API struct JsStr js_str(struct Js__Dec *d)
         }
         if (r >= d->end) {
             JS__FAIL(r, JS_ERR_SYNTAX);
-            return (struct JsStr){};
+            return (struct JsStr){0};
         }
         if (*r == '"') break;
 
         r++; // past the backslash
         if (r >= d->end) {
             JS__FAIL(r, JS_ERR_SYNTAX);
-            return (struct JsStr){};
+            return (struct JsStr){0};
         }
         switch (*r++) {
         case '"':
@@ -1275,7 +1271,7 @@ JS__API struct JsStr js_str(struct Js__Dec *d)
         case 'u': {
             if (r + 4 > d->end) {
                 JS__FAIL(r, JS_ERR_SYNTAX);
-                return (struct JsStr){};
+                return (struct JsStr){0};
             }
             uint32_t cp = js__hex4(r);
             r += 4;
@@ -1293,25 +1289,25 @@ JS__API struct JsStr js_str(struct Js__Dec *d)
             if (cp >= 0xD800 && cp <= 0xDBFF) {
                 if (r + 6 > d->end || r[0] != '\\' || r[1] != 'u') {
                     JS__FAIL(r, JS_ERR_UTF8);
-                    return (struct JsStr){};
+                    return (struct JsStr){0};
                 }
                 uint32_t lo = js__hex4(r + 2);
                 if (lo < 0xDC00 || lo > 0xDFFF) {
                     JS__FAIL(r, JS_ERR_UTF8);
-                    return (struct JsStr){};
+                    return (struct JsStr){0};
                 }
                 cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                 r += 6;
             } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
                 JS__FAIL(r, JS_ERR_UTF8);
-                return (struct JsStr){};
+                return (struct JsStr){0};
             }
             w = js__utf8_put(w, cp);
             break;
         }
         default:
             JS__FAIL(r - 1, JS_ERR_SYNTAX);
-            return (struct JsStr){};
+            return (struct JsStr){0};
         }
     }
 
@@ -1614,7 +1610,7 @@ JS__API struct JsStr js_peek_tag(struct Js__Dec *d,
                                                 const char *key, uint32_t key_n)
 {
     struct Js__Mark m = js_mark(d);
-    struct JsStr  found = {};
+    struct JsStr  found = {0};
 
     js_ws(d);
     if (d->p >= d->end || *d->p != '{') { js_release(d, m); return found;
@@ -2392,7 +2388,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                     {
                         uint32_t n = js_count(d);
                         (*out)._vocabulary.n = n;
-                        (*out)._vocabulary.v = JS__NEW(d->perm, __typeof__(*(*out)._vocabulary.v), n);
+                        (*out)._vocabulary.v = JS__NEW(d->perm, typeof(*(*out)._vocabulary.v), n);
                         js_ws(d); js_byte(d, '{');
                         for (uint32_t i = 0; i < n; i++) {
                             js_ws(d);
@@ -2577,7 +2573,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                     {
                         uint32_t n = js_count(d);
                         (*out).dependentRequired.n = n;
-                        (*out).dependentRequired.v = JS__NEW(d->perm, __typeof__(*(*out).dependentRequired.v), n);
+                        (*out).dependentRequired.v = JS__NEW(d->perm, typeof(*(*out).dependentRequired.v), n);
                         js_ws(d); js_byte(d, '{');
                         for (uint32_t i = 0; i < n; i++) {
                             js_ws(d);
@@ -2755,7 +2751,7 @@ void js_enc_fail(const char *what, enum JsErr err)
     {
         uint32_t n = js_count(d);
         (*out).n = n;
-        (*out).v = JS__NEW(d->perm, __typeof__(*(*out).v), n);
+        (*out).v = JS__NEW(d->perm, typeof(*(*out).v), n);
         js_ws(d); js_byte(d, '{');
         for (uint32_t i = 0; i < n; i++) {
             js_ws(d);
@@ -2801,7 +2797,7 @@ void js_enc_fail(const char *what, enum JsErr err)
     {
         uint32_t n = js_count(d);
         (*out).n = n;
-        (*out).v = JS__NEW(d->perm, __typeof__(*(*out).v), n);
+        (*out).v = JS__NEW(d->perm, typeof(*(*out).v), n);
         js_ws(d); js_byte(d, '{');
         for (uint32_t i = 0; i < n; i++) {
             js_ws(d);
@@ -2824,7 +2820,7 @@ void js_enc_fail(const char *what, enum JsErr err)
     {
         uint32_t n = js_count(d);
         (*out).n = n;
-        (*out).v = JS__NEW(d->perm, __typeof__(*(*out).v), n);
+        (*out).v = JS__NEW(d->perm, typeof(*(*out).v), n);
         js_ws(d); js_byte(d, '{');
         for (uint32_t i = 0; i < n; i++) {
             js_ws(d);
@@ -2979,7 +2975,7 @@ void js_enc_fail(const char *what, enum JsErr err)
     {
         uint32_t n = js_count(d);
         (*out).n = n;
-        (*out).v = JS__NEW(d->perm, __typeof__(*(*out).v), n);
+        (*out).v = JS__NEW(d->perm, typeof(*(*out).v), n);
         js_ws(d); js_byte(d, '{');
         for (uint32_t i = 0; i < n; i++) {
             js_ws(d);
@@ -3002,7 +2998,7 @@ void js_enc_fail(const char *what, enum JsErr err)
     {
         uint32_t n = js_count(d);
         (*out).n = n;
-        (*out).v = JS__NEW(d->perm, __typeof__(*(*out).v), n);
+        (*out).v = JS__NEW(d->perm, typeof(*(*out).v), n);
         js_ws(d); js_byte(d, '{');
         for (uint32_t i = 0; i < n; i++) {
             js_ws(d);
@@ -3097,7 +3093,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                     {
                         uint32_t n = js_count(d);
                         (*out).mapping.n = n;
-                        (*out).mapping.v = JS__NEW(d->perm, __typeof__(*(*out).mapping.v), n);
+                        (*out).mapping.v = JS__NEW(d->perm, typeof(*(*out).mapping.v), n);
                         js_ws(d); js_byte(d, '{');
                         for (uint32_t i = 0; i < n; i++) {
                             js_ws(d);

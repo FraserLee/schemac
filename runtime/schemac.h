@@ -102,7 +102,7 @@ static inline void *schemac_alloc(struct SchemacArena *a, size_t size,
     return p;
 }
 
-#define SCHEMAC__NEW(a, T, n) ((T *)schemac_alloc((a), sizeof(T), _Alignof(T), (n)))
+#define SCHEMAC__NEW(a, T, n) ((T *)schemac_alloc((a), sizeof(T), alignof(T), (n)))
 
 // --- values ------------------------------------------------------------------
 //
