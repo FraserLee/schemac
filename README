@@ -55,16 +55,21 @@ Performance
 -----------
 
 Apple M4 Pro, clang 17, CPU time, minimum over interleaved rounds. Time per
-document, and the one-off cost of ingesting the schema:
+document, memory for the 60 KB one, and the one-off cost of ingesting the
+schema:
 
-                         load     222 B    60 KB   produces
-    schemac                 0    0.17 us    38 us   typed structs
-    Ajv (Node)           58 ms   0.66 us   108 us   JS objects
-    jsonschema (Rust)   1.5 ms   0.67 us   126 us   serde DOM
-    valijson            0.7 ms    2.4 us   274 us   RapidJSON DOM
-    fastjsonschema       20 ms    3.4 us   277 us   Python dicts
-    RapidJSON SAX            -    2.2 us   487 us   yes/no only
-    jsonschema (Python) 0.7 ms     48 us  2747 us   Python dicts
+                         load     222 B    60 KB     kept   produces
+    schemac                 0    0.17 us    38 us   105 KB   typed structs
+    Ajv (Node)           58 ms   0.66 us   108 us    75 KB   JS objects
+    jsonschema (Rust)   1.5 ms   0.67 us   126 us   403 KB   serde DOM
+    valijson            0.7 ms    2.4 us   274 us   131 KB   RapidJSON DOM
+    fastjsonschema       20 ms    3.4 us   277 us   170 KB   Python dicts
+    RapidJSON SAX            -    2.2 us   487 us        0   yes/no only
+    jsonschema (Python) 0.7 ms     48 us  2747 us   180 KB   Python dicts
+
+Kept is what has to stay live to read the document back: for schemac 45 KB of
+structs plus the 60 KB input buffer its strings point into, for the others the
+parsed value with the input freed.
 
 Handed already-parsed data, Ajv and the Rust crate validate that 60 KB
 response in 3-5 us.
