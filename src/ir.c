@@ -197,6 +197,7 @@ static const char *kind_name(TypeKind k)
     case T_NUM:    return "number";
     case T_STR:    return "string";
     case T_BYTES:  return "bytes";
+    case T_NULL:   return "null";
     case T_RAW:    return "raw";
     case T_ENUM:   return "enum";
     case T_ARRAY:  return "array";

@@ -17,6 +17,7 @@ typedef enum : uint8_t {
     T_NUM,
     T_STR,
     T_BYTES, // string, format: byte (base64)
+    T_NULL, // the literal null, which carries nothing
     T_RAW, // opaque JSON, kept as a byte span
     T_ENUM, // closed set of string values
     T_ARRAY,

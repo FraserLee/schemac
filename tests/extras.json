@@ -207,6 +207,30 @@
           }
         }
       }
+    },
+    "Maybe": {
+      "description": "A null branch in anyOf is a branch, not a bit: outside a member there is nothing else to record it on.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "MaybeItems": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
     }
   }
 }

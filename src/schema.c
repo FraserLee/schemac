@@ -149,12 +149,8 @@ static bool schema_is_nullable(const Json *schema)
     const Json *n = json_get(schema, S("nullable")); // OpenAPI 3.0
     if (n && n->kind == JSON_BOOL && n->boolean) return true;
     if (type_is(schema, S("null"))) return true;
-    for (int32_t pass = 0; pass < 2; pass++) {
-        const Json *alts = json_get(schema, pass ? S("oneOf") : S("anyOf"));
-        if (!alts || alts->kind != JSON_ARR) continue;
-        for (int32_t i = 0; i < alts->arr.n; i++)
-            if (type_is(&alts->arr.v[i], S("null"))) return true;
-    }
+    // A null inside anyOf/oneOf is kept as a branch of the union, so it needs
+    // no bit on the field.
     return false;
 }
 
@@ -580,8 +576,6 @@ static void lower_union(L *l, TypeId id, const Json *alts, Str path, Str base)
     int32_t  n  = 0;
     for (int32_t i = 0; i < alts->arr.n; i++) {
         Json *branch = (Json *)&alts->arr.v[i];
-        // A `null` branch is nullability, recorded on the field, not a variant.
-        if (type_is(branch, S("null")) && branch->obj.n == 1) continue;
         TypeId bt = lower(l, branch, path_index(l, path_child(l, path, S("anyOf")), i), base);
         vs[n++] = (Variant){.type = bt, .doc = doc_of(branch)};
     }
@@ -808,7 +802,14 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
         if (mx && mx->kind == JSON_NUM) { t->num.has_max = true; t->num.max = mx->num.f; }
         return id;
     }
-    if (type_is(node, S("boolean"))) { t->kind = T_BOOL; return id; }
+    if (type_is(node, S("boolean"))) {
+        t->kind = T_BOOL;
+        return id;
+    }
+    if (type_is(node, S("null"))) {
+        t->kind = T_NULL;
+        return id;
+    }
 
     t->kind = T_RAW; // no `type`, no shape: opaque
     return id;

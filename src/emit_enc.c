@@ -60,6 +60,7 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
     case T_STR:   sb_fmt(n->b, "%s%S_enc_str(e, %S);\n",   ind, n->lower, v); return;
     case T_BYTES: sb_fmt(n->b, "%s%S_enc_bytes(e, %S);\n", ind, n->lower, v); return;
     case T_RAW:   sb_fmt(n->b, "%s%S_enc_raw(e, %S);\n",   ind, n->lower, v); return;
+    case T_NULL:  sb_fmt(n->b, "%s%S_put(e, \"null\", 4);\n", ind, n->lower);  return;
     default:      die("not a leaf");
     }
 }
@@ -278,14 +279,14 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++)
         if (has_fn(&ir->types[id]))
-            sb_fmt(b, "static void %S(%S__Enc *e, const %S *v);\n", enc_fn(&n, id),
+            sb_fmt(b, "[[maybe_unused]] static void %S(%S__Enc *e, const %S *v);\n", enc_fn(&n, id),
                    ir->prefix, ir->types[id].name);
     sb_ch(b, '\n');
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!has_fn(t)) continue;
-        sb_fmt(b, "static void %S(%S__Enc *e, const %S *v)\n{\n", enc_fn(&n, id),
+        sb_fmt(b, "[[maybe_unused]] static void %S(%S__Enc *e, const %S *v)\n{\n", enc_fn(&n, id),
                ir->prefix, t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
             sb_cstr(b, "    (void)v;\n");

@@ -199,8 +199,43 @@ static void test_conditional_members_are_optional(void)
     CHECK(streq(v.xdata, "here"));
 }
 
+static void test_null_is_a_branch(void)
+{
+    {
+        LOAD("\"here\"");
+        ExMaybe v = {0};
+        ex_decode_maybe(buf, len, &perm, &scratch, &v);
+        CHECK(v.kind == EX_MAYBE_STRING);
+        CHECK(streq(v.string, "here"));
+        size_t need = ex_encode_maybe(&v, out, sizeof out);
+        out[need] = 0;
+        CHECK(strcmp(out, "\"here\"") == 0);
+    }
+    {
+        LOAD("null");
+        ExMaybe v = {0};
+        ex_decode_maybe(buf, len, &perm, &scratch, &v);
+        CHECK(v.kind == EX_MAYBE_NULL);
+        size_t need = ex_encode_maybe(&v, out, sizeof out);
+        out[need] = 0;
+        CHECK(strcmp(out, "null") == 0);
+    }
+    {
+        // And inside an array, where a member's bit would not reach.
+        LOAD("[1,null,3]");
+        ExMaybeItems v = {0};
+        ex_decode_maybe_items(buf, len, &perm, &scratch, &v);
+        CHECK(v.n == 3);
+        CHECK(v.v[1].kind == EX_MAYBE_ITEMS_ITEM_NULL);
+        size_t need = ex_encode_maybe_items(&v, out, sizeof out);
+        out[need] = 0;
+        CHECK(strcmp(out, "[1,null,3]") == 0);
+    }
+}
+
 int main(void)
 {
+    test_null_is_a_branch();
     test_tuple();
     test_pattern_properties();
     test_conditional_members_are_optional();

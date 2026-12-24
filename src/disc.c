@@ -51,8 +51,8 @@ static void plan_keys(Ir *ir, Type *t)
 // Which JSON tokens a type's value can begin with.
 enum {
     TOK_OBJ = 1 << 0, TOK_ARR = 1 << 1, TOK_STR = 1 << 2,
-    TOK_NUM = 1 << 3, TOK_BOOL = 1 << 4,
-    TOK_ANY = TOK_OBJ | TOK_ARR | TOK_STR | TOK_NUM | TOK_BOOL,
+    TOK_NUM = 1 << 3, TOK_BOOL = 1 << 4, TOK_NULL = 1 << 5,
+    TOK_ANY = TOK_OBJ | TOK_ARR | TOK_STR | TOK_NUM | TOK_BOOL | TOK_NULL,
 };
 
 static unsigned tokens_of(Ir *ir, TypeId id, int depth)
@@ -65,6 +65,7 @@ static unsigned tokens_of(Ir *ir, TypeId id, int depth)
     case T_STR: case T_BYTES: case T_ENUM:return TOK_STR;
     case T_INT: case T_NUM:               return TOK_NUM;
     case T_BOOL:                          return TOK_BOOL;
+    case T_NULL:                          return TOK_NULL;
     case T_RAW:                           return TOK_ANY;
     case T_UNION: {
         unsigned all = 0;

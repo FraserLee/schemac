@@ -169,6 +169,7 @@ static void emit_ref(E *e, TypeId id, const char *indent)
 
     switch (t->kind) {
     case T_BOOL:  sb_cstr(&e->b, "bool");                     return;
+    case T_NULL:  sb_cstr(&e->b, "char");                     return;
     case T_INT:
     case T_NUM:   sb_cstr(&e->b, num_ctype(t->num.repr));     return;
     case T_STR:   sb_fmt(&e->b, "%SStr", e->prefix);          return;
@@ -340,6 +341,8 @@ static void emit_union(E *e, TypeId id)
     sb_fmt(&e->b, "struct %S {\n    %SKind kind;\n    union {\n", t->name, t->name);
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
+        // A null branch has no payload, so the tag is the whole of it.
+        if (ir_at(e->ir, v->type)->kind == T_NULL) continue;
         sb_cstr(&e->b, "        ");
         emit_ref(e, v->type, "        ");
         sb_fmt(&e->b, " %s%S;\n", schemac_indirect(e->ir, v->type) ? "*" : "",

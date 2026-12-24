@@ -72,6 +72,9 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     case T_RAW:
         sb_fmt(d->b, "%s%S = %S_raw(d);\n", ind, lv, d->lower);
         return;
+    case T_NULL:
+        sb_fmt(d->b, "%s%S_null(d);\n", ind, d->lower);
+        return;
     default:
         die("not a scalar");
     }
@@ -403,6 +406,7 @@ static void token_cases(D *d, unsigned tk, const char *ind)
         sb_fmt(d->b, "%scase 't':\n", ind);
         sb_fmt(d->b, "%scase 'f':\n", ind);
     }
+    if (tk & (1u << 5)) sb_fmt(d->b, "%scase 'n':\n", ind);
 }
 
 static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind)
@@ -612,7 +616,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
         if (!t->name.n) continue;
         if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
             t->kind != T_MAP && t->kind != T_ARRAY) continue;
-        sb_fmt(b, "static void %S(%S__Dec *d, %S *out);\n", dec_fn(&d, id),
+        sb_fmt(b, "[[maybe_unused]] static void %S(%S__Dec *d, %S *out);\n", dec_fn(&d, id),
                ir->prefix, t->name);
     }
     sb_ch(b, '\n');
@@ -623,7 +627,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
         if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
             t->kind != T_MAP && t->kind != T_ARRAY) continue;
 
-        sb_fmt(b, "static void %S(%S__Dec *d, %S *out)\n{\n", dec_fn(&d, id),
+        sb_fmt(b, "[[maybe_unused]] static void %S(%S__Dec *d, %S *out)\n{\n", dec_fn(&d, id),
                ir->prefix, t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
             sb_cstr(b, "    (void)out;\n");
