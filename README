@@ -4,8 +4,9 @@ schemac -- JSON Schema to a zero-dependency C23 header
     ./build/schemac -p Mcp -o out schemas/mcp/schema.json
 
 writes out/mcp.h: structs, decoders and encoders over <stdint.h>, <stddef.h>
-and <string.h> and nothing else, with runtime/ embedded into it under the
-prefix and tested both ways. It documents its own compile-time options.
+and <string.h> and nothing else. It documents its own compile-time options,
+and `make types H=build/mcp.h` prints the structs and entry points alone --
+4,245 lines of 28,542, the rest the runtime embedded under the prefix.
 
     -p <prefix>   symbol and file prefix
     -o <dir>      where to write
