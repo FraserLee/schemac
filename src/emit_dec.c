@@ -347,12 +347,9 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                 sb_fmt(d->b, "%s                if (memcmp(k.p, \"%Q\", %d) != 0)"
                              " goto unknown_%d;\n",
                        ind, f->json, (int)len, label);
-            sb_fmt(d->b, "%s                if (seen[%d] & (UINT64_C(1) << %d))\n"
-                         "%s                    %S__FAIL(k.p, %S_ERR_DUPLICATE);\n"
-                         "%s                seen[%d] |= UINT64_C(1) << %d;\n"
+            sb_fmt(d->b, "%s                %S__ONCE(seen, %d, %d, k.p);\n"
                          "#endif\n",
-                   ind, j / 64, j % 64, ind, d->screaming, d->screaming,
-                   ind, j / 64, j % 64);
+                   ind, d->screaming, j / 64, j % 64);
 
             Str   target = fmt(d, "$.@", lv, f->cname);
             Str   field_ind = fmt(d, "$                ", str_from(ind), (Str){0});

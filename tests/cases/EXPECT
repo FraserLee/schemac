@@ -17,7 +17,7 @@
 #
 # A `bug:` prefix means the row pins behaviour that is wrong. The row exists so
 # that fixing the bug fails the suite loudly: flip the row, do not delete it.
-# Nineteen of the forty-three rows carry it, which is the point of a corpus run.
+# Nineteen of the forty-seven rows carry it, which is the point of a corpus run.
 #
 # <evidence> is a substring and never a whole message, so that the position,
 # the source line and the note around it can be reworded without touching the
@@ -142,3 +142,17 @@ clean       anon-union-branch
 ident       anon-union-branch                 radius
 ident       anon-union-branch                 width_height
 noident     anon-union-branch                 struct_1
+
+# --- the duplicate check past the first word of `seen` ------------------------
+# Not a reduced case: 70 properties, so that the refusal runs through seen[1]
+# and not only seen[0]. Nothing else in the tree has a struct that wide, and
+# the generator spells the word and the bit per member, so both ways of
+# getting that arithmetic wrong are pinned here. A bit index left unreduced
+# shifts by 65 and the sanitizer fires on every row below; a word index stuck
+# at 0 aliases p065 onto p001, which the last row catches as a refusal of two
+# members that are not the same member.
+
+rt          duplicate-past-the-first-word     {"p065":1} -> {"p065":1}
+rt          duplicate-past-the-first-word     {"p000":1,"p000":2} -> !DUPLICATE
+rt          duplicate-past-the-first-word     {"p065":1,"p065":2} -> !DUPLICATE
+rt          duplicate-past-the-first-word     {"p001":1,"p065":2} -> {"p001":1,"p065":2}

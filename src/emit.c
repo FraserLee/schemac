@@ -136,9 +136,10 @@ static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
 // rewrites by.
 static Str opt_emitted(Arena *a, const Names *nm, Str sym)
 {
-    bool type = sym.p[0] == 'S';
-    return str_cat(a, type ? nm->prefix : nm->lower,
-                   str_cut(sym, S("schemac").n));
+    Str lead = nm->lower;                                    // schemac_f64
+    if (sym.p[0] == 'S') lead = sym.p[1] == 'C' ? nm->screaming  // SCHEMAC__ONCE
+                                                : nm->prefix;    // SchemacRaw
+    return str_cat(a, lead, str_cut(sym, S("schemac").n));
 }
 
 // Whether a named block reached this header. Dies on a name no block carries,
@@ -1110,6 +1111,8 @@ Str emit_header(Ir *ir, Arena *a)
     sb_fmt(&e.b, "\n#undef %S__API\n#undef %S__NEW\n#undef %S__ONES\n"
                  "#undef %S__HIGHS\n#undef %S_ENC_NEST\n",
            e.screaming, e.screaming, e.screaming, e.screaming, e.screaming);
+    if (opt_kept(opts, n_opt, S("SCHEMAC__ONCE")))
+        sb_fmt(&e.b, "#undef %S__ONCE\n", e.screaming);
     // The float reader's tables, and so present only where it is.
     if (opt_kept(opts, n_opt, S("schemac_f64")))
         sb_fmt(&e.b, "#undef %S__POW10_EXACT_MAX\n"

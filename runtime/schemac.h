@@ -144,6 +144,18 @@ static inline void *schemac_alloc(struct SchemacArena *a, size_t size,
 // a map holds both entries. Without validation nothing is tracked and the last
 // copy wins, as JavaScript and most parsers do.
 
+//#opt SCHEMAC__ONCE
+// The refusal above, as one line of generated code rather than three: `w` and
+// `b` are the member's word and bit in the caller's `seen`, and `at` the key
+// the second copy arrived under. Every declared member of every struct in the
+// schema expands this, which is what makes it worth a macro.
+#define SCHEMAC__ONCE(seen, w, b, at) do {                                    \
+        if ((seen)[(w)] & (UINT64_C(1) << (b)))                               \
+            SCHEMAC__FAIL((at), SCHEMAC_ERR_DUPLICATE);                       \
+        (seen)[(w)] |= UINT64_C(1) << (b);                                    \
+    } while (0)
+//#end
+
 // Where a container starts, and how many members it holds once it closes.
 // Keyed by position rather than by sequence, so a decoder that skips a region
 // needs no bookkeeping to stay in step, and only the decoders that actually

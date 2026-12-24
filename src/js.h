@@ -382,6 +382,16 @@ static inline void *js_alloc(struct JsArena *a, size_t size,
 // a map holds both entries. Without validation nothing is tracked and the last
 // copy wins, as JavaScript and most parsers do.
 
+// The refusal above, as one line of generated code rather than three: `w` and
+// `b` are the member's word and bit in the caller's `seen`, and `at` the key
+// the second copy arrived under. Every declared member of every struct in the
+// schema expands this, which is what makes it worth a macro.
+#define JS__ONCE(seen, w, b, at) do {                                    \
+        if ((seen)[(w)] & (UINT64_C(1) << (b)))                               \
+            JS__FAIL((at), JS_ERR_DUPLICATE);                       \
+        (seen)[(w)] |= UINT64_C(1) << (b);                                    \
+    } while (0)
+
 // Where a container starts, and how many members it holds once it closes.
 // Keyed by position rather than by sequence, so a decoder that skips a region
 // needs no bookkeeping to stay in step, and only the decoders that actually
@@ -1902,18 +1912,14 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 3:
                 if (memcmp(k.p, "$id", 3) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 0))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 0;
+                    JS__ONCE(seen, 0, 0, k.p);
 #endif
                     (*out)._id = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "not", 3) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 23))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 23;
+                    JS__ONCE(seen, 0, 23, k.p);
 #endif
                     (*out).not_ = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).not_));
@@ -1923,27 +1929,21 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 7:
                 if (memcmp(k.p, "$schema", 7) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 1))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 1;
+                    JS__ONCE(seen, 0, 1, k.p);
 #endif
                     (*out)._schema = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "$anchor", 7) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 3))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 3;
+                    JS__ONCE(seen, 0, 3, k.p);
 #endif
                     (*out)._anchor = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "maximum", 7) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 30))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 30;
+                    JS__ONCE(seen, 0, 30, k.p);
 #endif
                     (*out).maximum = (double)js_f64(d);
                     (*out).has.maximum = true;
@@ -1951,9 +1951,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "minimum", 7) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 32))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 32;
+                    JS__ONCE(seen, 0, 32, k.p);
 #endif
                     (*out).minimum = (double)js_f64(d);
                     (*out).has.minimum = true;
@@ -1961,18 +1959,14 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "pattern", 7) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 36))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 36;
+                    JS__ONCE(seen, 0, 36, k.p);
 #endif
                     (*out).pattern = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "default", 7) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 48))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 48;
+                    JS__ONCE(seen, 0, 48, k.p);
 #endif
                     (*out).default_ = js_raw(d);
                     break;
@@ -1981,18 +1975,14 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 4:
                 if (memcmp(k.p, "$ref", 4) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 2))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 2;
+                    JS__ONCE(seen, 0, 2, k.p);
 #endif
                     (*out)._ref = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "then", 4) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 18))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 18;
+                    JS__ONCE(seen, 0, 18, k.p);
 #endif
                     (*out).then = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).then));
@@ -2000,9 +1990,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "else", 4) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 19))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 19;
+                    JS__ONCE(seen, 0, 19, k.p);
 #endif
                     (*out).else_ = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).else_));
@@ -2010,9 +1998,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "type", 4) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 26))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 26;
+                    JS__ONCE(seen, 0, 26, k.p);
 #endif
                     js_dec_Object_Type(d, &(*out).type);
                     (*out).has.type = true;
@@ -2020,9 +2006,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "enum", 4) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 28))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 28;
+                    JS__ONCE(seen, 0, 28, k.p);
 #endif
                     {
                         uint32_t n = js_count(d);
@@ -2044,18 +2028,14 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 11:
                 if (memcmp(k.p, "$dynamicRef", 11) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 4))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 4;
+                    JS__ONCE(seen, 0, 4, k.p);
 #endif
                     (*out)._dynamicRef = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "$vocabulary", 11) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 6))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 6;
+                    JS__ONCE(seen, 0, 6, k.p);
 #endif
                     {
                         uint32_t n = js_count(d);
@@ -2078,9 +2058,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "prefixItems", 11) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 9))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 9;
+                    JS__ONCE(seen, 0, 9, k.p);
 #endif
                     (*out).prefixItems = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).prefixItems));
@@ -2088,9 +2066,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "uniqueItems", 11) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 39))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 39;
+                    JS__ONCE(seen, 0, 39, k.p);
 #endif
                     (*out).uniqueItems = js_bool(d);
                     (*out).has.uniqueItems = true;
@@ -2098,9 +2074,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "maxContains", 11) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 40))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 40;
+                    JS__ONCE(seen, 0, 40, k.p);
 #endif
                     (*out).maxContains = (int64_t)js_i64(d);
 #if JS_VALIDATE
@@ -2111,9 +2085,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "minContains", 11) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 41))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 41;
+                    JS__ONCE(seen, 0, 41, k.p);
 #endif
                     (*out).minContains = (int64_t)js_i64(d);
 #if JS_VALIDATE
@@ -2124,18 +2096,14 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "description", 11) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 47))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 47;
+                    JS__ONCE(seen, 0, 47, k.p);
 #endif
                     (*out).description = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "definitions", 11) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 57))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 57;
+                    JS__ONCE(seen, 0, 57, k.p);
 #endif
                     (*out).definitions = JS__NEW(d->perm, struct JsObject_Definitions, 1);
                     js_dec_Object_Definitions(d, &(*(*out).definitions));
@@ -2145,9 +2113,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 14:
                 if (memcmp(k.p, "$dynamicAnchor", 14) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 5))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 5;
+                    JS__ONCE(seen, 0, 5, k.p);
 #endif
                     (*out)._dynamicAnchor = js_str(d).p;
                     break;
@@ -2156,18 +2122,14 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 8:
                 if (memcmp(k.p, "$comment", 8) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 7))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 7;
+                    JS__ONCE(seen, 0, 7, k.p);
 #endif
                     (*out)._comment = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "contains", 8) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 11))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 11;
+                    JS__ONCE(seen, 0, 11, k.p);
 #endif
                     (*out).contains = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).contains));
@@ -2175,9 +2137,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "maxItems", 8) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 37))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 37;
+                    JS__ONCE(seen, 0, 37, k.p);
 #endif
                     (*out).maxItems = (int64_t)js_i64(d);
 #if JS_VALIDATE
@@ -2188,9 +2148,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "minItems", 8) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 38))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 38;
+                    JS__ONCE(seen, 0, 38, k.p);
 #endif
                     (*out).minItems = (int64_t)js_i64(d);
 #if JS_VALIDATE
@@ -2201,18 +2159,14 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "required", 8) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 44))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 44;
+                    JS__ONCE(seen, 0, 44, k.p);
 #endif
                     js_dec_StringArray(d, &(*out).required);
                     break;
                 }
                 if (memcmp(k.p, "readOnly", 8) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 50))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 50;
+                    JS__ONCE(seen, 0, 50, k.p);
 #endif
                     (*out).readOnly = js_bool(d);
                     (*out).has.readOnly = true;
@@ -2220,9 +2174,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "examples", 8) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 52))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 52;
+                    JS__ONCE(seen, 0, 52, k.p);
 #endif
                     {
                         uint32_t n = js_count(d);
@@ -2242,9 +2194,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "nullable", 8) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 61))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 61;
+                    JS__ONCE(seen, 0, 61, k.p);
 #endif
                     (*out).nullable = js_bool(d);
                     (*out).has.nullable = true;
@@ -2254,9 +2204,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 5:
                 if (memcmp(k.p, "$defs", 5) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 8))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 8;
+                    JS__ONCE(seen, 0, 8, k.p);
 #endif
                     (*out)._defs = JS__NEW(d->perm, struct JsObject_Defs, 1);
                     js_dec_Object_Defs(d, &(*(*out)._defs));
@@ -2264,9 +2212,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "items", 5) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 10))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 10;
+                    JS__ONCE(seen, 0, 10, k.p);
 #endif
                     (*out).items = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).items));
@@ -2274,9 +2220,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "allOf", 5) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 20))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 20;
+                    JS__ONCE(seen, 0, 20, k.p);
 #endif
                     (*out).allOf = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).allOf));
@@ -2284,9 +2228,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "anyOf", 5) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 21))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 21;
+                    JS__ONCE(seen, 0, 21, k.p);
 #endif
                     (*out).anyOf = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).anyOf));
@@ -2294,9 +2236,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "oneOf", 5) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 22))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 22;
+                    JS__ONCE(seen, 0, 22, k.p);
 #endif
                     (*out).oneOf = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).oneOf));
@@ -2304,18 +2244,14 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "const", 5) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 27))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 27;
+                    JS__ONCE(seen, 0, 27, k.p);
 #endif
                     (*out).const_ = js_raw(d);
                     break;
                 }
                 if (memcmp(k.p, "title", 5) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 46))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 46;
+                    JS__ONCE(seen, 0, 46, k.p);
 #endif
                     (*out).title = js_str(d).p;
                     break;
@@ -2324,9 +2260,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 20:
                 if (memcmp(k.p, "additionalProperties", 20) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 12))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 12;
+                    JS__ONCE(seen, 0, 12, k.p);
 #endif
                     (*out).additionalProperties = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).additionalProperties));
@@ -2336,9 +2270,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 10:
                 if (memcmp(k.p, "properties", 10) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 13))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 13;
+                    JS__ONCE(seen, 0, 13, k.p);
 #endif
                     (*out).properties = JS__NEW(d->perm, struct JsProperties, 1);
                     js_dec_Properties(d, &(*(*out).properties));
@@ -2346,9 +2278,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "multipleOf", 10) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 29))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 29;
+                    JS__ONCE(seen, 0, 29, k.p);
 #endif
                     (*out).multipleOf = (double)js_f64(d);
                     (*out).has.multipleOf = true;
@@ -2356,9 +2286,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "deprecated", 10) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 49))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 49;
+                    JS__ONCE(seen, 0, 49, k.p);
 #endif
                     (*out).deprecated = js_bool(d);
                     (*out).has.deprecated = true;
@@ -2368,9 +2296,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 17:
                 if (memcmp(k.p, "patternProperties", 17) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 14))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 14;
+                    JS__ONCE(seen, 0, 14, k.p);
 #endif
                     (*out).patternProperties = JS__NEW(d->perm, struct JsObject_PatternProperties, 1);
                     js_dec_Object_PatternProperties(d, &(*(*out).patternProperties));
@@ -2378,9 +2304,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "dependentRequired", 17) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 45))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 45;
+                    JS__ONCE(seen, 0, 45, k.p);
 #endif
                     {
                         uint32_t n = js_count(d);
@@ -2405,9 +2329,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 16:
                 if (memcmp(k.p, "dependentSchemas", 16) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 15))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 15;
+                    JS__ONCE(seen, 0, 15, k.p);
 #endif
                     (*out).dependentSchemas = JS__NEW(d->perm, struct JsProperties, 1);
                     js_dec_Properties(d, &(*(*out).dependentSchemas));
@@ -2415,9 +2337,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "unevaluatedItems", 16) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 24))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 24;
+                    JS__ONCE(seen, 0, 24, k.p);
 #endif
                     (*out).unevaluatedItems = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).unevaluatedItems));
@@ -2425,9 +2345,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "exclusiveMaximum", 16) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 31))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 31;
+                    JS__ONCE(seen, 0, 31, k.p);
 #endif
                     (*out).exclusiveMaximum = (double)js_f64(d);
                     (*out).has.exclusiveMaximum = true;
@@ -2435,9 +2353,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "exclusiveMinimum", 16) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 33))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 33;
+                    JS__ONCE(seen, 0, 33, k.p);
 #endif
                     (*out).exclusiveMinimum = (double)js_f64(d);
                     (*out).has.exclusiveMinimum = true;
@@ -2445,18 +2361,14 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "contentMediaType", 16) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 55))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 55;
+                    JS__ONCE(seen, 0, 55, k.p);
 #endif
                     (*out).contentMediaType = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "$recursiveAnchor", 16) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 59))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 59;
+                    JS__ONCE(seen, 0, 59, k.p);
 #endif
                     (*out)._recursiveAnchor = js_str(d).p;
                     break;
@@ -2465,9 +2377,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 13:
                 if (memcmp(k.p, "propertyNames", 13) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 16))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 16;
+                    JS__ONCE(seen, 0, 16, k.p);
 #endif
                     (*out).propertyNames = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).propertyNames));
@@ -2475,9 +2385,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "maxProperties", 13) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 42))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 42;
+                    JS__ONCE(seen, 0, 42, k.p);
 #endif
                     (*out).maxProperties = (int64_t)js_i64(d);
 #if JS_VALIDATE
@@ -2488,9 +2396,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "minProperties", 13) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 43))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 43;
+                    JS__ONCE(seen, 0, 43, k.p);
 #endif
                     (*out).minProperties = (int64_t)js_i64(d);
 #if JS_VALIDATE
@@ -2501,9 +2407,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "contentSchema", 13) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 56))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 56;
+                    JS__ONCE(seen, 0, 56, k.p);
 #endif
                     (*out).contentSchema = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).contentSchema));
@@ -2511,18 +2415,14 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "$recursiveRef", 13) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 60))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 60;
+                    JS__ONCE(seen, 0, 60, k.p);
 #endif
                     (*out)._recursiveRef = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "discriminator", 13) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 62))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 62;
+                    JS__ONCE(seen, 0, 62, k.p);
 #endif
                     js_dec_Object_Discriminator(d, &(*out).discriminator);
                     (*out).has.discriminator = true;
@@ -2532,9 +2432,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 2:
                 if (memcmp(k.p, "if", 2) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 17))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 17;
+                    JS__ONCE(seen, 0, 17, k.p);
 #endif
                     (*out).if_ = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).if_));
@@ -2544,9 +2442,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 21:
                 if (memcmp(k.p, "unevaluatedProperties", 21) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 25))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 25;
+                    JS__ONCE(seen, 0, 25, k.p);
 #endif
                     (*out).unevaluatedProperties = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).unevaluatedProperties));
@@ -2556,9 +2452,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 9:
                 if (memcmp(k.p, "maxLength", 9) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 34))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 34;
+                    JS__ONCE(seen, 0, 34, k.p);
 #endif
                     (*out).maxLength = (int64_t)js_i64(d);
 #if JS_VALIDATE
@@ -2569,9 +2463,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "minLength", 9) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 35))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 35;
+                    JS__ONCE(seen, 0, 35, k.p);
 #endif
                     (*out).minLength = (int64_t)js_i64(d);
 #if JS_VALIDATE
@@ -2582,9 +2474,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 }
                 if (memcmp(k.p, "writeOnly", 9) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 51))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 51;
+                    JS__ONCE(seen, 0, 51, k.p);
 #endif
                     (*out).writeOnly = js_bool(d);
                     (*out).has.writeOnly = true;
@@ -2594,9 +2484,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 6:
                 if (memcmp(k.p, "format", 6) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 53))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 53;
+                    JS__ONCE(seen, 0, 53, k.p);
 #endif
                     (*out).format = js_str(d).p;
                     break;
@@ -2605,9 +2493,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 15:
                 if (memcmp(k.p, "contentEncoding", 15) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 54))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 54;
+                    JS__ONCE(seen, 0, 54, k.p);
 #endif
                     (*out).contentEncoding = js_str(d).p;
                     break;
@@ -2616,9 +2502,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 12:
                 if (memcmp(k.p, "dependencies", 12) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 58))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 58;
+                    JS__ONCE(seen, 0, 58, k.p);
 #endif
                     (*out).dependencies = JS__NEW(d->perm, struct JsObject_Dependencies_2, 1);
                     js_dec_Object_Dependencies_2(d, &(*(*out).dependencies));
@@ -2628,9 +2512,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 26:
                 if (memcmp(k.p, "x-kubernetes-int-or-string", 26) == 0) {
 #if JS_VALIDATE
-                    if (seen[0] & (UINT64_C(1) << 63))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 63;
+                    JS__ONCE(seen, 0, 63, k.p);
 #endif
                     (*out).x_kubernetes_int_or_string = js_bool(d);
                     (*out).has.x_kubernetes_int_or_string = true;
@@ -2640,9 +2522,7 @@ void js_enc_fail(const char *what, enum JsErr err)
             case 36:
                 if (memcmp(k.p, "x-kubernetes-preserve-unknown-fields", 36) == 0) {
 #if JS_VALIDATE
-                    if (seen[1] & (UINT64_C(1) << 0))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[1] |= UINT64_C(1) << 0;
+                    JS__ONCE(seen, 1, 0, k.p);
 #endif
                     (*out).x_kubernetes_preserve_unknown_fields = js_bool(d);
                     (*out).has.x_kubernetes_preserve_unknown_fields = true;
@@ -2999,9 +2879,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 {
 #if JS_VALIDATE
                     if (memcmp(k.p, "propertyName", 12) != 0) goto unknown_1;
-                    if (seen[0] & (UINT64_C(1) << 0))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 0;
+                    JS__ONCE(seen, 0, 0, k.p);
 #endif
                     (*out).propertyName = js_str(d).p;
                     break;
@@ -3011,9 +2889,7 @@ void js_enc_fail(const char *what, enum JsErr err)
                 {
 #if JS_VALIDATE
                     if (memcmp(k.p, "mapping", 7) != 0) goto unknown_1;
-                    if (seen[0] & (UINT64_C(1) << 1))
-                        JS__FAIL(k.p, JS_ERR_DUPLICATE);
-                    seen[0] |= UINT64_C(1) << 1;
+                    JS__ONCE(seen, 0, 1, k.p);
 #endif
                     {
                         uint32_t n = js_count(d);
@@ -3797,6 +3673,7 @@ size_t js_encode_schema(const struct JsSchema *v, char *out,
 #undef JS__ONES
 #undef JS__HIGHS
 #undef JS_ENC_NEST
+#undef JS__ONCE
 #undef JS__POW10_EXACT_MAX
 #undef JS__MANTISSA_EXACT_DIGITS
 
