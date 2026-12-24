@@ -604,6 +604,25 @@ static bool is_required(const Acc *acc, Str name)
 
 // --- lowering ----------------------------------------------------------------
 
+// An enum of numbers keeps its numeric type and checks membership on decode.
+static bool all_numbers(const struct JsObject *o)
+{
+    for (uint32_t i = 0; i < o->enum_.n; i++) {
+        char c = o->enum_.v[i].p[0];
+        if (c != '-' && (c < '0' || c > '9')) return false;
+    }
+    return o->enum_.n > 0;
+}
+
+static bool all_bools(const struct JsObject *o)
+{
+    for (uint32_t i = 0; i < o->enum_.n; i++) {
+        char c = o->enum_.v[i].p[0];
+        if (c != 't' && c != 'f') return false;
+    }
+    return o->enum_.n > 0;
+}
+
 // Lower string enums to C enums; leave other enum constraints to validation.
 static bool all_strings(const struct JsObject *o)
 {
@@ -1035,7 +1054,9 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
             return id;
         case 't':
         case 'f':
-            t->kind = T_BOOL;
+            t->kind         = T_BOOL;
+            t->boo.has_only = true;
+            t->boo.only     = o->const_.p[0] == 't';
             return id;
         case 'n':
         case '{':
@@ -1056,6 +1077,33 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     }
     if (o->enum_.n > 0 && all_strings(o)) {
         lower_enum(l, ir_at(l->ir, id), o);
+        return id;
+    }
+    if (all_numbers(o)) {
+        Type *t    = ir_at(l->ir, id);
+        bool  ints = true;
+        t->num.n_allowed = (int32_t)o->enum_.n;
+        t->num.allowed   = New(l->a, double, o->enum_.n);
+        for (uint32_t i = 0; i < o->enum_.n; i++) {
+            bool is_int;
+            t->num.allowed[i] = const_num(o->enum_.v[i], &is_int);
+            ints &= is_int;
+        }
+        // `number` declared alongside the enum still governs the width.
+        bool is_int = ints && !type_is(o, JS_SIMPLE_TYPES_NUMBER);
+        t->kind     = is_int ? T_INT : T_NUM;
+        t->num.repr = num_repr_of(o, is_int);
+        lower_num_bounds(t, o);
+        return id;
+    }
+    if (all_bools(o)) {
+        // One value listed pins it; both constrain nothing.
+        bool saw[2] = {false, false};
+        for (uint32_t i = 0; i < o->enum_.n; i++) saw[o->enum_.v[i].p[0] == 't'] = true;
+        Type *t         = ir_at(l->ir, id);
+        t->kind         = T_BOOL;
+        t->boo.has_only = saw[0] != saw[1];
+        t->boo.only     = saw[1];
         return id;
     }
     if (o->anyOf) {

@@ -185,6 +185,35 @@
       ],
       "additionalProperties": false
     },
+    "Picked": {
+      "type": "object",
+      "properties": {
+        "grade": {
+          "type": "integer",
+          "enum": [
+            1,
+            2,
+            3
+          ]
+        },
+        "ratio": {
+          "type": "number",
+          "enum": [
+            0.5,
+            1.5
+          ]
+        },
+        "flag": {
+          "const": true
+        }
+      },
+      "required": [
+        "grade",
+        "ratio",
+        "flag"
+      ],
+      "additionalProperties": false
+    },
     "Counted": {
       "type": "object",
       "properties": {

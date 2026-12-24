@@ -87,6 +87,12 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     switch (t->kind) {
     case T_BOOL:
         sb_fmt(d->b, "%s%S = %S_bool(d);\n", ind, lv, d->fn);
+        if (t->boo.has_only)
+            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
+                         "%s    if (%S != %s) %S_FAIL(d->p, %S_ERR_ENUM);\n"
+                         "#endif\n",
+                   ind, lv, t->boo.only ? "true" : "false", d->mac,
+                   d->screaming);
         return;
     case T_INT:
     case T_NUM: {
@@ -137,6 +143,16 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s%S = (", ind, lv);
             schemac_emit_ref(d->ir, d->b, id, ind);
             sb_cstr(d->b, ")wide;\n");
+        }
+        if (t->num.n_allowed) {
+            sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+            sb_fmt(d->b, "%s    if (", ind);
+            for (int32_t i = 0; i < t->num.n_allowed; i++)
+                sb_fmt(d->b, "%s%S != %f", i ? " && " : "", lv,
+                       t->num.allowed[i]);
+            sb_fmt(d->b, ") %S_FAIL(d->p, %S_ERR_ENUM);\n", d->mac,
+                   d->screaming);
+            sb_cstr(d->b, "#endif\n");
         }
         return;
     }

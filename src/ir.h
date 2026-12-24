@@ -153,7 +153,17 @@ typedef struct {
             double   mult; // multipleOf
             bool     has_min, has_max, has_emin, has_emax, has_mult;
             NumRepr  repr;
+            // enum over numbers, which stays a number rather than becoming a C
+            // enum: the values need not be identifiers and callers compare them
+            // as numbers.
+            double  *allowed;
+            int32_t  n_allowed;
         } num;
+
+        struct { // T_BOOL
+            bool     only; // the value const or a one-member enum pins it to
+            bool     has_only;
+        } boo;
 
         struct { // T_STR, T_BYTES
             int64_t  min_len, max_len; // code points

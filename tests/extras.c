@@ -511,6 +511,40 @@ static void test_object_counts_and_dependencies(void)
     }
 }
 
+// An enum of numbers stays a number: its members need not be identifiers, so
+// membership is a decode-time comparison rather than a C enum.
+static void test_numeric_and_boolean_enums(void)
+{
+    {
+        LOAD("{\"grade\":2,\"ratio\":1.5,\"flag\":true}");
+        struct ExPicked v = {0};
+        ex_decode_picked(buf, len, &perm, &scratch, &v);
+        CHECK(v.grade == 2);
+        CHECK(v.ratio == 1.5);
+        CHECK(v.flag);
+    }
+    {
+        LOAD("{\"grade\":4,\"ratio\":1.5,\"flag\":true}");
+        struct ExPicked v = {0};
+        REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
+    }
+    { // Zero is outside the enum, and is also the unset value a C enum reserves.
+        LOAD("{\"grade\":0,\"ratio\":1.5,\"flag\":true}");
+        struct ExPicked v = {0};
+        REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
+    }
+    {
+        LOAD("{\"grade\":2,\"ratio\":2.5,\"flag\":true}");
+        struct ExPicked v = {0};
+        REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
+    }
+    { // const pins a boolean to one of its two values.
+        LOAD("{\"grade\":2,\"ratio\":1.5,\"flag\":false}");
+        struct ExPicked v = {0};
+        REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
+    }
+}
+
 int main(void)
 {
     test_pinned_members();
@@ -528,6 +562,7 @@ int main(void)
     test_bounds_and_widths();
     test_scalar_bounds();
     test_object_counts_and_dependencies();
+    test_numeric_and_boolean_enums();
     test_absent_null_and_value();
 
     return check_report();
