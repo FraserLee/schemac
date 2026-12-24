@@ -28,7 +28,8 @@ int8_t ir_min_byte(const Str *values, int32_t n)
         bool ok = true;
         for (int32_t i = 0; i < n && ok; i++)
             for (int32_t j = i + 1; j < n && ok; j++)
-                if (values[i].n == values[j].n && values[i].p[k] == values[j].p[k])
+                if (values[i].n == values[j].n &&
+                    values[i].p[k] == values[j].p[k])
                     ok = false;
         if (ok) return (int8_t)k;
     }
@@ -41,7 +42,7 @@ int8_t ir_min_byte(const Str *values, int32_t n)
 // dispatch is two compares and no hash.
 static void plan_keys(Ir *ir, Type *t)
 {
-    Str *names = New(ir->a, Str, t->st.n ? t->st.n : 1);
+    Str *names = New(ir->a, Str, t->st.n);
     for (int32_t i = 0; i < t->st.n; i++) names[i] = t->st.fields[i].json;
     t->st.key_byte = ir_min_byte(names, t->st.n);
 }
@@ -95,19 +96,22 @@ static Str const_value(Ir *ir, TypeId id, Str key)
     for (int32_t i = 0; i < t->st.n; i++) {
         if (!str_eq(t->st.fields[i].json, key)) continue;
         Type *f = ir_at(ir, t->st.fields[i].type);
-        return (f->kind == T_ENUM && f->en.n == 1) ? f->en.values[0] : (Str){0};
+        return (f->kind == T_ENUM && f->en.n == 1) ? f->en.values[0]
+                                                   : (Str){0};
     }
     return (Str){0};
 }
 
 // Every branch in `group` carries a distinct constant at `key`.
-static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n, Str key)
+static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n,
+                          Str key)
 {
+    const Variant *vs = u->un.variants;
     for (int32_t i = 0; i < n; i++) {
-        Str vi = const_value(ir, u->un.variants[group[i]].type, key);
+        Str vi = const_value(ir, vs[group[i]].type, key);
         if (vi.n == 0) return false;
         for (int32_t j = i + 1; j < n; j++)
-            if (str_eq(vi, const_value(ir, u->un.variants[group[j]].type, key)))
+            if (str_eq(vi, const_value(ir, vs[group[j]].type, key)))
                 return false;
     }
     return true;
@@ -137,17 +141,23 @@ static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
         Variant *v = &u->un.variants[group[g]];
         v->need = v->deny = 0;
         for (int32_t k = 0; k < n_keys; k++) {
-            if (!declares(ir, v->type, keys[k])) { v->deny |= 1ull << k; continue; }
+            if (!declares(ir, v->type, keys[k])) {
+                v->deny |= 1ull << k;
+                continue;
+            }
             Type *b = ir_at(ir, v->type);
-            for (int32_t f = 0; f < b->st.n; f++)
-                if (str_eq(b->st.fields[f].json, keys[k]) && b->st.fields[f].required)
+            for (int32_t f = 0; f < b->st.n; f++) {
+                Field *fd = &b->st.fields[f];
+                if (str_eq(fd->json, keys[k]) && fd->required)
                     v->need |= 1ull << k;
+            }
         }
     }
 
     for (int32_t i = 0; i < n; i++)
         for (int32_t j = i + 1; j < n; j++) {
-            Variant *a = &u->un.variants[group[i]], *b = &u->un.variants[group[j]];
+            Variant *a = &u->un.variants[group[i]];
+            Variant *b = &u->un.variants[group[j]];
             if (!(a->need & b->deny) && !(b->need & a->deny)) return false;
         }
 
@@ -187,7 +197,8 @@ static void plan_union(Ir *ir, Type *u)
     bool     others_clash = false;
     for (int32_t i = 0; i < u->un.n; i++) {
         unsigned tk = u->un.variants[i].tokens;
-        if (tk == TOK_OBJ && ir_at(ir, u->un.variants[i].type)->kind == T_STRUCT) {
+        if (tk == TOK_OBJ &&
+            ir_at(ir, u->un.variants[i].type)->kind == T_STRUCT) {
             objs[n_objs++] = i;
         } else {
             if (tk & (others | TOK_OBJ)) others_clash = true;
