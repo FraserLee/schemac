@@ -490,21 +490,38 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 
 // --- unions ------------------------------------------------------------------
 
-// Emits the case labels for the tokens a branch can open with.
+// Emits the case labels for the tokens a branch can open with, filling lines.
 static void token_cases(D *d, unsigned tk, const char *ind)
 {
-    if (tk & (1u << 0)) sb_fmt(d->b, "%scase '{':\n", ind);
-    if (tk & (1u << 1)) sb_fmt(d->b, "%scase '[':\n", ind);
-    if (tk & (1u << 2)) sb_fmt(d->b, "%scase '\"':\n", ind);
+    char    labels[17];
+    int32_t n = 0;
+    if (tk & (1u << 0)) labels[n++] = '{';
+    if (tk & (1u << 1)) labels[n++] = '[';
+    if (tk & (1u << 2)) labels[n++] = '"';
     if (tk & (1u << 3)) {
-        sb_fmt(d->b, "%scase '-':\n", ind);
-        for (char c = '0'; c <= '9'; c++) sb_fmt(d->b, "%scase '%c':\n", ind, c);
+        labels[n++] = '-';
+        for (char c = '0'; c <= '9'; c++) labels[n++] = c;
     }
     if (tk & (1u << 4)) {
-        sb_fmt(d->b, "%scase 't':\n", ind);
-        sb_fmt(d->b, "%scase 'f':\n", ind);
+        labels[n++] = 't';
+        labels[n++] = 'f';
     }
-    if (tk & (1u << 5)) sb_fmt(d->b, "%scase 'n':\n", ind);
+    if (tk & (1u << 5)) labels[n++] = 'n';
+
+    ptrdiff_t start = (ptrdiff_t)strlen(ind), col = start;
+    sb_cstr(d->b, ind);
+    for (int32_t i = 0; i < n; i++) {
+        if (i && col + 10 > 80) {
+            sb_fmt(d->b, "\n%s", ind);
+            col = start;
+        } else if (i) {
+            sb_ch(d->b, ' ');
+            col++;
+        }
+        sb_fmt(d->b, "case '%c':", labels[i]);
+        col += 9;
+    }
+    sb_ch(d->b, '\n');
 }
 
 static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind,
