@@ -87,18 +87,21 @@ unless set
 .It Dv <PREFIX>_PRETTY
 lay encoded output out over several lines instead of one
 .It Dv <PREFIX>_DEFAULTS
-supply a heap-backed arena and a failure hook, so neither has to be written by
-hand; define it in exactly one translation unit
+supply a heap-backed arena and both failure hooks, so none of them has to be
+written by hand; define it in exactly one translation unit
 .It Dv <PREFIX>_MAX_DEPTH
 how deeply a document may nest before it is refused
 .El
 .Pp
 Without
 .Dv <PREFIX>_DEFAULTS
-the caller defines
+the caller defines both hooks:
 .Fn <prefix>_fail "const char *at" "enum <Prefix>Err err" ,
-which generated code calls instead of returning errors.
-It must not return normally if the decode is to be abandoned.
+which a decode calls with a position in the input, and
+.Fn <prefix>_enc_fail "const char *what" "enum <Prefix>Err err" ,
+which an encode calls with the name of the offending value.
+Generated code calls them instead of returning errors, and neither may return
+normally if the operation is to be abandoned.
 .Pp
 For a union whose branches the document does not separate, define
 .Fn <PREFIX>_CHOOSE_<UNION> "span"
