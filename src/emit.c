@@ -950,13 +950,14 @@ Str emit_header(Ir *ir, Arena *a)
         "      #define %S_IMPLEMENTATION\n"
         "      #include \"%S.h\"\n"
         "\n"
-        "   Options, in that unit. A release build trusts its input: %S_VALIDATE\n"
-        "   follows NDEBUG. An encode checks your own values in every build, bar\n"
-        "   the duplicate key that costs a scan. Without %S_DEFAULTS you define\n"
-        "   %S_fail and %S_enc_fail. The licence is at the foot of this file.\n"
+        "   Options, in that unit. A release build trusts its input:\n"
+        "   %S_VALIDATE follows NDEBUG. An encode always checks your own\n"
+        "   values, bar the duplicate key that costs a scan. Without\n"
+        "   %S_DEFAULTS you define %S_fail and %S_enc_fail. The licence\n"
+        "   is at the foot of this file.\n"
         "\n"
         "     %S_VALIDATE 0|1    check the peer's bytes on decode\n"
-        "     %S_PRETTY          lay encoded output out Elm style, not one line\n"
+        "     %S_PRETTY          lay encoded output Elm style, not one line\n"
         "     %S_DEFAULTS        arena and failure hooks; define in one unit\n"
         "     %S_MAX_DEPTH 512   how deep a document may nest before refusal\n"
         "*/\n"
@@ -1049,9 +1050,9 @@ Str emit_header(Ir *ir, Arena *a)
     // calls. None of it is needed to read the types or to call an entry point.
     sb_fmt(&e.b,
         "\n/* The runtime below is internal to whichever translation unit\n"
-        "   implements this: the compiler sees it and the decoders as one unit,\n"
-        "   inlines across the boundary, and drops whatever this schema never\n"
-        "   reaches. */\n"
+        "   implements this: the compiler sees it and the decoders as one\n"
+        "   unit, inlines across the boundary, and drops whatever this\n"
+        "   schema never reaches. */\n"
         "#define %S__API [[maybe_unused]] static\n\n", e.screaming);
     for (int32_t i = 0; i < n_val; i++) opts[i].want = below[i];
     emit_runtime(&e.b, values_h, &nm, opts, n_opt);

@@ -8,13 +8,14 @@
       #define JS_IMPLEMENTATION
       #include "js.h"
 
-   Options, in that unit. A release build trusts its input: JS_VALIDATE
-   follows NDEBUG. An encode checks your own values in every build, bar
-   the duplicate key that costs a scan. Without JS_DEFAULTS you define
-   js_fail and js_enc_fail. The licence is at the foot of this file.
+   Options, in that unit. A release build trusts its input:
+   JS_VALIDATE follows NDEBUG. An encode always checks your own
+   values, bar the duplicate key that costs a scan. Without
+   JS_DEFAULTS you define js_fail and js_enc_fail. The licence
+   is at the foot of this file.
 
      JS_VALIDATE 0|1    check the peer's bytes on decode
-     JS_PRETTY          lay encoded output out Elm style, not one line
+     JS_PRETTY          lay encoded output Elm style, not one line
      JS_DEFAULTS        arena and failure hooks; define in one unit
      JS_MAX_DEPTH 512   how deep a document may nest before refusal
 */
@@ -264,9 +265,9 @@ using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_Discriminato
 #endif
 
 /* The runtime below is internal to whichever translation unit
-   implements this: the compiler sees it and the decoders as one unit,
-   inlines across the boundary, and drops whatever this schema never
-   reaches. */
+   implements this: the compiler sees it and the decoders as one
+   unit, inlines across the boundary, and drops whatever this
+   schema never reaches. */
 #define JS__API [[maybe_unused]] static
 
 // Points into the input buffer, which the decoder rewrote in place. p[n] is
