@@ -2,26 +2,21 @@
 
        ./build/schemac -p Js -o src -r schemas/json-schema-2020-12/meta-applicator.json -r schemas/json-schema-2020-12/meta-content.json -r schemas/json-schema-2020-12/meta-core.json -r schemas/json-schema-2020-12/meta-format-annotation.json -r schemas/json-schema-2020-12/meta-meta-data.json -r schemas/json-schema-2020-12/meta-unevaluated.json -r schemas/json-schema-2020-12/meta-validation.json -r schemas/json-schema-2020-12/schema.json schemas/schemac-dialect.json
 
-   Structs, decoders and encoders for this schema. Depends on nothing
-   but <stdint.h>, <stddef.h> and <string.h>.
+   Structs, decoders and encoders for this schema, over <stdint.h>,
+   <stddef.h> and <string.h> and nothing else. In *one* C file:
 
-   To use, do this in *one* C file:
       #define JS_IMPLEMENTATION
       #include "js.h"
 
-COMPILE-TIME OPTIONS, all in the implementation unit
+   Options, in that unit. A release build trusts its input: JS_VALIDATE
+   follows NDEBUG. An encode checks your own values in every build, bar
+   the duplicate key that costs a scan. Without JS_DEFAULTS you define
+   js_fail and js_enc_fail. The licence is at the foot of this file.
 
-  JS_VALIDATE 0|1    check the peer's bytes on decode; follows NDEBUG
-  JS_PRETTY          lay encoded output out Elm style, not one line
-  JS_DEFAULTS        arena and failure hooks; define in exactly one unit
-  JS_MAX_DEPTH 512   how deep a document may nest before refusal
-
-  A release build trusts its input: set JS_VALIDATE to 1 to read
-  untrusted traffic. An encode checks your own values in every build,
-  bar the one that costs a scan: a key you add twice needs JS_VALIDATE.
-  Without JS_DEFAULTS you define js_fail and js_enc_fail.
-
-  The licence is at the foot of this file.
+     JS_VALIDATE 0|1    check the peer's bytes on decode
+     JS_PRETTY          lay encoded output out Elm style, not one line
+     JS_DEFAULTS        arena and failure hooks; define in one unit
+     JS_MAX_DEPTH 512   how deep a document may nest before refusal
 */
 #ifdef __cplusplus
 extern "C" {
@@ -268,10 +263,10 @@ using JsObject_DependenciesKind = JsObject_Dependencies::JsObject_DependenciesKi
 using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_DiscriminatorKind;
 #endif
 
-/* The runtime is internal to whichever translation unit implements
-   this, so the compiler sees every decoder and the runtime it calls
-   as one unit: it inlines across the boundary and drops whatever this
-   schema never reaches. */
+/* The runtime below is internal to whichever translation unit
+   implements this: the compiler sees it and the decoders as one unit,
+   inlines across the boundary, and drops whatever this schema never
+   reaches. */
 #define JS__API [[maybe_unused]] static
 
 // Points into the input buffer, which the decoder rewrote in place. p[n] is

@@ -944,33 +944,28 @@ Str emit_header(Ir *ir, Arena *a)
         "\n"
         "       %S\n"
         "\n"
-        "   Structs, decoders and encoders for this schema. Depends on nothing\n"
-        "   but <stdint.h>, <stddef.h> and <string.h>.\n"
+        "   Structs, decoders and encoders for this schema, over <stdint.h>,\n"
+        "   <stddef.h> and <string.h> and nothing else. In *one* C file:\n"
         "\n"
-        "   To use, do this in *one* C file:\n"
         "      #define %S_IMPLEMENTATION\n"
         "      #include \"%S.h\"\n"
         "\n"
-        "COMPILE-TIME OPTIONS, all in the implementation unit\n"
+        "   Options, in that unit. A release build trusts its input: %S_VALIDATE\n"
+        "   follows NDEBUG. An encode checks your own values in every build, bar\n"
+        "   the duplicate key that costs a scan. Without %S_DEFAULTS you define\n"
+        "   %S_fail and %S_enc_fail. The licence is at the foot of this file.\n"
         "\n"
-        "  %S_VALIDATE 0|1    check the peer's bytes on decode; follows NDEBUG\n"
-        "  %S_PRETTY          lay encoded output out Elm style, not one line\n"
-        "  %S_DEFAULTS        arena and failure hooks; define in exactly one unit\n"
-        "  %S_MAX_DEPTH 512   how deep a document may nest before refusal\n"
-        "\n"
-        "  A release build trusts its input: set %S_VALIDATE to 1 to read\n"
-        "  untrusted traffic. An encode checks your own values in every build,\n"
-        "  bar the one that costs a scan: a key you add twice needs %S_VALIDATE.\n"
-        "  Without %S_DEFAULTS you define %S_fail and %S_enc_fail.\n"
-        "\n"
-        "  The licence is at the foot of this file.\n"
+        "     %S_VALIDATE 0|1    check the peer's bytes on decode\n"
+        "     %S_PRETTY          lay encoded output out Elm style, not one line\n"
+        "     %S_DEFAULTS        arena and failure hooks; define in one unit\n"
+        "     %S_MAX_DEPTH 512   how deep a document may nest before refusal\n"
         "*/\n"
         "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
         ,
         lower, SCHEMAC_VERSION, command,
         e.screaming, lower,
-        e.screaming, e.screaming, e.screaming, e.screaming,
-        e.screaming, e.screaming, e.screaming, lower, lower);
+        e.screaming, e.screaming, lower, lower,
+        e.screaming, e.screaming, e.screaming, e.screaming);
 
     // Two prefixes differing only in case share one guard, so the second
     // header would be skipped in silence. The spelling marker makes that a
@@ -1053,10 +1048,10 @@ Str emit_header(Ir *ir, Arena *a)
     // the decoder and encoder state, and the primitives the implementation
     // calls. None of it is needed to read the types or to call an entry point.
     sb_fmt(&e.b,
-        "\n/* The runtime is internal to whichever translation unit implements\n"
-        "   this, so the compiler sees every decoder and the runtime it calls\n"
-        "   as one unit: it inlines across the boundary and drops whatever this\n"
-        "   schema never reaches. */\n"
+        "\n/* The runtime below is internal to whichever translation unit\n"
+        "   implements this: the compiler sees it and the decoders as one unit,\n"
+        "   inlines across the boundary, and drops whatever this schema never\n"
+        "   reaches. */\n"
         "#define %S__API [[maybe_unused]] static\n\n", e.screaming);
     for (int32_t i = 0; i < n_val; i++) opts[i].want = below[i];
     emit_runtime(&e.b, values_h, &nm, opts, n_opt);
