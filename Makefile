@@ -14,7 +14,7 @@ RUNTIME := $(wildcard runtime/*.[ch])
 LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
-           build/mcp_choose build/extras build/meta
+           build/mcp_choose build/extras build/meta build/two_headers
 
 .PHONY: all check clean
 all: build/schemac
@@ -77,6 +77,20 @@ build/js.h: build/schemac schemas/json-schema-2020-12/schema.json $(META)
 
 build/meta: tests/meta.c build/js.h
 	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/meta.c
+
+# Two generated headers in one translation unit, with nothing of either
+# leaking into it beyond the entry points and the failure hooks.
+build/two_headers: tests/two_headers.c build/mcp.h build/ex.h
+	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/two_headers.c
+	@nm -g $@ 2>/dev/null | grep ' T ' | awk '{print $$3}' \
+		| grep -E '^_(mcp|ex|Mcp|Ex|MCP|EX)' \
+		| grep -vE '^_(mcp|ex)_(decode|encode)_|^_(mcp|ex)_fail' \
+		| sed 's/^/  leaked: /' > build/two_headers.leaks; \
+	if [ -s build/two_headers.leaks ]; then \
+		cat build/two_headers.leaks; \
+		echo "  internals reached the link"; \
+		exit 1; \
+	fi
 
 clean:
 	rm -rf build

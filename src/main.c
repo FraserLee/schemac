@@ -60,6 +60,16 @@ int main(int argc, char **argv)
     }
     if (!path) usage();
 
+    // The prefix is pasted into every generated identifier, so it has to be a
+    // valid one, and not start with an underscore: C reserves those.
+    for (const char *c = prefix; *c; c++) {
+        bool ok = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+                  (*c >= '0' && *c <= '9') || (*c == '_' && c != prefix);
+        if (!ok) die("prefix %s is not a C identifier", prefix);
+    }
+    if (*prefix >= '0' && *prefix <= '9')
+        die("prefix %s starts with a digit", prefix);
+
     Arena a    = arena_new((size_t)1 << 30);
     Str   text = read_file(&a, path);
     Json *root = json_parse(&a, text, path);

@@ -74,7 +74,12 @@ static Str cname_of(Arena *a, Str json)
     if (is_c_keyword(out)) out = str_cat(a, out, S("_"));
 
     // Names a generated struct uses for its own bookkeeping.
-    static const char *taken[] = {"present", "extra", "raw", "rest"};
+    // Names a generated struct uses itself, and the handful of macro names a
+    // system header is likely to have claimed.
+    static const char *taken[] = {
+        "present", "extra", "raw", "rest",
+        "NULL", "EOF", "errno", "stdin", "stdout", "stderr", "I",
+    };
     for (size_t i = 0; i < sizeof taken / sizeof *taken; i++)
         if (str_eq(out, str_from(taken[i]))) return str_cat(a, out, S("_"));
     return out;
@@ -825,21 +830,37 @@ static TypeId lower(L *l, Json *node, Str path, Str base)
 
 // --- entry -------------------------------------------------------------------
 
+// Type names the runtime defines under the same prefix. A definition called
+// Str or Arena would generate a header that does not compile.
+static bool runtime_owns(Str bare)
+{
+    static const char *mine[] = {"Str", "Bytes", "Raw", "Arena", "Err", "Heap",
+                                 "Dec", "Enc", "Count", "Mark", "Block"};
+    for (size_t i = 0; i < sizeof mine / sizeof *mine; i++)
+        if (str_eq(bare, str_from(mine[i]))) return true;
+    return false;
+}
+
 static Str def_cname(Arena *a, Str prefix, Str name)
 {
-    Sb b = sb_new(a);
-    sb_str(&b, prefix);
+    Sb   b     = sb_new(a);
     bool upper = true;
     for (ptrdiff_t k = 0; k < name.n; k++) {
         char c = name.p[k];
         bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                   (c >= '0' && c <= '9');
-        if (!ok) { upper = true; continue; }
+        if (!ok) {
+            upper = true;
+            continue;
+        }
         if (upper && c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
         sb_ch(&b, c);
         upper = false;
     }
-    return sb_done(&b, a);
+
+    Str bare = sb_done(&b, a);
+    if (runtime_owns(bare)) bare = str_cat(a, bare, S("_"));
+    return str_cat(a, prefix, bare);
 }
 
 

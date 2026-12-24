@@ -572,7 +572,7 @@ Str emit_header(Ir *ir, Arena *a)
         "   this, so the compiler sees every decoder and the runtime it calls\n"
         "   as one unit: it inlines across the boundary and drops whatever this\n"
         "   schema never reaches. */\n"
-        "#define %S_API [[maybe_unused]] static\n\n",
+        "#define %S__API [[maybe_unused]] static\n\n",
         schemac_snake(a, ir->prefix), SCHEMAC_VERSION, ir->command,
         e.screaming, schemac_snake(a, ir->prefix),
         e.screaming, e.screaming, e.screaming, e.screaming,
@@ -743,7 +743,7 @@ Str emit_header(Ir *ir, Arena *a)
     emit_decoders(ir, a, &e.b, schemac_snake(a, ir->prefix), e.screaming);
     emit_encoders(ir, a, &e.b, schemac_snake(a, ir->prefix), e.screaming);
     // Nothing below needs these, and a caller should not inherit them.
-    sb_fmt(&e.b, "\n#undef %S_API\n#undef %S__NEW\n#undef %S__ONES\n"
+    sb_fmt(&e.b, "\n#undef %S__API\n#undef %S__NEW\n#undef %S__ONES\n"
                  "#undef %S__HIGHS\n#undef %S__POW10_EXACT_MAX\n"
                  "#undef %S__MANTISSA_EXACT_DIGITS\n",
            e.screaming, e.screaming, e.screaming, e.screaming, e.screaming,
