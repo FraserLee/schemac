@@ -13,7 +13,8 @@ int choose_server_result(const char *span, unsigned n);
 #include <stdlib.h>
 #include <string.h>
 
-void mcp_fail(const char *a, McpErr e) { (void)a; fprintf(stderr,"fail %d\n",(int)e); abort(); }
+void mcp_fail(const char *a, enum McpErr e)
+{ (void)a; fprintf(stderr, "fail %d\n", (int)e); abort(); }
 
 static int pending_was_call_tool = 1;
 
@@ -28,12 +29,12 @@ int choose_server_result(const char *span, unsigned n)
 static char pm[1 << 20], sm[1 << 20], b[1024];
 #include "check.h"
 
-static McpServerResult decode(const char *msg)
+static struct McpServerResult decode(const char *msg)
 {
     size_t n = strlen(msg);
     memcpy(b, msg, n + 1);
-    McpArena p = mcp_arena(pm, sizeof pm), s = mcp_arena(sm, sizeof sm);
-    McpServerResult r = {0};
+    struct McpArena p = mcp_arena(pm, sizeof pm), s = mcp_arena(sm, sizeof sm);
+    struct McpServerResult r = {0};
     mcp_decode_server_result(b, n, &p, &s, &r);
     return r;
 }
@@ -44,7 +45,8 @@ int main(void)
     // base branch accepts anything its siblings do.
     {
         pending_was_call_tool = 1;
-        McpServerResult r = decode("{\"resultType\":\"complete\",\"content\":"
+        struct McpServerResult r =
+            decode("{\"resultType\":\"complete\",\"content\":"
                                    "[{\"type\":\"text\",\"text\":\"hi\"}]}");
         CHECK(r.kind == MCP_SERVER_RESULT_CALL_TOOL_RESULT);
         CHECK(r.call_tool_result.content.n == 1);
@@ -54,7 +56,8 @@ int main(void)
     // The same bytes, a different pending request, a different branch.
     {
         pending_was_call_tool = 0;
-        McpServerResult r = decode("{\"resultType\":\"complete\",\"content\":"
+        struct McpServerResult r =
+            decode("{\"resultType\":\"complete\",\"content\":"
                                    "[{\"type\":\"text\",\"text\":\"hi\"}]}");
         CHECK(r.kind == MCP_SERVER_RESULT_RESULT);
     }

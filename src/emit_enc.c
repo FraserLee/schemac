@@ -283,14 +283,16 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++)
         if (schemac_has_fn(&ir->types[id]))
-            sb_fmt(b, "[[maybe_unused]] static void %S(%S__Enc *e, const %S *v);\n", enc_fn(&n, id),
+            sb_fmt(b, "[[maybe_unused]] static void %S(struct %S__Enc *e,\n"
+                      "        const struct %S *v);\n", enc_fn(&n, id),
                    ir->prefix, ir->types[id].name);
     sb_ch(b, '\n');
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!schemac_has_fn(t)) continue;
-        sb_fmt(b, "[[maybe_unused]] static void %S(%S__Enc *e, const %S *v)\n{\n", enc_fn(&n, id),
+        sb_fmt(b, "[[maybe_unused]] static void %S(struct %S__Enc *e,\n"
+                  "        const struct %S *v)\n{\n", enc_fn(&n, id),
                ir->prefix, t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
             sb_cstr(b, "    (void)v;\n");
@@ -301,9 +303,10 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(b, "size_t %S_encode_%S(const %S *v, char *out, size_t cap)\n{\n",
+        sb_fmt(b, "size_t %S_encode_%S(const struct %S *v, char *out,\n"
+                  "        size_t cap)\n{\n",
                lower, schemac_snake(a, schemac_bare(ir, t->name)), t->name);
-        sb_fmt(b, "    %S__Enc e = %S_enc(out, cap);\n", ir->prefix, lower);
+        sb_fmt(b, "    struct %S__Enc e = %S_enc(out, cap);\n", ir->prefix, lower);
         sb_fmt(b, "    %S(&e, v);\n    return e.len;\n}\n\n", enc_fn(&n, id));
     }
 }

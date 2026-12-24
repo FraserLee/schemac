@@ -8,11 +8,11 @@
 
 // The schema reader's strings and the generator's differ only in the width of
 // the length, and both point into the document buffer.
-static inline Str str_of(JsStr s) { return (Str){s.p, s.n}; }
+static inline Str str_of(struct JsStr s) { return (Str){s.p, s.n}; }
 
 typedef struct {
     Str       uri; // absolute, with any fragment
-    JsSchema *node;
+    struct JsSchema *node;
 } Target;
 
 typedef struct {
@@ -35,16 +35,16 @@ Refs  refs_new  (Arena *a, int32_t cap);
 // Walks a document recording every $id, $anchor and $dynamicAnchor against the
 // base URI in force where it appears. Only genuine schema positions are
 // visited, so an $id string sitting inside an `enum` array is not an $id.
-void  refs_index (Refs *r, JsSchema *root, Str base);
+void  refs_index (Refs *r, struct JsSchema *root, Str base);
 
 // RFC 3986 section 5: resolve `ref` against `base`.
 Str   uri_resolve (Arena *a, Str base, Str ref);
 
 // Resolves a $ref, returning the node and the base URI in force there. Dies
 // with the reference text if it cannot be resolved.
-JsSchema *refs_find (Refs *r, Str ref, Str base, Str *base_out);
+struct JsSchema *refs_find (Refs *r, Str ref, Str base, Str *base_out);
 
 // Resolves a $dynamicRef, which must be a bare "#name".
-JsSchema *refs_find_dynamic (Refs *r, Str ref, Str *base_out);
+struct JsSchema *refs_find_dynamic (Refs *r, Str ref, Str *base_out);
 
 #endif

@@ -11,11 +11,11 @@
 
 static jmp_buf trap;
 static int     trapped;
-static McpErr  last_err;
+static enum McpErr  last_err;
 
 const char *current_test = "?";
 
-void mcp_fail(const char *at, McpErr err)
+void mcp_fail(const char *at, enum McpErr err)
 {
     (void)at;
     if (!trapped) fprintf(stderr, "\n  in %s: ", current_test);
@@ -29,17 +29,17 @@ static char perm_mem[1 << 22], scratch_mem[1 << 22];
 static char buf[1 << 16];
 
 #define LOAD(text)                                                             \
-    McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);                  \
-    McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);         \
+    struct McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);             \
+    struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);    \
     size_t   len     = strlen(text);                                           \
     memcpy(buf, (text), len + 1)
 
-static int streq(McpStr s, const char *want)
+static int streq(struct McpStr s, const char *want)
 {
     return s.n == strlen(want) && memcmp(s.p, want, s.n) == 0;
 }
 
-static int raweq(McpRaw r, const char *want)
+static int raweq(struct McpRaw r, const char *want)
 {
     return r.n == strlen(want) && memcmp(r.p, want, r.n) == 0;
 }
@@ -55,7 +55,7 @@ static void test_initialize_request(void)
         "\"clientInfo\":{\"name\":\"test-client\",\"version\":\"1.0.0\"}}}";
     LOAD(msg);
 
-    McpJSONRPCMessage m;
+    struct McpJSONRPCMessage m;
     mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
 
     // A request carries an id; a notification declares none. That is the whole
@@ -72,7 +72,7 @@ static void test_notification_has_no_id(void)
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
     LOAD(msg);
 
-    McpJSONRPCMessage m;
+    struct McpJSONRPCMessage m;
     mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
     CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION);
     CHECK(streq(m.jsonrpc_notification.method, "notifications/initialized"));
@@ -85,7 +85,7 @@ static void test_error_response(void)
         "\"message\":\"Method not found\"}}";
     LOAD(msg);
 
-    McpJSONRPCMessage m;
+    struct McpJSONRPCMessage m;
     mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
     CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_ERROR_RESPONSE);
     CHECK(m.jsonrpc_error_response.error.code == -32601);
@@ -100,7 +100,7 @@ static void test_tool_with_optionals(void)
         "\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"required\":[]}}";
     LOAD(msg);
 
-    McpTool tool = {0};
+    struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
 
     CHECK(streq(tool.name, "get_weather"));
@@ -119,7 +119,7 @@ static void test_content_block_tag_last(void)
     const char *msg = "{\"text\":\"hello\",\"type\":\"text\"}";
     LOAD(msg);
 
-    McpContentBlock c;
+    struct McpContentBlock c;
     mcp_decode_content_block(buf, len, &perm, &scratch, &c);
     CHECK(c.kind == MCP_CONTENT_BLOCK_TEXT_CONTENT);
     CHECK(streq(c.text_content.text, "hello"));
@@ -133,7 +133,7 @@ static void test_call_tool_result_with_content(void)
         "{\"type\":\"text\",\"text\":\"second\"}],\"isError\":false}";
     LOAD(msg);
 
-    McpCallToolResult r = {0};
+    struct McpCallToolResult r = {0};
     mcp_decode_call_tool_result(buf, len, &perm, &scratch, &r);
 
     CHECK(r.content.n == 2);
@@ -148,7 +148,7 @@ static void test_escapes_and_unicode(void)
         "{\"type\":\"text\",\"text\":\"tab\\there \\u20ac \\ud83d\\ude00 \\\"q\\\"\"}";
     LOAD(msg);
 
-    McpContentBlock c;
+    struct McpContentBlock c;
     mcp_decode_content_block(buf, len, &perm, &scratch, &c);
     CHECK(streq(c.text_content.text,
                 "tab\there \xe2\x82\xac \xf0\x9f\x98\x80 \"q\""));
@@ -165,7 +165,7 @@ static void test_meta_passes_through_verbatim(void)
         "\"_meta\":{\"trace\":\"a\\nb\",\"depth\":3}}";
     LOAD(msg);
 
-    McpTool tool = {0};
+    struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
     CHECK(MCP_TOOL_HAS_META(tool));
     CHECK(raweq(tool._meta, "{\"trace\":\"a\\nb\",\"depth\":3}"));
@@ -179,7 +179,7 @@ static void test_base64_blob(void)
         "{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"aGVsbG8=\"}";
     LOAD(msg);
 
-    McpContentBlock c;
+    struct McpContentBlock c;
     mcp_decode_content_block(buf, len, &perm, &scratch, &c);
     CHECK(c.kind == MCP_CONTENT_BLOCK_IMAGE_CONTENT);
     CHECK(c.image_content.data.n == 5);
@@ -195,7 +195,7 @@ static void test_unknown_keys_are_skipped(void)
         "\"futureField\":{\"nested\":[1,2,3]},\"another\":\"x\"}";
     LOAD(msg);
 
-    McpTool tool = {0};
+    struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
     CHECK(streq(tool.name, "t"));
 }
@@ -211,12 +211,12 @@ static void test_near_miss_key_is_unknown(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
-        McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
+        struct McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
+        struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
         const char *msg = "{\"nQme\":\"x\",\"inputSchema\":{\"type\":\"object\"}}";
         size_t   n = strlen(msg);
         memcpy(buf, msg, n + 1);
-        McpTool tool = {0};
+        struct McpTool tool = {0};
         mcp_decode_tool(buf, n, &perm, &scratch, &tool);
         failures++;
         fprintf(stderr, "\n  took a near-miss key for `name`");
@@ -231,12 +231,12 @@ static void test_missing_required_member(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
-        McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
+        struct McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
+        struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
         const char *msg = "{\"title\":\"no name or schema here\"}";
         size_t   n = strlen(msg);
         memcpy(buf, msg, n + 1);
-        McpTool tool = {0};
+        struct McpTool tool = {0};
         mcp_decode_tool(buf, n, &perm, &scratch, &tool);
         failures++;
         fprintf(stderr, "\n  accepted a message missing required members");
@@ -265,9 +265,10 @@ static void test_truncated_input_stays_in_bounds(void)
             size_t   n     = strlen(cut[i]);
             char    *exact = (char *)malloc(n);
             memcpy(exact, cut[i], n);
-            McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
-            McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
-            McpTool  tool    = {0};
+            struct McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
+            struct McpArena scratch =
+                mcp_arena(scratch_mem, sizeof scratch_mem);
+            struct McpTool  tool    = {0};
             mcp_decode_tool(exact, n, &perm, &scratch, &tool);
             free(exact);
             failures++;
@@ -283,7 +284,7 @@ static void test_escaped_key(void)
 {
     LOAD("{\"\\u006eame\":\"t\",\"inputSchema\":{\"type\":\"object\"}}");
 
-    McpTool tool = {0};
+    struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
     CHECK(streq(tool.name, "t"));
 }
@@ -300,11 +301,12 @@ static void test_rejects_malformed(void)
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {
-            McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
-            McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
+            struct McpArena perm = mcp_arena(perm_mem, sizeof perm_mem);
+            struct McpArena scratch =
+                mcp_arena(scratch_mem, sizeof scratch_mem);
             size_t   n       = strlen(bad[i]);
             memcpy(buf, bad[i], n + 1);
-            McpTool tool = {0};
+            struct McpTool tool = {0};
             mcp_decode_tool(buf, n, &perm, &scratch, &tool);
             failures++;
             fprintf(stderr, "\n  accepted malformed message: %s", bad[i]);
@@ -325,7 +327,7 @@ static void test_open_object_keeps_its_bytes(void)
         "\"vendorThing\":\"a\\nb\"}}";
     LOAD(msg);
 
-    McpTool tool = {0};
+    struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
 
     CHECK(raweq(tool.inputSchema.raw,
@@ -349,7 +351,7 @@ static void test_roundtrip_tool(void)
         "\"_meta\":{\"trace\":\"a\\nb\"}}";
     LOAD(msg);
 
-    McpTool tool = {0};
+    struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
 
     size_t need = mcp_encode_tool(&tool, out, sizeof out);
@@ -359,10 +361,10 @@ static void test_roundtrip_tool(void)
     // Re-decoding what we wrote gives back the same values. Byte equality with
     // the input is not the claim: declared members are written in schema order
     // and whitespace is gone.
-    McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
-    McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
+    struct McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
+    struct McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
-    McpTool back = {0};
+    struct McpTool back = {0};
     mcp_decode_tool(again, need, &p2, &s2, &back);
 
     CHECK(streq(back.name, "get_weather"));
@@ -385,7 +387,7 @@ static void test_open_object_survives_a_round_trip(void)
         "\"required\":[\"loc\"]}}";
     LOAD(msg);
 
-    McpTool tool = {0};
+    struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
 
     size_t need = mcp_encode_tool(&tool, out, sizeof out);
@@ -404,10 +406,10 @@ static void test_open_object_survives_a_round_trip(void)
     CHECK(object_types == 1);
 
     // What comes back decodes to the same thing.
-    McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
-    McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
+    struct McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
+    struct McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
-    McpTool back = {0};
+    struct McpTool back = {0};
     mcp_decode_tool(again, need, &p2, &s2, &back);
     CHECK(streq(back.name, "t"));
     CHECK(strstr(back.inputSchema.raw.p, "properties") != NULL);
@@ -421,16 +423,16 @@ static void test_roundtrip_union_and_array(void)
         "{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"aGk=\"}]}";
     LOAD(msg);
 
-    McpCallToolResult r = {0};
+    struct McpCallToolResult r = {0};
     mcp_decode_call_tool_result(buf, len, &perm, &scratch, &r);
 
     size_t need = mcp_encode_call_tool_result(&r, out, sizeof out);
     out[need] = 0;
 
-    McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
-    McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
+    struct McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
+    struct McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
-    McpCallToolResult back = {0};
+    struct McpCallToolResult back = {0};
     mcp_decode_call_tool_result(again, need, &p2, &s2, &back);
 
     CHECK(back.content.n == 2);
@@ -446,7 +448,7 @@ static void test_encoder_reports_length_without_writing(void)
     const char *msg = "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"}}";
     LOAD(msg);
 
-    McpTool tool = {0};
+    struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
 
     size_t need = mcp_encode_tool(&tool, NULL, 0);

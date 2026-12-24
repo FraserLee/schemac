@@ -9,7 +9,7 @@
 
 #include "check.h"
 
-void mcp_fail(const char *at, McpErr err)
+void mcp_fail(const char *at, enum McpErr err)
 {
     (void)at;
     fprintf(stderr, "\n  unexpected failure, err=%d", (int)err);
@@ -26,9 +26,9 @@ int main(void)
     size_t len = strlen(msg);
     memcpy(buf, msg, len + 1);
 
-    McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
-    McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
-    McpTool  tool    = {0};
+    struct McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
+    struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
+    struct McpTool  tool    = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
 
     size_t need = mcp_encode_tool(&tool, out, sizeof out);

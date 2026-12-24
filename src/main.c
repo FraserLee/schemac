@@ -22,7 +22,7 @@ static void usage(void)
 
 // A document's own $id is its base; without one it is identified by the path it
 // was read from, so that relative references between local files still work.
-static Str doc_base(Arena *a, const JsSchema *doc, const char *path)
+static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
 {
     Str id = doc->kind == JS_SCHEMA_OBJECT ? str_of(doc->object->_id) : (Str){0};
     if (id.n) return id;
@@ -66,9 +66,9 @@ int main(int argc, char **argv)
     if (*prefix >= '0' && *prefix <= '9')
         die("prefix %s starts with a digit", prefix);
 
-    Arena     a    = arena_new((size_t)1 << 30);
-    Str       text = read_file(&a, path);
-    JsSchema *root = schema_read(&a, text, path);
+    Arena            a    = arena_new((size_t)1 << 30);
+    Str              text = read_file(&a, path);
+    struct JsSchema *root = schema_read(&a, text, path);
 
     Ir   ir   = ir_new(&a, str_from(prefix));
     Refs refs = refs_new(&a, 1 << 12);
@@ -92,8 +92,8 @@ int main(int argc, char **argv)
     // reaching outside this schema resolves against something local rather
     // than over the network.
     for (int i = 0; i < n_also; i++) {
-        Str       text = read_file(&a, also[i]);
-        JsSchema *doc  = schema_read(&a, text, also[i]);
+        Str              text = read_file(&a, also[i]);
+        struct JsSchema *doc  = schema_read(&a, text, also[i]);
         refs_index(&refs, doc, doc_base(&a, doc, also[i]));
     }
 

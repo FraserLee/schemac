@@ -9,8 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 
-void mcp_fail(const char *at, McpErr err) { (void)at; (void)err; }
-void ex_fail(const char *at, ExErr err)   { (void)at; (void)err; }
+void mcp_fail(const char *at, enum McpErr err) { (void)at; (void)err; }
+void ex_fail(const char *at, enum ExErr err)   { (void)at; (void)err; }
 
 // Names a caller might plausibly have.
 static int  hex4(int x)       { return x; }
@@ -25,9 +25,9 @@ int main(void)
     char msg[] = "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"}}";
     static char perm_mem[1 << 18], scratch_mem[1 << 18];
 
-    McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
-    McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
-    McpTool  tool    = {0};
+    struct McpArena perm    = mcp_arena(perm_mem, sizeof perm_mem);
+    struct McpArena scratch = mcp_arena(scratch_mem, sizeof scratch_mem);
+    struct McpTool  tool    = {0};
     mcp_decode_tool(msg, sizeof msg - 1, &perm, &scratch, &tool);
 
     Count c = {hex4(1)};

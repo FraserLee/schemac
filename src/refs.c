@@ -127,9 +127,9 @@ typedef struct {
     void *v;
 } Slot;
 
-#define SLOT(key, member, at) {S(key), offsetof(JsObject, member), at}
+#define SLOT(key, member, at) {S(key), offsetof(struct JsObject, member), at}
 
-static bool schema_slot(const JsObject *o, int i, Slot *s)
+static bool schema_slot(const struct JsObject *o, int i, Slot *s)
 {
     static const struct { Str key; size_t off; At at; } table[] = {
         SLOT("$defs",                 _defs,                 AT_MAP),
@@ -167,7 +167,7 @@ static bool schema_slot(const JsObject *o, int i, Slot *s)
 // --- indexing ----------------------------------------------------------------
 
 static void record(Refs *r, Target **list, int32_t *n, int32_t cap, Str uri,
-                   JsSchema *node)
+                   struct JsSchema *node)
 {
     for (int32_t i = 0; i < *n; i++)
         if (str_eq((*list)[i].uri, uri)) return; // first wins
@@ -176,10 +176,10 @@ static void record(Refs *r, Target **list, int32_t *n, int32_t cap, Str uri,
     (void)r;
 }
 
-static void index_node(Refs *r, JsSchema *node, Str base)
+static void index_node(Refs *r, struct JsSchema *node, Str base)
 {
     if (node->kind != JS_SCHEMA_OBJECT) return;
-    const JsObject *o = node->object;
+    const struct JsObject *o = node->object;
 
     Str id = str_of(o->_id);
     if (id.n) {
@@ -211,17 +211,17 @@ static void index_node(Refs *r, JsSchema *node, Str base)
             index_node(r, s.v, base);
             break;
         case AT_ARRAY: {
-            const JsSchemaArray *arr = s.v;
+            const struct JsSchemaArray *arr = s.v;
             for (uint32_t k = 0; k < arr->n; k++) index_node(r, arr->v[k], base);
             break;
         }
         case AT_MAP: {
-            const JsProperties *m = s.v;
+            const struct JsProperties *m = s.v;
             for (uint32_t k = 0; k < m->n; k++) index_node(r, m->v[k].v, base);
             break;
         }
         case AT_DEPS: {
-            const JsObject_Dependencies_2 *m = s.v;
+            const struct JsObject_Dependencies_2 *m = s.v;
             for (uint32_t k = 0; k < m->n; k++)
                 if (m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_SCHEMA)
                     index_node(r, m->v[k].v->schema, base);
@@ -231,7 +231,7 @@ static void index_node(Refs *r, JsSchema *node, Str base)
     }
 }
 
-void refs_index(Refs *r, JsSchema *root, Str base)
+void refs_index(Refs *r, struct JsSchema *root, Str base)
 {
     // The document answers to its base whether or not it declares an $id, so
     // that a same-document reference resolves without one.
@@ -258,7 +258,8 @@ static Str unescape_token(Arena *a, Str tok)
 }
 
 // A $ref names a schema, so a pointer that stops anywhere else is an error.
-static JsSchema *walk_pointer(Arena *a, JsSchema *root, Str pointer, Str whole)
+static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
+                                     Str pointer, Str whole)
 {
     Slot cur = {.at = AT_SCHEMA, .v = root};
 
@@ -274,8 +275,8 @@ static JsSchema *walk_pointer(Arena *a, JsSchema *root, Str pointer, Str whole)
         case AT_NONE:
             break;
         case AT_SCHEMA: {
-            const JsSchema *at   = cur.v;
-            Slot            slot = {0};
+            const struct JsSchema *at   = cur.v;
+            Slot                   slot = {0};
             cur = (Slot){0};
             if (at->kind == JS_SCHEMA_OBJECT)
                 for (int k = 0; schema_slot(at->object, k, &slot); k++) {
@@ -286,8 +287,8 @@ static JsSchema *walk_pointer(Arena *a, JsSchema *root, Str pointer, Str whole)
             break;
         }
         case AT_ARRAY: {
-            const JsSchemaArray *arr = cur.v;
-            uint32_t             idx = 0;
+            const struct JsSchemaArray *arr = cur.v;
+            uint32_t                    idx = 0;
             for (ptrdiff_t k = 0; k < tok.n; k++) {
                 if (tok.p[k] < '0' || tok.p[k] > '9')
                     die("$ref %.*s: bad array index", (int)whole.n, whole.p);
@@ -299,7 +300,7 @@ static JsSchema *walk_pointer(Arena *a, JsSchema *root, Str pointer, Str whole)
             break;
         }
         case AT_MAP: {
-            const JsProperties *m = cur.v;
+            const struct JsProperties *m = cur.v;
             cur = (Slot){0};
             for (uint32_t k = 0; k < m->n; k++) {
                 if (!str_eq(str_of(m->v[k].k), tok)) continue;
@@ -309,7 +310,7 @@ static JsSchema *walk_pointer(Arena *a, JsSchema *root, Str pointer, Str whole)
             break;
         }
         case AT_DEPS: {
-            const JsObject_Dependencies_2 *m = cur.v;
+            const struct JsObject_Dependencies_2 *m = cur.v;
             cur = (Slot){0};
             for (uint32_t k = 0; k < m->n; k++) {
                 if (!str_eq(str_of(m->v[k].k), tok)) continue;
@@ -330,14 +331,14 @@ static JsSchema *walk_pointer(Arena *a, JsSchema *root, Str pointer, Str whole)
     return cur.v;
 }
 
-static JsSchema *find_uri(Refs *r, Str uri)
+static struct JsSchema *find_uri(Refs *r, Str uri)
 {
     for (int32_t i = 0; i < r->n_ids; i++)
         if (str_eq(r->ids[i].uri, uri)) return r->ids[i].node;
     return nullptr;
 }
 
-JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
+struct JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
 {
     Str absolute = uri_resolve(r->a, base, ref);
 
@@ -346,13 +347,13 @@ JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
     Str frag    = hash < 0 ? (Str){0} : str_cut(absolute, hash + 1);
 
     // An exact hit covers a plain $id as well as a named $anchor.
-    JsSchema *exact = find_uri(r, absolute);
+    struct JsSchema *exact = find_uri(r, absolute);
     if (exact) {
         *base_out = doc_uri;
         return exact;
     }
 
-    JsSchema *doc = find_uri(r, doc_uri);
+    struct JsSchema *doc = find_uri(r, doc_uri);
     if (!doc)
         die("$ref %.*s: no document with id %.*s -- pass it with -r",
             (int)ref.n, ref.p, (int)doc_uri.n, doc_uri.p);
@@ -364,7 +365,7 @@ JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
     return walk_pointer(r->a, doc, frag, ref);
 }
 
-JsSchema *refs_find_dynamic(Refs *r, Str ref, Str *base_out)
+struct JsSchema *refs_find_dynamic(Refs *r, Str ref, Str *base_out)
 {
     Str name = (ref.n && ref.p[0] == '#') ? str_cut(ref, 1) : ref;
     for (int32_t i = 0; i < r->n_dynamic; i++) {

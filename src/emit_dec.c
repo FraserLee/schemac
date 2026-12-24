@@ -113,7 +113,7 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
     Type *t  = ir_at(d->ir, id);
     Str   up = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
 
-    sb_fmt(d->b, "%s{\n%s    %SStr s = %S_str(d);\n", ind, ind, d->prefix, d->lower);
+    sb_fmt(d->b, "%s{\n%s    struct %SStr s = %S_str(d);\n", ind, ind, d->prefix, d->lower);
 
     // Enum members are schema constants, so the same minimum differentiation
     // that matches object keys matches these.
@@ -155,7 +155,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    %S.v = n ? %S__NEW(d->perm, ", ind, lv, d->screaming);
     if (schemac_indirect(d->ir, t->arr.elem)) {
         Type *e = ir_at(d->ir, t->arr.elem);
-        sb_fmt(d->b, "%S *", e->name);
+        sb_fmt(d->b, "struct %S *", e->name);
     } else {
         schemac_emit_ref(d->ir, d->b, t->arr.elem, d->prefix, deep.p);
     }
@@ -263,14 +263,14 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // unescapes the strings inside it.
     if (t->st.keep_raw) {
         sb_fmt(d->b, "%s    {\n", ind);
-        sb_fmt(d->b, "%s        %S__Mark here = %S_mark(d);\n", ind, d->prefix,
+        sb_fmt(d->b, "%s        struct %S__Mark here = %S_mark(d);\n", ind, d->prefix,
                d->lower);
-        sb_fmt(d->b, "%s        %SRaw span = %S_raw(d);\n", ind, d->prefix,
+        sb_fmt(d->b, "%s        struct %SRaw span = %S_raw(d);\n", ind, d->prefix,
                d->lower);
         sb_fmt(d->b, "%s        char *copy = %S__NEW(d->perm, char, span.n);\n",
                ind, d->screaming);
         sb_fmt(d->b, "%s        memcpy(copy, span.p, span.n);\n", ind);
-        sb_fmt(d->b, "%s        %S.raw = (%SRaw){copy, span.n};\n", ind, lv,
+        sb_fmt(d->b, "%s        %S.raw = (struct %SRaw){copy, span.n};\n", ind, lv,
                d->prefix);
         sb_fmt(d->b, "%s        %S_release(d, here);\n", ind, d->lower);
         sb_fmt(d->b, "%s    }\n", ind);
@@ -294,7 +294,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    %S_byte(d, '{');\n", ind, d->lower);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s    while (d->p < d->end && *d->p != '}') {\n", ind);
-    sb_fmt(d->b, "%s        %SStr k = %S_key(d);\n", ind, d->prefix, d->lower);
+    sb_fmt(d->b, "%s        struct %SStr k = %S_key(d);\n", ind, d->prefix, d->lower);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s        %S_byte(d, ':');\n", ind, d->lower);
 
@@ -470,7 +470,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     }
 
     if (t->un.disc == DISC_TAG) {
-        sb_fmt(d->b, "%s%SStr tag = %S_peek_tag(d, \"%Q\", %d);\n", ind,
+        sb_fmt(d->b, "%sstruct %SStr tag = %S_peek_tag(d, \"%Q\", %d);\n", ind,
                d->prefix, d->lower, t->un.disc_prop, (int)t->un.disc_prop.n);
         Str    *tags = New(d->a, Str, t->un.n);
         int32_t n_tags = 0;
@@ -544,9 +544,9 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
 
         sb_fmt(d->b, "#ifdef %S\n", chooser);
         sb_fmt(d->b, "%s{\n", ind);
-        sb_fmt(d->b, "%s    %S__Mark here = %S_mark(d);\n", ind, d->prefix,
+        sb_fmt(d->b, "%s    struct %S__Mark here = %S_mark(d);\n", ind, d->prefix,
                d->lower);
-        sb_fmt(d->b, "%s    %SRaw span = %S_raw(d);\n", ind, d->prefix, d->lower);
+        sb_fmt(d->b, "%s    struct %SRaw span = %S_raw(d);\n", ind, d->prefix, d->lower);
         sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->lower);
         sb_fmt(d->b, "%s    switch (%S(span)) {\n", ind, chooser);
         for (int32_t i = 0; i < t->un.n; i++) {
@@ -557,11 +557,11 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s        break;\n", ind);
         }
         sb_fmt(d->b, "%s    default:\n", ind);
-        sb_fmt(d->b, "%s        %S.kind = (%SKind)0;\n", ind, lv, t->name);
+        sb_fmt(d->b, "%s        %S.kind = (enum %SKind)0;\n", ind, lv, t->name);
         sb_fmt(d->b, "%s        %S.undecided = %S_raw(d);\n", ind, lv, d->lower);
         sb_fmt(d->b, "%s        break;\n%s    }\n%s}\n", ind, ind, ind);
         sb_cstr(d->b, "#else\n");
-        sb_fmt(d->b, "%s%S.kind = (%SKind)0;\n", ind, lv, t->name);
+        sb_fmt(d->b, "%s%S.kind = (enum %SKind)0;\n", ind, lv, t->name);
         sb_fmt(d->b, "%s%S.undecided = %S_raw(d);\n", ind, lv, d->lower);
         sb_cstr(d->b, "#endif\n");
         return;
@@ -642,7 +642,7 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind)
     // A member whose type closes a cycle is a pointer, so it is allocated here
     // and decoded through.
     if (schemac_indirect(d->ir, id)) {
-        sb_fmt(d->b, "%s%S = %S__NEW(d->perm, %S, 1);\n", ind, lv, d->screaming,
+        sb_fmt(d->b, "%s%S = %S__NEW(d->perm, struct %S, 1);\n", ind, lv, d->screaming,
                t->name);
         lv = fmt(d, "(*$)", lv, (Str){0});
     }
@@ -664,7 +664,8 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!schemac_has_fn(t)) continue;
-        sb_fmt(b, "[[maybe_unused]] static void %S(%S__Dec *d, %S *out);\n", dec_fn(&d, id),
+        sb_fmt(b, "[[maybe_unused]] static void %S(struct %S__Dec *d,\n"
+                  "        struct %S *out);\n", dec_fn(&d, id),
                ir->prefix, t->name);
     }
     sb_ch(b, '\n');
@@ -672,7 +673,8 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!schemac_has_fn(t)) continue;
-        sb_fmt(b, "[[maybe_unused]] static void %S(%S__Dec *d, %S *out)\n{\n", dec_fn(&d, id),
+        sb_fmt(b, "[[maybe_unused]] static void %S(struct %S__Dec *d,\n"
+                  "        struct %S *out)\n{\n", dec_fn(&d, id),
                ir->prefix, t->name);
         if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE)
             sb_cstr(b, "    (void)out;\n");
@@ -686,10 +688,12 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
         sb_fmt(b, "void %S_decode_%S(char *buf, size_t n,\n"
-                  "        %SArena *perm, %SArena *scratch, %S *out)\n{\n",
+                  "        struct %SArena *perm, struct %SArena *scratch,\n"
+                  "        struct %S *out)\n{\n",
                lower, schemac_snake(a, schemac_bare(ir, t->name)),
                ir->prefix, ir->prefix, t->name);
-        sb_fmt(b, "    %S__Dec d;\n    %S_dec_init(&d, buf, n, perm, scratch);\n",
+        sb_fmt(b, "    struct %S__Dec d;\n"
+                  "    %S_dec_init(&d, buf, n, perm, scratch);\n",
                ir->prefix, lower);
         sb_fmt(b, "    %S(&d, out);\n    %S_dec_finish(&d);\n}\n\n",
                dec_fn(&d, id), lower);

@@ -13,9 +13,9 @@
 
 static jmp_buf trap;
 static int     trapped;
-static ExErr   last_err;
+static enum ExErr   last_err;
 
-void ex_fail(const char *at, ExErr err)
+void ex_fail(const char *at, enum ExErr err)
 {
     (void)at;
     last_err = err;
@@ -28,8 +28,8 @@ static char perm_mem[1 << 20], scratch_mem[1 << 20];
 static char buf[4096], out[4096];
 
 #define LOAD(text)                                                             \
-    ExArena perm = ex_arena(perm_mem, sizeof perm_mem);                   \
-    ExArena scratch = ex_arena(scratch_mem, sizeof scratch_mem);          \
+    struct ExArena perm = ex_arena(perm_mem, sizeof perm_mem);               \
+    struct ExArena scratch = ex_arena(scratch_mem, sizeof scratch_mem);      \
     size_t  len     = strlen(text);                                            \
     memcpy(buf, (text), len + 1)
 
@@ -46,7 +46,7 @@ static void test_typed_extras(void)
 {
     LOAD("{\"name\":\"n\",\"vendor\":\"x\",\"other\":\"y\"}");
 
-    ExLabelled v = {0};
+    struct ExLabelled v = {0};
     ex_decode_labelled(buf, len, &perm, &scratch, &v);
 
     CHECK(v.extra.n == 2);
@@ -61,7 +61,7 @@ static void test_typed_extras(void)
     CHECK(strcmp(out, "{\"name\":\"n\",\"vendor\":\"x\",\"other\":\"y\"}") == 0);
 
     // An extra key that repeats a declared member would emit it twice.
-    v.extra.v[0].k = (ExStr){(char *)"name", 4};
+    v.extra.v[0].k = (struct ExStr){(char *)"name", 4};
     REJECTS(ex_encode_labelled(&v, out, sizeof out));
     CHECK(last_err == EX_ERR_DUPLICATE);
 }
@@ -70,7 +70,7 @@ static void test_bounds_and_widths(void)
 {
     {
         LOAD("{\"score\":5,\"tags\":[\"a\",\"b\"],\"small\":7,\"when\":1700000000}");
-        ExBounded v = {0};
+        struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
         CHECK(v.score == 5);
         CHECK(v.tags.n == 2);
@@ -79,13 +79,13 @@ static void test_bounds_and_widths(void)
     }
     {
         LOAD("{\"score\":11}");
-        ExBounded v = {0};
+        struct ExBounded v = {0};
         REJECTS(ex_decode_bounded(buf, len, &perm, &scratch, &v));
         CHECK(last_err == EX_ERR_RANGE);
     }
     {
         LOAD("{\"score\":5,\"tags\":[\"a\",\"b\",\"c\",\"d\"]}");
-        ExBounded v = {0};
+        struct ExBounded v = {0};
         REJECTS(ex_decode_bounded(buf, len, &perm, &scratch, &v));
         CHECK(last_err == EX_ERR_RANGE);
     }
@@ -96,14 +96,14 @@ static void test_absent_null_and_value(void)
     // Three distinct states, which RFC 9535 and RFC 7396 both keep apart.
     {
         LOAD("{\"score\":1}");
-        ExBounded v = {0};
+        struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
         CHECK(!(EX_BOUNDED_HAS_MAYBE(v)));
         CHECK(!(EX_BOUNDED_NULL_MAYBE(v)));
     }
     {
         LOAD("{\"score\":1,\"maybe\":null}");
-        ExBounded v = {0};
+        struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
         CHECK(EX_BOUNDED_HAS_MAYBE(v));
         CHECK(EX_BOUNDED_NULL_MAYBE(v));
@@ -115,7 +115,7 @@ static void test_absent_null_and_value(void)
     }
     {
         LOAD("{\"score\":1,\"maybe\":\"here\"}");
-        ExBounded v = {0};
+        struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
         CHECK(EX_BOUNDED_HAS_MAYBE(v));
         CHECK(!(EX_BOUNDED_NULL_MAYBE(v)));
@@ -125,30 +125,30 @@ static void test_absent_null_and_value(void)
 
 // --- 2020-12 keywords --------------------------------------------------------
 
-static int streq(ExStr s, const char *want)
+static int streq(struct ExStr s, const char *want)
 {
     return s.n == strlen(want) && memcmp(s.p, want, s.n) == 0;
 }
 
 static void decode_wide_int(void)
 {
-    ExArena p2 = ex_arena(perm_mem, sizeof perm_mem);
-    ExArena s2 = ex_arena(scratch_mem, sizeof scratch_mem);
+    struct ExArena p2 = ex_arena(perm_mem, sizeof perm_mem);
+    struct ExArena s2 = ex_arena(scratch_mem, sizeof scratch_mem);
     const char *text = "{\"narrow\":4294967297}";
     size_t n = strlen(text);
     memcpy(buf, text, n + 1);
-    ExNullPositions v = {0};
+    struct ExNullPositions v = {0};
     ex_decode_null_positions(buf, n, &p2, &s2, &v);
 }
 
 static void decode_short_tuple(void)
 {
-    ExArena p2 = ex_arena(perm_mem, sizeof perm_mem);
-    ExArena s2 = ex_arena(scratch_mem, sizeof scratch_mem);
+    struct ExArena p2 = ex_arena(perm_mem, sizeof perm_mem);
+    struct ExArena s2 = ex_arena(scratch_mem, sizeof scratch_mem);
     const char *text = "[\"head\"]";
     size_t n = strlen(text);
     memcpy(buf, text, n + 1);
-    ExTuple bad = {0};
+    struct ExTuple bad = {0};
     ex_decode_tuple(buf, n, &p2, &s2, &bad);
 }
 
@@ -157,7 +157,7 @@ static void test_tuple(void)
     // prefixItems fixes the leading positions; `items` types what follows.
     LOAD("[\"head\",7,true,false]");
 
-    ExTuple v = {0};
+    struct ExTuple v = {0};
     ex_decode_tuple(buf, len, &perm, &scratch, &v);
     CHECK(streq(v._0, "head"));
     CHECK(v._1 == 7);
@@ -179,7 +179,7 @@ static void test_pattern_properties(void)
     // patternProperties types members the schema does not name one by one.
     LOAD("{\"id\":\"a\",\"x-trace\":\"t\"}");
 
-    ExPatterns v = {0};
+    struct ExPatterns v = {0};
     ex_decode_patterns(buf, len, &perm, &scratch, &v);
     CHECK(streq(v.id, "a"));
     CHECK(v.extra.n == 1);
@@ -193,7 +193,7 @@ static void test_conditional_members_are_optional(void)
     // optional and the condition stays a validation matter.
     LOAD("{\"kind\":\"x\",\"xdata\":\"here\"}");
 
-    ExCond v = {0};
+    struct ExCond v = {0};
     ex_decode_cond(buf, len, &perm, &scratch, &v);
     CHECK(streq(v.kind, "x"));
     CHECK(EX_COND_HAS_XDATA(v));
@@ -205,7 +205,7 @@ static void test_null_is_a_branch(void)
 {
     {
         LOAD("\"here\"");
-        ExMaybe v = {0};
+        struct ExMaybe v = {0};
         ex_decode_maybe(buf, len, &perm, &scratch, &v);
         CHECK(v.kind == EX_MAYBE_STRING);
         CHECK(streq(v.string, "here"));
@@ -215,7 +215,7 @@ static void test_null_is_a_branch(void)
     }
     {
         LOAD("null");
-        ExMaybe v = {0};
+        struct ExMaybe v = {0};
         ex_decode_maybe(buf, len, &perm, &scratch, &v);
         CHECK(v.kind == EX_MAYBE_NULL);
         size_t need = ex_encode_maybe(&v, out, sizeof out);
@@ -225,7 +225,7 @@ static void test_null_is_a_branch(void)
     {
         // And inside an array, where a member's bit would not reach.
         LOAD("[1,null,3]");
-        ExMaybeItems v = {0};
+        struct ExMaybeItems v = {0};
         ex_decode_maybe_items(buf, len, &perm, &scratch, &v);
         CHECK(v.n == 3);
         CHECK(v.v[1].kind == EX_MAYBE_ITEMS_ITEM_NULL);
@@ -241,7 +241,7 @@ static void test_null_everywhere(void)
     // value needs a tag, and both spellings have to work in all three.
     LOAD("{\"member\":null,\"items\":[\"a\",null],\"vals\":{\"k\":null}}");
 
-    ExNullPositions v = {0};
+    struct ExNullPositions v = {0};
     ex_decode_null_positions(buf, len, &perm, &scratch, &v);
     CHECK(EX_NULL_POSITIONS_HAS_MEMBER(v));
     CHECK(EX_NULL_POSITIONS_NULL_MEMBER(v));
@@ -266,7 +266,7 @@ static void test_hostile_schema_text(void)
     LOAD("{\"a\\\"b\":\"one\",\"back\\\\slash\":\"two\","
          "\"a*/ int injected; /*b\":\"three\",\"quoted\":\"nl \\na\","
          "\"tied\":\"q'x\"}");
-    ExHostile v = {0};
+    struct ExHostile v = {0};
     ex_decode_hostile(buf, len, &perm, &scratch, &v);
     CHECK(v.a_b.n == 3 && memcmp(v.a_b.p, "one", 3) == 0);
     CHECK(EX_HOSTILE_HAS_BACK_SLASH(v));
@@ -280,7 +280,7 @@ static void test_hostile_schema_text(void)
     {
         LOAD("{\"a\\\"b\":\"x\",\"a*/ int injected; /*b\":\"y\","
              "\"tied\":\"q\\\\x\"}");
-        ExHostile w = {0};
+        struct ExHostile w = {0};
         ex_decode_hostile(buf, len, &perm, &scratch, &w);
         CHECK(w.tied == EX_HOSTILE_TIED_Q_X_2);
     }

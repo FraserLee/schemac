@@ -14,7 +14,7 @@
 static jmp_buf trap;
 static int     trapped;
 
-void js_fail(const char *at, JsErr err)
+void js_fail(const char *at, enum JsErr err)
 {
     (void)at;
     if (trapped) longjmp(trap, 1);
@@ -25,14 +25,14 @@ void js_fail(const char *at, JsErr err)
 static char perm_mem[1 << 22], scratch_mem[1 << 22];
 static char buf[1 << 16];
 
-static JsSchema decode(const char *text)
+static struct JsSchema decode(const char *text)
 {
-    JsArena perm = js_arena(perm_mem, sizeof perm_mem);
-    JsArena scratch = js_arena(scratch_mem, sizeof scratch_mem);
+    struct JsArena perm = js_arena(perm_mem, sizeof perm_mem);
+    struct JsArena scratch = js_arena(scratch_mem, sizeof scratch_mem);
     size_t  n       = strlen(text);
     memcpy(buf, text, n + 1);
 
-    JsSchema s = {0};
+    struct JsSchema s = {0};
     js_decode_schema(buf, n, &perm, &scratch, &s);
     return s;
 }
@@ -41,22 +41,22 @@ int main(void)
 {
     // A schema is an object or a bare boolean: `type: ["object","boolean"]`.
     {
-        JsSchema s = decode("true");
+        struct JsSchema s = decode("true");
         CHECK(s.kind == JS_SCHEMA_BOOLEAN);
     }
     {
-        JsSchema s = decode("false");
+        struct JsSchema s = decode("false");
         CHECK(s.kind == JS_SCHEMA_BOOLEAN);
     }
     {
-        JsSchema s = decode("{\"type\":\"string\",\"minLength\":2}");
+        struct JsSchema s = decode("{\"type\":\"string\",\"minLength\":2}");
         CHECK(s.kind == JS_SCHEMA_OBJECT);
     }
 
     // Recursion through $dynamicRef: a schema whose members are schemas,
     // several levels down.
     {
-        JsSchema s = decode(
+        struct JsSchema s = decode(
             "{\"$id\":\"https://example.com/x\",\"type\":\"object\","
             "\"properties\":{\"a\":{\"type\":\"array\","
             "\"items\":{\"anyOf\":[{\"type\":\"integer\"},{\"const\":null}]}}},"
@@ -76,9 +76,9 @@ int main(void)
         fclose(f);
         buf[n] = 0;
 
-        JsArena perm = js_arena(perm_mem, sizeof perm_mem);
-        JsArena scratch = js_arena(scratch_mem, sizeof scratch_mem);
-        JsSchema s = {0};
+        struct JsArena perm = js_arena(perm_mem, sizeof perm_mem);
+        struct JsArena scratch = js_arena(scratch_mem, sizeof scratch_mem);
+        struct JsSchema s = {0};
         js_decode_schema(buf, n, &perm, &scratch, &s);
         CHECK(s.kind == JS_SCHEMA_OBJECT);
         checks++;

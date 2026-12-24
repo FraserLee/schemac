@@ -114,7 +114,7 @@ extern "C" {
 #  define JS_MAX_DEPTH 512
 #endif
 
-typedef enum {
+enum JsErr {
     JS_ERR_SYNTAX = 1,
     JS_ERR_DEPTH,
     JS_ERR_UTF8,
@@ -126,12 +126,12 @@ typedef enum {
     JS_ERR_AMBIGUOUS, // a union whose branch could not be determined
     JS_ERR_SPACE, // the arena ran out
     JS_ERR_DUPLICATE, // a member would be written twice
-} JsErr;
+};
 
 // Supplied by the caller; may log, longjmp, or abort, but must not return
 // normally if it wants the decode abandoned. Generated code calls it instead of
 // threading an error return through every function.
-void js_fail(const char *at, JsErr err);
+void js_fail(const char *at, enum JsErr err);
 
 #ifndef JS__FAIL
 #  define JS__FAIL(at, err) js_fail((at), (err))
@@ -139,25 +139,25 @@ void js_fail(const char *at, JsErr err);
 
 // --- memory ------------------------------------------------------------------
 
-typedef struct JsArena JsArena;
 struct JsArena {
     char *beg, *end;
     // Optional. Called when a request does not fit; should install a fresh
     // block in beg/end and return 1, or return 0 to fail the decode. Blocks
     // already handed out are never moved, because decoded values point into
     // them -- which is why this chains rather than reallocating.
-    int  (*grow)(JsArena *a, size_t need);
+    int  (*grow)(struct JsArena *a, size_t need);
     void  *grow_ctx;
 };
 
 // An arena over memory you already have. Worth having because the struct grew
 // an optional growth hook, and writing it out positionally now warns.
-static inline JsArena js_arena(void *mem, size_t n)
+static inline struct JsArena js_arena(void *mem, size_t n)
 {
-    return (JsArena){.beg = (char *)mem, .end = (char *)mem + n};
+    return (struct JsArena){.beg = (char *)mem, .end = (char *)mem + n};
 }
 
-static inline void *js_alloc(JsArena *a, size_t size, size_t align, size_t n)
+static inline void *js_alloc(struct JsArena *a, size_t size,
+                                  size_t align, size_t n)
 {
     size_t want = size * n;
     if (n && want / n != size) {
@@ -188,10 +188,10 @@ static inline void *js_alloc(JsArena *a, size_t size, size_t align, size_t n)
 
 // Points into the input buffer, which the decoder rewrote in place. p[n] is
 // always '\0'.
-typedef struct { char *p; uint32_t n; } JsStr;
-typedef struct { unsigned char *p; uint32_t n; } JsBytes;
+struct JsStr { char *p; uint32_t n; };
+struct JsBytes { unsigned char *p; uint32_t n; };
 // Undecoded JSON, verbatim. Valid only as long as the input buffer is.
-typedef struct { const char *p; uint32_t n; } JsRaw;
+struct JsRaw { const char *p; uint32_t n; };
 
 // --- decoding ----------------------------------------------------------------
 
@@ -199,45 +199,46 @@ typedef struct { const char *p; uint32_t n; } JsRaw;
 // Keyed by position rather than by sequence, so a decoder that skips a region
 // needs no bookkeeping to stay in step, and only the decoders that actually
 // need a count ask for one.
-typedef struct {
+struct Js__Count {
     uint32_t at; // offset of the opening bracket
     uint32_t end; // one past the closing bracket
     uint32_t n; // members; UINT32_MAX until the container closes
-} Js__Count;
+};
 
-typedef struct {
-    char      *p, *end;
-    char      *base; // for reporting offsets
-    JsArena *perm, *scratch;
+struct Js__Dec {
+    char                  *p, *end;
+    char                  *base; // for reporting offsets
+    struct JsArena   *perm, *scratch;
 
     // Runs ahead of the parse, far enough to have closed whatever container
     // it is about to size and no further. Resumable rather than recursive:
     // the nesting it tracks belongs to the input, not to the schema.
-    char      *scan_p;
-    Js__Count *counts;
-    uint32_t   count_n, count_cap, count_at;
-    uint32_t  *open_slot;
-    uint32_t  *open_len;
-    uint8_t   *open_obj;
-    int        scan_depth;
-    uint8_t    scan_done, root_done;
-} Js__Dec;
+    char                  *scan_p;
+    struct Js__Count *counts;
+    uint32_t               count_n, count_cap, count_at;
+    uint32_t              *open_slot;
+    uint32_t              *open_len;
+    uint8_t               *open_obj;
+    int                    scan_depth;
+    uint8_t                scan_done, root_done;
+};
 
 // `buf` is mutated by decoding and must outlive every value decoded from it.
 // Nothing is scanned yet: the scan happens as the parse asks for it.
-JS__API void js_dec_init(Js__Dec *d, char *buf, size_t n,
-                   JsArena *perm, JsArena *scratch);
+JS__API void js_dec_init(struct Js__Dec *d, char *buf, size_t n,
+                                   struct JsArena *perm,
+                                   struct JsArena *scratch);
 
 // Members of the container at the cursor, driving the scanner as far as it
 // takes to know. Only arrays and maps need this; an object is driven by its
 // keys and ended by '}'.
-JS__API uint32_t js_count(Js__Dec *d);
+JS__API uint32_t js_count(struct Js__Dec *d);
 
 // Scans whatever the parse did not reach, so a malformed tail is still
 // caught. Validation only.
-JS__API void js_dec_finish(Js__Dec *d);
+JS__API void js_dec_finish(struct Js__Dec *d);
 
-static inline void js_ws(Js__Dec *d)
+static inline void js_ws(struct Js__Dec *d)
 {
     while (d->p < d->end) {
         char c = *d->p;
@@ -246,7 +247,7 @@ static inline void js_ws(Js__Dec *d)
     }
 }
 
-static inline void js_byte(Js__Dec *d, char c)
+static inline void js_byte(struct Js__Dec *d, char c)
 {
 #if JS_VALIDATE
     if (d->p >= d->end || *d->p != c) JS__FAIL(d->p, JS_ERR_SYNTAX);
@@ -258,28 +259,28 @@ static inline void js_byte(Js__Dec *d, char c)
 
 // The string body, unescaped in place and NUL-terminated over the closing
 // quote. Every escape shrinks, so the writer never overtakes the reader.
-JS__API JsStr   js_str(Js__Dec *d);
-JS__API int64_t   js_i64(Js__Dec *d);
-JS__API uint64_t  js_u64(Js__Dec *d);
+JS__API struct JsStr   js_str  (struct Js__Dec *d);
+JS__API int64_t             js_i64  (struct Js__Dec *d);
+JS__API uint64_t            js_u64  (struct Js__Dec *d);
 // Bit-exact when the mantissa fits in 2^53 -- any 15 digits -- and the
 // exponent is within +/-22. Outside that it is within a few ulp: above 2^53
 // the mantissa rounds once on the way to a double and again when scaled.
 // Correct rounding everywhere would mean a 128-bit power table.
-JS__API double    js_f64(Js__Dec *d);
-JS__API int       js_bool(Js__Dec *d);
-JS__API void      js_null(Js__Dec *d);
+JS__API double              js_f64  (struct Js__Dec *d);
+JS__API int                 js_bool (struct Js__Dec *d);
+JS__API void                js_null (struct Js__Dec *d);
 // base64, decoded in place: four characters become three bytes, so it fits.
-JS__API JsBytes js_bytes(Js__Dec *d);
+JS__API struct JsBytes js_bytes(struct Js__Dec *d);
 // The next value's bytes, verbatim and unparsed. Nothing inside is rewritten,
 // so the span stays re-encodable.
-JS__API JsRaw   js_raw(Js__Dec *d);
-JS__API void      js_skip(Js__Dec *d);
+JS__API struct JsRaw   js_raw  (struct Js__Dec *d);
+JS__API void                js_skip (struct Js__Dec *d);
 
 // An object key. Not NUL-terminated and not rewritten in place: a key inside a
 // region that may be handed back raw must survive untouched. A key containing
 // an escape -- legal, and essentially unseen in practice -- is unescaped into
 // scratch instead, so comparisons stay correct either way.
-JS__API JsStr   js_key(Js__Dec *d);
+JS__API struct JsStr   js_key  (struct Js__Dec *d);
 
 // Walks the keys of the object at the cursor without writing anything and
 // without moving it, so a union can decide which branch it is holding before
@@ -289,25 +290,29 @@ JS__API JsStr   js_key(Js__Dec *d);
 // `key`; js_peek_keys returns a bit per key in `keys` that is present.
 // A saved position. Restoring one makes everything in between invisible to the
 // walk that follows, which is how a value can be looked at twice.
-typedef struct { char *p; uint32_t count_at; } Js__Mark;
+struct Js__Mark { char *p; uint32_t count_at; };
 
-static inline Js__Mark js_mark(Js__Dec *d)
+static inline struct Js__Mark js_mark(struct Js__Dec *d)
 {
-    return (Js__Mark){d->p, d->count_at};
+    return (struct Js__Mark){d->p, d->count_at};
 }
 
-static inline void js_release(Js__Dec *d, Js__Mark m)
+static inline void js_release(struct Js__Dec *d,
+                                   struct Js__Mark m)
 {
     d->p = m.p;
     d->count_at = m.count_at;
 }
 
-JS__API JsStr   js_peek_tag(Js__Dec *d, const char *key, uint32_t key_n);
-JS__API uint64_t  js_peek_keys(Js__Dec *d, const char *const *keys,
-                          const uint32_t *lens, uint32_t n);
+JS__API struct JsStr js_peek_tag(struct Js__Dec *d,
+                                                const char *key,
+                                                uint32_t key_n);
+JS__API uint64_t js_peek_keys(struct Js__Dec *d,
+                                        const char *const *keys,
+                                        const uint32_t *lens, uint32_t n);
 
 // True when the next value is literally `null`, having consumed it if so.
-static inline int js_is_null(Js__Dec *d)
+static inline int js_is_null(struct Js__Dec *d)
 {
     js_ws(d);
     if (d->end - d->p < 4 || memcmp(d->p, "null", 4) != 0) return 0;
@@ -330,7 +335,7 @@ static inline int js_is_null(Js__Dec *d)
 //     }
 enum { JS_ENC_NEST = 32 };
 
-typedef struct {
+struct Js__Enc {
     char  *p;
     size_t cap, len;
 
@@ -340,15 +345,15 @@ typedef struct {
     size_t line;
     uint16_t col[JS_ENC_NEST];
     int      depth;
-} Js__Enc;
+};
 
 // Writing into `out`, or measuring when it is null.
-static inline Js__Enc js_enc(char *out, size_t cap)
+static inline struct Js__Enc js_enc(char *out, size_t cap)
 {
-    return (Js__Enc){.p = out, .cap = cap};
+    return (struct Js__Enc){.p = out, .cap = cap};
 }
 
-static inline void js_put(Js__Enc *e, const char *s, size_t n)
+static inline void js_put(struct Js__Enc *e, const char *s, size_t n)
 {
     if (e->len < e->cap) {
         size_t room = e->cap - e->len;
@@ -357,18 +362,20 @@ static inline void js_put(Js__Enc *e, const char *s, size_t n)
     e->len += n;
 }
 
-static inline void js_putc(Js__Enc *e, char c)
+static inline void js_putc(struct Js__Enc *e, char c)
 {
     if (e->len < e->cap) e->p[e->len] = c;
     e->len++;
 }
 
-JS__API void js_enc_str(Js__Enc *e, JsStr s);
-JS__API void js_enc_chars(Js__Enc *e, const char *s, size_t n);
-JS__API void js_enc_i64(Js__Enc *e, int64_t v);
-JS__API void js_enc_u64(Js__Enc *e, uint64_t v);
-JS__API void js_enc_f64(Js__Enc *e, double v);
-JS__API void js_enc_bytes(Js__Enc *e, JsBytes b);
+JS__API void js_enc_str(struct Js__Enc *e, struct JsStr s);
+JS__API void js_enc_chars(struct Js__Enc *e, const char *s,
+                                    size_t n);
+JS__API void js_enc_i64(struct Js__Enc *e, int64_t v);
+JS__API void js_enc_u64(struct Js__Enc *e, uint64_t v);
+JS__API void js_enc_f64(struct Js__Enc *e, double v);
+JS__API void js_enc_bytes(struct Js__Enc *e,
+                                    struct JsBytes b);
 // Splices an undecoded span. Insignificant whitespace is dropped on the way so
 // that a span carrying newlines cannot break a line-delimited transport.
 //
@@ -376,7 +383,7 @@ JS__API void js_enc_bytes(Js__Enc *e, JsBytes b);
 // also be built by hand, in which case splicing it would emit invalid JSON.
 // Under validation it is scanned first, and a malformed span goes to the
 // failure hook like anything else malformed.
-JS__API void js_enc_raw(Js__Enc *e, JsRaw r);
+JS__API void js_enc_raw(struct Js__Enc *e, struct JsRaw r);
 
 // Splices the members of a raw object except those named in `skip`, which are
 // the ones the struct carries in fields of its own and has already written.
@@ -385,12 +392,15 @@ JS__API void js_enc_raw(Js__Enc *e, JsRaw r);
 // This is what makes an open object's kept bytes lossless: the members the
 // schema declared come from the struct, so edits to them are honoured, and
 // everything else survives exactly as it arrived.
-JS__API void js_enc_raw_except(Js__Enc *e, JsRaw r, const char *const *skip,
-                          const uint32_t *lens, uint32_t n_skip, int *first);
+JS__API void js_enc_raw_except(struct Js__Enc *e,
+                                         struct JsRaw r,
+                                         const char *const *skip,
+                                         const uint32_t *lens,
+                                         uint32_t n_skip, int *first);
 
 #endif
 
-typedef enum : uint8_t {
+enum JsSimpleTypes : uint8_t {
     JS_SIMPLE_TYPES_ARRAY, // "array"
     JS_SIMPLE_TYPES_BOOLEAN, // "boolean"
     JS_SIMPLE_TYPES_INTEGER, // "integer"
@@ -398,110 +408,110 @@ typedef enum : uint8_t {
     JS_SIMPLE_TYPES_NUMBER, // "number"
     JS_SIMPLE_TYPES_OBJECT, // "object"
     JS_SIMPLE_TYPES_STRING, // "string"
-} JsSimpleTypes;
+};
 
 
-typedef struct JsSchema JsSchema;
-typedef struct JsObject JsObject;
-typedef struct JsObject_Defs JsObject_Defs;
-typedef struct JsSchemaArray JsSchemaArray;
-typedef struct JsProperties JsProperties;
-typedef struct JsObject_PatternProperties JsObject_PatternProperties;
-typedef struct JsObject_Type JsObject_Type;
-typedef struct JsStringArray JsStringArray;
-typedef struct JsObject_Definitions JsObject_Definitions;
-typedef struct JsObject_Dependencies_2 JsObject_Dependencies_2;
-typedef struct JsObject_Dependencies JsObject_Dependencies;
-typedef struct JsObject_Discriminator JsObject_Discriminator;
-typedef struct JsObject_Discriminator_Alt JsObject_Discriminator_Alt;
+struct JsSchema;
+struct JsObject;
+struct JsObject_Defs;
+struct JsSchemaArray;
+struct JsProperties;
+struct JsObject_PatternProperties;
+struct JsObject_Type;
+struct JsStringArray;
+struct JsObject_Definitions;
+struct JsObject_Dependencies_2;
+struct JsObject_Dependencies;
+struct JsObject_Discriminator;
+struct JsObject_Discriminator_Alt;
 
-typedef enum : uint8_t {
+enum JsSchemaKind : uint8_t {
     JS_SCHEMA_NONE = 0,
     JS_SCHEMA_OBJECT,
     JS_SCHEMA_BOOLEAN,
-} JsSchemaKind;
+};
 
 struct JsSchema {
-    JsSchemaKind kind;
+    enum JsSchemaKind kind;
     union {
-        JsObject *object;
+        struct JsObject *object;
         bool boolean;
     };
 };
 
-typedef enum : uint8_t {
+enum JsObject_TypeKind : uint8_t {
     JS_OBJECT_TYPE_NONE = 0,
     JS_OBJECT_TYPE_SIMPLE_TYPES,
     JS_OBJECT_TYPE_ARRAY,
-} JsObject_TypeKind;
+};
 
 struct JsObject_Type {
-    JsObject_TypeKind kind;
+    enum JsObject_TypeKind kind;
     union {
-        JsSimpleTypes simple_types;
-        struct { JsSimpleTypes *v; uint32_t n; } array;
+        enum JsSimpleTypes simple_types;
+        struct { enum JsSimpleTypes *v; uint32_t n; } array;
     };
 };
 
 struct JsStringArray {
-    JsStr *v;
+    struct JsStr *v;
     uint32_t n;
 };
 
 struct JsObject_Discriminator_Alt {
     uint64_t present;
-    JsStr propertyName;
-    struct { struct { JsStr k; JsStr v; } *v; uint32_t n; } mapping;
+    struct JsStr propertyName;
+    struct { struct { struct JsStr k; struct JsStr v; } *v; uint32_t n; } mapping;
 };
 
 #define JS_OBJECT_DISCRIMINATOR_ALT_HAS_MAPPING(v) (((v).present >> 0) & 1)
 #define JS_OBJECT_DISCRIMINATOR_ALT_SET_HAS_MAPPING(v) ((v).present |= UINT64_C(1) << 0)
 
-typedef enum : uint8_t {
+enum JsObject_DiscriminatorKind : uint8_t {
     JS_OBJECT_DISCRIMINATOR_NONE = 0,
     JS_OBJECT_DISCRIMINATOR_STRING,
     JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT,
-} JsObject_DiscriminatorKind;
+};
 
 struct JsObject_Discriminator {
-    JsObject_DiscriminatorKind kind;
+    enum JsObject_DiscriminatorKind kind;
     union {
-        JsStr string;
-        JsObject_Discriminator_Alt object_discriminator_alt;
+        struct JsStr string;
+        struct JsObject_Discriminator_Alt object_discriminator_alt;
     };
 };
 
 struct JsObject {
     uint64_t present[2];
-    JsStr _id;
-    JsStr _schema;
-    JsStr _ref;
-    JsStr _anchor;
-    JsStr _dynamicRef;
-    JsStr _dynamicAnchor;
-    struct { struct { JsStr k; bool v; } *v; uint32_t n; } _vocabulary;
-    JsStr _comment;
-    JsObject_Defs *_defs;
-    JsSchemaArray *prefixItems;
-    JsSchema *items;
-    JsSchema *contains;
-    JsSchema *additionalProperties;
-    JsProperties *properties; // default {}
-    JsObject_PatternProperties *patternProperties; // default {}
-    JsProperties *dependentSchemas; // default {}
-    JsSchema *propertyNames;
-    JsSchema *if_;
-    JsSchema *then;
-    JsSchema *else_;
-    JsSchemaArray *allOf;
-    JsSchemaArray *anyOf;
-    JsSchemaArray *oneOf;
-    JsSchema *not_;
-    JsSchema *unevaluatedItems;
-    JsSchema *unevaluatedProperties;
-    JsObject_Type type;
-    JsRaw const_;
-    struct { JsRaw *v; uint32_t n; } enum_;
+    struct JsStr _id;
+    struct JsStr _schema;
+    struct JsStr _ref;
+    struct JsStr _anchor;
+    struct JsStr _dynamicRef;
+    struct JsStr _dynamicAnchor;
+    struct { struct { struct JsStr k; bool v; } *v; uint32_t n; } _vocabulary;
+    struct JsStr _comment;
+    struct JsObject_Defs *_defs;
+    struct JsSchemaArray *prefixItems;
+    struct JsSchema *items;
+    struct JsSchema *contains;
+    struct JsSchema *additionalProperties;
+    struct JsProperties *properties; // default {}
+    struct JsObject_PatternProperties *patternProperties; // default {}
+    struct JsProperties *dependentSchemas; // default {}
+    struct JsSchema *propertyNames;
+    struct JsSchema *if_;
+    struct JsSchema *then;
+    struct JsSchema *else_;
+    struct JsSchemaArray *allOf;
+    struct JsSchemaArray *anyOf;
+    struct JsSchemaArray *oneOf;
+    struct JsSchema *not_;
+    struct JsSchema *unevaluatedItems;
+    struct JsSchema *unevaluatedProperties;
+    struct JsObject_Type type;
+    struct JsRaw const_;
+    struct { struct JsRaw *v; uint32_t n; } enum_;
     double multipleOf;
     double maximum;
     double exclusiveMaximum;
@@ -509,7 +519,7 @@ struct JsObject {
     double exclusiveMinimum;
     int64_t maxLength;
     int64_t minLength;
-    JsStr pattern;
+    struct JsStr pattern;
     int64_t maxItems;
     int64_t minItems;
     bool uniqueItems; // default false
@@ -517,25 +527,25 @@ struct JsObject {
     int64_t minContains; // default 1
     int64_t maxProperties;
     int64_t minProperties;
-    JsStringArray required;
-    struct { struct { JsStr k; JsStringArray v; } *v; uint32_t n; } dependentRequired;
-    JsStr title;
-    JsStr description;
-    JsRaw default_;
+    struct JsStringArray required;
+    struct { struct { struct JsStr k; struct JsStringArray v; } *v; uint32_t n; } dependentRequired;
+    struct JsStr title;
+    struct JsStr description;
+    struct JsRaw default_;
     bool deprecated; // default false
     bool readOnly; // default false
     bool writeOnly; // default false
-    struct { JsRaw *v; uint32_t n; } examples;
-    JsStr format;
-    JsStr contentEncoding;
-    JsStr contentMediaType;
-    JsSchema *contentSchema;
-    JsObject_Definitions *definitions; // deprecated // default {}
-    JsObject_Dependencies_2 *dependencies; // deprecated // default {}
-    JsStr _recursiveAnchor; // deprecated
-    JsStr _recursiveRef; // deprecated
+    struct { struct JsRaw *v; uint32_t n; } examples;
+    struct JsStr format;
+    struct JsStr contentEncoding;
+    struct JsStr contentMediaType;
+    struct JsSchema *contentSchema;
+    struct JsObject_Definitions *definitions; // deprecated // default {}
+    struct JsObject_Dependencies_2 *dependencies; // deprecated // default {}
+    struct JsStr _recursiveAnchor; // deprecated
+    struct JsStr _recursiveRef; // deprecated
     bool nullable; // default false
-    JsObject_Discriminator discriminator;
+    struct JsObject_Discriminator discriminator;
     bool x_kubernetes_int_or_string; // default false
     bool x_kubernetes_preserve_unknown_fields; // default false
 };
@@ -672,54 +682,56 @@ struct JsObject {
 #define JS_OBJECT_SET_HAS_X_KUBERNETES_PRESERVE_UNKNOWN_FIELDS(v) ((v).present[1] |= UINT64_C(1) << 0)
 
 struct JsObject_Defs {
-    struct { JsStr k; JsSchema *v; } *v;
+    struct { struct JsStr k; struct JsSchema *v; } *v;
     uint32_t n;
 };
 
 struct JsSchemaArray {
-    JsSchema **v;
+    struct JsSchema **v;
     uint32_t n;
 };
 
 struct JsProperties {
-    struct { JsStr k; JsSchema *v; } *v;
+    struct { struct JsStr k; struct JsSchema *v; } *v;
     uint32_t n;
 };
 
 struct JsObject_PatternProperties {
-    struct { JsStr k; JsSchema *v; } *v;
+    struct { struct JsStr k; struct JsSchema *v; } *v;
     uint32_t n;
 };
 
 struct JsObject_Definitions {
-    struct { JsStr k; JsSchema *v; } *v;
+    struct { struct JsStr k; struct JsSchema *v; } *v;
     uint32_t n;
 };
 
 struct JsObject_Dependencies_2 {
-    struct { JsStr k; JsObject_Dependencies *v; } *v;
+    struct { struct JsStr k; struct JsObject_Dependencies *v; } *v;
     uint32_t n;
 };
 
-typedef enum : uint8_t {
+enum JsObject_DependenciesKind : uint8_t {
     JS_OBJECT_DEPENDENCIES_NONE = 0,
     JS_OBJECT_DEPENDENCIES_SCHEMA,
     JS_OBJECT_DEPENDENCIES_STRING_ARRAY,
-} JsObject_DependenciesKind;
+};
 
 struct JsObject_Dependencies {
-    JsObject_DependenciesKind kind;
+    enum JsObject_DependenciesKind kind;
     union {
-        JsSchema *schema;
-        JsStringArray string_array;
+        struct JsSchema *schema;
+        struct JsStringArray string_array;
     };
 };
 
 
 void js_decode_schema(char *buf, size_t n,
-        JsArena *perm, JsArena *scratch, JsSchema *out);
+        struct JsArena *perm, struct JsArena *scratch,
+        struct JsSchema *out);
 
-size_t js_encode_schema(const JsSchema *v, char *out, size_t cap);
+size_t js_encode_schema(const struct JsSchema *v, char *out,
+        size_t cap);
 
 #endif // JS_H
 
@@ -731,10 +743,10 @@ size_t js_encode_schema(const JsSchema *v, char *out, size_t cap);
 // works without the caller writing either. Emitted into the header behind
 // JS_DEFAULTS; outside the declaration guard, so defining that macro
 // after a first include still brings these in.
-typedef struct Js__Block Js__Block;
-typedef struct { Js__Block *last; } JsHeap;
-JsArena js_heap(JsHeap *h);
-void js_heap_free(JsHeap *h);
+struct Js__Block;
+struct JsHeap { struct Js__Block *last; };
+struct JsArena js_heap(struct JsHeap *h);
+void js_heap_free(struct JsHeap *h);
 #endif
 #endif
 
@@ -773,7 +785,7 @@ static uint32_t js__hex4(const char *p)
     return v;
 }
 
-static void js__scan_ws(Js__Dec *d)
+static void js__scan_ws(struct Js__Dec *d)
 {
     while (d->scan_p < d->end) {
         char c = *d->scan_p;
@@ -826,7 +838,7 @@ static inline const char *js__run_end(const char *p, const char *end,
 }
 
 
-static void js__scan_string(Js__Dec *d)
+static void js__scan_string(struct Js__Dec *d)
 {
     if (d->scan_p >= d->end || *d->scan_p != '"') {
         JS__FAIL(d->scan_p, JS_ERR_SYNTAX);
@@ -941,7 +953,7 @@ static void js__scan_string(Js__Dec *d)
     }
 }
 
-static void js__scan_number(Js__Dec *d)
+static void js__scan_number(struct Js__Dec *d)
 {
     if (d->scan_p < d->end && *d->scan_p == '-') d->scan_p++;
 #if JS_VALIDATE
@@ -985,7 +997,7 @@ static void js__scan_number(Js__Dec *d)
 #endif
 }
 
-static void js__scan_literal(Js__Dec *d, const char *lit, size_t n)
+static void js__scan_literal(struct Js__Dec *d, const char *lit, size_t n)
 {
 #if JS_VALIDATE
     if ((size_t)(d->end - d->scan_p) < n || memcmp(d->scan_p, lit, n) != 0) {
@@ -1002,9 +1014,10 @@ static void js__scan_literal(Js__Dec *d, const char *lit, size_t n)
 // closed, whichever was asked for. Suspending between calls is what lets it run
 // exactly as far ahead as the parse needs; running a whole advance in one call
 // is what keeps that from costing a state reload per member.
-static void js__scan_step(Js__Dec *d);
+static void js__scan_step(struct Js__Dec *d);
 
-static void js__scan_advance(Js__Dec *d, const char *until_past, uint32_t until_slot)
+static void js__scan_advance(struct Js__Dec *d, const char *until_past,
+                                  uint32_t until_slot)
 {
     while (!d->scan_done) {
         if (until_past && d->scan_p > until_past) return;
@@ -1014,7 +1027,7 @@ static void js__scan_advance(Js__Dec *d, const char *until_past, uint32_t until_
 }
 
 // Advances the scanner by one member or one close, then returns.
-static void js__scan_step(Js__Dec *d)
+static void js__scan_step(struct Js__Dec *d)
 {
     if (d->scan_done) return;
     js__scan_ws(d);
@@ -1105,17 +1118,17 @@ static void js__scan_step(Js__Dec *d)
     if (d->scan_depth == 0) d->root_done = 1;
 }
 
-JS__API void js_dec_init(Js__Dec *d, char *buf, size_t n,
-                   JsArena *perm, JsArena *scratch)
+JS__API void js_dec_init(struct Js__Dec *d, char *buf, size_t n,
+                   struct JsArena *perm, struct JsArena *scratch)
 {
     // One slot per byte: a container costs at least its opening bracket, so a
     // document cannot hold more containers than it has bytes.
     uint32_t cap = (uint32_t)n + 1;
 
-    *d = (Js__Dec){
+    *d = (struct Js__Dec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
         .scan_p = buf,
-        .counts = JS__NEW(scratch, Js__Count, cap),
+        .counts = JS__NEW(scratch, struct Js__Count, cap),
         .count_cap = cap,
         .open_slot = JS__NEW(scratch, uint32_t, JS_MAX_DEPTH),
         .open_len  = JS__NEW(scratch, uint32_t, JS_MAX_DEPTH),
@@ -1126,7 +1139,7 @@ JS__API void js_dec_init(Js__Dec *d, char *buf, size_t n,
 // The entry for the container at the cursor, with the scanner driven far enough
 // to have closed it. Both the member count and the extent come from here, so
 // skipping a container costs a lookup rather than another walk over its bytes.
-static Js__Count *js__container_at_cursor(Js__Dec *d)
+static struct Js__Count *js__container_at_cursor(struct Js__Dec *d)
 {
     uint32_t want = (uint32_t)(d->p - d->base);
 
@@ -1153,23 +1166,23 @@ static Js__Count *js__container_at_cursor(Js__Dec *d)
     }
 }
 
-JS__API uint32_t js_count(Js__Dec *d)
+JS__API uint32_t js_count(struct Js__Dec *d)
 {
     js_ws(d);
-    Js__Count *c = js__container_at_cursor(d);
+    struct Js__Count *c = js__container_at_cursor(d);
     return c ? c->n : 0;
 }
 
 // Decoding rewrites strings in place, so the scan must have read a byte before
 // the parse overwrites it. The scan sits on a member boundary, so one step
 // consumes the whole member being looked at.
-static void js__scan_past_cursor(Js__Dec *d)
+static void js__scan_past_cursor(struct Js__Dec *d)
 {
     if (d->scan_p > d->p) return; // the common case: already ahead
     js__scan_advance(d, d->p, UINT32_MAX);
 }
 
-JS__API void js_dec_finish(Js__Dec *d)
+JS__API void js_dec_finish(struct Js__Dec *d)
 {
 #if JS_VALIDATE
     js__scan_advance(d, NULL, UINT32_MAX);
@@ -1199,7 +1212,7 @@ static char *js__utf8_put(char *w, uint32_t cp)
     return w;
 }
 
-JS__API JsStr js_str(Js__Dec *d)
+JS__API struct JsStr js_str(struct Js__Dec *d)
 {
     js_ws(d);
     js__scan_past_cursor(d);
@@ -1218,14 +1231,14 @@ JS__API JsStr js_str(Js__Dec *d)
         }
         if (r >= d->end) {
             JS__FAIL(r, JS_ERR_SYNTAX);
-            return (JsStr){0};
+            return (struct JsStr){0};
         }
         if (*r == '"') break;
 
         r++; // past the backslash
         if (r >= d->end) {
             JS__FAIL(r, JS_ERR_SYNTAX);
-            return (JsStr){0};
+            return (struct JsStr){0};
         }
         switch (*r++) {
         case '"':
@@ -1255,43 +1268,43 @@ JS__API JsStr js_str(Js__Dec *d)
         case 'u': {
             if (r + 4 > d->end) {
                 JS__FAIL(r, JS_ERR_SYNTAX);
-                return (JsStr){0};
+                return (struct JsStr){0};
             }
             uint32_t cp = js__hex4(r);
             r += 4;
             if (cp >= 0xD800 && cp <= 0xDBFF) {
                 if (r + 6 > d->end || r[0] != '\\' || r[1] != 'u') {
                     JS__FAIL(r, JS_ERR_UTF8);
-                    return (JsStr){0};
+                    return (struct JsStr){0};
                 }
                 uint32_t lo = js__hex4(r + 2);
                 if (lo < 0xDC00 || lo > 0xDFFF) {
                     JS__FAIL(r, JS_ERR_UTF8);
-                    return (JsStr){0};
+                    return (struct JsStr){0};
                 }
                 cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                 r += 6;
             } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
                 JS__FAIL(r, JS_ERR_UTF8);
-                return (JsStr){0};
+                return (struct JsStr){0};
             }
             w = js__utf8_put(w, cp);
             break;
         }
         default:
             JS__FAIL(r - 1, JS_ERR_SYNTAX);
-            return (JsStr){0};
+            return (struct JsStr){0};
         }
     }
 
     d->p = r + 1; // past the closing quote
     *w   = '\0'; // fits: w is at or before that quote
-    return (JsStr){start, (uint32_t)(w - start)};
+    return (struct JsStr){start, (uint32_t)(w - start)};
 }
 
 // --- scalars -----------------------------------------------------------------
 
-JS__API int64_t js_i64(Js__Dec *d)
+JS__API int64_t js_i64(struct Js__Dec *d)
 {
     js_ws(d);
     int neg = 0;
@@ -1332,7 +1345,7 @@ JS__API int64_t js_i64(Js__Dec *d)
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
-JS__API uint64_t js_u64(Js__Dec *d)
+JS__API uint64_t js_u64(struct Js__Dec *d)
 {
     js_ws(d);
 #if JS_VALIDATE
@@ -1371,7 +1384,7 @@ static const double js__pow10_exact[] = {
 
 enum { JS__POW10_EXACT_MAX = 22, JS__MANTISSA_EXACT_DIGITS = 19 };
 
-JS__API double js_f64(Js__Dec *d)
+JS__API double js_f64(struct Js__Dec *d)
 {
     js_ws(d);
     const char *start = d->p;
@@ -1473,7 +1486,7 @@ JS__API double js_f64(Js__Dec *d)
     return neg ? -v : v;
 }
 
-JS__API int js_bool(Js__Dec *d)
+JS__API int js_bool(struct Js__Dec *d)
 {
     js_ws(d);
     if (d->end - d->p >= 4 && memcmp(d->p, "true", 4) == 0) {
@@ -1488,7 +1501,7 @@ JS__API int js_bool(Js__Dec *d)
     return 0;
 }
 
-JS__API void js_null(Js__Dec *d)
+JS__API void js_null(struct Js__Dec *d)
 {
     js_ws(d);
 #if JS_VALIDATE
@@ -1505,7 +1518,7 @@ JS__API void js_null(Js__Dec *d)
 //
 // Reports whether it crossed an escape, which a caller would otherwise
 // rediscover by searching the bytes this just walked.
-static bool js__skip_string(Js__Dec *d)
+static bool js__skip_string(struct Js__Dec *d)
 {
     bool escaped = false;
     js_byte(d, '"');
@@ -1524,7 +1537,7 @@ static bool js__skip_string(Js__Dec *d)
 }
 
 // Walks one value without writing anything, keeping the count cursor in step.
-JS__API void js_skip(Js__Dec *d)
+JS__API void js_skip(struct Js__Dec *d)
 {
     js_ws(d);
     if (d->p >= d->end) {
@@ -1537,7 +1550,7 @@ JS__API void js_skip(Js__Dec *d)
     case '[': {
         // The scanner recorded where this container ends, so there is nothing
         // to rediscover.
-        Js__Count *c = js__container_at_cursor(d);
+        struct Js__Count *c = js__container_at_cursor(d);
         if (c) d->p = d->base + c->end;
         return;
     }
@@ -1565,7 +1578,7 @@ JS__API void js_skip(Js__Dec *d)
     }
 }
 
-JS__API JsStr js_key(Js__Dec *d)
+JS__API struct JsStr js_key(struct Js__Dec *d)
 {
     js_ws(d);
     // The key itself is not rewritten here, but a caller keeping an unknown
@@ -1576,13 +1589,13 @@ JS__API JsStr js_key(Js__Dec *d)
     char    *body    = start + 1;
     uint32_t n       = (uint32_t)(d->p - start - 2);
 
-    if (!escaped) return (JsStr){body, n};
+    if (!escaped) return (struct JsStr){body, n};
 
     // Rare path: unescape a scratch copy, so the escape rules stay in one
     // place and the input is still untouched.
     char *copy = JS__NEW(d->scratch, char, n + 2);
     memcpy(copy, start, n + 2);
-    Js__Dec tmp = *d;
+    struct Js__Dec tmp = *d;
     tmp.p   = copy;
     tmp.end = copy + n + 2;
     // The copy is not the input, so the scanner must not be driven across it:
@@ -1591,10 +1604,11 @@ JS__API JsStr js_key(Js__Dec *d)
     return js_str(&tmp);
 }
 
-JS__API JsStr js_peek_tag(Js__Dec *d, const char *key, uint32_t key_n)
+JS__API struct JsStr js_peek_tag(struct Js__Dec *d,
+                                                const char *key, uint32_t key_n)
 {
-    Js__Mark m = js_mark(d);
-    JsStr  found = {0};
+    struct Js__Mark m = js_mark(d);
+    struct JsStr  found = {0};
 
     js_ws(d);
     if (d->p >= d->end || *d->p != '{') { js_release(d, m); return found;
@@ -1603,7 +1617,7 @@ JS__API JsStr js_peek_tag(Js__Dec *d, const char *key, uint32_t key_n)
     d->p++;
     for (uint32_t i = 0; i < n; i++) {
         js_ws(d);
-        JsStr k = js_key(d);
+        struct JsStr k = js_key(d);
         js_ws(d);
         js_byte(d, ':');
         js_ws(d);
@@ -1611,7 +1625,7 @@ JS__API JsStr js_peek_tag(Js__Dec *d, const char *key, uint32_t key_n)
             d->p < d->end && *d->p == '"') {
             char *vs = d->p + 1;
             (void)js__skip_string(d);
-            found = (JsStr){vs, (uint32_t)(d->p - vs - 1)};
+            found = (struct JsStr){vs, (uint32_t)(d->p - vs - 1)};
             break;
         }
         js_skip(d);
@@ -1622,10 +1636,11 @@ JS__API JsStr js_peek_tag(Js__Dec *d, const char *key, uint32_t key_n)
     return found;
 }
 
-JS__API uint64_t js_peek_keys(Js__Dec *d, const char *const *keys,
-                        const uint32_t *lens, uint32_t n_keys)
+JS__API uint64_t js_peek_keys(struct Js__Dec *d,
+                                        const char *const *keys,
+                                        const uint32_t *lens, uint32_t n_keys)
 {
-    Js__Mark m = js_mark(d);
+    struct Js__Mark m = js_mark(d);
     uint64_t seen = 0;
 
     js_ws(d);
@@ -1635,7 +1650,7 @@ JS__API uint64_t js_peek_keys(Js__Dec *d, const char *const *keys,
     d->p++;
     for (uint32_t i = 0; i < n; i++) {
         js_ws(d);
-        JsStr k = js_key(d);
+        struct JsStr k = js_key(d);
         js_ws(d);
         js_byte(d, ':');
         for (uint32_t j = 0; j < n_keys; j++)
@@ -1655,17 +1670,17 @@ JS__API uint64_t js_peek_keys(Js__Dec *d, const char *const *keys,
     return seen;
 }
 
-JS__API JsRaw js_raw(Js__Dec *d)
+JS__API struct JsRaw js_raw(struct Js__Dec *d)
 {
     js_ws(d);
     const char *start = d->p;
     js_skip(d);
-    return (JsRaw){start, (uint32_t)(d->p - start)};
+    return (struct JsRaw){start, (uint32_t)(d->p - start)};
 }
 
 // --- base64 ------------------------------------------------------------------
 
-JS__API JsBytes js_bytes(Js__Dec *d)
+JS__API struct JsBytes js_bytes(struct Js__Dec *d)
 {
     js_ws(d);
     js__scan_past_cursor(d);
@@ -1703,7 +1718,7 @@ JS__API JsBytes js_bytes(Js__Dec *d)
     unsigned char *start = (unsigned char *)d->p;
     d->p = (char *)r;
     js_byte(d, '"');
-    return (JsBytes){start, (uint32_t)(w - start)};
+    return (struct JsBytes){start, (uint32_t)(w - start)};
 }
 
 // --- encoding ----------------------------------------------------------------
@@ -1717,36 +1732,39 @@ static const char js__esc_table[256] = {
 
 #ifndef JS_PRETTY
 
-JS__API void js_enc_open(Js__Enc *e, char open)   { js_putc(e, open); }
-JS__API void js_enc_close(Js__Enc *e, char close) { js_putc(e, close); }
-JS__API void js_enc_colon(Js__Enc *e)             { js_putc(e, ':'); }
+JS__API void js_enc_open(struct Js__Enc *e, char open)
+{ js_putc(e, open); }
+JS__API void js_enc_close(struct Js__Enc *e, char close)
+{ js_putc(e, close); }
+JS__API void js_enc_colon(struct Js__Enc *e)
+{ js_putc(e, ':'); }
 
-JS__API void js_enc_next(Js__Enc *e, int first)
+JS__API void js_enc_next(struct Js__Enc *e, int first)
 {
     if (!first) js_putc(e, ',');
 }
 
 #else
 
-static uint16_t js__column(const Js__Enc *e)
+static uint16_t js__column(const struct Js__Enc *e)
 {
     size_t col = e->len - e->line;
     return col > UINT16_MAX ? UINT16_MAX : (uint16_t)col;
 }
 
-static void js__indent_to(Js__Enc *e, uint16_t col)
+static void js__indent_to(struct Js__Enc *e, uint16_t col)
 {
     js_putc(e, '\n');
     e->line = e->len;
     for (uint16_t i = 0; i < col; i++) js_putc(e, ' ');
 }
 
-static uint16_t js__level(const Js__Enc *e, int depth)
+static uint16_t js__level(const struct Js__Enc *e, int depth)
 {
     return e->col[depth < JS_ENC_NEST ? depth : JS_ENC_NEST - 1];
 }
 
-JS__API void js_enc_open(Js__Enc *e, char open)
+JS__API void js_enc_open(struct Js__Enc *e, char open)
 {
     if (e->depth < JS_ENC_NEST) e->col[e->depth] = js__column(e);
     e->depth++;
@@ -1756,28 +1774,28 @@ JS__API void js_enc_open(Js__Enc *e, char open)
 
 // Leading separator: the first member gets none, the rest start their line
 // with one, so every member reads the same way down the column.
-JS__API void js_enc_next(Js__Enc *e, int first)
+JS__API void js_enc_next(struct Js__Enc *e, int first)
 {
     if (first) return;
     js__indent_to(e, js__level(e, e->depth - 1));
     js_put(e, ", ", 2);
 }
 
-JS__API void js_enc_close(Js__Enc *e, char close)
+JS__API void js_enc_close(struct Js__Enc *e, char close)
 {
     e->depth--;
     js__indent_to(e, js__level(e, e->depth));
     js_putc(e, close);
 }
 
-JS__API void js_enc_colon(Js__Enc *e)
+JS__API void js_enc_colon(struct Js__Enc *e)
 {
     js_put(e, ": ", 2);
 }
 
 #endif
 
-JS__API void js_enc_chars(Js__Enc *e, const char *s, size_t n)
+JS__API void js_enc_chars(struct Js__Enc *e, const char *s, size_t n)
 {
     js_putc(e, '"');
     size_t run = 0;
@@ -1825,9 +1843,10 @@ JS__API void js_enc_chars(Js__Enc *e, const char *s, size_t n)
     js_putc(e, '"');
 }
 
-JS__API void js_enc_str(Js__Enc *e, JsStr s) { js_enc_chars(e, s.p, s.n); }
+JS__API void js_enc_str(struct Js__Enc *e, struct JsStr s)
+{ js_enc_chars(e, s.p, s.n); }
 
-JS__API void js_enc_u64(Js__Enc *e, uint64_t v)
+JS__API void js_enc_u64(struct Js__Enc *e, uint64_t v)
 {
     char  tmp[20];
     char *end = tmp + sizeof tmp, *p = end;
@@ -1838,7 +1857,7 @@ JS__API void js_enc_u64(Js__Enc *e, uint64_t v)
     js_put(e, p, (size_t)(end - p));
 }
 
-JS__API void js_enc_i64(Js__Enc *e, int64_t v)
+JS__API void js_enc_i64(struct Js__Enc *e, int64_t v)
 {
     if (v < 0) {
         js_putc(e, '-');
@@ -1847,7 +1866,7 @@ JS__API void js_enc_i64(Js__Enc *e, int64_t v)
     else       { js_enc_u64(e, (uint64_t)v); }
 }
 
-JS__API void js_enc_f64(Js__Enc *e, double v)
+JS__API void js_enc_f64(struct Js__Enc *e, double v)
 {
     // JSON has no infinity or NaN, and decoding can produce one: 1e400 is
     // syntactically fine and overflows. Encoding has to cope rather than spin,
@@ -1890,7 +1909,7 @@ JS__API void js_enc_f64(Js__Enc *e, double v)
     js_enc_i64(e, exp);
 }
 
-JS__API void js_enc_bytes(Js__Enc *e, JsBytes b)
+JS__API void js_enc_bytes(struct Js__Enc *e, struct JsBytes b)
 {
     static const char b64[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1919,7 +1938,7 @@ JS__API void js_enc_bytes(Js__Enc *e, JsBytes b)
 // arena to keep a stack in, so the nesting rides in two words: one bit per
 // level for object-or-array, one for whether that level has a member yet. 64
 // levels is far past anything a hand-built span should reach.
-static void js__check_span(JsRaw r)
+static void js__check_span(struct JsRaw r)
 {
     const char *p = r.p, *end = r.p + r.n;
     uint64_t    is_obj = 0, has_member = 0;
@@ -2011,8 +2030,11 @@ static void js__check_span(JsRaw r)
 }
 #endif
 
-JS__API void js_enc_raw_except(Js__Enc *e, JsRaw r, const char *const *skip,
-                         const uint32_t *lens, uint32_t n_skip, int *first)
+JS__API void js_enc_raw_except(struct Js__Enc *e,
+                                          struct JsRaw r,
+                                          const char *const *skip,
+                                          const uint32_t *lens,
+                                          uint32_t n_skip, int *first)
 {
     const char *p = r.p, *end = r.p + r.n;
 
@@ -2064,7 +2086,7 @@ JS__API void js_enc_raw_except(Js__Enc *e, JsRaw r, const char *const *skip,
             js_putc(e, '"');
             js_put(e, key, key_n);
             js_put(e, "\":", 2);
-            js_enc_raw(e, (JsRaw){val, (uint32_t)(p - val)});
+            js_enc_raw(e, (struct JsRaw){val, (uint32_t)(p - val)});
         }
 
         while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
@@ -2076,7 +2098,7 @@ JS__API void js_enc_raw_except(Js__Enc *e, JsRaw r, const char *const *skip,
     }
 }
 
-JS__API void js_enc_raw(Js__Enc *e, JsRaw r)
+JS__API void js_enc_raw(struct Js__Enc *e, struct JsRaw r)
 {
 #if JS_VALIDATE
     js__check_span(r);
@@ -2111,15 +2133,15 @@ JS__API void js_enc_raw(Js__Enc *e, JsRaw r)
 #include <stdlib.h>
 
 // Blocks are chained, never moved: decoded values point into them.
-struct Js__Block { Js__Block *prev; size_t size; };
+struct Js__Block { struct Js__Block *prev; size_t size; };
 
-static int js__heap_grow(JsArena *a, size_t need)
+static int js__heap_grow(struct JsArena *a, size_t need)
 {
-    JsHeap *h = (JsHeap *)a->grow_ctx;
+    struct JsHeap *h = (struct JsHeap *)a->grow_ctx;
     size_t size = (h->last ? h->last->size : (size_t)1 << 16) * 2;
-    while (size < need + sizeof(Js__Block)) size *= 2;
+    while (size < need + sizeof(struct Js__Block)) size *= 2;
 
-    Js__Block *b = (Js__Block *)malloc(size);
+    struct Js__Block *b = (struct Js__Block *)malloc(size);
     if (!b) return 0;
     b->prev = h->last;
     b->size = size;
@@ -2129,22 +2151,22 @@ static int js__heap_grow(JsArena *a, size_t need)
     return 1;
 }
 
-JsArena js_heap(JsHeap *h)
+struct JsArena js_heap(struct JsHeap *h)
 {
-    return (JsArena){.grow = js__heap_grow, .grow_ctx = h};
+    return (struct JsArena){.grow = js__heap_grow, .grow_ctx = h};
 }
 
-void js_heap_free(JsHeap *h)
+void js_heap_free(struct JsHeap *h)
 {
-    for (Js__Block *b = h->last; b;) {
-        Js__Block *prev = b->prev;
+    for (struct Js__Block *b = h->last; b;) {
+        struct Js__Block *prev = b->prev;
         free(b);
         b = prev;
     }
     h->last = NULL;
 }
 
-void js_fail(const char *at, JsErr err)
+void js_fail(const char *at, enum JsErr err)
 {
     fprintf(stderr, "js: decode failed at %p, error %d\n",
             (const void *)at, (int)err);
@@ -2152,21 +2174,35 @@ void js_fail(const char *at, JsErr err)
 }
 #endif
 
-[[maybe_unused]] static void js_dec_Schema(Js__Dec *d, JsSchema *out);
-[[maybe_unused]] static void js_dec_Object(Js__Dec *d, JsObject *out);
-[[maybe_unused]] static void js_dec_Object_Defs(Js__Dec *d, JsObject_Defs *out);
-[[maybe_unused]] static void js_dec_SchemaArray(Js__Dec *d, JsSchemaArray *out);
-[[maybe_unused]] static void js_dec_Properties(Js__Dec *d, JsProperties *out);
-[[maybe_unused]] static void js_dec_Object_PatternProperties(Js__Dec *d, JsObject_PatternProperties *out);
-[[maybe_unused]] static void js_dec_Object_Type(Js__Dec *d, JsObject_Type *out);
-[[maybe_unused]] static void js_dec_StringArray(Js__Dec *d, JsStringArray *out);
-[[maybe_unused]] static void js_dec_Object_Definitions(Js__Dec *d, JsObject_Definitions *out);
-[[maybe_unused]] static void js_dec_Object_Dependencies_2(Js__Dec *d, JsObject_Dependencies_2 *out);
-[[maybe_unused]] static void js_dec_Object_Dependencies(Js__Dec *d, JsObject_Dependencies *out);
-[[maybe_unused]] static void js_dec_Object_Discriminator(Js__Dec *d, JsObject_Discriminator *out);
-[[maybe_unused]] static void js_dec_Object_Discriminator_Alt(Js__Dec *d, JsObject_Discriminator_Alt *out);
+[[maybe_unused]] static void js_dec_Schema(struct Js__Dec *d,
+        struct JsSchema *out);
+[[maybe_unused]] static void js_dec_Object(struct Js__Dec *d,
+        struct JsObject *out);
+[[maybe_unused]] static void js_dec_Object_Defs(struct Js__Dec *d,
+        struct JsObject_Defs *out);
+[[maybe_unused]] static void js_dec_SchemaArray(struct Js__Dec *d,
+        struct JsSchemaArray *out);
+[[maybe_unused]] static void js_dec_Properties(struct Js__Dec *d,
+        struct JsProperties *out);
+[[maybe_unused]] static void js_dec_Object_PatternProperties(struct Js__Dec *d,
+        struct JsObject_PatternProperties *out);
+[[maybe_unused]] static void js_dec_Object_Type(struct Js__Dec *d,
+        struct JsObject_Type *out);
+[[maybe_unused]] static void js_dec_StringArray(struct Js__Dec *d,
+        struct JsStringArray *out);
+[[maybe_unused]] static void js_dec_Object_Definitions(struct Js__Dec *d,
+        struct JsObject_Definitions *out);
+[[maybe_unused]] static void js_dec_Object_Dependencies_2(struct Js__Dec *d,
+        struct JsObject_Dependencies_2 *out);
+[[maybe_unused]] static void js_dec_Object_Dependencies(struct Js__Dec *d,
+        struct JsObject_Dependencies *out);
+[[maybe_unused]] static void js_dec_Object_Discriminator(struct Js__Dec *d,
+        struct JsObject_Discriminator *out);
+[[maybe_unused]] static void js_dec_Object_Discriminator_Alt(struct Js__Dec *d,
+        struct JsObject_Discriminator_Alt *out);
 
-[[maybe_unused]] static void js_dec_Schema(Js__Dec *d, JsSchema *out)
+[[maybe_unused]] static void js_dec_Schema(struct Js__Dec *d,
+        struct JsSchema *out)
 {
     js_ws(d);
     switch (d->p < d->end ? *d->p : 0) {
@@ -2179,21 +2215,22 @@ void js_fail(const char *at, JsErr err)
         break;
     default: {
         (*out).kind = JS_SCHEMA_OBJECT;
-        (*out).object = JS__NEW(d->perm, JsObject, 1);
+        (*out).object = JS__NEW(d->perm, struct JsObject, 1);
         js_dec_Object(d, &(*(*out).object));
     }
         break;
     }
 }
 
-[[maybe_unused]] static void js_dec_Object(Js__Dec *d, JsObject *out)
+[[maybe_unused]] static void js_dec_Object(struct Js__Dec *d,
+        struct JsObject *out)
 {
     {
         js_ws(d);
         js_byte(d, '{');
         js_ws(d);
         while (d->p < d->end && *d->p != '}') {
-            JsStr k = js_key(d);
+            struct JsStr k = js_key(d);
             js_ws(d);
             js_byte(d, ':');
             switch (k.n) {
@@ -2204,7 +2241,7 @@ void js_fail(const char *at, JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "not", 3) == 0) {
-                    (*out).not_ = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).not_ = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).not_));
                     JS_OBJECT_SET_HAS_NOT_((*out));
                     break;
@@ -2249,13 +2286,13 @@ void js_fail(const char *at, JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "then", 4) == 0) {
-                    (*out).then = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).then = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).then));
                     JS_OBJECT_SET_HAS_THEN((*out));
                     break;
                 }
                 if (memcmp(k.p, "else", 4) == 0) {
-                    (*out).else_ = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).else_ = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).else_));
                     JS_OBJECT_SET_HAS_ELSE_((*out));
                     break;
@@ -2269,7 +2306,7 @@ void js_fail(const char *at, JsErr err)
                     {
                         uint32_t n = js_count(d);
                         (*out).enum_.n = n;
-                        (*out).enum_.v = n ? JS__NEW(d->perm, JsRaw, n) : NULL;
+                        (*out).enum_.v = n ? JS__NEW(d->perm, struct JsRaw, n) : NULL;
                         js_ws(d);
                         js_byte(d, '[');
                         for (uint32_t i = 0; i < n; i++) {
@@ -2312,7 +2349,7 @@ void js_fail(const char *at, JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "prefixItems", 11) == 0) {
-                    (*out).prefixItems = JS__NEW(d->perm, JsSchemaArray, 1);
+                    (*out).prefixItems = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).prefixItems));
                     JS_OBJECT_SET_HAS_PREFIX_ITEMS((*out));
                     break;
@@ -2344,7 +2381,7 @@ void js_fail(const char *at, JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "definitions", 11) == 0) {
-                    (*out).definitions = JS__NEW(d->perm, JsObject_Definitions, 1);
+                    (*out).definitions = JS__NEW(d->perm, struct JsObject_Definitions, 1);
                     js_dec_Object_Definitions(d, &(*(*out).definitions));
                     JS_OBJECT_SET_HAS_DEFINITIONS((*out));
                     break;
@@ -2364,7 +2401,7 @@ void js_fail(const char *at, JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "contains", 8) == 0) {
-                    (*out).contains = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).contains = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).contains));
                     JS_OBJECT_SET_HAS_CONTAINS((*out));
                     break;
@@ -2399,7 +2436,7 @@ void js_fail(const char *at, JsErr err)
                     {
                         uint32_t n = js_count(d);
                         (*out).examples.n = n;
-                        (*out).examples.v = n ? JS__NEW(d->perm, JsRaw, n) : NULL;
+                        (*out).examples.v = n ? JS__NEW(d->perm, struct JsRaw, n) : NULL;
                         js_ws(d);
                         js_byte(d, '[');
                         for (uint32_t i = 0; i < n; i++) {
@@ -2421,31 +2458,31 @@ void js_fail(const char *at, JsErr err)
                 goto unknown_0;
             case 5:
                 if (memcmp(k.p, "$defs", 5) == 0) {
-                    (*out)._defs = JS__NEW(d->perm, JsObject_Defs, 1);
+                    (*out)._defs = JS__NEW(d->perm, struct JsObject_Defs, 1);
                     js_dec_Object_Defs(d, &(*(*out)._defs));
                     JS_OBJECT_SET_HAS_DEFS((*out));
                     break;
                 }
                 if (memcmp(k.p, "items", 5) == 0) {
-                    (*out).items = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).items = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).items));
                     JS_OBJECT_SET_HAS_ITEMS((*out));
                     break;
                 }
                 if (memcmp(k.p, "allOf", 5) == 0) {
-                    (*out).allOf = JS__NEW(d->perm, JsSchemaArray, 1);
+                    (*out).allOf = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).allOf));
                     JS_OBJECT_SET_HAS_ALL_OF((*out));
                     break;
                 }
                 if (memcmp(k.p, "anyOf", 5) == 0) {
-                    (*out).anyOf = JS__NEW(d->perm, JsSchemaArray, 1);
+                    (*out).anyOf = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).anyOf));
                     JS_OBJECT_SET_HAS_ANY_OF((*out));
                     break;
                 }
                 if (memcmp(k.p, "oneOf", 5) == 0) {
-                    (*out).oneOf = JS__NEW(d->perm, JsSchemaArray, 1);
+                    (*out).oneOf = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).oneOf));
                     JS_OBJECT_SET_HAS_ONE_OF((*out));
                     break;
@@ -2463,7 +2500,7 @@ void js_fail(const char *at, JsErr err)
                 goto unknown_0;
             case 20:
                 if (memcmp(k.p, "additionalProperties", 20) == 0) {
-                    (*out).additionalProperties = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).additionalProperties = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).additionalProperties));
                     JS_OBJECT_SET_HAS_ADDITIONAL_PROPERTIES((*out));
                     break;
@@ -2471,7 +2508,7 @@ void js_fail(const char *at, JsErr err)
                 goto unknown_0;
             case 10:
                 if (memcmp(k.p, "properties", 10) == 0) {
-                    (*out).properties = JS__NEW(d->perm, JsProperties, 1);
+                    (*out).properties = JS__NEW(d->perm, struct JsProperties, 1);
                     js_dec_Properties(d, &(*(*out).properties));
                     JS_OBJECT_SET_HAS_PROPERTIES((*out));
                     break;
@@ -2489,7 +2526,7 @@ void js_fail(const char *at, JsErr err)
                 goto unknown_0;
             case 17:
                 if (memcmp(k.p, "patternProperties", 17) == 0) {
-                    (*out).patternProperties = JS__NEW(d->perm, JsObject_PatternProperties, 1);
+                    (*out).patternProperties = JS__NEW(d->perm, struct JsObject_PatternProperties, 1);
                     js_dec_Object_PatternProperties(d, &(*(*out).patternProperties));
                     JS_OBJECT_SET_HAS_PATTERN_PROPERTIES((*out));
                     break;
@@ -2518,13 +2555,13 @@ void js_fail(const char *at, JsErr err)
                 goto unknown_0;
             case 16:
                 if (memcmp(k.p, "dependentSchemas", 16) == 0) {
-                    (*out).dependentSchemas = JS__NEW(d->perm, JsProperties, 1);
+                    (*out).dependentSchemas = JS__NEW(d->perm, struct JsProperties, 1);
                     js_dec_Properties(d, &(*(*out).dependentSchemas));
                     JS_OBJECT_SET_HAS_DEPENDENT_SCHEMAS((*out));
                     break;
                 }
                 if (memcmp(k.p, "unevaluatedItems", 16) == 0) {
-                    (*out).unevaluatedItems = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).unevaluatedItems = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).unevaluatedItems));
                     JS_OBJECT_SET_HAS_UNEVALUATED_ITEMS((*out));
                     break;
@@ -2552,7 +2589,7 @@ void js_fail(const char *at, JsErr err)
                 goto unknown_0;
             case 13:
                 if (memcmp(k.p, "propertyNames", 13) == 0) {
-                    (*out).propertyNames = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).propertyNames = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).propertyNames));
                     JS_OBJECT_SET_HAS_PROPERTY_NAMES((*out));
                     break;
@@ -2574,7 +2611,7 @@ void js_fail(const char *at, JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "contentSchema", 13) == 0) {
-                    (*out).contentSchema = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).contentSchema = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).contentSchema));
                     JS_OBJECT_SET_HAS_CONTENT_SCHEMA((*out));
                     break;
@@ -2592,7 +2629,7 @@ void js_fail(const char *at, JsErr err)
                 goto unknown_0;
             case 2:
                 if (memcmp(k.p, "if", 2) == 0) {
-                    (*out).if_ = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).if_ = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).if_));
                     JS_OBJECT_SET_HAS_IF_((*out));
                     break;
@@ -2600,7 +2637,7 @@ void js_fail(const char *at, JsErr err)
                 goto unknown_0;
             case 21:
                 if (memcmp(k.p, "unevaluatedProperties", 21) == 0) {
-                    (*out).unevaluatedProperties = JS__NEW(d->perm, JsSchema, 1);
+                    (*out).unevaluatedProperties = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).unevaluatedProperties));
                     JS_OBJECT_SET_HAS_UNEVALUATED_PROPERTIES((*out));
                     break;
@@ -2645,7 +2682,7 @@ void js_fail(const char *at, JsErr err)
                 goto unknown_0;
             case 12:
                 if (memcmp(k.p, "dependencies", 12) == 0) {
-                    (*out).dependencies = JS__NEW(d->perm, JsObject_Dependencies_2, 1);
+                    (*out).dependencies = JS__NEW(d->perm, struct JsObject_Dependencies_2, 1);
                     js_dec_Object_Dependencies_2(d, &(*(*out).dependencies));
                     JS_OBJECT_SET_HAS_DEPENDENCIES((*out));
                     break;
@@ -2679,7 +2716,8 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_Object_Defs(Js__Dec *d, JsObject_Defs *out)
+[[maybe_unused]] static void js_dec_Object_Defs(struct Js__Dec *d,
+        struct JsObject_Defs *out)
 {
     {
         uint32_t n = js_count(d);
@@ -2691,7 +2729,7 @@ void js_fail(const char *at, JsErr err)
             (*out).v[i].k = js_str(d);
             js_ws(d);
             js_byte(d, ':');
-            (*out).v[i].v = JS__NEW(d->perm, JsSchema, 1);
+            (*out).v[i].v = JS__NEW(d->perm, struct JsSchema, 1);
             js_dec_Schema(d, &(*(*out).v[i].v));
             js_ws(d);
             if (i + 1 < n) js_byte(d, ',');
@@ -2701,7 +2739,8 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_SchemaArray(Js__Dec *d, JsSchemaArray *out)
+[[maybe_unused]] static void js_dec_SchemaArray(struct Js__Dec *d,
+        struct JsSchemaArray *out)
 {
     {
         uint32_t n = js_count(d);
@@ -2709,11 +2748,11 @@ void js_fail(const char *at, JsErr err)
         if (n < 1) JS__FAIL(d->p, JS_ERR_RANGE);
 #endif
         (*out).n = n;
-        (*out).v = n ? JS__NEW(d->perm, JsSchema *, n) : NULL;
+        (*out).v = n ? JS__NEW(d->perm, struct JsSchema *, n) : NULL;
         js_ws(d);
         js_byte(d, '[');
         for (uint32_t i = 0; i < n; i++) {
-            (*out).v[i] = JS__NEW(d->perm, JsSchema, 1);
+            (*out).v[i] = JS__NEW(d->perm, struct JsSchema, 1);
             js_dec_Schema(d, &(*(*out).v[i]));
             js_ws(d);
             if (i + 1 < n) js_byte(d, ',');
@@ -2723,7 +2762,8 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_Properties(Js__Dec *d, JsProperties *out)
+[[maybe_unused]] static void js_dec_Properties(struct Js__Dec *d,
+        struct JsProperties *out)
 {
     {
         uint32_t n = js_count(d);
@@ -2735,7 +2775,7 @@ void js_fail(const char *at, JsErr err)
             (*out).v[i].k = js_str(d);
             js_ws(d);
             js_byte(d, ':');
-            (*out).v[i].v = JS__NEW(d->perm, JsSchema, 1);
+            (*out).v[i].v = JS__NEW(d->perm, struct JsSchema, 1);
             js_dec_Schema(d, &(*(*out).v[i].v));
             js_ws(d);
             if (i + 1 < n) js_byte(d, ',');
@@ -2745,7 +2785,8 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_Object_PatternProperties(Js__Dec *d, JsObject_PatternProperties *out)
+[[maybe_unused]] static void js_dec_Object_PatternProperties(struct Js__Dec *d,
+        struct JsObject_PatternProperties *out)
 {
     {
         uint32_t n = js_count(d);
@@ -2757,7 +2798,7 @@ void js_fail(const char *at, JsErr err)
             (*out).v[i].k = js_str(d);
             js_ws(d);
             js_byte(d, ':');
-            (*out).v[i].v = JS__NEW(d->perm, JsSchema, 1);
+            (*out).v[i].v = JS__NEW(d->perm, struct JsSchema, 1);
             js_dec_Schema(d, &(*(*out).v[i].v));
             js_ws(d);
             if (i + 1 < n) js_byte(d, ',');
@@ -2767,7 +2808,8 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_Object_Type(Js__Dec *d, JsObject_Type *out)
+[[maybe_unused]] static void js_dec_Object_Type(struct Js__Dec *d,
+        struct JsObject_Type *out)
 {
     js_ws(d);
     switch (d->p < d->end ? *d->p : 0) {
@@ -2775,7 +2817,7 @@ void js_fail(const char *at, JsErr err)
         {
             (*out).kind = JS_OBJECT_TYPE_SIMPLE_TYPES;
             {
-                JsStr s = js_str(d);
+                struct JsStr s = js_str(d);
                 if (s.n == 5 && s.p[0] == 'a'
 #if JS_VALIDATE
                     && memcmp(s.p, "array", 5) == 0
@@ -2824,12 +2866,12 @@ void js_fail(const char *at, JsErr err)
                 if (n < 1) JS__FAIL(d->p, JS_ERR_RANGE);
 #endif
                 (*out).array.n = n;
-                (*out).array.v = n ? JS__NEW(d->perm, JsSimpleTypes, n) : NULL;
+                (*out).array.v = n ? JS__NEW(d->perm, enum JsSimpleTypes, n) : NULL;
                 js_ws(d);
                 js_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     {
-                        JsStr s = js_str(d);
+                        struct JsStr s = js_str(d);
                         if (s.n == 5 && s.p[0] == 'a'
 #if JS_VALIDATE
                             && memcmp(s.p, "array", 5) == 0
@@ -2879,12 +2921,13 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_StringArray(Js__Dec *d, JsStringArray *out)
+[[maybe_unused]] static void js_dec_StringArray(struct Js__Dec *d,
+        struct JsStringArray *out)
 {
     {
         uint32_t n = js_count(d);
         (*out).n = n;
-        (*out).v = n ? JS__NEW(d->perm, JsStr, n) : NULL;
+        (*out).v = n ? JS__NEW(d->perm, struct JsStr, n) : NULL;
         js_ws(d);
         js_byte(d, '[');
         for (uint32_t i = 0; i < n; i++) {
@@ -2897,7 +2940,8 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_Object_Definitions(Js__Dec *d, JsObject_Definitions *out)
+[[maybe_unused]] static void js_dec_Object_Definitions(struct Js__Dec *d,
+        struct JsObject_Definitions *out)
 {
     {
         uint32_t n = js_count(d);
@@ -2909,7 +2953,7 @@ void js_fail(const char *at, JsErr err)
             (*out).v[i].k = js_str(d);
             js_ws(d);
             js_byte(d, ':');
-            (*out).v[i].v = JS__NEW(d->perm, JsSchema, 1);
+            (*out).v[i].v = JS__NEW(d->perm, struct JsSchema, 1);
             js_dec_Schema(d, &(*(*out).v[i].v));
             js_ws(d);
             if (i + 1 < n) js_byte(d, ',');
@@ -2919,7 +2963,8 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_Object_Dependencies_2(Js__Dec *d, JsObject_Dependencies_2 *out)
+[[maybe_unused]] static void js_dec_Object_Dependencies_2(struct Js__Dec *d,
+        struct JsObject_Dependencies_2 *out)
 {
     {
         uint32_t n = js_count(d);
@@ -2931,7 +2976,7 @@ void js_fail(const char *at, JsErr err)
             (*out).v[i].k = js_str(d);
             js_ws(d);
             js_byte(d, ':');
-            (*out).v[i].v = JS__NEW(d->perm, JsObject_Dependencies, 1);
+            (*out).v[i].v = JS__NEW(d->perm, struct JsObject_Dependencies, 1);
             js_dec_Object_Dependencies(d, &(*(*out).v[i].v));
             js_ws(d);
             if (i + 1 < n) js_byte(d, ',');
@@ -2941,7 +2986,8 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_Object_Dependencies(Js__Dec *d, JsObject_Dependencies *out)
+[[maybe_unused]] static void js_dec_Object_Dependencies(struct Js__Dec *d,
+        struct JsObject_Dependencies *out)
 {
     js_ws(d);
     switch (d->p < d->end ? *d->p : 0) {
@@ -2949,7 +2995,7 @@ void js_fail(const char *at, JsErr err)
     case 'f':
         {
             (*out).kind = JS_OBJECT_DEPENDENCIES_SCHEMA;
-            (*out).schema = JS__NEW(d->perm, JsSchema, 1);
+            (*out).schema = JS__NEW(d->perm, struct JsSchema, 1);
             js_dec_Schema(d, &(*(*out).schema));
         }
         break;
@@ -2963,7 +3009,8 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_Object_Discriminator(Js__Dec *d, JsObject_Discriminator *out)
+[[maybe_unused]] static void js_dec_Object_Discriminator(struct Js__Dec *d,
+        struct JsObject_Discriminator *out)
 {
     js_ws(d);
     switch (d->p < d->end ? *d->p : 0) {
@@ -2981,7 +3028,8 @@ void js_fail(const char *at, JsErr err)
     }
 }
 
-[[maybe_unused]] static void js_dec_Object_Discriminator_Alt(Js__Dec *d, JsObject_Discriminator_Alt *out)
+[[maybe_unused]] static void js_dec_Object_Discriminator_Alt(struct Js__Dec *d,
+        struct JsObject_Discriminator_Alt *out)
 {
     {
 #if JS_VALIDATE
@@ -2991,7 +3039,7 @@ void js_fail(const char *at, JsErr err)
         js_byte(d, '{');
         js_ws(d);
         while (d->p < d->end && *d->p != '}') {
-            JsStr k = js_key(d);
+            struct JsStr k = js_key(d);
             js_ws(d);
             js_byte(d, ':');
             switch (k.n) {
@@ -3052,29 +3100,44 @@ void js_fail(const char *at, JsErr err)
 }
 
 void js_decode_schema(char *buf, size_t n,
-        JsArena *perm, JsArena *scratch, JsSchema *out)
+        struct JsArena *perm, struct JsArena *scratch,
+        struct JsSchema *out)
 {
-    Js__Dec d;
+    struct Js__Dec d;
     js_dec_init(&d, buf, n, perm, scratch);
     js_dec_Schema(&d, out);
     js_dec_finish(&d);
 }
 
-[[maybe_unused]] static void js_enc_Schema(Js__Enc *e, const JsSchema *v);
-[[maybe_unused]] static void js_enc_Object(Js__Enc *e, const JsObject *v);
-[[maybe_unused]] static void js_enc_Object_Defs(Js__Enc *e, const JsObject_Defs *v);
-[[maybe_unused]] static void js_enc_SchemaArray(Js__Enc *e, const JsSchemaArray *v);
-[[maybe_unused]] static void js_enc_Properties(Js__Enc *e, const JsProperties *v);
-[[maybe_unused]] static void js_enc_Object_PatternProperties(Js__Enc *e, const JsObject_PatternProperties *v);
-[[maybe_unused]] static void js_enc_Object_Type(Js__Enc *e, const JsObject_Type *v);
-[[maybe_unused]] static void js_enc_StringArray(Js__Enc *e, const JsStringArray *v);
-[[maybe_unused]] static void js_enc_Object_Definitions(Js__Enc *e, const JsObject_Definitions *v);
-[[maybe_unused]] static void js_enc_Object_Dependencies_2(Js__Enc *e, const JsObject_Dependencies_2 *v);
-[[maybe_unused]] static void js_enc_Object_Dependencies(Js__Enc *e, const JsObject_Dependencies *v);
-[[maybe_unused]] static void js_enc_Object_Discriminator(Js__Enc *e, const JsObject_Discriminator *v);
-[[maybe_unused]] static void js_enc_Object_Discriminator_Alt(Js__Enc *e, const JsObject_Discriminator_Alt *v);
+[[maybe_unused]] static void js_enc_Schema(struct Js__Enc *e,
+        const struct JsSchema *v);
+[[maybe_unused]] static void js_enc_Object(struct Js__Enc *e,
+        const struct JsObject *v);
+[[maybe_unused]] static void js_enc_Object_Defs(struct Js__Enc *e,
+        const struct JsObject_Defs *v);
+[[maybe_unused]] static void js_enc_SchemaArray(struct Js__Enc *e,
+        const struct JsSchemaArray *v);
+[[maybe_unused]] static void js_enc_Properties(struct Js__Enc *e,
+        const struct JsProperties *v);
+[[maybe_unused]] static void js_enc_Object_PatternProperties(struct Js__Enc *e,
+        const struct JsObject_PatternProperties *v);
+[[maybe_unused]] static void js_enc_Object_Type(struct Js__Enc *e,
+        const struct JsObject_Type *v);
+[[maybe_unused]] static void js_enc_StringArray(struct Js__Enc *e,
+        const struct JsStringArray *v);
+[[maybe_unused]] static void js_enc_Object_Definitions(struct Js__Enc *e,
+        const struct JsObject_Definitions *v);
+[[maybe_unused]] static void js_enc_Object_Dependencies_2(struct Js__Enc *e,
+        const struct JsObject_Dependencies_2 *v);
+[[maybe_unused]] static void js_enc_Object_Dependencies(struct Js__Enc *e,
+        const struct JsObject_Dependencies *v);
+[[maybe_unused]] static void js_enc_Object_Discriminator(struct Js__Enc *e,
+        const struct JsObject_Discriminator *v);
+[[maybe_unused]] static void js_enc_Object_Discriminator_Alt(struct Js__Enc *e,
+        const struct JsObject_Discriminator_Alt *v);
 
-[[maybe_unused]] static void js_enc_Schema(Js__Enc *e, const JsSchema *v)
+[[maybe_unused]] static void js_enc_Schema(struct Js__Enc *e,
+        const struct JsSchema *v)
 {
     switch ((*v).kind) {
     case JS_SCHEMA_OBJECT:
@@ -3091,7 +3154,8 @@ void js_decode_schema(char *buf, size_t n,
     }
 }
 
-[[maybe_unused]] static void js_enc_Object(Js__Enc *e, const JsObject *v)
+[[maybe_unused]] static void js_enc_Object(struct Js__Enc *e,
+        const struct JsObject *v)
 {
     js_enc_open(e, '{');
     int first = 1;
@@ -3577,7 +3641,8 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void js_enc_Object_Defs(Js__Enc *e, const JsObject_Defs *v)
+[[maybe_unused]] static void js_enc_Object_Defs(struct Js__Enc *e,
+        const struct JsObject_Defs *v)
 {
     js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3589,7 +3654,8 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void js_enc_SchemaArray(Js__Enc *e, const JsSchemaArray *v)
+[[maybe_unused]] static void js_enc_SchemaArray(struct Js__Enc *e,
+        const struct JsSchemaArray *v)
 {
     js_enc_open(e, '[');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3599,7 +3665,8 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_close(e, ']');
 }
 
-[[maybe_unused]] static void js_enc_Properties(Js__Enc *e, const JsProperties *v)
+[[maybe_unused]] static void js_enc_Properties(struct Js__Enc *e,
+        const struct JsProperties *v)
 {
     js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3611,7 +3678,8 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void js_enc_Object_PatternProperties(Js__Enc *e, const JsObject_PatternProperties *v)
+[[maybe_unused]] static void js_enc_Object_PatternProperties(struct Js__Enc *e,
+        const struct JsObject_PatternProperties *v)
 {
     js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3623,7 +3691,8 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void js_enc_Object_Type(Js__Enc *e, const JsObject_Type *v)
+[[maybe_unused]] static void js_enc_Object_Type(struct Js__Enc *e,
+        const struct JsObject_Type *v)
 {
     switch ((*v).kind) {
     case JS_OBJECT_TYPE_SIMPLE_TYPES:
@@ -3661,7 +3730,8 @@ void js_decode_schema(char *buf, size_t n,
     }
 }
 
-[[maybe_unused]] static void js_enc_StringArray(Js__Enc *e, const JsStringArray *v)
+[[maybe_unused]] static void js_enc_StringArray(struct Js__Enc *e,
+        const struct JsStringArray *v)
 {
     js_enc_open(e, '[');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3671,7 +3741,8 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_close(e, ']');
 }
 
-[[maybe_unused]] static void js_enc_Object_Definitions(Js__Enc *e, const JsObject_Definitions *v)
+[[maybe_unused]] static void js_enc_Object_Definitions(struct Js__Enc *e,
+        const struct JsObject_Definitions *v)
 {
     js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3683,7 +3754,8 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void js_enc_Object_Dependencies_2(Js__Enc *e, const JsObject_Dependencies_2 *v)
+[[maybe_unused]] static void js_enc_Object_Dependencies_2(struct Js__Enc *e,
+        const struct JsObject_Dependencies_2 *v)
 {
     js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
@@ -3695,7 +3767,8 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_close(e, '}');
 }
 
-[[maybe_unused]] static void js_enc_Object_Dependencies(Js__Enc *e, const JsObject_Dependencies *v)
+[[maybe_unused]] static void js_enc_Object_Dependencies(struct Js__Enc *e,
+        const struct JsObject_Dependencies *v)
 {
     switch ((*v).kind) {
     case JS_OBJECT_DEPENDENCIES_SCHEMA:
@@ -3712,7 +3785,8 @@ void js_decode_schema(char *buf, size_t n,
     }
 }
 
-[[maybe_unused]] static void js_enc_Object_Discriminator(Js__Enc *e, const JsObject_Discriminator *v)
+[[maybe_unused]] static void js_enc_Object_Discriminator(struct Js__Enc *e,
+        const struct JsObject_Discriminator *v)
 {
     switch ((*v).kind) {
     case JS_OBJECT_DISCRIMINATOR_STRING:
@@ -3729,7 +3803,8 @@ void js_decode_schema(char *buf, size_t n,
     }
 }
 
-[[maybe_unused]] static void js_enc_Object_Discriminator_Alt(Js__Enc *e, const JsObject_Discriminator_Alt *v)
+[[maybe_unused]] static void js_enc_Object_Discriminator_Alt(struct Js__Enc *e,
+        const struct JsObject_Discriminator_Alt *v)
 {
     js_enc_open(e, '{');
     int first = 1;
@@ -3755,9 +3830,10 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_close(e, '}');
 }
 
-size_t js_encode_schema(const JsSchema *v, char *out, size_t cap)
+size_t js_encode_schema(const struct JsSchema *v, char *out,
+        size_t cap)
 {
-    Js__Enc e = js_enc(out, cap);
+    struct Js__Enc e = js_enc(out, cap);
     js_enc_Schema(&e, v);
     return e.len;
 }

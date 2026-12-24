@@ -225,16 +225,28 @@ void schemac_emit_ref(Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent)
 static void emit_ref(E *e, TypeId id, const char *indent)
 {
     Type *t = ir_at(e->ir, id);
-    if (t->name.n) { sb_fmt(&e->b, "%S", t->name); return; }
+
+    // A name is a tag, and C tags only name composites. A $defs entry that
+    // lowered to a scalar therefore has no name to use here: its uses get the
+    // underlying type, and the doc comment carries what the name said.
+    if (t->name.n) switch (t->kind) {
+    case T_ENUM:  sb_fmt(&e->b, "enum %S", t->name);   return;
+    case T_STRUCT:
+    case T_TUPLE:
+    case T_MAP:
+    case T_ARRAY:
+    case T_UNION: sb_fmt(&e->b, "struct %S", t->name); return;
+    default: break;
+    }
 
     switch (t->kind) {
     case T_BOOL:  sb_cstr(&e->b, "bool");                     return;
     case T_NULL:  sb_cstr(&e->b, "char");                     return;
     case T_INT:
     case T_NUM:   sb_cstr(&e->b, num_ctype(t->num.repr));     return;
-    case T_STR:   sb_fmt(&e->b, "%SStr", e->prefix);          return;
-    case T_BYTES: sb_fmt(&e->b, "%SBytes", e->prefix);        return;
-    case T_RAW:   sb_fmt(&e->b, "%SRaw", e->prefix);          return;
+    case T_STR:   sb_fmt(&e->b, "struct %SStr", e->prefix);   return;
+    case T_BYTES: sb_fmt(&e->b, "struct %SBytes", e->prefix); return;
+    case T_RAW:   sb_fmt(&e->b, "struct %SRaw", e->prefix);   return;
     case T_ARRAY: {
         sb_cstr(&e->b, "struct { ");
         emit_ref(e, t->arr.elem, indent);
@@ -242,7 +254,7 @@ static void emit_ref(E *e, TypeId id, const char *indent)
         return;
     }
     case T_MAP: {
-        sb_fmt(&e->b, "struct { struct { %SStr k; ", e->prefix);
+        sb_fmt(&e->b, "struct { struct { struct %SStr k; ", e->prefix);
         emit_ref(e, t->map.val, indent);
         sb_fmt(&e->b, " %sv; } *v; uint32_t n; }",
                schemac_indirect(e->ir, t->map.val) ? "*" : "");
@@ -292,6 +304,17 @@ static int32_t presence_words(const Type *t)
     return (count_optional(t) + count_nullable(t) + 63) / 64;
 }
 
+// Several $defs can lower to one type, and C has no way to give a tag a second
+// name. A #define would do it and is worse than no alias at all, so the names
+// that were dropped are left here, where whoever goes looking for one lands on
+// the type it was a name for.
+static void emit_aliases(E *e, const Type *t)
+{
+    for (int32_t i = 0; i < t->n_aliases; i++)
+        sb_fmt(&e->b, "// %S: another $defs name for this same type.\n",
+               t->aliases[i]);
+}
+
 // Read and written through a macro so the storage can widen past one word
 // without changing how a caller tests a member.
 static void emit_bit(E *e, Str owner, Str kind, Str member, int32_t bit,
@@ -318,6 +341,7 @@ static void emit_struct(E *e, TypeId id)
     Str   up   = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
+    emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
 
     int32_t words = presence_words(t);
@@ -340,14 +364,14 @@ static void emit_struct(E *e, TypeId id)
     }
     if (t->st.extra != NO_TYPE) {
         // Members the schema did not name, typed by additionalProperties.
-        sb_fmt(&e->b, "\n    struct { struct { %SStr k; ", e->prefix);
+        sb_fmt(&e->b, "\n    struct { struct { struct %SStr k; ", e->prefix);
         emit_ref(e, t->st.extra, "    ");
         sb_fmt(&e->b, " %sv; } *v; uint32_t n; } extra;\n",
                schemac_indirect(e->ir, t->st.extra) ? "*" : "");
     }
     if (t->st.keep_raw)
         sb_fmt(&e->b, "\n    // the whole object, for lossless echo\n"
-                      "    %SRaw raw;\n", e->prefix);
+                      "    struct %SRaw raw;\n", e->prefix);
     sb_cstr(&e->b, "};\n");
 
     if (words) {
@@ -380,15 +404,17 @@ static void emit_union(E *e, TypeId id)
     // Tag 0 is no branch at all, so a zeroed value reads as undecided rather
     // than as the first branch -- which the encoder would then write out by
     // reading a member that was never filled in.
-    sb_fmt(&e->b, "typedef enum : uint%d_t {\n",
+    sb_fmt(&e->b, "enum %SKind : uint%d_t {\n", t->name,
            t->un.n + 1 <= 256 ? 8 : t->un.n + 1 <= 65536 ? 16 : 32);
     sb_fmt(&e->b, "    %S_%S_NONE = 0,\n", e->screaming, up);
     for (int32_t i = 0; i < t->un.n; i++)
         sb_fmt(&e->b, "    %S_%S_%S,\n", e->screaming, up,
                schemac_screaming(e->a, t->un.variants[i].cname));
-    sb_fmt(&e->b, "} %SKind;\n\n", t->name);
+    sb_cstr(&e->b, "};\n\n");
 
-    sb_fmt(&e->b, "struct %S {\n    %SKind kind;\n    union {\n", t->name, t->name);
+    emit_aliases(e, t);
+    sb_fmt(&e->b, "struct %S {\n    enum %SKind kind;\n    union {\n",
+           t->name, t->name);
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
         // A null branch has no payload, so the tag is the whole of it.
@@ -404,7 +430,7 @@ static void emit_union(E *e, TypeId id)
             "        // alone. Define %S_CHOOSE_%S(span) to name one while it is\n"
             "        // read -- your context knows what the document does not --\n"
             "        // or decode these bytes later with a branch decoder.\n"
-            "        %SRaw undecided;\n", e->screaming, up, e->prefix);
+            "        struct %SRaw undecided;\n", e->screaming, up, e->prefix);
     }
     sb_cstr(&e->b, "    };\n};\n\n");
 }
@@ -415,15 +441,16 @@ static void emit_enum(E *e, TypeId id)
     Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
+    emit_aliases(e, t);
     // Wide enough for the members: a uint8_t tag wraps silently past 256.
-    sb_fmt(&e->b, "typedef enum : uint%d_t {\n",
+    sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name,
            t->en.n <= 256 ? 8 : t->en.n <= 65536 ? 16 : 32);
     for (int32_t i = 0; i < t->en.n; i++) {
         sb_fmt(&e->b, "    %S_%S_%S, // \"", e->screaming, up, t->en.names[i]);
         schemac_comment(&e->b, t->en.values[i]);
         sb_cstr(&e->b, "\"\n");
     }
-    sb_fmt(&e->b, "} %S;\n\n", t->name);
+    sb_cstr(&e->b, "};\n\n");
 }
 
 // prefixItems: fixed positions, then whatever `items` allows after them.
@@ -431,6 +458,7 @@ static void emit_tuple(E *e, TypeId id)
 {
     Type *t = ir_at(e->ir, id);
     emit_doc(e, t->doc, "");
+    emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
     for (int32_t i = 0; i < t->tup.n; i++) {
         Field *f = &t->tup.fields[i];
@@ -451,23 +479,14 @@ static void emit_tuple(E *e, TypeId id)
     sb_cstr(&e->b, "};\n\n");
 }
 
-// The C type a named scalar stands for, ignoring the name itself.
-static void emit_ref_unnamed(E *e, TypeId id)
-{
-    Type *t = ir_at(e->ir, id);
-    Str   keep = t->name;
-    t->name = (Str){0};
-    emit_ref(e, id, "");
-    t->name = keep;
-}
-
 static void emit_slice(E *e, TypeId id)
 {
     Type *t = ir_at(e->ir, id);
     emit_doc(e, t->doc, "");
+    emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
     if (t->kind == T_MAP) {
-        sb_fmt(&e->b, "    struct { %SStr k; ", e->prefix);
+        sb_fmt(&e->b, "    struct { struct %SStr k; ", e->prefix);
         emit_ref(e, t->map.val, "    ");
         sb_fmt(&e->b, " %sv; } *v;\n", schemac_indirect(e->ir, t->map.val) ? "*" : "");
     } else {
@@ -654,8 +673,10 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++)
         if (ir->types[id].kind == T_ENUM && ir->types[id].name.n)
             emit_def(&e, id);
-    // A definition can name a scalar as easily as a struct, and then it needs
-    // a typedef of its own or every use of it dangles.
+    // A definition can name a scalar as easily as a struct, and C has no way
+    // to name one but a typedef. Uses of it get the underlying type; the name
+    // and what the schema said of it are kept here, so looking the name up
+    // still lands somewhere.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->name.n) continue;
@@ -666,11 +687,10 @@ Str emit_header(Ir *ir, Arena *a)
         case T_BOOL:
         case T_INT:
         case T_NUM:
+            sb_fmt(&e.b, "\n// %S is ", t->name);
+            emit_ref(&e, id, "");
+            sb_cstr(&e.b, ".\n");
             emit_doc(&e, t->doc, "");
-            sb_cstr(&e.b, "typedef ");
-            emit_ref_unnamed(&e, id);
-            sb_fmt(&e.b, " %S;\n", t->name);
-            e.done[id] = true;
             break;
         default:
             break;
@@ -678,22 +698,15 @@ Str emit_header(Ir *ir, Arena *a)
     }
     sb_ch(&e.b, '\n');
 
-    // Then a forward typedef for everything else, so that order of definition
-    // stops mattering for pointers and cycles close themselves.
+    // Then a forward declaration for everything else, so that order of
+    // definition stops mattering for pointers and cycles close themselves.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (schemac_has_fn(t))
-            sb_fmt(&e.b, "typedef struct %S %S;\n", t->name, t->name);
+        if (schemac_has_fn(t)) sb_fmt(&e.b, "struct %S;\n", t->name);
     }
     sb_ch(&e.b, '\n');
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) emit_def(&e, id);
-
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        Type *t = &ir->types[id];
-        for (int32_t k = 0; k < t->n_aliases; k++)
-            sb_fmt(&e.b, "typedef %S %S;\n", t->name, t->aliases[k]);
-    }
 
     // One decoder per definition. `buf` is rewritten in place and must outlive
     // every value read from it; failure goes through the hook, so there is no
@@ -703,7 +716,8 @@ Str emit_header(Ir *ir, Arena *a)
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
         sb_fmt(&e.b, "void %S_decode_%S(char *buf, size_t n,\n"
-                     "        %SArena *perm, %SArena *scratch, %S *out);\n",
+                     "        struct %SArena *perm, struct %SArena *scratch,\n"
+                     "        struct %S *out);\n",
                lower, schemac_snake(a, schemac_bare(ir, t->name)),
                e.prefix, e.prefix, t->name);
     }
@@ -714,7 +728,8 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(&e.b, "size_t %S_encode_%S(const %S *v, char *out, size_t cap);\n",
+        sb_fmt(&e.b, "size_t %S_encode_%S(const struct %S *v, char *out,\n"
+                     "        size_t cap);\n",
                lower, schemac_snake(a, schemac_bare(ir, t->name)),
                t->name);
     }
