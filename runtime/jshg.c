@@ -760,23 +760,10 @@ void jshg_skip(JshgDec *d)
     switch (*d->p) {
     case '{':
     case '[': {
-        char     close = *d->p == '{' ? '}' : ']';
-        int      obj   = *d->p == '{';
-        uint32_t n     = jshg_count(d);
-        d->p++;
-        for (uint32_t i = 0; i < n; i++) {
-            jshg_ws(d);
-            if (obj) {
-                skip_string(d);
-                jshg_ws(d);
-                jshg_byte(d, ':');
-            }
-            jshg_skip(d);
-            jshg_ws(d);
-            if (i + 1 < n) jshg_byte(d, ',');
-        }
-        jshg_ws(d);
-        jshg_byte(d, close);
+        // The scanner recorded where this container ends, so there is nothing
+        // to rediscover.
+        JshgCount *c = container_at_cursor(d);
+        if (c) d->p = d->base + c->end;
         return;
     }
     case '"':
