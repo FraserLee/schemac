@@ -274,12 +274,9 @@ using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_Discriminato
 // member that arrived empty -- which is why no span carries a presence bit.
 struct JsStr { char *p; uint32_t n; };
 
-// Runtime for generated decoders and encoders. Emitted into the generated
-// header with JS/js_ rewritten to the schema's prefix; also compiles
-// and is tested standalone.
-//
-// Nothing here allocates: the caller owns the input buffer, which is rewritten
-// in place, and two bump arenas.
+// Runtime for generated decoders and encoders. Nothing here allocates: the
+// caller owns the input buffer, which is rewritten in place, and two bump
+// arenas.
 #ifndef JS_RUNTIME_H
 #define JS_RUNTIME_H
 
@@ -287,23 +284,15 @@ struct JsStr { char *p; uint32_t n; };
 #include <stdint.h>
 #include <string.h>
 
-// Validation is an assertion about the peer, so it follows NDEBUG. Override
-// either way with -DJS_VALIDATE=1 or =0.
-//
-// A release build therefore trusts whatever it is sent. A server reading
-// untrusted traffic wants -DJS_VALIDATE=1.
+// Validation is an assertion about the peer, so it follows NDEBUG: a release
+// build trusts whatever it is sent, and a server reading untrusted traffic
+// wants -DJS_VALIDATE=1. Overridable either way.
 #ifndef JS_VALIDATE
 #  ifdef NDEBUG
 #    define JS_VALIDATE 0
 #  else
 #    define JS_VALIDATE 1
 #  endif
-#endif
-
-// `static` when emitted into a generated header, so the compiler can inline
-// and dead-strip across the boundary. Empty when built standalone.
-#ifndef JS__API
-#  define JS__API
 #endif
 
 #ifndef JS_MAX_DEPTH
@@ -633,9 +622,7 @@ void js_enc_fail(const char *what, enum JsErr err);
 #define JS_DEFAULTS_DECLARED
 
 // A heap-backed arena and a failure hook that aborts, so a generated header
-// works without the caller writing either. Emitted into the header behind
-// JS_DEFAULTS; outside the declaration guard, so defining that macro
-// after a first include still brings these in.
+// works without the caller writing either.
 //
 // The chain of blocks hangs off the arena's own grow_ctx, so an arena from
 // js_heap() is complete where it is declared: there is no separate heap to

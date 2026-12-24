@@ -1,9 +1,10 @@
-// Runtime for generated decoders and encoders. Emitted into the generated
-// header with SCHEMAC/schemac_ rewritten to the schema's prefix; also compiles
-// and is tested standalone.
-//
-// Nothing here allocates: the caller owns the input buffer, which is rewritten
-// in place, and two bump arenas.
+// Runtime for generated decoders and encoders. Nothing here allocates: the
+// caller owns the input buffer, which is rewritten in place, and two bump
+// arenas.
+//#
+//# Emitted into a generated header with SCHEMAC/schemac_ rewritten to that
+//# schema's prefix; also compiles and is tested standalone. Which of the two
+//# this is reads off nothing here, so it is no business of a header's reader.
 //#
 //# A region between an opt marker and an end marker below reaches a generated
 //# header only if that header names the symbol the marker names -- see the
@@ -21,11 +22,9 @@
 
 #include "values.h"
 
-// Validation is an assertion about the peer, so it follows NDEBUG. Override
-// either way with -DSCHEMAC_VALIDATE=1 or =0.
-//
-// A release build therefore trusts whatever it is sent. A server reading
-// untrusted traffic wants -DSCHEMAC_VALIDATE=1.
+// Validation is an assertion about the peer, so it follows NDEBUG: a release
+// build trusts whatever it is sent, and a server reading untrusted traffic
+// wants -DSCHEMAC_VALIDATE=1. Overridable either way.
 #ifndef SCHEMAC_VALIDATE
 #  ifdef NDEBUG
 #    define SCHEMAC_VALIDATE 0
@@ -34,11 +33,15 @@
 #  endif
 #endif
 
-// `static` when emitted into a generated header, so the compiler can inline
-// and dead-strip across the boundary. Empty when built standalone.
+//#opt schemac__api_fallback
+//# Never emitted, by the trick the enc_fail block below uses: a generated
+//# header defines this itself, as `static`, so the compiler sees the runtime
+//# and the decoders as one unit. Empty here, for the standalone build.
+
 #ifndef SCHEMAC__API
 #  define SCHEMAC__API
 #endif
+//#end
 
 #ifndef SCHEMAC_MAX_DEPTH
 #  define SCHEMAC_MAX_DEPTH 512
