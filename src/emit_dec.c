@@ -269,9 +269,8 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
 
     if (rest) {
         sb_fmt(d->b, "%s%Srest.n = n - %d;\n", ind, m, (int)t->tup.n);
-        sb_fmt(d->b, "%s%Srest.v = %Srest.n ? %S_NEW(d->perm,"
-                     " __typeof__(*%Srest.v), %Srest.n) : NULL;\n",
-               ind, m, m, d->mac, m, m);
+        sb_fmt(d->b, "%s%Srest.v = %S_NEW(d->perm, __typeof__(*%Srest.v), %Srest.n);\n",
+               ind, m, d->mac, m, m);
         sb_fmt(d->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
         sb_fmt(d->b, "%s    %S_byte(d, ',');\n", ind, d->fn);
         decode_into(d, t->tup.rest, fmt(d, "$rest.v[i]", m, (Str){0}), deep.p, true);
