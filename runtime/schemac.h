@@ -39,9 +39,11 @@
 #ifndef SCHEMAC__FAIL
 #  define SCHEMAC__FAIL(at, err) schemac_fail((at), (err))
 #endif
+//#opt SCHEMAC__ENC_FAIL
 #ifndef SCHEMAC__ENC_FAIL
 #  define SCHEMAC__ENC_FAIL(what, err) schemac_enc_fail((what), (err))
 #endif
+//#end
 
 // --- memory ------------------------------------------------------------------
 
