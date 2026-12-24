@@ -66,12 +66,15 @@ decodes the 60 KB document and exits, with nothing subtracted:
     jsonschema (Rust)   4.7 ms   0.67 us   126 us   403 KB   serde DOM
     valijson            4.0 ms    2.4 us   274 us   131 KB   RapidJSON DOM
     fastjsonschema       36 ms    3.4 us   277 us   170 KB   Python dicts
-    RapidJSON SAX       8.1 ms    2.2 us   487 us        0   yes/no only
     jsonschema (Python)  72 ms     48 us  2747 us   180 KB   Python dicts
+
+    RapidJSON SAX       8.1 ms    2.4 us   580 us        0   nothing to read
 
 Kept is what has to stay live to read the document back: for schemac 44 KB of
 structs plus the 60 KB input buffer its strings point into, for the others the
-parsed value with the input freed.
+parsed value with the input freed. RapidJSON SAX keeps nothing because it
+reads nothing: it is the floor for validating and throwing away, not a row in
+the same race.
 
 Handed already-parsed data, Ajv and the Rust crate validate that 60 KB
 response in 3-5 us.
