@@ -268,8 +268,6 @@ struct JsStr { char *p; uint32_t n; };
 
 // Runtime for generated decoders and encoders. The caller owns the mutable
 // input buffer and both arenas.
-#ifndef JS_RUNTIME_H
-#define JS_RUNTIME_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -495,8 +493,6 @@ JS__API void js_enc_f64(struct Js__Enc *e, double v);
 // reject malformed JSON through the encoding failure hook.
 JS__API void js_enc_raw(struct Js__Enc *e, struct JsRaw r);
 
-#endif
-
 /* Like js_fail, this hook must not return normally.
    `what` names the invalid value or key. */
 void js_enc_fail(const char *what, enum JsErr err);
@@ -507,14 +503,11 @@ void js_enc_fail(const char *what, enum JsErr err);
 #endif // SCHEMAC_JS_H
 
 #ifdef JS_DEFAULTS
-#ifndef JS_DEFAULTS_DECLARED
-#define JS_DEFAULTS_DECLARED
 
 // Heap-backed arena and aborting failure hooks.
 // Blocks are linked through grow_ctx. Freeing resets the arena for reuse.
 struct JsArena js_heap(void);
 void js_heap_free(struct JsArena *a);
-#endif
 #endif
 
 #ifdef JS_IMPLEMENTATION

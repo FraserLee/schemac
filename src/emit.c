@@ -930,11 +930,9 @@ Str emit_header(Ir *ir, Arena *a)
                  "#endif\n", e.screaming, e.screaming, lower);
 
     sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
-    sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n#ifndef %S_DEFAULTS_DECLARED\n"
-                 "#define %S_DEFAULTS_DECLARED\n",
-           e.screaming, e.screaming, e.screaming);
+    sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n", e.screaming);
     emit_runtime(&e.b, defaults_h, &nm, opts, 0);
-    sb_cstr(&e.b, "#endif\n#endif\n\n");
+    sb_cstr(&e.b, "#endif\n\n");
 
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n#ifndef %S_IMPLEMENTED\n"
                  "#define %S_IMPLEMENTED\n\n",

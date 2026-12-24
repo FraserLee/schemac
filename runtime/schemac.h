@@ -4,8 +4,7 @@
 //# Optional blocks are emitted when their symbol is referenced (src/emit.c).
 //# Keep block-only dependencies inside the block. Unconditional references,
 //# including comments, prevent pruning. //# comments are not emitted.
-#ifndef SCHEMAC_RUNTIME_H
-#define SCHEMAC_RUNTIME_H
+//# No include guard: the generated header's covers it. Include once per unit.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -357,5 +356,3 @@ SCHEMAC__API void schemac_enc_raw_except(struct Schemac__Enc *e,
                                          const uint32_t *lens,
                                          uint32_t n_skip, int *first);
 //#end
-
-#endif

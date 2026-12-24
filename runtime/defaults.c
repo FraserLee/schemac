@@ -1,4 +1,3 @@
-#include "schemac.h"
 #include "defaults.h"
 
 #include <stdio.h>

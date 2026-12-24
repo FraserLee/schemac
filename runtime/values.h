@@ -1,5 +1,5 @@
 //# Types are emitted before schema declarations when needed there.
-//# Optional blocks are keyed by type name. schemac.h supplies the include guard.
+//# Optional blocks are keyed by type name.
 //#opt SchemacArena
 struct SchemacArena;
 
