@@ -466,6 +466,56 @@ static void emit_tag_test(D *d, Str val, int8_t tbyte, bool paren,
            ind, val, (int)val.n, ind, paren ? ")" : "");
 }
 
+// Rank the branches by how much of the object each one accounts for: those
+// whose required keys are all present, scored by the keys they declare. The
+// winner must be alone, or the evidence has not decided anything.
+static void emit_best_dispatch(D *d, TypeId id, Str lv, const char *ind,
+                               const char *deep)
+{
+    Type *t = ir_at(d->ir, id);
+
+    int32_t n_objs = 0;
+    for (int32_t i = 0; i < t->un.n; i++)
+        if (t->un.variants[i].tokens == (1u << 0)) n_objs++;
+
+    for (int32_t pass = 0; pass < 2; pass++) {
+        sb_fmt(d->b, "%sstatic const uint64_t %s[] = {", ind,
+               pass ? "decl" : "need");
+        int32_t at = 0;
+        for (int32_t i = 0; i < t->un.n; i++) {
+            Variant *v = &t->un.variants[i];
+            if (v->tokens != (1u << 0)) continue;
+            uint64_t all  = t->un.n_keys == 64 ? ~UINT64_C(0)
+                                               : (UINT64_C(1) << t->un.n_keys) - 1;
+            uint64_t mask = pass ? ~v->deny & all : v->need;
+            sb_fmt(d->b, "%sUINT64_C(%l)", at++ ? ", " : "", (int64_t)mask);
+        }
+        sb_cstr(d->b, "};\n");
+    }
+
+    sb_fmt(d->b, "%suint32_t best = %d, score = 0, ties = 0;\n", ind, n_objs);
+    sb_fmt(d->b, "%sfor (uint32_t i = 0; i < %d; i++) {\n", ind, n_objs);
+    sb_fmt(d->b, "%s    if ((need[i] & ~have) != 0) continue;\n", ind);
+    sb_fmt(d->b, "%s    uint32_t s = %S_bits(have & decl[i]);\n", ind, d->fn);
+    sb_fmt(d->b, "%s    if (best == %d || s > score) {\n"
+                 "%s        best = i, score = s, ties = 0;\n"
+                 "%s    } else if (s == score) ties++;\n%s}\n",
+           ind, n_objs, ind, ind, ind);
+
+    sb_fmt(d->b, "%sif (ties) %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac,
+           d->screaming);
+    sb_fmt(d->b, "%sswitch (best) {\n", ind);
+    int32_t at = 0;
+    for (int32_t i = 0; i < t->un.n; i++) {
+        if (t->un.variants[i].tokens != (1u << 0)) continue;
+        sb_fmt(d->b, "%scase %d: {\n", ind, at++);
+        decode_branch(d, id, i, lv, deep);
+        sb_fmt(d->b, "%s    break;\n%s}\n", ind, ind);
+    }
+    sb_fmt(d->b, "%sdefault: %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n%s}\n", ind,
+           d->mac, d->screaming, ind);
+}
+
 // The object branches, once the opening token has ruled out the others.
 static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
 {
@@ -532,7 +582,8 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
         return;
     }
 
-    // DISC_KEYS: which keys are present decides the branch.
+    // DISC_KEYS and DISC_BEST: which keys are present decides the branch,
+    // either outright or on the balance of evidence.
     sb_fmt(d->b, "%sstatic const char *const keys[] = {", ind);
     for (int32_t k = 0; k < t->un.n_keys; k++)
         sb_fmt(d->b, "%s\"%Q\"", k ? ", " : "", t->un.keys[k]);
@@ -555,6 +606,11 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
                d->fn, (int)t->un.n_keys);
     }
 
+    if (t->un.disc == DISC_BEST) {
+        emit_best_dispatch(d, id, lv, ind, deep.p);
+        return;
+    }
+
     bool first = true;
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
@@ -571,15 +627,67 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
            d->mac, d->screaming);
 }
 
+// The macro a caller defines to decide a union the schema cannot.
+static Str chooser_name(D *d, const Type *t)
+{
+    return fmt(d, "$_CHOOSE_@", d->screaming,
+               schemac_screaming(d->a, schemac_bare(d->ir, t->name)));
+}
+
+// Hand the branch's bytes to the caller and decode the branch it names. The
+// cursor goes back to the start of the value first, so the branch reparses it.
+static void emit_chooser(D *d, TypeId id, Str lv, const char *ind, Str chooser)
+{
+    Type *t    = ir_at(d->ir, id);
+    Str   deep = fmt(d, "$        ", str_from(ind), (Str){0});
+
+    sb_fmt(d->b, "%s{\n", ind);
+    sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
+    sb_fmt(d->b, "%s    struct %SRaw span = %S_raw(d);\n", ind, d->prefix, d->fn);
+    sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
+    sb_fmt(d->b, "%s    switch (%S(span)) {\n", ind, chooser);
+    for (int32_t i = 0; i < t->un.n; i++) {
+        sb_fmt(d->b, "%s    case %S%S_%S:\n", ind, d->tag,
+               schemac_screaming(d->a, schemac_bare(d->ir, t->name)),
+               schemac_screaming(d->a, t->un.variants[i].cname));
+        decode_branch(d, id, i, lv, deep.p);
+        sb_fmt(d->b, "%s        break;\n", ind);
+    }
+    sb_fmt(d->b, "%s    default: %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind,
+           d->mac, d->screaming);
+    sb_fmt(d->b, "%s    }\n%s}\n", ind, ind);
+}
+
+static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind);
+
 static void decode_union(D *d, TypeId id, Str lv, const char *ind)
+{
+    Type *t = ir_at(d->ir, id);
+
+    // A ranking is evidence, not proof, so let a caller who knows the answer
+    // say so outright. Where a rule proves the branch there is nothing to
+    // override, and no hook is emitted.
+    if (t->un.disc == DISC_BEST) {
+        Str chooser = chooser_name(d, t);
+        sb_fmt(d->b, "#ifdef %S\n", chooser);
+        emit_chooser(d, id, lv, ind, chooser);
+        sb_cstr(d->b, "#else\n");
+        decode_union_dispatch(d, id, lv, ind);
+        sb_cstr(d->b, "#endif\n");
+        return;
+    }
+
+    decode_union_dispatch(d, id, lv, ind);
+}
+
+static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
 
     if (t->un.disc == DISC_NONE) {
         // For inseparable branches, use caller dispatch or retain bytes for later
         // decoding.
-        Str chooser = fmt(d, "$_CHOOSE_@", d->screaming,
-                          schemac_screaming(d->a, schemac_bare(d->ir, t->name)));
+        Str chooser = chooser_name(d, t);
         Str deep = fmt(d, "$        ", str_from(ind), (Str){0});
 
         sb_fmt(d->b, "#ifdef %S\n", chooser);

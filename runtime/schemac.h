@@ -243,6 +243,11 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
                                         const char *const *keys,
                                         const uint32_t *lens, uint32_t n);
 //#end
+//#opt schemac__bits
+// How many of these bits are set, for ranking branches by the keys they
+// declare. No builtin: the generated header stays portable C.
+SCHEMAC__API uint32_t schemac__bits(uint64_t v);
+//#end
 //#opt schemac__enter
 // Leave the cursor on the value of `key`, so a peek reads that member instead
 // of the object holding it. Returns false, cursor unspecified, when the member

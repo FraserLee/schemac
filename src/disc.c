@@ -120,9 +120,9 @@ static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n,
     return true;
 }
 
-// Represent required and forbidden keys as masks; branches are separable when no object
-// satisfies both.
-static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
+// Represent each branch's required and undeclared keys as masks over the
+// branches' combined key universe. False when that universe exceeds 64 keys.
+static bool key_masks(Ir *ir, Type *u, const int32_t *group, int32_t n)
 {
     Str    *keys   = New(ir->a, Str, 64);
     int32_t n_keys = 0;
@@ -155,16 +155,42 @@ static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
         }
     }
 
+    u->un.keys   = keys;
+    u->un.n_keys = n_keys;
+    return true;
+}
+
+// Branches are separable when no object satisfies two of them: one requires a
+// key the other does not declare.
+static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
+{
+    if (!key_masks(ir, u, group, n)) return false;
+
     for (int32_t i = 0; i < n; i++)
         for (int32_t j = i + 1; j < n; j++) {
             Variant *a = &u->un.variants[group[i]];
             Variant *b = &u->un.variants[group[j]];
             if (!(a->need & b->deny) && !(b->need & a->deny)) return false;
         }
-
-    u->un.keys   = keys;
-    u->un.n_keys = n_keys;
     return true;
+}
+
+// Open branches deny nothing, so nothing above proves one. Rank them instead:
+// the branch declaring most of the keys present wins. Branches that declare
+// exactly the same keys tie whatever arrives, but they only make the inputs
+// that reach that tie undecidable, not every input, so one such pair is no
+// reason to give up on the rest. Give up only when they all match, which would
+// make every ranking a dead heat.
+static bool best_separates(Type *u, const int32_t *group, int32_t n)
+{
+    if (u->un.n_keys == 0) return false;
+    for (int32_t i = 0; i < n; i++)
+        for (int32_t j = i + 1; j < n; j++) {
+            Variant *a = &u->un.variants[group[i]];
+            Variant *b = &u->un.variants[group[j]];
+            if (a->need != b->need || a->deny != b->deny) return true;
+        }
+    return false;
 }
 
 // The type of a required object member, or NO_TYPE. An optional member decides
@@ -285,6 +311,9 @@ static void plan_union(Ir *ir, Type *u)
     // Alike at this level: look through each member they all require.
     for (int32_t f = 0; f < first->st.n; f++)
         if (plan_nested(ir, u, objs, n_objs, first->st.fields[f].json)) return;
+
+    // keys_separate left the masks behind; rank the branches with them.
+    if (best_separates(u, objs, n_objs)) { u->un.disc = DISC_BEST; return; }
 
     u->un.disc = DISC_NONE;
 }

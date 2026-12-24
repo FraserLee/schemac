@@ -704,6 +704,17 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
 }
 //#end
 
+//#opt schemac__bits
+SCHEMAC__API uint32_t schemac__bits(uint64_t v)
+{
+    v -= (v >> 1) & UINT64_C(0x5555555555555555);
+    v = (v & UINT64_C(0x3333333333333333)) +
+        ((v >> 2) & UINT64_C(0x3333333333333333));
+    v = (v + (v >> 4)) & UINT64_C(0x0f0f0f0f0f0f0f0f);
+    return (uint32_t)((v * UINT64_C(0x0101010101010101)) >> 56);
+}
+//#end
+
 //#opt schemac__enter
 SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
                                 uint32_t key_n)

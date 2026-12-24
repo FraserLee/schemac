@@ -59,6 +59,7 @@ typedef enum : uint8_t {
     DISC_TOKEN, // by the JSON token that opens the value
     DISC_TAG, // by a property holding a constant
     DISC_KEYS, // by which keys are present
+    DISC_BEST, // by which branch declares most of the keys present
     DISC_NONE, // not separable: the caller must dispatch
 } DiscKind;
 

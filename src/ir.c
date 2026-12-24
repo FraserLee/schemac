@@ -592,7 +592,7 @@ void ir_dump(Ir *ir, Sb *b)
             if (t->st.closed)   sb_cstr(b, "      <closed>\n");
             break;
         case T_UNION: {
-            static const char *how[] = {"token", "tag", "keys", "NONE"};
+            static const char *how[] = {"token", "tag", "keys", "best", "NONE"};
             sb_fmt(b, "      <by %s", how[t->un.disc]);
             if (t->un.nest_key.n) sb_fmt(b, " in %S", t->un.nest_key);
             if (t->un.disc_prop.n) sb_fmt(b, " %S", t->un.disc_prop);
@@ -602,7 +602,7 @@ void ir_dump(Ir *ir, Sb *b)
                 dump_ref(ir, b, t->un.variants[i].type);
                 for (int32_t v = 0; v < t->un.variants[i].n_disc; v++)
                     sb_fmt(b, "  \"%S\"", t->un.variants[i].disc_values[v]);
-                if (t->un.disc == DISC_KEYS)
+                if (t->un.disc == DISC_KEYS || t->un.disc == DISC_BEST)
                     for (int32_t k = 0; k < t->un.n_keys; k++) {
                         if (t->un.variants[i].need & (1ull << k))
                             sb_fmt(b, " +%S", t->un.keys[k]);

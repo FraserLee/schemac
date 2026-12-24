@@ -207,8 +207,10 @@ static void test_keys_with_subset_branch(Arena *a)
 
 static void test_ambiguous(Arena *a)
 {
-    // Base requires nothing the others do not, and declares nothing they lack,
-    // so a document with only `kind` satisfies both. Refuse rather than guess.
+    // Base requires nothing More does not, so a document with only `kind`
+    // satisfies both and nothing proves a branch. The keys still rank them:
+    // `extra` is evidence for More, and an object without it ties at decode
+    // time rather than making every object undecidable here.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"Base\":{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\"}},"
@@ -216,6 +218,24 @@ static void test_ambiguous(Arena *a)
         "  \"More\":{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\"},"
         "          \"extra\":{\"type\":\"string\"}},\"required\":[\"kind\"]},"
         "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/Base\"},{\"$ref\":\"#/$defs/More\"}]}"
+        "}}");
+    Type *u = by_name(&ir, "TU");
+    CHECK(u->un.disc == DISC_BEST);
+    // More declares `extra`; Base, being open, denies nothing but declares less.
+    CHECK(variant(u, "Base")->deny != variant(u, "More")->deny);
+}
+
+static void test_all_alike_is_undecidable(Arena *a)
+{
+    // Identical declared keys rank identically on every input, so there is no
+    // evidence to weigh at all.
+    Ir ir = lower_text(a,
+        "{\"$defs\":{"
+        "  \"P\":{\"type\":\"object\",\"properties\":{\"k\":{\"type\":\"string\"}},"
+        "       \"required\":[\"k\"]},"
+        "  \"Q\":{\"type\":\"object\",\"properties\":{\"k\":{\"type\":\"integer\"}},"
+        "       \"required\":[\"k\"]},"
+        "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/P\"},{\"$ref\":\"#/$defs/Q\"}]}"
         "}}");
     CHECK(by_name(&ir, "TU")->un.disc == DISC_NONE);
 }
@@ -272,6 +292,7 @@ int main(void)
     test_nesting_needs_a_required_member(&a);
     test_keys_with_subset_branch(&a);
     test_ambiguous(&a);
+    test_all_alike_is_undecidable(&a);
     test_explicit_discriminator_wins(&a);
     test_key_dispatch(&a);
 
