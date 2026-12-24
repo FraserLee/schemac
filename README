@@ -72,17 +72,15 @@ Decoding rewrites the buffer in place and allocates only from the arenas you
 pass, so the buffer must outlive every value read from it. Strings and base64
 are decoded where they sit; open objects kept for pass-through are copied.
 
-Failure goes through a hook rather than a return value nobody checks, and there
-is one for each direction, because they answer different questions:
+Failure goes through a hook, one per direction:
 
     void mcp_fail(const char *at, enum McpErr err);       // the peer's bytes
     void mcp_enc_fail(const char *what, enum McpErr err); // your own value
 
 `at` points into the input; `what` names the value that could not be written --
-"CallToolResultResponse_Result", "Tool.name", or the key that would have gone
-out twice. Neither may return normally: log, longjmp or abort. An encode checks
-your construction in every build, MCP_VALIDATE being a question about the peer
-and not about you.
+"Tool.name", or the key that would have gone out twice. Neither may return
+normally: log, longjmp or abort. An encode checks your construction in every
+build; MCP_VALIDATE is a question about the peer, not about you.
 
 Unions the document itself cannot separate are not guessed at. Name the branch
 as it is read, from context the document does not carry:
