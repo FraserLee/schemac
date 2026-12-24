@@ -11,7 +11,6 @@ compile-time options; read the top of it.
     -o <dir>      where to write
     -r <file>     another schema document, for its $id
     --dump-ir     print the lowered type table
-    --stats       report what a schema contains
 
 Using the output
 ----------------
@@ -55,49 +54,18 @@ make check.
 Performance
 -----------
 
-Apple M4 Pro, clang 17, CPU time, minimum over interleaved rounds.
+Decoding an MCP message into typed structs, Apple M4 Pro, clang 17: 0.17 us for
+a 222-byte request, 38 us for a 60 KB response. That is 2.8-3.9x faster than
+Ajv and the Rust jsonschema crate, the quickest validators measured, and they
+also need 1.5-58 ms to ingest the schema before the first document.
 
-Against JSON Schema libraries, which read a schema at runtime. Time per
-document, and the one-off cost of ingesting the schema:
-
-                        load      222 B    60 KB   produces
-    schemac                 0    0.17 us    38 us   typed structs
-    Ajv (Node)           58 ms   0.66 us   108 us   JS objects
-    jsonschema (Rust)    1.5 ms  0.67 us   126 us   serde DOM
-    valijson             0.7 ms  2.4 us    274 us   RapidJSON DOM
-    fastjsonschema       20 ms   3.4 us    277 us   Python dicts
-    RapidJSON SAX *          -   2.2 us    487 us   yes/no only
-    jsonschema (Python)  0.7 ms  48 us    2747 us   Python dicts
-
-2.8-3.9x faster than the best of them, and no schema to load at run time. But
-the lead is mostly in not building a generic DOM: given already-parsed data,
-Ajv and the Rust crate validate that 60 KB response in 3-5 us. The MCP schema
-uses no `pattern`, which we do not check, so skipped keywords do not explain
-the lead here. Unions do differ: we dispatch to one branch instead of
-evaluating every one.
-
-* RapidJSON supports only draft-04/05. On the MCP schema as published it
-records compile errors, and unless the caller checks for them it then accepts
-every document. Timed on an equivalent rewrite: `$defs` renamed to
-`definitions`, `const` written as a one-value `enum`, `$schema` removed.
-
-Against raw JSON parsers, which only parse. These are different documents from
-the table above -- a 225-byte request and a 64 KB response, where that table
-used a 222-byte one and a 60 KB one -- so the figures are not comparable across
-the two sections. A 225-byte message takes 170 ns and a 64 KB one 50 us, so 1.9-2.4x slower than yyjson and 1.9-2.4x slower than
-simdjson On-Demand filling comparable fields, and 3.3x faster than cJSON. The
-input is read twice -- a structural scan, then the parse -- which is what sizes
-arrays exactly and makes skipping a container a lookup. The scan is where the
-remaining time goes, and most of the gap to protobuf is the implementation
-rather than the format: on the small message yyjson fills a struct from JSON faster than
-protobuf decodes the binary equivalent.
-
-Against schema-to-code generators, same payloads, time per document: quicktype
-over cJSON takes 2.0 us and 242 us, Go encoding/json with hand-written structs
-1.4 us and 289 us, and Rust serde with hand-written structs 222 ns and 83 us --
-52 us if it skips capturing the embedded tool schemas, which we keep as raw
-spans. Protobuf C++ reads a binary equivalent in 106 ns and 12 us, checking no
-required members or constants.
+Most of that lead is in not building a generic DOM rather than in validating
+well: handed already-parsed data, both validate the same response in 3-5 us.
+Against parsers that only parse, a 64 KB message takes 1.9-2.4x longer than
+yyjson filling comparable fields, and a third as long as cJSON. The input is
+read twice -- a structural scan, then the parse -- which is what sizes arrays
+exactly and makes skipping a container a lookup instead of a walk. The scan is
+where most of the remaining time goes.
 
 MIT licensed; see LICENSE, and schemac.1 for the manual.
 
