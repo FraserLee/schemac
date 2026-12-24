@@ -397,11 +397,32 @@ static void test_bytes_roundtrip(void)
     }
 }
 
+// The limit is where it says it is: test_rejects takes it from above, this
+// from below, so neither an off-by-one nor a silently lowered cap passes.
+static void test_accepts_just_under_the_depth_limit(void)
+{
+    static char deep[2 * SCHEMAC_MAX_DEPTH + 8];
+    int         levels = SCHEMAC_MAX_DEPTH - 2;
+    for (int i = 0; i < levels; i++) deep[i] = '[';
+    deep[levels] = '1';
+    for (int i = 0; i < levels; i++) deep[levels + 1 + i] = ']';
+
+    struct SchemacArena perm    = schemac_arena(heap, sizeof heap);
+    struct SchemacArena scratch = schemac_arena(scratch_mem, sizeof scratch_mem);
+    struct Schemac__Dec d;
+    schemac_dec_init(&d, deep, strlen(deep), &perm, &scratch);
+    schemac_skip(&d);
+    schemac_dec_finish(&d);
+    CHECK(true); // reaching here without the hook firing is the assertion
+}
+
 static void test_rejects(void)
 {
     const char *bad[] = {
         "{\"a\":1,}", "[1,2,]", "01", "1.", "\"unterminated",
         "\"\\q\"", "\"\\ud83d\"", "{\"a\" 1}", "[1] [2]", "\"\xc0\x80\"",
+        "[1,,2]", "-", ".5", "1e", "\"\\u00\"", "\"\\udc00\"",
+        "\"raw\ncontrol\"", "\"\xc3\x28\"", "\"\xed\xa0\x80\"", "", "tru",
     };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         checks++;
@@ -454,6 +475,7 @@ int main(void)
     test_raw_splices_compacted();
     test_raw_validation();
     test_bytes_roundtrip();
+    test_accepts_just_under_the_depth_limit();
     test_rejects();
 
     return check_report();
