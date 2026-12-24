@@ -2,9 +2,21 @@
 
 #include <string.h>
 
+// Only external-linkage prototypes need C linkage.
+#define EXTERN_C_BEGIN "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
+#define EXTERN_C_END   "#ifdef __cplusplus\n}\n#endif\n"
+
 // Embed the standalone runtime sources.
 static const char values_h[] = {
 #embed "../runtime/values.h"
+    , 0
+};
+static const char err_h[] = {
+#embed "../runtime/err.h"
+    , 0
+};
+static const char hooks_h[] = {
+#embed "../runtime/hooks.h"
     , 0
 };
 static const char runtime_h[] = {
@@ -862,7 +874,6 @@ Str emit_header(Ir *ir, Arena *a)
         "     %S_DEFAULTS        arena and failure hooks; define in one unit\n"
         "     %S_MAX_DEPTH 512   maximum nesting depth\n"
         "*/\n"
-        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
         ,
         lower, SCHEMAC_VERSION, command,
         e.screaming, lower,
@@ -933,7 +944,12 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "#include <stddef.h>\n\n");
     for (int32_t i = 0; i < n_val; i++) opts[i].want = mid[i];
     emit_runtime(&e.b, values_h, &nm, opts, n_opt);
+    emit_runtime(&e.b, err_h, &nm, opts, 0);
+    sb_cstr(&e.b, "\n" EXTERN_C_BEGIN "\n");
     sb_str(&e.b, protos);
+    sb_ch(&e.b, '\n');
+    emit_runtime(&e.b, hooks_h, &nm, opts, 0);
+    sb_cstr(&e.b, "\n" EXTERN_C_END);
 
     sb_fmt(&e.b,
         "\n/* The runtime below is internal to whichever translation unit\n"
@@ -945,19 +961,10 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, values_h, &nm, opts, n_opt);
     emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
 
-    sb_fmt(&e.b,
-        "\n/* Like %S_fail, this hook must not return normally.\n"
-        "   `what` names the invalid value or key. */\n"
-        "void %S_enc_fail(const char *what, enum %SErr err);\n",
-        lower, lower, e.prefix);
-    sb_fmt(&e.b, "#ifndef %S_ENC_FAIL\n"
-                 "#  define %S_ENC_FAIL(what, err) %S_enc_fail((what), (err))\n"
-                 "#endif\n", e.mac, e.mac, lower);
-
     sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
-    sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n", e.screaming);
+    sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n" EXTERN_C_BEGIN, e.screaming);
     emit_runtime(&e.b, defaults_h, &nm, opts, 0);
-    sb_cstr(&e.b, "#endif\n\n");
+    sb_cstr(&e.b, "\n" EXTERN_C_END "#endif\n\n");
 
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n#ifndef %S_IMPLEMENTED\n"
                  "#define %S_IMPLEMENTED\n\n",
@@ -978,8 +985,7 @@ Str emit_header(Ir *ir, Arena *a)
         sb_fmt(&e.b, "#undef %S_POW10_EXACT_MAX\n"
                      "#undef %S_MANTISSA_EXACT_DIGITS\n",
                e.mac, e.mac);
-    sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n"
-                 "\n#ifdef __cplusplus\n}\n#endif\n",
+    sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n",
            e.mac, e.screaming);
 
     sb_cstr(&e.b,

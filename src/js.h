@@ -18,10 +18,6 @@
      JS_DEFAULTS        arena and failure hooks; define in one unit
      JS_MAX_DEPTH 512   maximum nesting depth
 */
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #ifndef SCHEMAC_JS_H
 #define SCHEMAC_JS_H
 
@@ -250,12 +246,42 @@ using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_Discriminato
 
 struct JsArena;
 
+enum JsErr {
+    JS_ERR_SYNTAX = 1,
+    JS_ERR_DEPTH,
+    JS_ERR_UTF8,
+    JS_ERR_TYPE,
+    JS_ERR_MISSING, // a required member was absent
+    JS_ERR_UNKNOWN, // an unknown member, where the schema closed the object
+    JS_ERR_ENUM,
+    JS_ERR_RANGE,
+    JS_ERR_AMBIGUOUS, // a union whose branch could not be determined
+    JS_ERR_SPACE, // the arena ran out
+    JS_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
+};
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 void js_decode_schema(char *buf, size_t n,
         struct JsArena *perm, struct JsArena *scratch,
         struct JsSchema *out);
 
 size_t js_encode_schema(const struct JsSchema *v, char *out,
         size_t cap);
+
+// Caller-supplied decode failure hook. Must longjmp or abort to stop decoding.
+// at identifies the failure location; encoding uses the separate hook below.
+void js_fail(const char *at, enum JsErr err);
+
+// Like js_fail, this hook must not return normally.
+// what names the invalid value or key.
+void js_enc_fail(const char *what, enum JsErr err);
+
+#ifdef __cplusplus
+}
+#endif
 
 /* The runtime below is internal to whichever translation unit
    implements this: the compiler sees it and the decoders as one
@@ -288,26 +314,11 @@ struct JsStr { char *p; uint32_t n; };
 #  define JS_MAX_DEPTH 512
 #endif
 
-enum JsErr {
-    JS_ERR_SYNTAX = 1,
-    JS_ERR_DEPTH,
-    JS_ERR_UTF8,
-    JS_ERR_TYPE,
-    JS_ERR_MISSING, // a required member was absent
-    JS_ERR_UNKNOWN, // an unknown member, where the schema closed the object
-    JS_ERR_ENUM,
-    JS_ERR_RANGE,
-    JS_ERR_AMBIGUOUS, // a union whose branch could not be determined
-    JS_ERR_SPACE, // the arena ran out
-    JS_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
-};
-
-// Caller-supplied decode failure hook. Must longjmp or abort to stop decoding.
-// at identifies the failure location; encoding uses the separate hook below.
-void js_fail(const char *at, enum JsErr err);
-
 #ifndef SCHEMAC__JS_FAIL
 #  define SCHEMAC__JS_FAIL(at, err) js_fail((at), (err))
+#endif
+#ifndef SCHEMAC__JS_ENC_FAIL
+#  define SCHEMAC__JS_ENC_FAIL(what, err) js_enc_fail((what), (err))
 #endif
 
 // --- memory ------------------------------------------------------------------
@@ -494,21 +505,21 @@ SCHEMAC__JS_API void schemac__js_enc_f64(struct Schemac__JsEnc *e, double v);
 // reject malformed JSON through the encoding failure hook.
 SCHEMAC__JS_API void schemac__js_enc_raw(struct Schemac__JsEnc *e, struct JsRaw r);
 
-/* Like js_fail, this hook must not return normally.
-   `what` names the invalid value or key. */
-void js_enc_fail(const char *what, enum JsErr err);
-#ifndef SCHEMAC__JS_ENC_FAIL
-#  define SCHEMAC__JS_ENC_FAIL(what, err) js_enc_fail((what), (err))
-#endif
-
 #endif // SCHEMAC_JS_H
 
 #ifdef JS_DEFAULTS
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 // Heap-backed arena and aborting failure hooks.
 // Blocks are linked through grow_ctx. Freeing resets the arena for reuse.
 struct JsArena js_heap(void);
 void js_heap_free(struct JsArena *a);
+
+#ifdef __cplusplus
+}
+#endif
 #endif
 
 #ifdef JS_IMPLEMENTATION
@@ -3529,10 +3540,6 @@ size_t js_encode_schema(const struct JsSchema *v, char *out,
 
 #endif // SCHEMAC__JS_IMPLEMENTED
 #endif // JS_IMPLEMENTATION
-
-#ifdef __cplusplus
-}
-#endif
 
 /* LICENCE
 

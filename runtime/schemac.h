@@ -11,6 +11,8 @@
 #include <string.h>
 
 #include "values.h"
+#include "err.h"
+#include "hooks.h"
 
 // Validation defaults off under NDEBUG. Define SCHEMAC_VALIDATE=1 for
 // untrusted input, or set it explicitly to override the default.
@@ -34,36 +36,12 @@
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-enum SchemacErr {
-    SCHEMAC_ERR_SYNTAX = 1,
-    SCHEMAC_ERR_DEPTH,
-    SCHEMAC_ERR_UTF8,
-    SCHEMAC_ERR_TYPE,
-    SCHEMAC_ERR_MISSING, // a required member was absent
-    SCHEMAC_ERR_UNKNOWN, // an unknown member, where the schema closed the object
-    SCHEMAC_ERR_ENUM,
-    SCHEMAC_ERR_RANGE,
-    SCHEMAC_ERR_AMBIGUOUS, // a union whose branch could not be determined
-    SCHEMAC_ERR_SPACE, // the arena ran out
-    SCHEMAC_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
-};
-
-// Caller-supplied decode failure hook. Must longjmp or abort to stop decoding.
-// at identifies the failure location; encoding uses the separate hook below.
-void schemac_fail(const char *at, enum SchemacErr err);
-
 #ifndef SCHEMAC__FAIL
 #  define SCHEMAC__FAIL(at, err) schemac_fail((at), (err))
 #endif
-//#opt schemac_enc_fail
-//# Standalone declaration; generated headers declare this hook separately.
-
-void schemac_enc_fail(const char *what, enum SchemacErr err);
-
 #ifndef SCHEMAC__ENC_FAIL
 #  define SCHEMAC__ENC_FAIL(what, err) schemac_enc_fail((what), (err))
 #endif
-//#end
 
 // --- memory ------------------------------------------------------------------
 
