@@ -81,7 +81,7 @@ gallery: $(GALLERY)
 H ?= build/examples/point.h
 .PHONY: types
 types: $(H)
-	@sed -n '/^\/\/ --- types/,/^\/\/ --- decode and encode/p' $(H)
+	@awk '/^\/\/ --- types/{p=1} /^\/\/ Runtime for generated/{p=0} p' $(H)
 
 build/examples/%.h: schemas/examples/%.json build/schemac
 	@mkdir -p build/examples
