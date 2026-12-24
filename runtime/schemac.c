@@ -651,13 +651,12 @@ SCHEMAC__API struct SchemacStr schemac__key(struct Schemac__Dec *d)
 SCHEMAC__API struct SchemacStr schemac__peek_tag(struct Schemac__Dec *d,
                                                 const char *key, uint32_t key_n)
 {
-    struct Schemac__Mark m = schemac__mark(d);
-    struct SchemacStr  found = {};
-
+    struct SchemacStr found = {};
     schemac__ws(d);
-    if (d->p >= d->end || *d->p != '{') { schemac__release(d, m); return found;
-    }
-    uint32_t n = schemac__count(d);
+    if (d->p >= d->end || *d->p != '{') return found;
+
+    struct Schemac__Mark m = schemac__mark(d);
+    uint32_t             n = schemac__count(d);
     d->p++;
     for (uint32_t i = 0; i < n; i++) {
         schemac__ws(d);
@@ -685,13 +684,15 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
                                         const char *const *keys,
                                         const uint32_t *lens, uint32_t n_keys)
 {
-    struct Schemac__Mark m = schemac__mark(d);
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '{') return 0;
+
+    // Once every key is found, the remaining members cannot change the result.
+    uint64_t all  = n_keys == 64 ? ~UINT64_C(0) : (UINT64_C(1) << n_keys) - 1;
     uint64_t seen = 0;
 
-    schemac__ws(d);
-    if (d->p >= d->end || *d->p != '{') { schemac__release(d, m); return 0;
-    }
-    uint32_t n = schemac__count(d);
+    struct Schemac__Mark m = schemac__mark(d);
+    uint32_t             n = schemac__count(d);
     d->p++;
     for (uint32_t i = 0; i < n; i++) {
         schemac__ws(d);
@@ -703,10 +704,6 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
                 seen |= UINT64_C(1) << j;
         schemac__skip(d);
         schemac__ws(d);
-
-        // All keys found; the remaining members cannot change the result.
-        uint64_t all = n_keys == 64 ? ~UINT64_C(0)
-                                    : (UINT64_C(1) << n_keys) - 1;
         if (seen == all) break;
         if (i + 1 < n) schemac__byte(d, ',');
     }
