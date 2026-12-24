@@ -128,6 +128,15 @@ int main(int argc, char **argv)
     Refs refs = refs_new(&a, 1 << 12);
     ir.source = path;
 
+    // The command is recorded in the header, so whoever finds it can regenerate
+    // it without guessing.
+    Sb cmd = sb_new(&a);
+    for (int i = 0; i < argc; i++) {
+        if (i) sb_ch(&cmd, ' ');
+        sb_cstr(&cmd, argv[i]);
+    }
+    ir.command = sb_done(&cmd, &a);
+
     // This schema is indexed first, so that where several documents declare
     // the same $dynamicAnchor -- every 2020-12 meta-schema declares "meta" --
     // a $dynamicRef resolves to this one's.

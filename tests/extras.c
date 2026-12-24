@@ -139,6 +139,17 @@ static int streq(ExStr s, const char *want)
     return s.n == strlen(want) && memcmp(s.p, want, s.n) == 0;
 }
 
+static void decode_wide_int(void)
+{
+    ExArena p2 = ex_arena(perm_mem, sizeof perm_mem);
+    ExArena s2 = ex_arena(scratch_mem, sizeof scratch_mem);
+    const char *text = "{\"narrow\":4294967297}";
+    size_t n = strlen(text);
+    memcpy(buf, text, n + 1);
+    ExNullPositions v = {0};
+    ex_decode_null_positions(buf, n, &p2, &s2, &v);
+}
+
 static void decode_short_tuple(void)
 {
     ExArena p2 = ex_arena(perm_mem, sizeof perm_mem);
@@ -233,8 +244,34 @@ static void test_null_is_a_branch(void)
     }
 }
 
+static void test_null_everywhere(void)
+{
+    // Only a member can carry nullability as a bit; an array item or a map
+    // value needs a tag, and both spellings have to work in all three.
+    LOAD("{\"member\":null,\"items\":[\"a\",null],\"vals\":{\"k\":null}}");
+
+    ExNullPositions v = {0};
+    ex_decode_null_positions(buf, len, &perm, &scratch, &v);
+    CHECK(EX_NULL_POSITIONS_HAS_MEMBER(v));
+    CHECK(EX_NULL_POSITIONS_NULL_MEMBER(v));
+    // The element union's own name depends on which identical shape was seen
+    // first, so check the behaviour: the two items took different branches.
+    CHECK(v.items.n == 2);
+    CHECK(v.items.v[0].kind != v.items.v[1].kind);
+    CHECK(v.vals.n == 1);
+}
+
+static void test_narrow_integer_does_not_wrap(void)
+{
+    // format: int32 is a promise about range; without a check the cast wraps.
+    REJECTS(decode_wide_int());
+    CHECK(last_err == EX_ERR_RANGE);
+}
+
 int main(void)
 {
+    test_null_everywhere();
+    test_narrow_integer_does_not_wrap();
     test_null_is_a_branch();
     test_tuple();
     test_pattern_properties();

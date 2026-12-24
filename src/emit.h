@@ -1,6 +1,9 @@
 #ifndef SCHEMAC_EMIT_H
 #define SCHEMAC_EMIT_H
 
+// Bumped by hand; recorded in every generated header.
+#define SCHEMAC_VERSION "0.1"
+
 #include "ir.h"
 
 // The whole module: declarations, and the implementation behind

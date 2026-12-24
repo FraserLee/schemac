@@ -427,6 +427,22 @@ static void lower_array(L *l, TypeId id, Json *node, Str path, Str base)
     t->arr.max_items = maxi && maxi->kind == JSON_NUM ? maxi->num.i : -1;
 }
 
+// A two-branch union of some type and null, on a member, is better spelled as
+// that type plus the member's null bit.
+static TypeId without_null(L *l, TypeId id)
+{
+    Type *t = ir_at(l->ir, id);
+    if (t->kind != T_UNION || t->un.n != 2 || t->name.n) return NO_TYPE;
+
+    TypeId other = NO_TYPE;
+    bool   saw_null = false;
+    for (int32_t i = 0; i < 2; i++) {
+        if (ir_at(l->ir, t->un.variants[i].type)->kind == T_NULL) saw_null = true;
+        else other = t->un.variants[i].type;
+    }
+    return saw_null ? other : NO_TYPE;
+}
+
 static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
 {
     // Scratch must be its own arena, not a copy of the persistent one: the
@@ -502,6 +518,13 @@ static void lower_object(L *l, TypeId id, Json *schema, Str path, Str base)
             .write_only   = flag_is_set(sub, S("writeOnly")),
             .default_json = dflt ? json_canonical(l->a, dflt) : (Str){0},
         };
+
+        TypeId bare = without_null(l, fields[i].type);
+        if (bare != NO_TYPE && !l->opts.null_as_absent) {
+            fields[i].type     = bare;
+            fields[i].nullable = true;
+            ir_at(l->ir, bare)->uses++;
+        }
     }
 
     // Two members can sanitise to the same identifier, so later collisions
@@ -594,7 +617,6 @@ static void lower_type_array(L *l, TypeId id, Json *node, const Json *types,
     int32_t  n  = 0;
     for (int32_t i = 0; i < types->arr.n; i++) {
         Str ty = types->arr.v[i].str;
-        if (str_eq(ty, S("null"))) continue; // nullability, not a variant
 
         Str    bpath = path_child(l, path, ty);
         TypeId bt    = ir_add(l->ir, T_RAW);
@@ -610,7 +632,8 @@ static void lower_type_array(L *l, TypeId id, Json *node, const Json *types,
             lower_array(l, bt, node, bpath, base);
         } else {
             TypeKind k;
-            if      (str_eq(ty, S("string")))  k = T_STR;
+            if      (str_eq(ty, S("null")))    k = T_NULL;
+            else if (str_eq(ty, S("string")))  k = T_STR;
             else if (str_eq(ty, S("integer"))) k = T_INT;
             else if (str_eq(ty, S("number")))  k = T_NUM;
             else if (str_eq(ty, S("boolean"))) k = T_BOOL;

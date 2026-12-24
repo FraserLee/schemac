@@ -165,7 +165,8 @@ typedef struct {
     int32_t   slot_cap;
 
     Str         prefix;
-    const char *source; // the schema it came from, for the header
+    const char *source; // the schema it came from
+    Str         command; // the argv that produced it, for the header
 } Ir;
 
 Ir      ir_new      (Arena *a, Str prefix, int32_t cap);

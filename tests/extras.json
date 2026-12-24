@@ -231,6 +231,40 @@
           }
         ]
       }
+    },
+    "NullPositions": {
+      "description": "type arrays naming null, where only a member can carry it as a bit.",
+      "type": "object",
+      "properties": {
+        "member": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "vals": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "narrow": {
+          "type": "integer",
+          "format": "int32"
+        }
+      }
     }
   }
 }

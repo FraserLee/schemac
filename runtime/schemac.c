@@ -353,8 +353,9 @@ static void schemac__scan_step(Schemac__Dec *d)
 SCHEMAC__API void schemac_dec_init(Schemac__Dec *d, char *buf, size_t n,
                    SchemacArena *perm, SchemacArena *scratch)
 {
-    // A container needs at least two bytes, so this bound cannot be exceeded.
-    uint32_t cap = (uint32_t)(n / 2 + 1);
+    // One slot per byte: a container costs at least its opening bracket, so a
+    // document cannot hold more containers than it has bytes.
+    uint32_t cap = (uint32_t)n + 1;
 
     *d = (Schemac__Dec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
@@ -1100,6 +1101,17 @@ SCHEMAC__API void schemac_enc_i64(Schemac__Enc *e, int64_t v)
 
 SCHEMAC__API void schemac_enc_f64(Schemac__Enc *e, double v)
 {
+    // JSON has no infinity or NaN, and decoding can produce one: 1e400 is
+    // syntactically fine and overflows. Encoding has to cope rather than spin,
+    // since the digit loops below never terminate on an infinity.
+    if (!(v > -DBL_MAX && v < DBL_MAX)) {
+#if SCHEMAC_VALIDATE
+        SCHEMAC__FAIL((const char *)0, SCHEMAC_ERR_RANGE);
+#endif
+        schemac_put(e, "null", 4);
+        return;
+    }
+
     // Integral values are the common case in practice and round-trip exactly.
     if (v == (double)(int64_t)v && v > -1e15 && v < 1e15) {
         schemac_enc_i64(e, (int64_t)v);

@@ -81,6 +81,8 @@ On-Demand filling comparable fields, and 2x faster than cJSON. The input is
 read twice -- a structural scan, then the parse -- which is what sizes arrays
 exactly and makes skipping a container a lookup.
 
+MIT licensed; see LICENSE, and schemac.1 for the manual.
+
 Layout
 ------
 

@@ -1,0 +1,163 @@
+.Dd December 24, 2026
+.Dt SCHEMAC 1
+.Os
+.Sh NAME
+.Nm schemac
+.Nd generate a C header from a JSON Schema
+.Sh SYNOPSIS
+.Nm
+.Op Fl p Ar prefix
+.Op Fl o Ar dir
+.Op Fl r Ar file
+.Op Fl -null-as-absent
+.Ar schema.json
+.Sh DESCRIPTION
+.Nm
+reads a JSON Schema and writes one C23 header holding structs for the types it
+describes, a decoder and an encoder.
+The header depends on nothing but
+.In stdint.h ,
+.In stddef.h
+and
+.In string.h ,
+and is generated with the command that produced it recorded at the top.
+.Pp
+Decoding rewrites the buffer it is given, unescaping strings and decoding
+base64 where they sit, and allocates only from two bump arenas the caller
+supplies.
+Strings point into that buffer, so it has to outlive every value read from it.
+Encoding is snprintf-style: it returns the length needed, writes only what
+fits, and never allocates.
+.Pp
+Schema constructs map onto C as follows.
+An object becomes a struct, with optional members tracked by a presence
+bitmask and named macros.
+.Ic anyOf
+and
+.Ic oneOf
+become a tagged union.
+An array becomes a slice;
+.Ic prefixItems
+becomes a tuple with a tail.
+.Ic additionalProperties
+with a schema becomes a typed map, and an object with no declared members
+becomes an undecoded span of the original bytes.
+A string
+.Ic enum
+becomes a C enum.
+.Pp
+Where a union's branches cannot be told apart from the document alone,
+.Nm
+does not guess: see
+.Sx GENERATED HEADER .
+.Sh OPTIONS
+.Bl -tag -width "--null-as-absent"
+.It Fl p Ar prefix
+Prefix for every generated symbol, and the name of the output file.
+Defaults to
+.Cm Schemac .
+.It Fl o Ar dir
+Directory to write
+.Pa <prefix>.h
+into.
+Defaults to the current directory.
+.It Fl r Ar file
+Load another schema document for its
+.Ic $id ,
+so that a
+.Ic $ref
+reaching outside this schema resolves against it.
+May be repeated.
+Nothing is fetched over the network.
+.It Fl -null-as-absent
+Decode JSON
+.Dv null
+as an absent member.
+Lossy where the two differ, as in RFC 7396 merge patch, so it is off by
+default.
+.It Fl -dump-ir
+Print the lowered type table and generate nothing.
+.It Fl -stats
+Report what the schema contains and generate nothing.
+.El
+.Sh GENERATED HEADER
+Define
+.Dv <PREFIX>_IMPLEMENTATION
+in exactly one translation unit before including the header.
+The header documents its own options; the ones that matter are
+.Dv <PREFIX>_VALIDATE ,
+which follows
+.Dv NDEBUG
+unless set and decides whether a decode checks what it is given,
+.Dv <PREFIX>_PRETTY ,
+which lays encoded output out over several lines instead of one, and
+.Dv <PREFIX>_DEFAULTS ,
+which supplies a heap-backed arena and a failure hook so that nothing has to be
+written by hand.
+.Pp
+Without
+.Dv <PREFIX>_DEFAULTS
+the caller defines
+.Fn <prefix>_fail "const char *at" "<Prefix>Err err" ,
+which generated code calls instead of returning errors.
+It must not return normally if the decode is to be abandoned.
+.Pp
+For a union whose branches the document does not separate, define
+.Fn <PREFIX>_CHOOSE_<UNION> "span"
+to name the branch as it is read, from context the document does not carry.
+Left undefined, the bytes are kept in an
+.Va undecided
+span to decode later.
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Generate and use a header for a schema:
+.Bd -literal -offset indent
+schemac -p Mcp -o src schema.json
+
+#define MCP_IMPLEMENTATION
+#define MCP_DEFAULTS
+#include "mcp.h"
+
+McpHeap heap = {0};
+McpArena perm = mcp_heap(&heap), scratch = mcp_heap(&heap);
+
+McpTool tool = {0};
+mcp_decode_tool(json, len, &perm, &scratch, &tool);
+if (MCP_TOOL_HAS_TITLE(tool)) use(tool.title);
+.Ed
+.Pp
+Resolve a schema whose references point at other documents:
+.Bd -literal -offset indent
+schemac -p Js -r meta/core.json -r meta/applicator.json schema.json
+.Ed
+.Sh STANDARDS
+JSON Schema 2020-12.
+Reference resolution follows
+.Rs
+.%R RFC 3986
+.Re
+and
+.Rs
+.%R RFC 6901
+.Re
+and documents are parsed per
+.Rs
+.%R RFC 8259
+.Re
+.Pp
+Keywords that constrain a value without changing its type are checked where
+that is cheap and ignored otherwise;
+.Ic pattern
+is not checked, for want of a regular expression engine.
+.Sh BUGS
+A value needing more than 17 significant digits decodes to within a few units
+in the last place rather than exactly.
+.Pp
+.Ic if ,
+.Ic then ,
+.Ic else
+and
+.Ic dependentSchemas
+cannot make a struct conditional, so their members join it as optional and the
+condition itself is not evaluated.

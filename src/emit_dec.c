@@ -46,12 +46,39 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s%S = %S_bool(d);\n", ind, lv, d->lower);
         return;
     case T_INT:
-    case T_NUM:
-        sb_fmt(d->b, "%s%S = (", ind, lv);
-        schemac_emit_ref(d->ir, d->b, id, d->prefix, ind);
-        sb_fmt(d->b, ")%S_%s(d);\n", d->lower,
-               t->kind == T_NUM ? "f64"
-               : (t->num.repr == NUM_U32 || t->num.repr == NUM_U64) ? "u64" : "i64");
+    case T_NUM: {
+        // A narrow format is a promise about range, and it has to be checked
+        // before the cast: afterwards the value has already wrapped.
+        bool narrow = t->kind == T_INT && t->num.repr != NUM_I64 &&
+                      t->num.repr != NUM_U64;
+        const char *reader = t->kind == T_NUM ? "f64"
+                           : (t->num.repr == NUM_U32 || t->num.repr == NUM_U64)
+                               ? "u64" : "i64";
+        if (narrow) {
+            bool is32 = t->num.repr == NUM_I32;
+            sb_fmt(d->b, "%s{\n", ind);
+            sb_fmt(d->b, "%s    %s wide = %S_%s(d);\n", ind,
+                   is32 ? "int64_t" : "uint64_t", d->lower, reader);
+            sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
+            if (is32)
+                sb_fmt(d->b, "%s    if (wide < INT32_MIN || wide > INT32_MAX)"
+                             " %S__FAIL(d->p, %S_ERR_RANGE);\n",
+                       ind, d->screaming, d->screaming);
+            else
+                sb_fmt(d->b, "%s    if (wide > UINT32_MAX)"
+                             " %S__FAIL(d->p, %S_ERR_RANGE);\n",
+                       ind, d->screaming, d->screaming);
+            sb_cstr(d->b, "#endif\n");
+            sb_fmt(d->b, "%s    %S = (", ind, lv);
+            schemac_emit_ref(d->ir, d->b, id, d->prefix, ind);
+            sb_cstr(d->b, ")wide;\n");
+            sb_fmt(d->b, "%s}\n", ind);
+        } else {
+            sb_fmt(d->b, "%s%S = (", ind, lv);
+            schemac_emit_ref(d->ir, d->b, id, d->prefix, ind);
+            sb_fmt(d->b, ")%S_%s(d);\n", d->lower, reader);
+        }
+
         if (t->num.has_min || t->num.has_max) {
             sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
             if (t->num.has_min)
@@ -63,6 +90,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             sb_cstr(d->b, "#endif\n");
         }
         return;
+    }
     case T_STR:
         sb_fmt(d->b, "%s%S = %S_str(d);\n", ind, lv, d->lower);
         return;
