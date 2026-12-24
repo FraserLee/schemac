@@ -113,7 +113,8 @@ schemac's decoder checks const, enum, bounds and required; protobuf-c checks
 nothing, so some of the difference above is work it does not do.
 
 The other comparable part is reaching those structs from JSON, which is what
-MCP speaks. On the 60 KB response above:
+MCP speaks. On the result object of the 60 KB response above, which is the
+part buf's conversion models:
 
     schemac, from JSON                     38 us
     protobuf-c, from wire bytes            98 us
