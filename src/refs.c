@@ -112,11 +112,8 @@ Str uri_resolve(Arena *a, Str base, Str ref)
     return str_cat(a, prefix, remove_dot_segments(a, merged));
 }
 
-// --- schema slots ------------------------------------------------------------
-//
-// Every keyword of an object whose value holds schemas. What a slot holds
-// travels with it, since a pointer token after a map or array keyword is a
-// key or an index rather than a keyword of its own.
+// Schema-valued keyword slots; map and array slots consume the next pointer token as a
+// key or index.
 
 typedef enum : uint8_t { AT_NONE, AT_SCHEMA, AT_ARRAY, AT_MAP, AT_DEPS } At;
 
@@ -234,8 +231,7 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
 
 void refs_index(Refs *r, struct JsSchema *root, Str base)
 {
-    // The document answers to its base whether or not it declares an $id, so
-    // that a same-document reference resolves without one.
+    // Register the base URI even without an explicit $id.
     record(r->ids, &r->n_ids, r->cap_ids, base, root);
     index_node(r, root, base);
 }
@@ -258,8 +254,7 @@ static Str unescape_token(Arena *a, Str tok)
     return sb_done(&b, a);
 }
 
-// The string the decoder handed back points into its own document, so `ref.p`
-// places the error without anything being threaded down to here.
+// ref.p points into its source document and supplies the diagnostic location.
 [[noreturn]] static void ref_die(Str ref, Sb *msg, Str note)
 {
     diag_die(diag_at(ref.p), msg, note);
@@ -282,9 +277,7 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
     Slot cur  = {.at = AT_SCHEMA, .v = root};
     Str  last = {0};
 
-    // RFC 6901: a pointer is a run of segments, each opened by a slash, and an
-    // empty one names the member whose key is the empty string. Dropping those
-    // instead would blame whichever later segment happened to fail.
+    // Preserve empty RFC 6901 segments: they address empty member names.
     for (ptrdiff_t i = 0; i < pointer.n;) {
         ptrdiff_t start = ++i;
         while (i < pointer.n && pointer.p[i] != '/') i++;
@@ -296,9 +289,7 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
 
         switch (cur.at) {
         case AT_NONE: break;
-        // Only some of the vocabulary holds schemas, so a segment here either
-        // names one of those and finds it absent, or names something a $ref
-        // was never going to reach through. The two read nothing alike.
+        // Distinguish absent schema keywords from keywords that cannot contain schemas.
         case AT_SCHEMA: {
             const struct JsSchema *at    = cur.v;
             Slot                   slot  = {0};
@@ -313,8 +304,7 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
                 }
             if (cur.at != AT_NONE) break;
 
-            // A keyword it knows but this schema does not carry is not a
-            // misspelling, so only the other case is worth a suggestion.
+            // Suggest corrections only for unknown keywords, not absent ones.
             if (!known && at->kind == JS_SCHEMA_OBJECT) {
                 cand = New(a, Str, N_SLOTS);
                 for (int k = 0; schema_slot(at->object, k, &slot); k++)
@@ -349,8 +339,7 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
             cur = (Slot){.at = AT_SCHEMA, .v = arr->v[idx]};
             break;
         }
-        // Keys are gathered only once the lookup has missed, since the hit
-        // is every other step of every $ref.
+        // Collect suggestion candidates only after lookup failure.
         case AT_MAP: {
             const struct JsProperties *m = cur.v;
             cur = (Slot){0};

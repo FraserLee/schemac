@@ -27,8 +27,7 @@ static void send(size_t n)
     fflush(stdout);
 }
 
-// Values decoded from a line point into it, so each reply has to be read
-// before the next one lands on top of it.
+// Consume each decoded reply before reusing its input buffer.
 static size_t receive(void)
 {
     assert(fgets(line, sizeof line, stdin));

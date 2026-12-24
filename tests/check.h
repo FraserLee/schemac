@@ -1,5 +1,4 @@
-// Shared by every test: a counted check, and the one-line result the Makefile
-// prints after the binary's name.
+// Shared check counter and result reporting.
 #ifndef SCHEMAC_TEST_CHECK_H
 #define SCHEMAC_TEST_CHECK_H
 

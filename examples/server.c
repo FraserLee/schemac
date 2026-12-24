@@ -36,8 +36,7 @@ static void reply_discover(struct McpRequestId id)
     struct McpDiscoverResultResponse res = {
         .id      = id,
         .jsonrpc = MCP_JSONRPC_N2_0,
-        // Zero is "nothing set" in every generated enum, so a required enum
-        // has to be named rather than left to default.
+        // Required enums need explicit values; zero means unset.
         .result  = {.resultType        = "complete",
                     .cacheScope        = MCP_CACHE_SCOPE_PRIVATE,
                     .supportedVersions = {versions, 1},
@@ -123,9 +122,7 @@ int main(void)
         if (!n) continue;
         line[n] = 0;
 
-        // One decode does the dispatch: the branches differ by their `method`
-        // const, so the request comes back in the right branch with its
-        // params typed. Anything else on the line matches no branch.
+        // Dispatch by method const and decode the selected branch parameters.
         struct McpArena         perm    = mcp_heap();
         struct McpArena         scratch = mcp_heap();
         struct McpClientRequest req     = {0};

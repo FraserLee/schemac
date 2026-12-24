@@ -1,17 +1,11 @@
 #!/bin/bash
-# Runs the reduced cases in tests/cases, one row of tests/cases/EXPECT at a
-# time. Each row names a schema, the outcome it must produce, and enough of the
-# evidence to recognise it; the row format is documented in EXPECT itself.
-#
-# Table-driven because that is the shape the corpus runs that found these cases
-# already had: a directory of one-bug schemas and a list of what each does. A
-# future run can drop its own reduced cases in beside these and write a row.
+# Run the schema cases defined in tests/cases/EXPECT.
 set -u
 
 gen=${1:?usage: tests/cases.sh <schemac> <cases-dir>}
 dir=${2:?usage: tests/cases.sh <schemac> <cases-dir>}
 driver=$(dirname "$0")/case_rt.c
-# Otherwise an unreadable table is a whole gallery that passes by not running.
+# Fail if the test table cannot be read.
 [ -r "$dir/EXPECT" ] || { echo "tests/cases.sh: cannot read $dir/EXPECT" >&2
                           exit 1; }
 
@@ -22,9 +16,7 @@ SAN=${SAN:--fsanitize=address,undefined -fno-omit-frame-pointer}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# The compile-only outcomes go through -fsyntax-only. Every one of them is a
-# diagnostic the front end raises, and a full codegen pass of a 70 KB header
-# for each of twenty-odd rows is time `make check` should not spend.
+# Compilation diagnostics need only -fsyntax-only.
 printf '#define SC_IMPLEMENTATION\n#define SC_DEFAULTS\n#include "sc.h"\n' \
     > "$work/tu.c"
 
@@ -41,8 +33,7 @@ bad() { # <what went wrong> [evidence]
 
 # --- the outcomes -------------------------------------------------------------
 
-# Generate, and report whether schemac accepted the schema. $msg is what it
-# said, $out holds the header if there is one.
+# Store generator output in $msg, status in $genrc and headers in $out.
 generate() {
     out=$work/$name
     rm -rf "$out"
@@ -56,18 +47,13 @@ compile() { # -> $ccout, and the status in $ccrc
     ccrc=$?
 }
 
-# Is <identifier> the name of something the type declarations declare? The
-# search is those declarations and not the whole header, because an identifier
-# reaches the rest of it as text too -- `bar` is also a JSON key the encoder
-# writes out -- and a row a renamed member would still satisfy pins nothing.
+# Search type declarations only; JSON keys elsewhere could match renamed members.
 declares() { # <identifier>
     sed -n '/^\/\/ --- types /,/^\/\/ --- decode /p' "$out/sc.h" |
         grep -qE "(^|[ *])$1 *([;:,=[]|$)"
 }
 
-# Decode the row's instance with the header's own entry point and re-encode it.
-# Which function that is comes out of the header rather than the row, so that a
-# renamed entry point is a gallery-wide change and not twenty table edits.
+# Discover the public decoder, decode the instance and re-encode it.
 roundtrip() { # <instance> -> $rtout, status in $rtrc
     local dec type
     dec=$(sed -n 's/^void \(sc_decode_[a-z0-9_]*\)(.*/\1/p' "$out/sc.h" |
@@ -110,8 +96,7 @@ while read -r want name detail; do
         bad "there is no such case"
         continue
     fi
-    # A row that pins behaviour known to be wrong reads the same to the script;
-    # the marker is for whoever has to decide what to do when the row fails.
+    # bug: marks a known defect without changing how the outcome is checked.
     want=${want#bug:}
 
     generate
@@ -189,7 +174,7 @@ while read -r want name detail; do
     esac
 done < "$dir/EXPECT"
 
-# A case nobody wrote a row for is a case nobody is testing.
+# Require an EXPECT row for every schema.
 for f in "$dir"/*.json; do
     name=$(basename "$f" .json)
     row="(no row) $name"

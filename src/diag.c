@@ -35,9 +35,7 @@ static bool starts_value(char c)
            c == 't' || c == 'f' || c == 'n' || c == '[' || c == '{';
 }
 
-// How far the token at `i` runs. A container is measured only to its line's
-// end: a caret under three megabytes of minified schema helps nobody, and one
-// line is the most that ever gets quoted.
+// Measure token length; limit containers to the current line.
 static ptrdiff_t token_len(Str t, ptrdiff_t i)
 {
     char c = t.p[i];
@@ -92,9 +90,8 @@ typedef struct {
     bool      value_slot;
 } Walk;
 
-// Reads `text` as far as `stop`, keeping the containers it is inside.
-// Anything it cannot read ends the walk: a decode that failed on malformed
-// input stopped in the same place, and guessing past it would invent a path.
+// Track containers through `stop`; stop at malformed input rather than inventing a
+// path.
 static Walk walk_to(Str text, ptrdiff_t stop)
 {
     Walk      w    = {.tok = -1};
@@ -128,8 +125,7 @@ static Walk walk_to(Str text, ptrdiff_t stop)
             i++;
         } else {
             ptrdiff_t n = token_len(text, i);
-            // A string where a key belongs names the member it opens; anything
-            // else is a value, and is what the caret falls back to.
+            // Record object keys; otherwise retain the value as the caret target.
             if (c == '"' && !want && w.depth && w.stack[w.depth - 1].object)
                 w.stack[w.depth - 1].key = (Str){text.p + i + 1, n - 2};
             else
@@ -141,11 +137,8 @@ static Walk walk_to(Str text, ptrdiff_t stop)
     }
     w.value_slot = want;
 
-    // A number is reported once it has been read, so an offset that lands on
-    // the bracket closing it is still about the number. A bracket with
-    // something else in front of it -- a comma, most often -- is itself the
-    // news, and so is a value the walk stopped at the start of. Anything else
-    // is punctuation, and the value before it is what to point at.
+    // A closing bracket after a number targets that number. Otherwise target the
+    // current token or preceding value for punctuation.
     if (w.tok < 0) {
         bool after = last >= 0 && last + last_n == stop;
         bool bound = i < text.n && (text.p[i] == '}' || text.p[i] == ']');
@@ -174,8 +167,7 @@ static Str pointer_of(const Walk *w)
     return sb_done(&b, arena);
 }
 
-// The members a message should name, innermost first. An array index is not
-// one, so a failure under allOf[2] answers to allOf.
+// Return enclosing member names, innermost first; omit array indices.
 static void keys_of(const Walk *w, Str *key, Str *parent)
 {
     for (int32_t i = w->depth - 1; i >= 0; i--) {
@@ -190,18 +182,14 @@ Where diag_at(const char *at)
 {
     const Doc *d = last_doc;
     while (d && !(at >= d->live.p && at <= d->live.p + d->live.n)) d = d->prev;
-    // A pointer no document backs: null, for a type the generator named itself
-    // instead of reading the name out of a document -- a root schema takes its
-    // name from its $id. There is nothing to place, so the message stands
-    // alone, and diag_warn's unpositioned warning arrives the same way.
+    // Generated names and unpositioned warnings have no source location.
     if (!d) return (Where){0};
 
     Str       t   = d->pristine;
     Walk      w   = walk_to(t, at - d->live.p);
     ptrdiff_t tok = w.tok >= 0 ? w.tok : at - d->live.p;
 
-    // The caret's line is the token's, not the offset's: a string can begin
-    // several lines earlier than the byte complained about.
+    // Use the token's starting line, which may precede the error offset.
     ptrdiff_t bol = tok, eol = tok;
     while (bol > 0 && t.p[bol - 1] != '\n') bol--;
     while (eol < t.n && t.p[eol] != '\n') eol++;
@@ -245,9 +233,7 @@ Str diag_text(Sb *b)
 
 enum { QUOTE = 78 }; // columns of the source line; a minified one is thousands
 
-// `kind` is what stands in front of the message: nothing for an error, so the
-// common case reads as the compiler's own, and "warning: " for the report the
-// run survives.
+// Prefix warnings with "warning: "; errors have no prefix.
 static void report(Where w, Str m, Str note, const char *kind)
 {
     if (w.file.n == 0) { // an arena pointer: nowhere to place, so say it plain
@@ -258,8 +244,7 @@ static void report(Where w, Str m, Str note, const char *kind)
     fprintf(stderr, "schemac: %.*s:%d:%td: %s%.*s\n", (int)w.file.n, w.file.p,
             w.line, w.span + 1, kind, (int)m.n, m.p);
 
-    // A window around the caret, since one line of a minified schema is the
-    // whole document.
+    // Limit minified source lines to a window around the caret.
     Str       line = w.line_text;
     ptrdiff_t from = 0;
     if (line.n > QUOTE && w.span > QUOTE / 2) from = w.span - QUOTE / 2;
@@ -271,8 +256,7 @@ static void report(Where w, Str m, Str note, const char *kind)
     if (to < line.n) fputs("...", stderr);
     fputc('\n', stderr);
 
-    // Tabs are copied through rather than counted, so the caret lands under
-    // the token whatever the reader's tab stops are.
+    // Preserve tabs so caret alignment follows the display tab stops.
     fputs("    ", stderr);
     if (from) fputs("   ", stderr);
     for (ptrdiff_t i = from; i < w.span; i++)
@@ -302,8 +286,7 @@ void diag_warn(Where w, Sb *msg, Str note)
 
 // --- suggestions -------------------------------------------------------------
 
-// Levenshtein over two rows. Names this long are not typos of one another, so
-// the limit doubles as the bound on the row.
+// Two-row Levenshtein distance with a bounded name length.
 static int32_t edit_distance(Str a, Str b)
 {
     enum { LIMIT = 64 };
@@ -337,8 +320,7 @@ Str diag_nearest(Str want, const Str *names, int32_t n)
         best   = names[i];
         best_d = d;
     }
-    // Within a third of the longer name: "Tool" for "Tools" is a slip, "Tool"
-    // for "Widget" is a different word and saying so would be noise.
+    // Suggest names within one third of the longer name length.
     ptrdiff_t len = want.n > best.n ? want.n : best.n;
     return best_d != INT32_MAX && best_d * 3 <= len ? best : (Str){0};
 }

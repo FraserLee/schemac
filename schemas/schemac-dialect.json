@@ -4,7 +4,7 @@
     "$dynamicAnchor": "meta",
 
     "title": "The dialect schemac compiles",
-    "$comment": "2020-12 plus the four extension keywords schemac reads. Declared here rather than in the vendored meta-schema so those files stay byte-identical to what json-schema.org publishes. This document is indexed first, so its $dynamicAnchor wins and every nested subschema position gets these keywords too.",
+    "$comment": "JSON Schema 2020-12 with four extensions. Indexed first so its $dynamicAnchor applies these extensions to nested subschemas.",
 
     "allOf": [{"$ref": "https://json-schema.org/draft/2020-12/schema"}],
     "type": ["object", "boolean"],
@@ -16,7 +16,7 @@
             "default": false
         },
         "discriminator": {
-            "$comment": "OpenAPI 3.0. Names the member that says which branch of a union this is. Written either as that member's name or as the full object.",
+            "$comment": "OpenAPI 3.0 union discriminator: a property name or discriminator object.",
             "anyOf": [
                 {"type": "string"},
                 {
@@ -33,12 +33,12 @@
             ]
         },
         "x-kubernetes-int-or-string": {
-            "$comment": "A CRD-derived schema marks an integer-or-string union with this rather than with anyOf.",
+            "$comment": "Kubernetes integer-or-string union.",
             "type": "boolean",
             "default": false
         },
         "x-kubernetes-preserve-unknown-fields": {
-            "$comment": "Keep undeclared members verbatim, the way additionalProperties: true would.",
+            "$comment": "Preserve undeclared members, as with additionalProperties: true.",
             "type": "boolean",
             "default": false
         }

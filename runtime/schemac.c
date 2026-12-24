@@ -3,13 +3,9 @@
 #include <float.h>
 
 // --- scan --------------------------------------------------------------------
-//
-// One resumable pass recording how many members each container holds, and
-// checking well-formedness on the way. It never writes to the buffer: a region
-// handed back as a raw span must still be the bytes that arrived.
+// Resumable, read-only scan for container counts and JSON validation.
 
-// Four hex digits, as \uXXXX spells a code unit. The caller has already
-// checked that four bytes are there.
+// Decode four hex digits; the caller checks that all four bytes exist.
 static uint32_t schemac__hex4(const char *p)
 {
     uint32_t v = 0;
@@ -37,14 +33,8 @@ static void schemac__scan_ws(struct Schemac__Dec *d)
     }
 }
 
-// Where a run of ordinary string content ends. The scan stops at a quote, a
-// backslash, a control character, or any byte with the high bit set, since
-// multi-byte UTF-8 needs checking that this does not do; decoding and skipping
-// stop only at a quote or a backslash, having nothing to validate.
-//
-// One masked compare finds all of them eight bytes at a time, and the result
-// names the stopping byte rather than the word it was found in -- otherwise the
-// caller walks that word again a byte at a time.
+// Find the first quote or backslash, eight bytes at a time when supported.
+// Validation also stops at control and non-ASCII bytes for further checks.
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
@@ -66,19 +56,16 @@ static inline const char *schemac__run_end(const char *p, const char *end,
 
         uint64_t stop = schemac__has_byte(v, '"') | schemac__has_byte(v, '\\');
         if (validating) {
-            // Below 0x20, and anything non-ASCII, both need looking at.
+            // Check control and non-ASCII bytes separately.
             stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
             stop |= v & SCHEMAC__HIGHS;
         }
-        // The has-byte trick can set a high bit from a borrow, but only above a
-        // true match, so the lowest one is exact.
+        // Borrow can mark bytes above a match; the lowest marked byte is exact.
         if (stop) return p + (__builtin_ctzll(stop) >> 3);
         p += 8;
     }
 #endif
-    // The last partial word, and the whole string where the word-at-a-time
-    // path is not available. Callers rely on the answer naming a byte that
-    // needs attention, so this cannot be left to them.
+    // Handle the remaining bytes, or the whole string on other platforms.
     while (p < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\') break;
@@ -89,9 +76,8 @@ static inline const char *schemac__run_end(const char *p, const char *end,
 }
 
 
-// The byte after an escape sequence, its form checked. `p` is at the byte
-// after the backslash. A surrogate pair is one sequence: its low half is
-// checked here rather than left for a second visit to rediscover.
+// Validate an escape, including any surrogate pair, and return its end.
+// p starts immediately after the backslash.
 static char *schemac__esc_end(char *p, char *end)
 {
     if (p >= end) {
@@ -136,9 +122,7 @@ static char *schemac__esc_end(char *p, char *end)
 #endif
 }
 
-// The byte after one UTF-8 sequence. Reached only for a byte that stopped a
-// validating run: a control character, which JSON forbids unescaped, or the
-// lead byte of a multi-byte sequence, which has to be checked whole.
+// Validate one UTF-8 sequence; reject unescaped control bytes.
 static char *schemac__utf8_end(char *p, char *end)
 {
 #if SCHEMAC_VALIDATE
@@ -181,11 +165,8 @@ static char *schemac__utf8_end(char *p, char *end)
 #endif
 }
 
-// One string, as it stands in the input: escapes and UTF-8 checked, nothing
-// written. Every pass that crosses a string goes through here, so a string is
-// held to the same rules whichever pass reaches it first. `escaped` reports
-// whether an escape was crossed, which a caller would otherwise rediscover by
-// searching the bytes this just walked.
+// Scan a string without writing. Validate escapes and UTF-8 when enabled;
+// report whether the string contains an escape.
 static char *schemac__str_end(char *p, char *end, bool *escaped)
 {
     if (p >= end || *p != '"') {
@@ -207,8 +188,7 @@ static char *schemac__str_end(char *p, char *end, bool *escaped)
     return end;
 }
 
-// The end of a JSON number, held to the grammar: no leading zero, no bare
-// point, an exponent with at least one digit.
+// Validate JSON number syntax and return its end.
 static char *schemac__num_end(char *p, char *end)
 {
     if (p < end && *p == '-') p++;
@@ -254,7 +234,6 @@ static char *schemac__num_end(char *p, char *end)
     return p;
 }
 
-// One of the three bare words, checked.
 static char *schemac__lit_end(char *p, char *end, const char *lit, size_t n)
 {
 #if SCHEMAC_VALIDATE
@@ -269,24 +248,11 @@ static char *schemac__lit_end(char *p, char *end, const char *lit, size_t n)
     return p + n;
 }
 
-// Both of the scan's tables are sized by what it finds rather than by the
-// length of the document: a 60 KB message holding 622 containers nested four
-// deep wants 7 KB of counts and 32 bytes of open containers, where reserving a
-// count per byte and a level per SCHEMAC_MAX_DEPTH wanted 700 KB and 4,608.
-//
-// Doubling copies, because the arena cannot resize in place and the entries
-// have to stay contiguous for a cursor to walk. Every read goes through the
-// pointer in d, so moving a table is invisible to the scan in progress.
-//
-// A bump arena cannot reclaim what it hands out, so each generation before the
-// last is stranded -- 12,096 bytes of the 24,384 of counts that message
-// reserves. That is deliberate, not a leak: the alternative is a pre-pass over
-// the document to count containers before reserving for them, and it buys
-// 12 KB against the 700 KB the per-byte reservation cost.
+// Grow scanner tables geometrically in the arena. Old storage remains until
+// arena reset; all reads use the current pointers in d.
 #define SCHEMAC__SEED 16 // enough for ordinary traffic to never grow at all
 
-// `have` is both the table's length and its old capacity, because a table only
-// grows at the moment those meet.
+// Tables grow only when length equals capacity.
 static void *schemac__regrow(struct SchemacArena *a, const void *old,
                              size_t size, size_t align, uint32_t have,
                              uint32_t want)
@@ -296,7 +262,7 @@ static void *schemac__regrow(struct SchemacArena *a, const void *old,
     return p;
 }
 
-// Cast like SCHEMAC__NEW, because a generated header also compiles as C++.
+// Explicit cast for generated C++ headers.
 #define SCHEMAC__REGROW(a, T, p, have, want)                                   \
     ((T *)schemac__regrow((a), (p), sizeof(T), alignof(T), (have), (want)))
 
@@ -401,17 +367,13 @@ static void schemac__scan_step(struct Schemac__Dec *d)
 SCHEMAC__API void schemac_dec_init(struct Schemac__Dec *d, char *buf, size_t n,
                    struct SchemacArena *perm, struct SchemacArena *scratch)
 {
-    // The count table starts empty and grows as containers are found, so a
-    // document with none reserves none.
     *d = (struct Schemac__Dec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
         .scan_p = buf,
     };
 }
 
-// Scans the container at the cursor and nothing else: a fresh scan starting
-// there, run until that container closes. Everything nested inside is recorded
-// on the way, so one scan answers for a whole subtree.
+// Scan the current container and record all nested containers.
 static void schemac__scan_here(struct Schemac__Dec *d)
 {
     d->scan_p     = d->p;
@@ -420,15 +382,12 @@ static void schemac__scan_here(struct Schemac__Dec *d)
     while (!d->scan_done) schemac__scan_step(d);
 }
 
-// The entry for the container at the cursor, with the scan driven far enough
-// to have closed it. Both the member count and the extent come from here, so
-// skipping a container costs a lookup rather than another walk over its bytes.
+// Return the current container's count and extent, scanning if needed.
 static struct Schemac__Count *schemac__container_at_cursor(struct Schemac__Dec *d)
 {
     uint32_t want = (uint32_t)(d->p - d->base);
 
-    // The cursor only moves forward, so entries an earlier scan recorded and
-    // the parse then skipped past are simply stepped over.
+    // Skip entries preceding the parse cursor.
     while (d->count_at < d->count_n && d->counts[d->count_at].at < want)
         d->count_at++;
     if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
@@ -452,10 +411,7 @@ SCHEMAC__API uint32_t schemac_count(struct Schemac__Dec *d)
     return c ? c->n : 0;
 }
 
-// The parse reads every byte it is given, and the scan only ever runs ahead of
-// it, over a container the parse is about to enter or step over -- so by the
-// time the parse is done the whole document has been checked except whatever
-// follows it.
+// Parsing and scanning validated the value; check for trailing data.
 SCHEMAC__API void schemac_dec_finish(struct Schemac__Dec *d)
 {
 #if SCHEMAC_VALIDATE
@@ -489,11 +445,7 @@ static char *schemac__utf8_put(char *w, uint32_t cp)
 
 static bool schemac__skip_string(struct Schemac__Dec *d);
 
-// A string inside a kept region, where unescaping over the input would destroy
-// bytes the caller still means to echo. The quoted text is copied to perm --
-// the value outlives the decode -- and unescaped there by schemac_str itself,
-// so the escape rules stay in one place. schemac_key does the same for the one
-// key in a thousand that carries an escape.
+// Copy a preserved string to perm, then unescape it with the shared decoder.
 static struct SchemacStr schemac__str_kept(struct Schemac__Dec *d)
 {
     char *start = d->p;
@@ -519,8 +471,7 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
     char *end = d->end; // nothing below moves it, and the scan reads it often
     char *start = d->p, *w = d->p, *r = d->p;
     while (1) {
-        // Clean runs are the overwhelming majority, so move them in one go and
-        // only decode at a backslash.
+        // Copy unescaped runs in bulk.
         char *run = r;
         while ((r = (char *)schemac__run_end(r, end, SCHEMAC_VALIDATE)) < end) {
             unsigned char c = (unsigned char)*r;
@@ -558,12 +509,7 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
             }
             uint32_t cp = schemac__hex4(r);
             r += 4;
-            // The one escape left undecoded. A NUL in the middle of the bytes
-            // would end the string early for every reader of it, so these six
-            // characters stay as they arrived and pass back out unchanged --
-            // which round-trips, where truncating or rejecting would not.
-            // \u0000 is the only way a JSON string can hold U+0000 at all: a
-            // raw control byte is invalid and refused above.
+            // Preserve \u0000 as six bytes so C strings round-trip without truncation.
             if (cp == 0) {
                 memcpy(w, r - 6, 6); // w is at or before the backslash
                 w += 6;
@@ -601,10 +547,7 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
 
 // --- scalars -----------------------------------------------------------------
 
-// After its sign, a JSON number starts with a digit, and a leading zero stands
-// alone. Neither is enforced by what the readers below accept -- ".5" would
-// read as 5 and "01" as 1 -- so it is enforced here, where the walk is the
-// only pass over the number.
+// Reject a missing first digit or a leading zero before scalar conversion.
 static inline void schemac__number_head(struct Schemac__Dec *d)
 {
 #if SCHEMAC_VALIDATE
@@ -638,9 +581,7 @@ SCHEMAC__API int64_t schemac_i64(struct Schemac__Dec *d)
         u = u * 10 + digit;
     }
 
-    // The negative limit has no positive counterpart, so the magnitude is
-    // checked as unsigned and converted by complement rather than by negating a
-    // value that cannot be represented.
+    // Check the magnitude as unsigned: INT64_MIN has no signed positive value.
     uint64_t limit = neg ? (uint64_t)INT64_MAX + 1 : (uint64_t)INT64_MAX;
 #if SCHEMAC_VALIDATE
     if (over || u > limit) {
@@ -682,15 +623,13 @@ SCHEMAC__API uint64_t schemac_u64(struct Schemac__Dec *d)
 //#end
 
 //#opt schemac_f64
-// Powers of ten that a double holds exactly. Within this range a single
-// multiply or divide is correctly rounded, so the result is bit-exact.
+// Exact powers of ten for single-rounding conversion.
 static const double schemac__pow10_exact[] = {
     1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
-// Macros, not enum constants: a generated header #undefs these on its way
-// out, and an enum constant cannot be undefined.
+// Macros allow generated headers to #undef these names.
 #define SCHEMAC__POW10_EXACT_MAX       22
 #define SCHEMAC__MANTISSA_EXACT_DIGITS 19
 
@@ -706,9 +645,7 @@ SCHEMAC__API double schemac_f64(struct Schemac__Dec *d)
         d->p++;
     }
 
-    // The mantissa is accumulated as an integer; digits past what a uint64 can
-    // hold only move the exponent, since they cannot change the value by more
-    // than the rounding already applied.
+    // Accumulate the mantissa in uint64; excess digits adjust the exponent.
     schemac__number_head(d);
     uint64_t mant = 0;
     int      digits = 0, exp = 0;
@@ -757,8 +694,7 @@ SCHEMAC__API double schemac_f64(struct Schemac__Dec *d)
 #endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-            // Clamped rather than accumulated: an exponent this large already
-            // decides the answer, and overflowing the counter is undefined.
+            // Clamp the exponent to avoid integer overflow.
             if (e < 100000) e = e * 10 + (*d->p - '0');
             d->p++;
         }
@@ -770,7 +706,6 @@ SCHEMAC__API double schemac_f64(struct Schemac__Dec *d)
     double v;
     if (exp >= -SCHEMAC__POW10_EXACT_MAX && exp <= SCHEMAC__POW10_EXACT_MAX &&
         mant <= (UINT64_C(1) << 53)) {
-        // One rounding, so this is the correctly rounded result.
         v = exp >= 0 ? (double)mant * schemac__pow10_exact[exp]
                      : (double)mant / schemac__pow10_exact[-exp];
     } else if (exp > 308 + SCHEMAC__MANTISSA_EXACT_DIGITS) {
@@ -778,9 +713,7 @@ SCHEMAC__API double schemac_f64(struct Schemac__Dec *d)
     } else if (exp < -340 - SCHEMAC__MANTISSA_EXACT_DIGITS) {
         v = 0.0;
     } else {
-        // Outside the exact range the scaling is done in the largest exact
-        // steps available, which keeps the error to a small number of ulp
-        // rather than compounding it digit by digit.
+        // Scale in exact-power steps to limit rounding error.
         v = (double)mant;
         int e = exp;
         while (e > 0) {
@@ -829,11 +762,7 @@ SCHEMAC__API void schemac_null(struct Schemac__Dec *d)
 
 // --- spans -------------------------------------------------------------------
 
-// Walks a string without writing. The region may yet be handed back as a raw
-// span, so skipping must leave the bytes as they arrived -- keys included.
-//
-// Reports whether it crossed an escape, which a caller would otherwise
-// rediscover by searching the bytes this just walked.
+// Scan without modifying raw bytes; report whether an escape was present.
 static bool schemac__skip_string(struct Schemac__Dec *d)
 {
     bool escaped = false;
@@ -853,8 +782,6 @@ SCHEMAC__API void schemac_skip(struct Schemac__Dec *d)
     switch (*d->p) {
     case '{':
     case '[': {
-        // The scanner recorded where this container ends, so there is nothing
-        // to rediscover.
         struct Schemac__Count *c = schemac__container_at_cursor(d);
         if (c) d->p = d->base + c->end;
         return;
@@ -877,8 +804,7 @@ SCHEMAC__API struct SchemacStr schemac_key(struct Schemac__Dec *d)
 
     if (!escaped) return (struct SchemacStr){body, n};
 
-    // Rare path: unescape a scratch copy, so the escape rules stay in one
-    // place and the input is still untouched.
+    // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__NEW(d->scratch, char, n + 2);
     memcpy(copy, start, n + 2);
     struct Schemac__Dec tmp = *d;
@@ -945,8 +871,7 @@ SCHEMAC__API uint64_t schemac_peek_keys(struct Schemac__Dec *d,
         schemac_skip(d);
         schemac_ws(d);
 
-        // Every key is accounted for; the rest cannot change the answer, and
-        // the cursor is restored either way.
+        // All keys found; the remaining members cannot change the result.
         uint64_t all = n_keys == 64 ? ~UINT64_C(0)
                                     : (UINT64_C(1) << n_keys) - 1;
         if (seen == all) break;
@@ -986,9 +911,7 @@ SCHEMAC__API struct SchemacBytes schemac_bytes(struct Schemac__Dec *d)
     schemac_ws(d);
     schemac_byte(d, '"');
 
-    // RFC 4648: four characters become three bytes, so the decode fits inside
-    // the text it came from -- except inside a kept region, where those bytes
-    // have to survive as they arrived and the decode goes to perm instead.
+    // Base64 decoding fits in place; preserved regions decode into perm.
     unsigned char *w = (unsigned char *)d->p;
     const char    *r = d->p;
     uint32_t       acc = 0;
@@ -1080,8 +1003,7 @@ SCHEMAC__API void schemac_enc_open(struct Schemac__Enc *e, char open)
     schemac_putc(e, ' ');
 }
 
-// Leading separator: the first member gets none, the rest start their line
-// with one, so every member reads the same way down the column.
+// Prefix each member after the first with a separator.
 SCHEMAC__API void schemac_enc_next(struct Schemac__Enc *e, int first)
 {
     if (first) return;
@@ -1103,10 +1025,8 @@ SCHEMAC__API void schemac_enc_colon(struct Schemac__Enc *e)
 
 #endif
 
-// \u0000 reaches here as its six literal bytes, having been the one escape the
-// decoder left alone, and goes back out as those six. Called with s[0] == '\\\\',
-// so on a NUL-terminated string the comparisons stop at the terminator of
-// their own accord; a counted one has to bound itself first.
+// Recognize the preserved six-byte \u0000 escape. s starts at a backslash.
+// Counted strings need a length check; C strings stop at their terminator.
 static int schemac__nul_escape(const char *s)
 {
     return s[1] == 'u' && s[2] == '0' && s[3] == '0' && s[4] == '0' &&
@@ -1159,8 +1079,7 @@ SCHEMAC__API void schemac_enc_chars(struct Schemac__Enc *e, const char *s, size_
 SCHEMAC__API void schemac_enc_str(struct Schemac__Enc *e, struct SchemacStr s)
 { schemac_enc_chars(e, s.p, s.n); }
 
-// The escape scan was already looking for the control range, quote and
-// backslash, so it stops at the terminator without a pass to find it first.
+// The escape scan also finds the NUL terminator.
 SCHEMAC__API void schemac_enc_cstr(struct Schemac__Enc *e, const char *s)
 {
     schemac_putc(e, '"');
@@ -1203,16 +1122,14 @@ SCHEMAC__API void schemac_enc_i64(struct Schemac__Enc *e, int64_t v)
 //#opt schemac_enc_f64
 SCHEMAC__API void schemac_enc_f64(struct Schemac__Enc *e, double v)
 {
-    // JSON has no infinity or NaN, and decoding can produce one: 1e400 is
-    // syntactically fine and overflows. Encoding has to cope rather than spin,
-    // since the digit loops below never terminate on an infinity.
+    // Reject nonfinite values: JSON cannot encode them.
     if (!(v > -DBL_MAX && v < DBL_MAX)) {
         SCHEMAC__ENC_FAIL("an infinity or a NaN", SCHEMAC_ERR_RANGE);
         schemac_put(e, "null", 4);
         return;
     }
 
-    // Integral values are the common case in practice and round-trip exactly.
+    // Encode integral values exactly.
     if (v == (double)(int64_t)v && v > -1e15 && v < 1e15) {
         schemac_enc_i64(e, (int64_t)v);
         return;
@@ -1271,16 +1188,11 @@ SCHEMAC__API void schemac_enc_bytes(struct Schemac__Enc *e, struct SchemacBytes 
 
 //#opt schemac_enc_raw
 #if SCHEMAC_VALIDATE
-// Structural check for a span nobody decoded. It needs no counts and has no
-// arena to keep a stack in, so the nesting rides in two words: one bit per
-// level for object-or-array, one for whether that level has a member yet. 64
-// levels is far past anything a hand-built span should reach.
+// Validate raw JSON with two 64-bit nesting masks: container type and
+// whether each container has a member. Maximum depth is 64.
 static void schemac__check_span(struct SchemacRaw r)
 {
-    // No bytes is not a well-formed value, and the span of a member left unset
-    // is a null pointer, which may not have even a zero added to it. Reported
-    // as what it is -- a value of the caller's that cannot be written -- since
-    // there is no position in it to point at.
+    // Reject empty spans before pointer arithmetic on a possibly null p.
     if (!r.n) {
         SCHEMAC__ENC_FAIL("a raw span", SCHEMAC_ERR_SYNTAX);
         return;
@@ -1381,8 +1293,7 @@ SCHEMAC__API void schemac_enc_raw(struct Schemac__Enc *e, struct SchemacRaw r)
     schemac__check_span(r);
 #endif
 
-    // Dropping insignificant whitespace keeps a spliced span from carrying a
-    // newline into a line-delimited transport.
+    // Remove whitespace so raw spans cannot break line-delimited output.
     int in_string = 0;
     for (uint32_t i = 0; i < r.n; i++) {
         char c = r.p[i];
@@ -1411,9 +1322,7 @@ SCHEMAC__API void schemac_enc_raw_except(struct Schemac__Enc *e,
                                           const uint32_t *lens,
                                           uint32_t n_skip, int *first)
 {
-    // Nothing kept, so nothing to merge back. Worth saying before `end` is
-    // formed: a struct built by hand leaves this span null, and a null pointer
-    // may not have even a zero added to it.
+    // An empty span needs no merge; avoid arithmetic on a null pointer.
     if (!r.n) return;
     const char *p = r.p, *end = r.p + r.n;
 

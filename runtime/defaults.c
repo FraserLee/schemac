@@ -4,10 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-// Blocks are chained, never moved: decoded values point into them. The head of
-// the chain is the arena's grow_ctx, which is what lets an arena be the whole
-// of the heap: a null one is an empty chain, so the zero this returns is also
-// the initialised state.
+// grow_ctx heads the block chain. Blocks never move; decoded values reference them.
 struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
 
 static int schemac__heap_grow(struct SchemacArena *a, size_t need)
@@ -48,12 +45,8 @@ void schemac_fail(const char *at, enum SchemacErr err)
     abort();
 }
 
-// Four codes reach here and no more, so they are spelled out: a number to look
-// up is the wrong answer to "which value, and what was wrong with it".
 void schemac_enc_fail(const char *what, enum SchemacErr err)
 {
-    // No continuation line: the prefix rewrite changes every name's width and
-    // would leave an aligned one ragged in the generated header.
     const char *why = "nothing set";
     if (err == SCHEMAC_ERR_DUPLICATE)   why = "would be written twice";
     else if (err == SCHEMAC_ERR_RANGE)  why = "JSON cannot spell it";

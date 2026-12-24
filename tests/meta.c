@@ -1,6 +1,4 @@
-// The generator against the schema that describes schemas: $id with relative
-// $ref across seven documents, $dynamicRef, deep recursion, and a type array
-// naming "object". If this decodes a real schema, the reference machinery works.
+// Test meta-schema decoding: cross-document refs, dynamic refs and recursion.
 #define JS_IMPLEMENTATION
 #include "js.h"
 
@@ -71,8 +69,7 @@ int main(void)
         CHECK(s.kind == JS_SCHEMA_OBJECT);
     }
 
-    // The meta-schema describing itself, which is the real test: every
-    // reference, anchor and recursion exercised at once.
+    // Decode the meta-schema itself to exercise references, anchors and recursion.
     {
         FILE *f = fopen("schemas/json-schema-2020-12/schema.json", "rb");
         if (!f) {

@@ -1,8 +1,5 @@
-// Resolving an ambiguous union while it is read, from context the document
-// does not carry: here, which request this response answers.
-//
-// The macro is defined before the header, so it names a function declared
-// here and defined below, where the branch constants are in scope.
+// Select ambiguous response branches using the pending request.
+// Declare the callback before the header; define it after the branch constants.
 int choose_server_result(const char *span, unsigned n);
 #define MCP_CHOOSE_SERVER_RESULT(span) choose_server_result((span).p, (span).n)
 
@@ -44,8 +41,7 @@ static struct McpServerResult decode(const char *msg)
 
 int main(void)
 {
-    // ServerResult is one of the unions nothing in the document separates: its
-    // base branch accepts anything its siblings do.
+    // ServerResult is ambiguous: its base branch accepts all sibling values.
     {
         pending_was_call_tool = 1;
         struct McpServerResult r =

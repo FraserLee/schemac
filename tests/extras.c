@@ -1,6 +1,4 @@
-// Paths the MCP spec has no example of: a typed additionalProperties beside
-// declared members, schema bounds, explicit integer widths, and a member that
-// can be absent or null.
+// Test typed extras, bounds, integer widths and nullable optional members.
 #define EX_IMPLEMENTATION
 #include "ex.h"
 
@@ -25,7 +23,7 @@ void ex_fail(const char *at, enum ExErr err)
     abort();
 }
 
-// The encode direction reports a name, not a buffer position.
+// Encoding errors identify the value by name.
 void ex_enc_fail(const char *what, enum ExErr err)
 {
     last_what = what;
@@ -243,16 +241,15 @@ static void test_null_is_a_branch(void)
 
 static void test_null_everywhere(void)
 {
-    // Only a member can carry nullability as a bit; an array item or a map
-    // value needs a tag, and both spellings have to work in all three.
+    // Nullable members use presence bits; array items and map values need tags.
+    // Test both nullable spellings in each context.
     LOAD("{\"member\":null,\"items\":[\"a\",null],\"vals\":{\"k\":null}}");
 
     struct ExNullPositions v = {0};
     ex_decode_null_positions(buf, len, &perm, &scratch, &v);
     CHECK(!v.member);
     CHECK(v.is_null.member);
-    // The element union's own name depends on which identical shape was seen
-    // first, so check the behaviour: the two items took different branches.
+    // Deduplication can change the type name; check the selected branches.
     CHECK(v.items.n == 2);
     CHECK(v.items.v[0].kind != v.items.v[1].kind);
     CHECK(v.vals.n == 1);
@@ -267,8 +264,7 @@ static void test_narrow_integer_does_not_wrap(void)
 
 static void test_hostile_schema_text(void)
 {
-    // Names and values that are also C. The header compiling at all is most of
-    // this test; what is left is that the bytes still mean what they said.
+    // Check C identifier escaping and preservation of JSON values.
     LOAD("{\"a\\\"b\":\"one\",\"back\\\\slash\":\"two\","
          "\"a*/ int injected; /*b\":\"three\",\"quoted\":\"nl \\na\","
          "\"tied\":\"q'x\"}");
@@ -279,14 +275,10 @@ static void test_hostile_schema_text(void)
     CHECK(strcmp(v.back_slash, "two") == 0);
     CHECK(strlen(v.a___int_injected____b) == 5);
     CHECK(v.quoted == EX_HOSTILE_QUOTED_NL_A);
-    // The byte that separates these three is the one a char literal cannot
-    // hold raw, so the dispatch on it is where an unescaped one would show.
+    // Discriminator bytes requiring C escapes must remain valid character literals.
     CHECK(v.tied == EX_HOSTILE_TIED_Q_X);
 
-    // The way back out. A key is written, not compared, so a quote in one has
-    // to leave as \" -- unescaped it closes the key and the line stops being
-    // JSON. Spelled out rather than compared against the input: the decode
-    // unescaped that in place.
+    // Check escaped output keys against a literal; decoding modified the input.
     {
         size_t n = ex_encode_hostile(&v, out, sizeof out);
         CHECK(n < sizeof out);
@@ -306,13 +298,8 @@ static void test_hostile_schema_text(void)
     }
 }
 
-// \u0000 is the only way a JSON string can hold U+0000, and a NUL in the middle
-// of the bytes would end the string early for every reader of them, so neither
-// side decodes it: the runtime hands back those six characters, and the enum the
-// generator wrote compares against the same six. Decoded rather than built,
-// because the two agreeing is the whole of the test -- the generator used to
-// read \u0000 as a NUL byte here, so the comparison was 6 bytes against 11 and
-// this value had no way in at all.
+// Keep \u0000 escaped in both generated enums and runtime strings to avoid
+// embedded NUL bytes. Check that decoded values match the generated enum.
 static void test_hostile_enum_nul_round_trips(void)
 {
     LOAD("{\"a\\\"b\":\"x\",\"a*/ int injected; /*b\":\"y\","
@@ -330,16 +317,10 @@ static void test_hostile_enum_nul_round_trips(void)
                       "\"quoted\":\"nul \\u0000a\"}") == 0);
 }
 
-// Zero is nothing in every generated enum, as it always was in every union tag.
-// It used to be whichever value the schema declared first, so `= {0}` left a
-// plausible wrong value in one member and a trap in the next, with nothing at
-// the declaration to say which. The encoder tells the two apart by refusing
-// zero, so nothing plausible goes out in place of a value never chosen.
+// Zero is reserved for unset enum values; encoding must reject it.
 static void test_enum_zero_is_unset(void)
 {
-    // Reserved and unnamed: the first value is 1, so nothing in the enum's
-    // named domain stands for "unset" and a caller's switch over it is
-    // exhaustive over exactly the schema's values.
+    // Named enum values start at 1; zero remains unnamed.
     CHECK(EX_HOSTILE_QUOTED_DQ_ == 1);
     CHECK(EX_HOSTILE_TIED_Q_X == 1);
 

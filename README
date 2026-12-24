@@ -1,42 +1,66 @@
-schemac -- JSON Schema to a zero-dependency C23 header
+schemac -- JSON Schema to C23
+
+Generate a header containing structs, decoders and encoders. The generated
+code requires <stdint.h>, <stddef.h> and <string.h>.
 
     make
     ./build/schemac -p Mcp -o out schemas/mcp/schema.json
 
-writes out/mcp.h: structs, decoders and encoders over <stdint.h>, <stddef.h>
-and <string.h> and nothing else. It documents its own compile-time options,
-and `make types H=build/mcp.h` prints the structs and entry points alone --
-4,245 lines of 29,217, the rest the runtime embedded with them.
+Options:
 
-    -p <prefix>   prefix every generated name, and name the header
-    -o <dir>      where to write
-    -r <file>     another schema document, for its $id
-    --dump-ir     print the lowered type table
+    -p <prefix>   prefix generated names and name the header
+    -o <dir>      output directory (default: current directory)
+    -r <file>     load a referenced schema; repeat for multiple documents
+    --dump-ir     print the lowered type table without generating a header
 
-Without -p the header is named after the schema's file -- shape.json writes
-shape.h -- and the schema's own types keep the names it gave them. -p names
-both after the prefix instead: schema.json above needs that much, and two
-generated headers need it to share a translation unit.
+Without -p, shape.json produces shape.h and types retain their schema names.
+Use distinct prefixes when including multiple generated headers together.
+References resolve locally; the generator does not fetch documents.
 
-JSON Schema 2020-12, including $id, $anchor, $dynamicRef, and $ref across
-documents given with -r. Keywords that constrain a value without changing its
-type are checked where that is cheap; `pattern` is not, for want of a regex
-engine. Generating for the 2020-12 meta-schema and decoding it is part of make
-check.
+Schema to types
+---------------
 
-What it generates
------------------
+schemas/examples/shape.json, omitting metadata:
 
-schemas/examples/shape.json, beside what it generates verbatim; `make gallery`
-builds every schema there, one per feature:
-
-    "geometry": {
-        "anyOf": [
-            {"$ref": "#/$defs/Circle"},
-            {"$ref": "#/$defs/Rect"},
-            {"type": "string"}
-        ]
+    {
+        "title": "Shape",
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "geometry": {"anyOf": [
+                {"$ref": "#/$defs/Circle"},
+                {"$ref": "#/$defs/Rect"},
+                {"type": "string"}
+            ]}
+        },
+        "required": ["geometry"],
+        "additionalProperties": false,
+        "$defs": {
+            "Circle": {
+                "type": "object",
+                "properties": {"radius": {"type": "number"}},
+                "required": ["radius"],
+                "additionalProperties": false
+            },
+            "Rect": {
+                "type": "object",
+                "properties": {"w": {"type": "number"}, "h": {"type": "number"}},
+                "required": ["w", "h"],
+                "additionalProperties": false
+            }
+        }
     }
+
+Generated types:
+
+    struct Circle {
+        double radius;
+    };
+
+    struct Rect {
+        double w;
+        double h;
+    };
 
     struct Geometry {
         enum GeometryKind : uint8_t {
@@ -52,55 +76,78 @@ builds every schema there, one per feature:
         };
     };
 
-Using the output
-----------------
+    struct Shape {
+        const char *name;
+        struct Geometry geometry;
+    };
+
+Usage
+-----
 
     #define MCP_IMPLEMENTATION
-    #define MCP_DEFAULTS          // or write the two hooks yourself
+    #define MCP_DEFAULTS
     #include "mcp.h"
 
     struct McpArena perm = mcp_heap(), scratch = mcp_heap();
-
-    struct McpTool tool;                          // the decode clears it
+    struct McpTool tool;
     mcp_decode_tool(json, len, &perm, &scratch, &tool);
-    if (tool.title) use(tool.title);              // absence is a null pointer
-    if (tool.has.outputSchema) use_schema(tool);  // a bit only where the value
-                                                  // cannot express absence
+    if (tool.title) use(tool.title);
+    if (tool.has.outputSchema) use_schema(tool);
 
-    size_t n = mcp_encode_tool(&tool, out, sizeof out);   // snprintf-style
+    size_t n = mcp_encode_tool(&tool, out, sizeof out);
 
-Decoding rewrites the buffer in place and allocates only from the arenas you
-pass, so the buffer must outlive every value read from it. Strings and base64
-decode where they sit, except inside an object kept for pass-through: there
-the span is the input unchanged, and only the declared members it decodes go
-to the arena.
+Define MCP_IMPLEMENTATION in one translation unit. MCP_DEFAULTS supplies
+heap arenas and aborting failure hooks; omit it to supply your own hooks.
 
-Failure goes through a hook per direction -- mcp_fail for the peer's bytes,
-mcp_enc_fail for a value of your own that cannot be written -- and neither may
-return normally. Encode checks are unconditional bar one: a key written twice
-costs a scan, so it needs MCP_VALIDATE. Zero is reserved and unnamed in every
-generated enum and union tag, so a value you build to encode starts `= {0}`
-and sets only what it means, and a switch over the named values is exhaustive.
+Decoding modifies the input buffer. Keep it and the permanent arena alive
+while using decoded values. Strings and base64 decode in place. Objects
+retained for pass-through preserve their original bytes; decoded members
+of those objects use arena storage.
 
-Unions the document itself cannot separate are not guessed at. The header
-names a macro for each; define it to name the branch as it is read, from
-context the document does not carry:
+Optional pointer fields use null for absence. Other optional fields have
+presence bits in `has`. Nullable fields may also have `is_null` bits.
+Initialize values for encoding with = {0}, then set the required fields.
+Enum values and union tags start at 1; zero is reserved.
 
-    int which(const char *span, unsigned n);   // declared before the header
+Encoding returns the required length and writes up to the buffer capacity.
+It does not append a NUL terminator.
+Decode failures call mcp_fail; encode failures call mcp_enc_fail. Neither
+hook may return normally.
+
+MCP_VALIDATE defaults to 0 with NDEBUG, 1 otherwise. Set it to 1 for untrusted
+input. Encoding always checks values; duplicate-key checks require validation.
+MCP_PRETTY enables multiline output. MCP_MAX_DEPTH defaults to 512.
+
+For ambiguous unions, supply a branch selector or decode the retained
+`undecided` span later:
+
+    int which(const char *span, unsigned n);
     #define MCP_CHOOSE_SERVER_RESULT(s) which((s).p, (s).n)
 
-Left undefined, the bytes stay in an `undecided` span for a branch decoder.
+Schema support
+--------------
+
+JSON Schema 2020-12, including $id, $anchor, $dynamicRef and cross-document
+$ref. Objects become structs, anyOf/oneOf become tagged unions, arrays become
+slices, and schema-valued additionalProperties become key/value slices.
+
+Validation is partial. In particular, pattern is not checked. Conditional
+schemas contribute optional fields without enforcing their conditions.
+See schemac.1 for details.
+
+    make check                  # unit, runtime and generated-code tests
+    make gallery                # compile schemas/examples into headers
+    make types H=build/mcp.h     # print public types and entry points
 
 Performance
 -----------
 
-Every row checks a document against the schema and leaves it readable:
-validating and discarding is not the job. Apple M4 Pro, minimum over
-interleaved rounds. Apple clang 17.0.0 built the C and C++ rows; the rest on
-Node 26.5.0, rustc 1.97.1, CPython 3.14.6 and Go 1.26.4. Per-document figures
-are CPU time; load time is wall time for exec, schema ingest, one 60 KB decode
-and exit, and separates orders of magnitude rather than neighbours; peak is
-the high-water mark of memory during that decode.
+Recorded measurements on Apple M4 Pro: minimum over interleaved rounds.
+Per-document times are CPU time for validation and decoding. Load time is
+wall time for process startup, schema loading, one 60 KB decode and exit.
+Peak memory is measured during that decode.
+
+Apple clang 17.0.0; Node 26.5.0; rustc 1.97.1; CPython 3.14.6; Go 1.26.4.
 
                          load time     222 B   60 KB     peak  produces
     schemac                 1.6 ms    140 ns   34 us    36 KB  native C structs
@@ -115,42 +162,28 @@ the high-water mark of memory during that decode.
 
     RapidJSON SAX           6.1 ms   2300 ns  550 us   2.7 KB  n/a (check only)
 
-quicktype 26.1.0, datamodel-code-generator 0.116 and go-jsonschema 0.24.1
-compile ahead of time as schemac does; Ajv and the Rust crate validate
-already-parsed data in 3-4 us. quicktype is not doing the same job: its C
-models only the two declared members of a tool's inputSchema, dropping
-properties and required -- 53% of the response, which cannot be read back.
-Where the difference comes from:
+Ahead-of-time generators: quicktype 26.1.0, datamodel-code-generator 0.116,
+go-jsonschema 0.24.1 and schemac. Ajv and the Rust crate validate already
+parsed data in 3-4 us. Quicktype drops properties and required from tool
+inputSchema objects: 53% of the response cannot be recovered from its model.
 
-  - They interpret the schema at runtime; schemac compiles it into C. The
-    load-time column is largely that work, moved into the generator.
-  - They parse into a generic representation and then walk it to validate.
-    schemac validates while decoding straight into the final struct and builds
-    nothing besides. Where the schema needs an array's size or a container's
-    extent it scans that container from the cursor, once for the whole
-    subtree; a document read straight through is never scanned at all.
-  - No boxed values, no per-object hash map, no refcounting; strings unescape
-    in place, the arena bumps, and a key dispatches on its length and one byte
-    rather than a hash.
+Schemac compiles validation into C and decodes directly into structs.
+Strings unescape in place; allocations use arenas. Containers are scanned
+only when decoding requires their size or extent.
 
-Against protobuf
-----------------
+Protobuf comparison
+-------------------
 
-protobuf-c 1.5.2 on bufbuild/mcp-proto, buf's Protobuf rendering of this
-schema, rewritten to proto2 because protobuf-c refuses proto3 `optional`. It
-reads the wire format, so JSON -- which is what MCP has, being JSON-RPC --
-costs a parse, a message build and a serialize first. On the result object of
-the 60 KB response -- the part buf's conversion models, which carries 8% less
-than schemac's:
+protobuf-c 1.5.2, using bufbuild/mcp-proto converted to proto2 because
+protobuf-c does not support proto3 optional. The input is the result object
+from the 60 KB response. This model carries 8% less data than schemac's.
+The JSON path includes parsing, message construction and serialization.
 
     schemac, from JSON                     35 us
     protobuf-c, from wire bytes            98 us
     protobuf-c, from JSON via a message   756 us
 
-The last row is the middle one plus protobuf's own JSON parser, 500 us of it,
-and a serialize. Sizes for a decoder that reads one tools/list response and a
-field of it -- protobuf-c checks nothing where schemac checks const, enum,
-bounds and required:
+Sizes for a decoder reading one tools/list response and one field:
 
                       schemac     protobuf-c
     types                 155             86
@@ -160,4 +193,6 @@ bounds and required:
     decoder             50 KB          35 KB
     links against     nothing  libprotobuf-c
 
-MIT licensed; see LICENSE, and schemac.1 for the manual.
+protobuf-c does not perform schemac's const, enum, bounds or required checks.
+
+MIT license; see LICENSE. Manual: schemac.1.

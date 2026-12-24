@@ -4,10 +4,7 @@
 
 #include <string.h>
 
-// How eagerly a shared subschema gets hoisted out of its use site and given a
-// name. Repeating a two-field shape inline reads better than sending the reader
-// to a separate definition, so small shapes have to earn their name by being
-// used often.
+// Hoist larger or frequently reused shapes; keep small, infrequent shapes inline.
 enum {
     HOIST_MIN_FIELDS = 3, // shared structs this big get a name
     HOIST_USES_ALWAYS = 4, // ...or any shape used this often
@@ -21,8 +18,7 @@ typedef struct DedupSlot {
     TypeId   id;
 } DedupSlot;
 
-// Big enough for any schema anyone has pointed this at, and a flat 6 MB of a
-// reservation that is already larger -- so it is a constant rather than a knob.
+// Fixed-capacity type table within the arena reservation.
 enum { IR_CAP = 1 << 15, IR_SLOTS = IR_CAP * 4 }; // load factor well under half
 
 Ir ir_new(Arena *a, Str prefix, Str module)
@@ -83,8 +79,7 @@ void ir_add_alias(Ir *ir, TypeId id, Str name, const char *at)
     Type *t = ir_at(ir, id);
     for (int32_t i = 0; i < t->n_aliases; i++)
         if (str_eq(t->aliases[i].name, name)) return;
-    // Aliases are few -- a handful across a whole schema -- so a fresh copy per
-    // addition costs less than carrying a capacity around.
+    // Copy small alias arrays on append instead of tracking capacity.
     Alias *grown = New(ir->a, Alias, t->n_aliases + 1);
     for (int32_t i = 0; i < t->n_aliases; i++) grown[i] = t->aliases[i];
     grown[t->n_aliases] = (Alias){name, at};
@@ -120,8 +115,7 @@ static TypeId child_at(Ir *ir, TypeId id, int32_t i)
     }
 }
 
-// Tarjan, iteratively: the type graph is shallow but a schema is attacker-
-// supplied input to a build tool, and blowing the C stack is a poor diagnostic.
+// Iterative Tarjan traversal avoids stack exhaustion on untrusted schemas.
 void ir_mark_cycles(Ir *ir)
 {
     Arena scratch = *ir->a;
@@ -169,8 +163,7 @@ void ir_mark_cycles(Ir *ir)
             if (lowlink[v] == index[v]) {
                 int32_t members = 0, base = sp;
                 do { base--; members++; } while (stk[base] != v);
-                // A component is cyclic if it has more than one member, or one
-                // member that points at itself.
+                // Multiple members or a self-edge make a component cyclic.
                 bool cyclic = members > 1;
                 if (!cyclic) {
                     for (int32_t i = 0; i < child_count(ir, v); i++)
@@ -217,24 +210,19 @@ static const char *kind_name(TypeKind k)
 static bool wants_name(const Type *t)
 {
     if (t->is_def || t->in_cycle || t->must_name) return true;
-    // A union carries a tag enum of its own, which has nowhere to live unless
-    // the union is named. Enum members share one namespace in C, so every enum
-    // is named too and its members are qualified by that name.
-    // A tuple is a struct in all but syntax, and it needs a name for the same
-    // reason an object with optional members does.
+    // Name unions and enums to qualify their enum constants; name tuples for struct-
+    // style members.
     if (t->kind == T_UNION || t->kind == T_ENUM || t->kind == T_TUPLE) return true;
     if (t->kind != T_STRUCT) return false;
-    // Optional fields need a presence mask, and its bits need names, which an
-    // anonymous struct has no way to qualify.
+    // Name structs with optional fields to qualify presence-mask constants.
     for (int32_t i = 0; i < t->st.n; i++)
         if (!t->st.fields[i].required) return true;
     if (t->uses >= HOIST_USES_ALWAYS) return true;
     return t->uses >= 2 && t->st.n >= HOIST_MIN_FIELDS;
 }
 
-// Keywords whose next path segment is a member name rather than more
-// structure. Without this, a schema that describes JSON Schema itself -- where
-// "$defs" and "properties" appear as member names -- loses every name it has.
+// These keywords introduce member-name segments, which must be retained even when they
+// match schema keywords.
 static bool names_its_children(Str seg)
 {
     return str_eq(seg, S("properties")) || str_eq(seg, S("$defs")) ||
@@ -273,9 +261,7 @@ static void append_pascal(Sb *b, Str seg)
     }
 }
 
-// A type reached from many places should not be named after whichever of them
-// was lowered first, which would tell a reader something false. Shared types
-// take just the leaf segment, and the collision pass sorts out the rest.
+// Name shared types from the leaf segment; resolve collisions separately.
 static Str name_from_path(Ir *ir, Str path, bool leaf_only)
 {
     Sb b = sb_new(ir->a);
@@ -286,8 +272,7 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
         for (ptrdiff_t i = path.n; i-- > 0;) {
             if (path.p[i] != '/') continue;
             Str seg = {path.p + i + 1, cut - i - 1};
-            // A segment introduced by a naming keyword is a member name, so it
-            // is kept however much it looks like a keyword itself.
+            // Retain member-name segments even when they match keywords.
             bool named = false;
             for (ptrdiff_t k = i; k-- > 0;) {
                 if (path.p[k] != '/') continue;
@@ -302,8 +287,8 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
         }
     }
 
-    // Split on '/', keeping the first meaningful segment attached to the rest
-    // with an underscore so the owning definition stays readable.
+    // Split paths on /; join the owning definition to subsequent segments with an
+    // underscore.
     ptrdiff_t start = 0;
     int32_t   kept  = 0;
     bool      after_naming_keyword = false;
@@ -340,8 +325,7 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
     return sb_done(&b, ir->a);
 }
 
-// Type names the runtime already defines under this prefix. A generated type
-// that lands on one of them produces a header that will not compile.
+// Reserve runtime type names to prevent generated declaration conflicts.
 static bool runtime_name(const Ir *ir, Str name)
 {
     static const char *mine[] = {"Str", "Bytes", "Raw", "Arena", "Err", "Heap"};
@@ -364,8 +348,7 @@ static bool name_taken(const Ir *ir, Str name, TypeId except)
         for (int32_t k = 0; k < ir->types[i].n_aliases; k++)
             if (same_ident(ir->types[i].aliases[k].name, name)) return true;
 
-        // A union also spells <name>Kind, which is a type of its own and can
-        // land on a struct called that, in either direction.
+        // Check <name>Kind for collisions with other types.
         if (ir->types[i].kind == T_UNION && ir->types[i].name.n) {
             Str k = str_cat(ir->a, ir->types[i].name, S("Kind"));
             if (same_ident(k, name)) return true;
@@ -378,22 +361,17 @@ static bool name_taken(const Ir *ir, Str name, TypeId except)
     return false;
 }
 
-// A union branch that is an inline anonymous object derives no name of its own,
-// and its kind is no help: every object branch is "struct", so a union of them
-// reads SHAPE_STRUCT, SHAPE_STRUCT_1 and tells nobody anything. What does tell
-// them apart is the content, which is right here.
+// Name anonymous object variants from their content rather than the generic struct
+// kind.
 static Str struct_cname(Ir *ir, const Type *t)
 {
-    // A `const` property lowers to a one-value enum, and a union written to be
-    // discriminated is told apart by exactly that, so it is the best name here.
+    // Prefer a const discriminator value as the variant name.
     for (int32_t i = 0; i < t->st.n; i++) {
         const Type *ft = &ir->types[t->st.fields[i].type];
         if (ft->kind == T_ENUM && ft->en.n == 1) return ft->en.values[0];
     }
 
-    // Failing that, the keys. The required ones are what a decoder recognises
-    // the branch by; where none are required every key is equally a hint. Two
-    // of them tells {width, height} from {width, depth} and still reads.
+    // Otherwise use up to two required keys, or any keys if none are required.
     Sb      b     = sb_new(ir->a);
     int32_t taken = 0;
     for (int pass = 0; pass < 2 && taken == 0; pass++)
@@ -405,16 +383,11 @@ static Str struct_cname(Ir *ir, const Type *t)
     return taken ? sb_done(&b, ir->a) : (Str){0};
 }
 
-// A variant's cname is spelled twice: suffixed to the union's own name as an
-// enum member, where anything goes, and bare as a member of the union's inner
-// anonymous union, where it has to be an identifier and has to miss the members
-// the union declares around it. A discriminator mapping key is arbitrary JSON
-// text and a definition can be called "1.0", so neither holds by itself.
+// Variant names serve as both enum suffixes and union member identifiers; sanitize
+// arbitrary schema text and avoid reserved member names.
 static Str variant_cname(Ir *ir, Str cname)
 {
-    // The member name is this with everything non-alphanumeric dropped, so what
-    // leads it is the first alphanumeric byte here -- or there is none, and the
-    // member would be declared with no name at all.
+    // Check the first alphanumeric byte; sanitization removes all other bytes.
     ptrdiff_t i = 0;
     while (i < cname.n) {
         char c = cname.p[i];
@@ -426,9 +399,7 @@ static Str variant_cname(Ir *ir, Str cname)
     if (cname.p[i] >= '0' && cname.p[i] <= '9')
         cname = str_cat(ir->a, S("N"), cname); // nor can a digit lead one
 
-    // `kind` is always a sibling; `undecided` only in a union nothing can
-    // separate, which ir_plan_dispatch has yet to decide. Both are reserved
-    // here rather than running those two passes the other way round for it.
+    // Reserve kind and undecided before dispatch planning determines which are needed.
     static const char *mine[] = {"kind", "undecided"};
     for (size_t k = 0; k < sizeof mine / sizeof *mine; k++)
         if (same_ident(cname, str_from(mine[k])))
@@ -436,11 +407,8 @@ static Str variant_cname(Ir *ir, Str cname)
     return cname;
 }
 
-// Two names differing only in case or underscores are distinct types but share
-// an enum member prefix, so they count as a clash.
-// Variant names come from the branch types, so they can only be settled once
-// those have names. An unnamed inline branch falls back to its kind, which is
-// what distinguishes it in a union of scalars.
+// Treat names differing only by case or underscores as enum-prefix collisions. Name
+// variants after branch types, falling back to kinds for unnamed scalars.
 static void name_variants(Ir *ir)
 {
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
@@ -467,13 +435,11 @@ static void name_variants(Ir *ir)
                     }
                 }
             }
-            // Every one of them, however it was arrived at: a `type` array
-            // spells its own branches, but a name from the schema does not.
+            // Sanitize both schema-supplied and inferred variant names.
             v->cname = variant_cname(ir, v->cname);
         }
 
-        // Branches that fell back to their kind can share a name, and a
-        // variant name becomes an enum member, so later ones are numbered.
+        // Number duplicate variant names to keep enum constants unique.
         for (int32_t i = 0; i < t->un.n; i++) {
             for (int32_t j = 0; j < i; j++) {
                 if (!same_ident(t->un.variants[i].cname, t->un.variants[j].cname))
@@ -491,15 +457,13 @@ static void name_variants(Ir *ir)
 
 void ir_assign_names(Ir *ir)
 {
-    // An element type sits behind a pointer, where nesting its definition
-    // would be legal C and unreadable.
+    // Name pointer element types instead of nesting their definitions.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         TypeId elem = t->kind == T_ARRAY ? t->arr.elem
                     : t->kind == T_MAP   ? t->map.val : NO_TYPE;
         if (elem == NO_TYPE) continue;
-        // Any composite: an anonymous one would be minted afresh wherever it
-        // is written out, and two anonymous structs are distinct types.
+        // Name composite elements so repeated declarations denote the same C type.
         switch (ir->types[elem].kind) {
         case T_STRUCT:
         case T_UNION:
@@ -520,14 +484,7 @@ void ir_assign_names(Ir *ir)
             t->name = name_from_path(ir, t->path, !t->is_def && t->uses >= 2);
     }
 
-    // Two definitions that sanitise to the same C identifier are genuinely
-    // ambiguous; picking one silently would be worse than refusing.
-    //
-    // Every name a definition answers to counts, its own and any dropped on it
-    // by a definition that lowered to the same type. Comparing names alone let
-    // an alias land on another definition's type: the header then said the name
-    // meant one type while a type of that name sat beside it, and a reader who
-    // believed it got the wrong one and compiled.
+    // Reject definition and alias collisions after C identifier sanitization.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || t->name.n == 0) continue;
@@ -548,8 +505,7 @@ void ir_assign_names(Ir *ir)
         }
     }
 
-    // A union spells <name>Kind too, and a definition never yields its name,
-    // so two definitions that meet there cannot both be honoured.
+    // Reject conflicts between fixed definition names and generated <name>Kind types.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (t->kind != T_UNION || !t->is_def || t->name.n == 0) continue;
@@ -566,10 +522,8 @@ void ir_assign_names(Ir *ir)
         }
     }
 
-    // Resolve collisions by getting more specific, not by counting: a leaf name
-    // that clashes falls back to its full path, and only a clash between two
-    // full paths earns a numeric suffix. A definition never yields its name --
-    // it is the one the schema's reader will go looking for.
+    // Resolve collisions with full paths, then numeric suffixes. Preserve explicit
+    // definition names.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (t->name.n == 0 || t->is_def) continue;

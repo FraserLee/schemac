@@ -1,12 +1,6 @@
-// The driver behind an `rt` row in tests/cases/EXPECT: decode one instance
-// with the case header's public entry point, re-encode it, print the result.
-// tests/cases.sh compiles this once per row, supplying the entry point and the
-// instance on the command line, and compares what it prints against the row.
-//
-// The failure hooks print instead of aborting, so that a rejection is an
-// outcome a row can state (`!RANGE`) rather than a dead test binary. A row
-// that expects the sanitizers to fire (`!ub`) is the one case where the
-// process does die, and the script reads that from the exit status.
+// Round-trip driver for tests/cases/EXPECT. cases.sh supplies the decoder
+// and input, then checks stdout. Rejections print !<ERR>; sanitizer failures
+// are detected from the exit status.
 #define SC_IMPLEMENTATION
 #include "sc.h"
 
@@ -38,18 +32,11 @@ void sc_enc_fail(const char *what, enum ScErr err)
 
 int main(void)
 {
-    // #embed rather than a -D string: the instance is JSON, and routing it
-    // through the shell and the C preprocessor as a literal means escaping it
-    // twice. The row in EXPECT reaches the decoder byte for byte.
+    // #embed preserves the JSON bytes without shell or C-string escaping.
     static char in[] = {
 #embed CASE_INSTANCE
     };
-    // Poisoned rather than left in .bss: an arena in the wild comes from
-    // malloc, and a decoder that leaves a member unset should be caught
-    // reading it back, not handed a zero that happens to look right. The
-    // addlprops-array-uninitialised row is exactly that -- its out-of-bounds
-    // index reads a pointer out of the arena, and from zeroed memory the read
-    // lands on element 0 and looks fine.
+    // Poison arena memory to expose uninitialized reads, including array extras.
     static char mem[1 << 22];
     memset(mem, 0xbe, sizeof mem);
     struct ScArena perm = sc_arena(mem, sizeof mem / 2);

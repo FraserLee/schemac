@@ -1,18 +1,9 @@
-// Runtime for generated decoders and encoders. Nothing here allocates: the
-// caller owns the input buffer, which is rewritten in place, and two bump
-// arenas.
-//#
-//# Emitted into a generated header with SCHEMAC/schemac_ rewritten to that
-//# schema's prefix; also compiles and is tested standalone. Which of the two
-//# this is reads off nothing here, so it is no business of a header's reader.
-//#
-//# A region between an opt marker and an end marker below reaches a generated
-//# header only if that header names the symbol the marker names -- see the
-//# runtime section of src/emit.c. Put whatever only that function uses inside
-//# its block, and keep mentions of a block's symbol out of unconditional text,
-//# comments included, or the block is never pruned. Getting it wrong is loud: a
-//# missing symbol does not compile, and the gallery and the corpus compile
-//# thousands of headers. Lines like this one stay here and are not emitted.
+// Runtime for generated decoders and encoders. The caller owns the mutable
+// input buffer and both arenas.
+//# Prefixes are rewritten in generated headers; this also builds standalone.
+//# Optional blocks are emitted when their symbol is referenced (src/emit.c).
+//# Keep block-only dependencies inside the block. Unconditional references,
+//# including comments, prevent pruning. //# comments are not emitted.
 #ifndef SCHEMAC_RUNTIME_H
 #define SCHEMAC_RUNTIME_H
 
@@ -22,9 +13,8 @@
 
 #include "values.h"
 
-// Validation is an assertion about the peer, so it follows NDEBUG: a release
-// build trusts whatever it is sent, and a server reading untrusted traffic
-// wants -DSCHEMAC_VALIDATE=1. Overridable either way.
+// Validation defaults off under NDEBUG. Define SCHEMAC_VALIDATE=1 for
+// untrusted input, or set it explicitly to override the default.
 #ifndef SCHEMAC_VALIDATE
 #  ifdef NDEBUG
 #    define SCHEMAC_VALIDATE 0
@@ -34,9 +24,7 @@
 #endif
 
 //#opt schemac__api_fallback
-//# Never emitted, by the trick the enc_fail block below uses: a generated
-//# header defines this itself, as `static`, so the compiler sees the runtime
-//# and the decoders as one unit. Empty here, for the standalone build.
+//# Standalone fallback. Generated headers define this as static.
 
 #ifndef SCHEMAC__API
 #  define SCHEMAC__API
@@ -61,23 +49,15 @@ enum SchemacErr {
     SCHEMAC_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
 };
 
-// Supplied by the caller; may log, longjmp, or abort, but must not return
-// normally if it wants the decode abandoned. Generated code calls it instead of
-// threading an error return through every function. `at` is a position in the
-// input buffer: an encode has none to give and reports through the hook below.
+// Caller-supplied decode failure hook. Must longjmp or abort to stop decoding.
+// at identifies the failure location; encoding uses the separate hook below.
 void schemac_fail(const char *at, enum SchemacErr err);
 
 #ifndef SCHEMAC__FAIL
 #  define SCHEMAC__FAIL(at, err) schemac_fail((at), (err))
 #endif
 //#opt schemac_enc_fail
-//# Never emitted: a generated header declares this itself, with the contract
-//# spelled out, between the runtime's declarations and its implementation --
-//# so no generated line names <prefix>_enc_fail and the block is always
-//# dropped, which is why the blank line above it is inside it. It is here for
-//# the standalone build, which has only this file. If the pruning ever keeps
-//# the block, the cost is a second declaration of the same function and an
-//# #ifndef that finds its macro already defined.
+//# Standalone declaration; generated headers declare this hook separately.
 
 void schemac_enc_fail(const char *what, enum SchemacErr err);
 
@@ -90,16 +70,13 @@ void schemac_enc_fail(const char *what, enum SchemacErr err);
 
 struct SchemacArena {
     char *beg, *end;
-    // Optional. Called when a request does not fit; should install a fresh
-    // block in beg/end and return 1, or return 0 to fail the decode. Blocks
-    // already handed out are never moved, because decoded values point into
-    // them -- which is why this chains rather than reallocating.
+    // Optional growth hook: install a new block in beg/end and return 1,
+    // or return 0 on failure. Existing allocations must remain valid.
     int  (*grow)(struct SchemacArena *a, size_t need);
     void  *grow_ctx;
 };
 
-// An arena over memory you already have. Worth having because the struct grew
-// an optional growth hook, and writing it out positionally now warns.
+// Fixed arena over caller-owned memory.
 static inline struct SchemacArena schemac_arena(void *mem, size_t n)
 {
     return (struct SchemacArena){.beg = (char *)mem, .end = (char *)mem + n};
@@ -134,21 +111,12 @@ static inline void *schemac_alloc(struct SchemacArena *a, size_t size,
 #define SCHEMAC__NEW(a, T, n) ((T *)schemac_alloc((a), sizeof(T), alignof(T), (n)))
 
 // --- decoding ----------------------------------------------------------------
-//
-// A member the schema declares may arrive once. Under SCHEMAC_VALIDATE a second
-// copy is refused with SCHEMAC_ERR_DUPLICATE rather than decoded over the first:
-// a struct has one place to put it, so taking the last would let a validating
-// proxy and the consumer behind it disagree about what the document said. Keys
-// the schema does not declare are not tracked -- a map's, and whatever an open
-// object keeps to echo back -- so duplicates there arrive as they were sent and
-// a map holds both entries. Without validation nothing is tracked and the last
-// copy wins, as JavaScript and most parsers do.
+// Validation rejects duplicate declared members with SCHEMAC_ERR_DUPLICATE.
+// Without validation, the last declared value wins. Map entries and unknown
+// members of open objects retain duplicates.
 
 //#opt SCHEMAC__ONCE
-// The refusal above, as one line of generated code rather than three: `w` and
-// `b` are the member's word and bit in the caller's `seen`, and `at` the key
-// the second copy arrived under. Every declared member of every struct in the
-// schema expands this, which is what makes it worth a macro.
+// Track a declared member using word w and bit b in seen; at points to its key.
 #define SCHEMAC__ONCE(seen, w, b, at) do {                                    \
         if ((seen)[(w)] & (UINT64_C(1) << (b)))                               \
             SCHEMAC__FAIL((at), SCHEMAC_ERR_DUPLICATE);                       \
@@ -156,19 +124,14 @@ static inline void *schemac_alloc(struct SchemacArena *a, size_t size,
     } while (0)
 //#end
 
-// Where a container starts, and how many members it holds once it closes.
-// Keyed by position rather than by sequence, so a decoder that skips a region
-// needs no bookkeeping to stay in step, and only the decoders that actually
-// need a count ask for one.
+// Container bounds and member count, indexed by input offset.
 struct Schemac__Count {
     uint32_t at; // offset of the opening bracket
     uint32_t end; // one past the closing bracket
     uint32_t n; // members; UINT32_MAX until the container closes
 };
 
-// A container the scan has opened and not yet closed. One bit for which
-// bracket closes it keeps this to eight bytes, so the stack is smaller at
-// every depth than the three parallel arrays it replaces.
+// Stack entry for an open container.
 struct Schemac__Open {
     uint32_t slot; // its entry in the count table
     uint32_t len : 31; // members taken so far
@@ -180,9 +143,7 @@ struct Schemac__Dec {
     char                  *base; // for reporting offsets
     struct SchemacArena   *perm, *scratch;
 
-    // Runs over one container at a time, ahead of the parse, when the parse
-    // asks what that container holds or where it ends. Iterative rather than
-    // recursive: the nesting it tracks belongs to the input, not to the schema.
+    // Iterative scanner for container counts and extents, run on demand.
     char                  *scan_p;
     struct Schemac__Count *counts;
     uint32_t               count_n, count_cap, count_at;
@@ -191,21 +152,17 @@ struct Schemac__Dec {
     int                    scan_depth;
     uint8_t                scan_done;
 
-    // Nesting of the kept regions the cursor is inside. Non-zero means the
-    // input must survive exactly as it arrived, so the decoders that would
-    // otherwise rewrite it write somewhere else instead.
+    // Nonzero inside preserved regions; decoded values must not overwrite input.
     uint32_t               keep_depth;
 };
 
-// `buf` is mutated by decoding and must outlive every value decoded from it.
-// Nothing is scanned yet: the scan happens as the parse asks for it.
+// buf is modified during decoding and must outlive all decoded values.
+// Scanning starts on demand.
 SCHEMAC__API void schemac_dec_init(struct Schemac__Dec *d, char *buf, size_t n,
                                    struct SchemacArena *perm,
                                    struct SchemacArena *scratch);
 
-// Members of the container at the cursor, driving the scanner as far as it
-// takes to know. Only arrays and maps need this; an object is driven by its
-// keys and ended by '}'.
+// Count the current container's members, scanning as needed.
 SCHEMAC__API uint32_t schemac_count(struct Schemac__Dec *d);
 
 // Checks that nothing follows the value the parse read. Validation only.
@@ -230,18 +187,16 @@ static inline void schemac_byte(struct Schemac__Dec *d, char c)
     d->p++;
 }
 
-// The string body, unescaped in place and NUL-terminated over the closing
-// quote. Every escape shrinks, so the writer never overtakes the reader.
+// Decode and NUL-terminate a string in place, or in perm inside kept regions.
+// The writer never overtakes the reader.
 SCHEMAC__API struct SchemacStr   schemac_str  (struct Schemac__Dec *d);
 SCHEMAC__API int64_t             schemac_i64  (struct Schemac__Dec *d);
 //#opt schemac_u64
 SCHEMAC__API uint64_t            schemac_u64  (struct Schemac__Dec *d);
 //#end
 //#opt schemac_f64
-// Bit-exact when the mantissa fits in 2^53 -- any 15 digits -- and the
-// exponent is within +/-22. Outside that it is within a few ulp: above 2^53
-// the mantissa rounds once on the way to a double and again when scaled.
-// Correct rounding everywhere would mean a 128-bit power table.
+// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
+// Other values may differ by a few ulp due to repeated rounding.
 SCHEMAC__API double              schemac_f64  (struct Schemac__Dec *d);
 //#end
 //#opt schemac_bool
@@ -255,23 +210,18 @@ SCHEMAC__API void                schemac_null (struct Schemac__Dec *d);
 SCHEMAC__API struct SchemacBytes schemac_bytes(struct Schemac__Dec *d);
 //#end
 //#opt schemac_raw
-// The next value's bytes, verbatim and unparsed. Nothing inside is rewritten,
-// so the span stays re-encodable.
+// Return the next value verbatim without modifying its bytes.
 SCHEMAC__API struct SchemacRaw   schemac_raw  (struct Schemac__Dec *d);
 //#end
 SCHEMAC__API void                schemac_skip (struct Schemac__Dec *d);
 
-// An object key. Not NUL-terminated and not rewritten in place: a key inside a
-// region that may be handed back raw must survive untouched. A key containing
-// an escape -- legal, and essentially unseen in practice -- is unescaped into
-// scratch instead, so comparisons stay correct either way.
+// Read an object key without modifying input. Escaped keys use scratch.
+// The result is not guaranteed to be NUL-terminated.
 SCHEMAC__API struct SchemacStr   schemac_key  (struct Schemac__Dec *d);
 
 //#opt schemac_mark
-//# schemac_release rides with the mark it restores: nothing can call one
-//# without the other, so the two need no block apiece.
-// A saved position. Restoring one makes everything in between invisible to the
-// walk that follows, which is how a value can be looked at twice.
+//# Keep mark and release in the same optional block.
+// Saved parse and count cursors for rereading a value.
 struct Schemac__Mark { char *p; uint32_t count_at; };
 
 static inline struct Schemac__Mark schemac_mark(struct Schemac__Dec *d)
@@ -288,16 +238,9 @@ static inline void schemac_release(struct Schemac__Dec *d,
 //#end
 
 //#opt schemac_keep
-// The bytes of the object at the cursor, for an open object to echo back the
-// members the schema did not declare. The cursor does not move: the object is
-// decoded as usual afterwards, and the span is the input itself rather than a
-// copy of it.
-//
-// Until schemac_keep_end, strings and byte arrays decode into perm instead of
-// over the input, because the span has to stay the bytes that arrived. Only
-// the object's *declared* members are decoded at all -- an undeclared one is
-// skipped, and skipping writes nothing -- so what that copies is a handful of
-// member values rather than the object.
+// Preserve the current object as a raw input span without moving the cursor.
+// Until schemac_keep_end, strings and bytes decode into perm. Unknown members
+// are skipped without copying; the original object remains available to encode.
 SCHEMAC__API struct SchemacRaw schemac_keep(struct Schemac__Dec *d);
 
 static inline void schemac_keep_end(struct Schemac__Dec *d)
@@ -307,10 +250,7 @@ static inline void schemac_keep_end(struct Schemac__Dec *d)
 //#end
 
 //#opt schemac_key_cstr
-// An undeclared member being kept needs its key terminated. schemac_key leaves
-// the key alone so that peeking at one cannot write, and inside a kept region
-// the closing quote it would be terminated over has to survive, so there the
-// key is copied instead.
+// NUL-terminate a key, copying to perm if its input region must be preserved.
 static inline const char *schemac_key_cstr(struct Schemac__Dec *d,
                                            struct SchemacStr k)
 {
@@ -326,23 +266,20 @@ static inline const char *schemac_key_cstr(struct Schemac__Dec *d,
 //#end
 
 //#opt schemac_peek_tag
-// Reads the string at `key` in the object at the cursor without writing
-// anything and without moving it, so a union can decide which branch it is
-// holding before decoding into that branch directly.
+// Read an object's string tag without modifying input or advancing the cursor.
 SCHEMAC__API struct SchemacStr schemac_peek_tag(struct Schemac__Dec *d,
                                                 const char *key,
                                                 uint32_t key_n);
 //#end
 //#opt schemac_peek_keys
-// The same walk, for a union told apart by which keys are present rather than
-// by a tag's value: a bit per key in `keys`.
+// Return a bit per matching key without advancing the cursor.
 SCHEMAC__API uint64_t schemac_peek_keys(struct Schemac__Dec *d,
                                         const char *const *keys,
                                         const uint32_t *lens, uint32_t n);
 //#end
 
 //#opt schemac_is_null
-// True when the next value is literally `null`, having consumed it if so.
+// Consume null and return true if present.
 static inline int schemac_is_null(struct Schemac__Dec *d)
 {
     schemac_ws(d);
@@ -354,32 +291,22 @@ static inline int schemac_is_null(struct Schemac__Dec *d)
 
 // --- encoding ----------------------------------------------------------------
 
-// snprintf-style: always reports the length the output needs, writing only
-// what fits. Never allocates.
-// Output is one line with no whitespace, which is what a line-delimited
-// transport needs. Define SCHEMAC_PRETTY to lay it out Elm style instead: the
-// separator leads the line and members line up under the container that
-// opened them.
-//
-//     { "name": "get_weather"
-//     , "inputSchema": { "type": "object"
-//                      }
-//     }
+// Write up to capacity and track the full required length without allocating.
+// Output is compact by default. SCHEMAC_PRETTY enables indented output with
+// leading separators.
 #define SCHEMAC_ENC_NEST 32
 
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
 
-    // Where each open container began, so members line up under it the way
-    // Elm lays out a record. Past SCHEMAC_ENC_NEST levels the column is reused,
-    // which costs alignment and nothing else.
+    // Container columns for pretty output. Deeper nesting reuses the last column.
     size_t line;
     uint16_t col[SCHEMAC_ENC_NEST];
     int      depth;
 };
 
-// Writing into `out`, or measuring when it is null.
+// Write to out; use null with zero capacity to measure output.
 static inline struct Schemac__Enc schemac_enc(char *out, size_t cap)
 {
     return (struct Schemac__Enc){.p = out, .cap = cap};
@@ -416,24 +343,14 @@ SCHEMAC__API void schemac_enc_bytes(struct Schemac__Enc *e,
                                     struct SchemacBytes b);
 //#end
 //#opt schemac_enc_raw
-// Splices an undecoded span. Insignificant whitespace is dropped on the way so
-// that a span carrying newlines cannot break a line-delimited transport.
-//
-// A span that came from a decode is well formed by construction, but one can
-// also be built by hand, in which case splicing it would emit invalid JSON.
-// Under validation it is scanned first, and a malformed span goes to the
-// failure hook like anything else malformed.
+// Write a raw span, removing insignificant whitespace. With validation enabled,
+// reject malformed JSON through the encoding failure hook.
 SCHEMAC__API void schemac_enc_raw(struct Schemac__Enc *e, struct SchemacRaw r);
 //#end
 
 //#opt schemac_enc_raw_except
-// Splices the members of a raw object except those named in `skip`, which are
-// the ones the struct carries in fields of its own and has already written.
-// `first` tracks whether a comma is owed, and is updated.
-//
-// This is what makes an open object's kept bytes lossless: the members the
-// schema declared come from the struct, so edits to them are honoured, and
-// everything else survives exactly as it arrived.
+// Write raw object members except keys in skip. Declared fields have already
+// been written from the struct. Update first to track comma insertion.
 SCHEMAC__API void schemac_enc_raw_except(struct Schemac__Enc *e,
                                          struct SchemacRaw r,
                                          const char *const *skip,

@@ -1,11 +1,8 @@
-// Emits the generated header: enums, structs, tagged unions, presence bits.
 #include "emit.h"
 
 #include <string.h>
 
-// The runtime is kept as ordinary source under runtime/, so that it compiles
-// and is tested standalone, and is pulled in here at compile time rather than
-// being generated.
+// Embed the standalone runtime sources.
 static const char values_h[] = {
 #embed "../runtime/values.h"
     , 0
@@ -40,25 +37,10 @@ typedef struct {
 
 // --- runtime -----------------------------------------------------------------
 //
-// A schema that never reads a float needs neither the float reader, nor the
-// pow10 table only it uses, nor the 17-digit formatter -- and a header is read
-// far more often than it is written. So the runtime brackets its optional parts
-// in its own source:
-//
-//     //#opt schemac_f64
-//     ... the reader, and whatever only the reader uses ...
-//     //#end
-//
-// and a block is emitted only if text already going into this header names the
-// symbol its marker names. The generated decoders and encoders are the seed,
-// and a block's body may name another block's symbol, so this closes
-// transitively instead of from a dependency list kept by hand. There is no such
-// list to fall out of step with the emitters, and none to forget to update.
-//
-// It errs toward emitting too much: a symbol named in a comment pulls its block
-// in. That is the harmless direction, but it is not what makes this safe --
-// under-inclusion is a missing symbol, so it is a compile error rather than a
-// silent miscompile, and the corpus compiles ten thousand real schemas.
+// Emit //#opt ... //#end blocks only when their symbol is referenced.
+// Start with generated code and unconditional runtime text, then follow
+// references transitively. Matching includes comments, so avoid mentioning
+// optional symbols in unconditional comments.
 #define MAX_OPT 64
 
 typedef struct {
@@ -76,8 +58,7 @@ static bool ident_char(char c)
            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-// A whole identifier, not a substring of one: schemac_keep_end must not count
-// as a mention of schemac_keep, or the keep block is never pruned.
+// Match whole identifiers: schemac_keep_end must not retain schemac_keep.
 static const char *find(const char *beg, const char *end, Str needle)
 {
     for (const char *p = beg; end - p >= needle.n; p++) {
@@ -89,15 +70,13 @@ static const char *find(const char *beg, const char *end, Str needle)
     return NULL;
 }
 
-// Past the newline, or at the NUL if the line is the last.
 static const char *line_end(const char *p)
 {
     while (*p && *p != '\n') p++;
     return *p ? p + 1 : p;
 }
 
-// A marker is a line of its own, so that prose about the markers -- the note at
-// the head of runtime/schemac.h, for one -- is not mistaken for one.
+// Match markers only at the start of a line.
 static const char *at_line_start(const char *src, const char *p, const char *lit)
 {
     for (; (p = strstr(p, lit)); p++)
@@ -105,7 +84,6 @@ static const char *at_line_start(const char *src, const char *p, const char *lit
     return NULL;
 }
 
-// Collects one source's optional blocks, appending to opts.
 static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
 {
     static const char open[] = "//#opt ";
@@ -120,7 +98,6 @@ static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
         o->sym  = (Str){(char *)name, (nl > name && nl[-1] == '\n' ? nl - 1 : nl) - name};
         o->beg  = nl;
         o->end  = at_line_start(src, nl, "//#end");
-        // die() is plain printf, so a Str goes out the long way.
         if (!o->end)
             die("runtime: //#opt %.*s has no //#end", (int)o->sym.n, o->sym.p);
         o->after = line_end(o->end);
@@ -130,10 +107,7 @@ static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
     return n;
 }
 
-// How a block's symbol is spelled once emitted: schemac_f64 is mcp_f64 by the
-// time the generated code calls it, and SchemacRaw is McpRaw -- the same split
-// between the module's functions and the schema's types that emit_runtime
-// rewrites by.
+// Apply the same symbol renaming as emit_runtime.
 static Str opt_emitted(Arena *a, const Names *nm, Str sym)
 {
     Str lead = nm->lower;                                    // schemac_f64
@@ -142,8 +116,7 @@ static Str opt_emitted(Arena *a, const Names *nm, Str sym)
     return str_cat(a, lead, str_cut(sym, S("schemac").n));
 }
 
-// Whether a named block reached this header. Dies on a name no block carries,
-// so a block renamed in the runtime cannot leave a caller silently guessing.
+// Reject unknown block names.
 static bool opt_kept(const Opt *opts, int32_t n, Str sym)
 {
     for (int32_t i = 0; i < n; i++)
@@ -151,14 +124,11 @@ static bool opt_kept(const Opt *opts, int32_t n, Str sym)
     die("runtime: no //#opt %.*s", (int)sym.n, sym.p);
 }
 
-// Which blocks this schema reaches, from the generated code outwards.
 static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
                          const Names *nm, const char *const *srcs,
                          int32_t n_src)
 {
-    // The seed is the generated code and every part of the runtime that is not
-    // itself optional: enc_i64 is always emitted and calls enc_u64, so that
-    // call counts even though no generated line names it.
+    // Seed from generated code and unconditional runtime text.
     Sb fixed = sb_new(a);
     for (int32_t k = 0; k < n_src; k++)
         for (const char *p = srcs[k]; *p;) {
@@ -185,37 +155,31 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
     }
 }
 
-// Rewrites the runtime's own prefix to this schema's. Doing it by token keeps
-// one copy of the runtime rather than a generated one that nothing can test.
+// Replace runtime prefixes token by token.
 static void emit_runtime(Sb *b, const char *src, const Names *nm,
                          const Opt *opts, int32_t n_opt)
 {
     static const char own[] = "schemac";
     enum { OWN = sizeof own - 1 };
     Str up = nm->screaming, mod = nm->module, pre = nm->prefix, low = nm->lower;
-    // A quoted include names another runtime file, which is emitted here too.
+    // Quoted includes refer to runtime files embedded separately.
     static const char include[] = "#include \"";
     enum { INCLUDE = sizeof include - 1 };
 
     for (const char *p = src; *p;) {
-        // The marker lines never reach the header: a kept block arrives as
-        // ordinary text, and a dropped one leaves no hole where it was.
         const char *jump = NULL;
         for (int32_t i = 0; i < n_opt; i++) {
             if (opts[i].mark == p) jump = opts[i].want ? opts[i].beg : opts[i].after;
             if (opts[i].end  == p) jump = opts[i].after;
         }
         if (jump) { p = jump; continue; }
-        // A `//#` line is a note to whoever maintains the runtime, the markers
-        // among them, and is no business of the header's reader.
+        // Omit runtime maintenance notes and markers.
         if (strncmp(p, "//#", 3) == 0)              { p = line_end(p); }
         else if (strncmp(p, include, INCLUDE) == 0) { while (*p && *p != '\n') p++; }
         else if (strncmp(p, "SCHEMAC", OWN) == 0)   { sb_str(b, up);  p += OWN; }
         else if (strncmp(p, own, OWN) == 0)         { sb_str(b, low); p += OWN; }
         else if (strncmp(p, "Schemac", OWN) == 0) {
-            // Schemac__Dec and its kind take the module name rather than the
-            // prefix: unprefixed they would lead with the two underscores
-            // reserved to the implementation, which nothing may declare.
+            // Use the module name to avoid reserved leading double underscores.
             sb_str(b, strncmp(p + OWN, "__", 2) == 0 ? mod : pre);
             p += OWN;
         }
@@ -225,8 +189,7 @@ static void emit_runtime(Sb *b, const char *src, const Names *nm,
 
 // --- names -------------------------------------------------------------------
 
-// TextContent -> TEXT_CONTENT, breaking on case transitions and on runs of
-// capitals so that JSONRPCRequest comes out as JSONRPC_REQUEST.
+// TextContent -> TEXT_CONTENT; JSONRPCRequest -> JSONRPC_REQUEST.
 Str schemac_screaming(Arena *a, Str s)
 {
     Sb   b    = sb_new(a);
@@ -237,8 +200,6 @@ Str schemac_screaming(Arena *a, Str s)
                      (c >= '0' && c <= '9');
         if (!alnum) { gap = b.len > 0; continue; }
 
-        // Break before a capital that starts a word, so that JSONRPCRequest
-        // reads as JSONRPC_REQUEST rather than J_S_O_N_R_P_C_REQUEST.
         if (c >= 'A' && c <= 'Z' && i > 0) {
             char prev = s.p[i - 1];
             bool prev_lower = (prev >= 'a' && prev <= 'z') ||
@@ -250,14 +211,12 @@ Str schemac_screaming(Arena *a, Str s)
         if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
         sb_ch(&b, c);
     }
-    // A name suffixed to get out of the runtime's way keeps that suffix here,
-    // or Err_ screams back to ERR and collides all over again.
+    // Preserve collision-avoidance suffixes: Err_ must not become ERR.
     if (s.n && s.p[s.n - 1] == '_') sb_ch(&b, '_');
     return sb_done(&b, a);
 }
 
-// A union's variant members come through here, so this is where a name that
-// lands on a C or C++ keyword gets out of its way.
+// Escape C and C++ keywords in variant member names.
 Str schemac_snake(Arena *a, Str s)
 {
     Str up = schemac_screaming(a, s);
@@ -266,9 +225,7 @@ Str schemac_snake(Arena *a, Str s)
     return is_c_keyword(up) ? str_cat(a, up, S("_")) : up;
 }
 
-// A file name, a $defs key or an $id's last segment to a type name: every
-// separator breaks a word and the letter after it leads one. The rest is left
-// as it was written, so JSONRPCRequest survives.
+// Capitalize after separators; preserve existing case within words.
 Str schemac_pascal(Arena *a, Str s)
 {
     Sb   b     = sb_new(a);
@@ -285,7 +242,6 @@ Str schemac_pascal(Arena *a, Str s)
     return sb_done(&b, a);
 }
 
-// Name without the prefix, for building member and tag names.
 Str schemac_bare(Ir *ir, Str name)
 {
     if (name.n > ir->prefix.n && str_eq((Str){name.p, ir->prefix.n}, ir->prefix))
@@ -305,9 +261,7 @@ Names schemac_names(Ir *ir, Arena *a)
     };
 }
 
-// Prefixed, an entry point joins the runtime's own functions and is spelled
-// like them: mcp_decode_tool. Bare, it is spelled after the struct it fills,
-// so that the two are read off one another: decode_Tool fills a struct Tool.
+// Entry points: mcp_decode_tool with a prefix, decode_Tool without one.
 Str schemac_entry(Ir *ir, Arena *a, const char *verb, Str name)
 {
     Str bare = schemac_bare(ir, name);
@@ -321,12 +275,6 @@ Str schemac_entry(Ir *ir, Arena *a, const char *verb, Str name)
 }
 
 // --- comments ----------------------------------------------------------------
-//
-// A comment is where the compiler stops reading, not where a terminal stops
-// rendering. A carriage return ends the line mid-comment and whatever follows
-// is code again; a line ending on a backslash splices the next one in; `*/`
-// closes a block comment. Schema text reaches a comment through here and
-// nowhere else.
 
 static void spell_out(Sb *b, unsigned char c)
 {
@@ -334,8 +282,7 @@ static void spell_out(Sb *b, unsigned char c)
     sb_fmt(b, "\\x%c%c", hex[c >> 4], hex[c & 15]);
 }
 
-// One comment line's worth, for either comment form, with no terminator left
-// in it and no line continuation at the end of it.
+// Escape comment terminators, line breaks, and trailing backslashes.
 void schemac_comment(Sb *b, Str text)
 {
     char prev = 0;
@@ -343,8 +290,7 @@ void schemac_comment(Sb *b, Str text)
         unsigned char c = (unsigned char)text.p[i];
         if (c < 0x20 || c == 0x7f) { spell_out(b, c); prev = 0; continue; }
 
-        // A backslash last on the line takes the next line into the comment,
-        // and clang splices it across trailing spaces too.
+        // Clang also splices backslashes followed by trailing spaces.
         if (c == '\\') {
             ptrdiff_t j = i + 1;
             while (j < text.n && text.p[j] == ' ') j++;
@@ -359,26 +305,15 @@ void schemac_comment(Sb *b, Str text)
 
 // --- JSON text ---------------------------------------------------------------
 //
-// Schema text the encoder writes out as JSON rather than compares against
-// input: a member's key, an enum's value. A quote in a key or a newline in a
-// value is legal schema and illegal JSON unescaped, so it is escaped here,
-// once, at generation time. The result still passes through %Q on its way into
-// a C literal, and the two escapes compose -- a quote becomes \" here and \\\"
-// there.
-//
-// Text that is compared rather than written does not come through here. Those
-// bytes are matched against what the decoder has already unescaped, so
-// escaping them would be the same bug pointing the other way.
+// JSON-escape schema keys and values at generation time. %Q then C-escapes
+// the result. Comparisons use decoded bytes and must not pass through here.
 Str schemac_json(Arena *a, Str text)
 {
     static const char hex[] = "0123456789abcdef";
     Sb b = sb_new(a);
     for (ptrdiff_t i = 0; i < text.n; i++) {
         unsigned char c = (unsigned char)text.p[i];
-        // \u0000 is here as its six literal bytes, the one escape neither this
-        // generator nor the runtime decodes, and it goes back out as those six.
-        // Escaping the backslash instead would write \\u0000, which is a
-        // backslash and five characters, not a NUL.
+        // Preserve the six-byte \u0000 escape; neither parser decodes it.
         if (c == '\\' && text.n - i >= 6 &&
             memcmp(text.p + i + 1, "u0000", 5) == 0) {
             sb_str(&b, (Str){text.p + i, 6});
@@ -394,17 +329,14 @@ Str schemac_json(Arena *a, Str text)
         case '\r': sb_cstr(&b, "\\r");  continue;
         case '\t': sb_cstr(&b, "\\t");  continue;
         }
-        // RFC 8259 requires an escape below 0x20 and allows a literal byte
-        // everywhere above it, DEL included. What is above 0x7f is the
-        // schema's own UTF-8 and goes out as it came in.
+        // Escape control bytes below 0x20; preserve DEL and UTF-8.
         if (c < 0x20) sb_fmt(&b, "\\u00%c%c", hex[c >> 4], hex[c & 15]);
         else          sb_ch(&b, (char)c);
     }
     return sb_done(&b, a);
 }
 
-// Schema descriptions are prose, often several paragraphs. Line comments keep
-// each paragraph a line of its own, and a `*/` in the text ends nothing.
+// Emit schema descriptions as line comments.
 static void emit_doc(E *e, Str doc, const char *indent)
 {
     if (doc.n == 0) return;
@@ -418,7 +350,6 @@ static void emit_doc(E *e, Str doc, const char *indent)
         sb_fmt(&e->b, "%s// ", indent);
         schemac_comment(&e->b, (Str){doc.p + start, i - start});
         sb_ch(&e->b, '\n');
-        // CRLF is one line ending, not an empty line after every line.
         if (!end && doc.p[i] == '\r' && i + 1 < doc.n && doc.p[i + 1] == '\n') i++;
         start = i + 1;
     }
@@ -441,9 +372,7 @@ static const char *num_ctype(NumRepr r)
 
 static void emit_def(E *e, TypeId id);
 
-// A named composite: it gets a definition of its own, a decoder and an encoder.
-// Everything else is written out inline where it is used, since an anonymous
-// struct can be neither a parameter nor a typedef.
+// Named composites get definitions and codecs; other types are inline.
 bool schemac_has_fn(const Type *t)
 {
     return t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
@@ -451,21 +380,15 @@ bool schemac_has_fn(const Type *t)
                          t->kind == T_ARRAY);
 }
 
-// A member whose type closes a cycle is stored as a pointer; otherwise the two
-// definitions would each need the other complete.
+// Store cycle edges as pointers to incomplete types.
 bool schemac_indirect(Ir *ir, TypeId id)
 {
     Type *t = ir_at(ir, id);
     return t->in_cycle && t->name.n > 0;
 }
 
-// Every span already tells absent from present-and-empty, so none of them needs
-// a presence bit: the decoder leaves the pointer null for a member that was not
-// there, and sets it for one that was, however empty.
-//
-// This does not reach an inline sub-struct. No value of one can mean absent,
-// and that is a real distinction rather than a gap -- for a capability object,
-// `{}` and nothing at all are different messages.
+// Null pointers mark absent spans; present empty spans have nonnull pointers.
+// Inline structs need presence bits.
 const char *schemac_absent_at(Ir *ir, TypeId id)
 {
     if (schemac_indirect(ir, id)) return ""; // the member is the pointer
@@ -480,12 +403,9 @@ const char *schemac_absent_at(Ir *ir, TypeId id)
 }
 
 
-// Writes the type of one member, up to but not including its name. True when
-// it ended in `*`, which is where the name follows with no space between.
+// Emit a member type. Return true if it ends in `*`.
 static bool emit_ref(E *e, TypeId id, const char *indent);
 
-// A member name follows its type across a space, unless the type was a
-// pointer and already ends in the `*` that binds to the name.
 #define GAP(ptr) ((ptr) ? "" : " ")
 
 void schemac_emit_ref(Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent)
@@ -499,9 +419,7 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
 {
     Type *t = ir_at(e->ir, id);
 
-    // A name is a tag, and C tags only name composites. A $defs entry that
-    // lowered to a scalar therefore has no name to use here: its uses get the
-    // underlying type, and the doc comment carries what the name said.
+    // Scalar definitions use their underlying type; retain the name in a comment.
     if (t->name.n) switch (t->kind) {
     case T_ENUM:  sb_fmt(&e->b, "enum %S", t->name);   return false;
     case T_STRUCT:
@@ -558,27 +476,20 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
 
 // --- definitions -------------------------------------------------------------
 
-// Optional, and with no way of its own to say so.
 static bool wants_has(Ir *ir, const Field *f)
 {
     return !f->required && !schemac_absent_at(ir, f->type);
 }
 
-// Several $defs can lower to one type, and C has no way to give a tag a second
-// name. A #define would do it and is worse than no alias at all, so the names
-// that were dropped are left here, where whoever goes looking for one lands on
-// the type it was a name for.
+// Document $defs aliases on the shared type.
 static void emit_aliases(E *e, const Type *t)
 {
     for (int32_t i = 0; i < t->n_aliases; i++)
-        sb_fmt(&e->b, "// %S: another $defs name for this same type.\n",
+        sb_fmt(&e->b, "// %S: $defs alias.\n",
                t->aliases[i].name);
 }
 
-// A bank of one-bit bools rather than a word of flags behind macros: a bitfield
-// member is assignable and, the point of it, can sit in the same designated
-// initializer as the value it guards. The flags also pack to the bytes they
-// need and keep working past 64 members, which a single word does not.
+// Presence bitfields support designated initializers and more than 64 fields.
 static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
 {
     bool any = false;
@@ -624,7 +535,6 @@ static void emit_struct(E *e, TypeId id)
         sb_ch(&e->b, '\n');
     }
     if (t->st.extra != NO_TYPE) {
-        // Members the schema did not name, typed by additionalProperties.
         sb_cstr(&e->b, "\n    struct { struct { const char *k; ");
         bool ptr = emit_ref(e, t->st.extra, "    ");
         sb_fmt(&e->b, "%s%sv; } *v; uint32_t n; } extra;\n", GAP(ptr),
@@ -634,15 +544,12 @@ static void emit_struct(E *e, TypeId id)
         sb_fmt(&e->b, "\n    // the whole object, for lossless echo\n"
                       "    struct %SRaw raw;\n", e->prefix);
 
-    // A required member needs no presence bit but can still need a null bit, so
-    // a struct can want the second bank without the first.
+    // Required nullable members need null bits but no presence bits.
     emit_bank(e, t, "has", false);
     emit_bank(e, t, "is_null", true);
     sb_cstr(&e->b, "};\n\n");
 }
 
-// The runtime's sections are all banner-marked; the schema's own types are the
-// one section a reader came for, so they get the same treatment.
 static void emit_banner(E *e, const char *name)
 {
     sb_fmt(&e->b, "\n// --- %s ", name);
@@ -655,15 +562,10 @@ static void emit_union(E *e, TypeId id)
     Type *t  = ir_at(e->ir, id);
     Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
-    // The description is of the value, not of its tag.
     emit_doc(e, t->doc, "");
     emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
-    // Tag 0 is no branch at all, so a zeroed value reads as undecided rather
-    // than as the first branch -- which the encoder would then write out by
-    // reading a member that was never filled in. Reserved, not named: a decode
-    // that succeeds always sets a real branch, so a name for zero would put a
-    // case in every caller's switch that cannot occur.
+    // Reserve tag 0 for uninitialized values; valid branches start at 1.
     sb_fmt(&e->b, "    enum %SKind : uint%d_t {\n", t->name,
            t->un.n + 1 <= 256 ? 8 : t->un.n + 1 <= 65536 ? 16 : 32);
     for (int32_t i = 0; i < t->un.n; i++)
@@ -673,7 +575,6 @@ static void emit_union(E *e, TypeId id)
     sb_cstr(&e->b, "    } kind;\n\n    union {\n");
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
-        // A null branch has no payload, so the tag is the whole of it.
         if (ir_at(e->ir, v->type)->kind == T_NULL) continue;
         sb_cstr(&e->b, "        ");
         bool ptr = emit_ref(e, v->type, "        ");
@@ -683,29 +584,18 @@ static void emit_union(E *e, TypeId id)
     }
     if (t->un.disc == DISC_NONE) {
         sb_fmt(&e->b,
-            "\n        // These branches cannot be told apart from the document\n"
-            "        // alone. Define %S_CHOOSE_%S(span) to name one while it is\n"
-            "        // read -- your context knows what the document does not --\n"
-            "        // or decode these bytes later with a branch decoder.\n"
+            "\n        // Ambiguous union: define\n"
+            "        // %S_CHOOSE_%S(span) to select a branch, or\n"
+            "        // retain the span and decode it later\n"
+            "        // with a branch decoder.\n"
             "        struct %SRaw undecided;\n", e->screaming, up, e->prefix);
     }
     sb_cstr(&e->b, "    };\n};\n\n");
 }
 
-// C++ scopes a nested enum's enumerators to the struct that holds it, so the
-// tag names the declarations above write bare have to be lifted back out. All
-// of them together, after the types rather than beside each one: plumbing set
-// next to every struct is what nesting the enum was meant to be rid of.
-//
-// `using enum` says this in a line and is C++20; under C++17 it compiles with
-// a warning rather than an error, which is no basis for a header, so that case
-// names one constant apiece. Both arms are needed, not just for the caller:
-// the generated decoder writes these names bare too, so without them the
-// implementation itself stops compiling.
-//
-// One spelling no arm gives back is `enum %SKind` as a type, which is how C
-// writes it -- a C++ elaborated specifier may not name an alias. C++ writes
-// `%SKind`.
+// Expose nested enum tags at file scope for callers and generated codecs.
+// C++20 uses `using enum`; C++17 needs individual constants.
+// C++ uses the type alias FooKind, not `enum FooKind`.
 static void emit_cxx_tags(E *e)
 {
     Ir     *ir = e->ir;
@@ -715,7 +605,7 @@ static void emit_cxx_tags(E *e)
     if (!n) return;
 
     sb_cstr(&e->b,
-        "\n// Tag names, where C++ would otherwise have lost them to the struct.\n"
+        "\n// Expose nested enum tags for C++.\n"
         "#ifdef __cplusplus\n"
         "#  if __cplusplus >= 202002L\n");
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
@@ -739,7 +629,6 @@ static void emit_cxx_tags(E *e)
     }
     sb_cstr(&e->b, "#  endif\n");
 
-    // The enum's own name, which every C++ version scopes to the struct.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (t->kind != T_UNION || !t->name.n) continue;
@@ -755,10 +644,7 @@ static void emit_enum(E *e, TypeId id)
 
     emit_doc(e, t->doc, "");
     emit_aliases(e, t);
-    // Wide enough for the members: a uint8_t tag wraps silently past 256.
-    // Values start at 1, leaving zero reserved and unnamed exactly as a union
-    // tag does, so `= {0}` means nothing set wherever it is written and the
-    // enum's named domain stays the schema's: these values and no others.
+    // Choose a tag width that fits all values, reserving zero.
     sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name,
            t->en.n + 1 <= 256 ? 8 : t->en.n + 1 <= 65536 ? 16 : 32);
     for (int32_t i = 0; i < t->en.n; i++) {
@@ -770,7 +656,6 @@ static void emit_enum(E *e, TypeId id)
     sb_cstr(&e->b, "};\n\n");
 }
 
-// prefixItems: fixed positions, then whatever `items` allows after them.
 static void emit_tuple(E *e, TypeId id)
 {
     Type *t = ir_at(e->ir, id);
@@ -873,11 +758,7 @@ static void emit_def(E *e, TypeId id)
         emit_deps(e, t->arr.elem);
         emit_slice(e, id);
         return;
-    // A definition can name a scalar as easily as a struct, and since the
-    // typedefs went there is no C name to give it -- uses of it get the
-    // underlying type. The name and what the schema said of it are left here,
-    // beside the first definition that names it, so looking one up still lands
-    // somewhere.
+    // Document scalar definitions beside their first use.
     case T_RAW:
     case T_STR:
     case T_BYTES:
@@ -896,9 +777,7 @@ static void emit_def(E *e, TypeId id)
 
 // --- header ------------------------------------------------------------------
 
-// A dropped optional block takes its own blank line with it but leaves the one
-// above it, so the seams between the emitted pieces collect runs of blank
-// lines. One is a paragraph break; two in a row is a hole.
+// Collapse blank lines left by pruned runtime blocks.
 static Str squeeze_blanks(Arena *a, Str s)
 {
     Sb        b  = sb_new(a);
@@ -925,16 +804,13 @@ Str emit_header(Ir *ir, Arena *a)
     };
     Str lower = nm.lower;
 
-    // The decoders and encoders are built first, though they go last: which of
-    // the runtime this schema reaches is read off their text, below.
+    // Emit codecs first to find runtime dependencies.
     Sb gen = sb_new(a);
     emit_decoders(ir, a, &gen);
     emit_encoders(ir, a, &gen);
     Str code = sb_done(&gen, a);
 
-    // Then which of the runtime's optional parts that code reaches. The spans
-    // come first in opts so that their verdicts can be split below into the
-    // ones the types need above them and the ones only the runtime reaches.
+    // Collect span blocks first so they can be placed before public types.
     Opt     opts[MAX_OPT];
     int32_t n_val = runtime_opts(values_h, opts, 0);
     int32_t n_opt = runtime_opts(runtime_h, opts, n_val);
@@ -942,34 +818,31 @@ Str emit_header(Ir *ir, Arena *a)
     const char *srcs[] = {values_h, runtime_h, runtime_c};
     runtime_keep(a, opts, n_opt, code, &nm, srcs, 3);
 
-    // argv reaches the block comment below, and a path can hold anything.
+    // Escape argv before embedding it in a comment.
     Sb cmd = sb_new(a);
     schemac_comment(&cmd, ir->command);
     Str command = sb_done(&cmd, a);
 
-    // stb style: the knobs are documented here rather than being flags on the
-    // generator, so a decision can be changed without regenerating.
     sb_fmt(&e.b,
         "/* %S.h - generated by schemac %s. Do not edit; regenerate with:\n"
         "\n"
         "       %S\n"
         "\n"
-        "   Structs, decoders and encoders for this schema, over <stdint.h>,\n"
-        "   <stddef.h> and <string.h> and nothing else. In *one* C file:\n"
+        "   Requires <stdint.h>, <stddef.h> and <string.h>. In one C file:\n"
         "\n"
         "      #define %S_IMPLEMENTATION\n"
         "      #include \"%S.h\"\n"
         "\n"
-        "   Options, in that unit. A release build trusts its input:\n"
-        "   %S_VALIDATE follows NDEBUG. An encode always checks your own\n"
-        "   values, bar the duplicate key that costs a scan. Without\n"
+        "   Define options in the implementation unit.\n"
+        "   %S_VALIDATE defaults to 0 with NDEBUG, 1 otherwise. Encoding checks\n"
+        "   values; duplicate-key checks require validation. Without\n"
         "   %S_DEFAULTS you define %S_fail and %S_enc_fail. The licence\n"
         "   is at the foot of this file.\n"
         "\n"
-        "     %S_VALIDATE 0|1    check the peer's bytes on decode\n"
-        "     %S_PRETTY          lay encoded output Elm style, not one line\n"
+        "     %S_VALIDATE 0|1    validate decoded input\n"
+        "     %S_PRETTY          multiline encoded output\n"
         "     %S_DEFAULTS        arena and failure hooks; define in one unit\n"
-        "     %S_MAX_DEPTH 512   how deep a document may nest before refusal\n"
+        "     %S_MAX_DEPTH 512   maximum nesting depth\n"
         "*/\n"
         "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
         ,
@@ -978,9 +851,7 @@ Str emit_header(Ir *ir, Arena *a)
         e.screaming, e.screaming, lower, lower,
         e.screaming, e.screaming, e.screaming, e.screaming);
 
-    // Two prefixes differing only in case share one guard, so the second
-    // header would be skipped in silence. The spelling marker makes that a
-    // diagnostic instead.
+    // Detect include-guard collisions between names differing only in case.
     sb_fmt(&e.b, "#if defined(%S_H) && !defined(%S_H_%S)\n", e.screaming,
            e.screaming, e.module);
     sb_fmt(&e.b, "#error \"%S_H is already defined by a header whose name "
@@ -989,18 +860,13 @@ Str emit_header(Ir *ir, Arena *a)
            e.screaming, e.screaming, e.screaming, e.module);
     sb_fmt(&e.b, "#include <stdint.h>\n#include <stddef.h>\n\n");
 
-    // The types and the entry points taking them are built before the spans
-    // they are spelled in terms of: which spans belong above them is read off
-    // this text, and the rest go down with the runtime.
+    // Build public declarations first to find which span types they need.
     Sb outer = e.b;
     e.b = sb_new(a);
 
     emit_banner(&e, "types");
 
-    // Then a forward declaration for the types in a cycle, which are exactly
-    // the ones that can be named before they are defined: emit_deps walks a
-    // definition's members before emitting it, and stops only at the pointer
-    // closing a cycle. Everything else already follows what it names.
+    // Forward-declare cycle members; emit_deps orders the remaining definitions.
     bool cycles = false;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
@@ -1012,9 +878,6 @@ Str emit_header(Ir *ir, Arena *a)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) emit_def(&e, id);
 
-    // One decoder per definition. `buf` is rewritten in place and must outlive
-    // every value read from it; failure goes through the hook, so there is no
-    // return value to forget to check.
     emit_banner(&e, "decode and encode");
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
@@ -1026,8 +889,6 @@ Str emit_header(Ir *ir, Arena *a)
                e.prefix, e.prefix, t->name);
     }
 
-    // One encoder per definition, snprintf-style: the length needed is always
-    // returned, and only what fits in `cap` is written.
     sb_ch(&e.b, '\n');
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
@@ -1042,8 +903,7 @@ Str emit_header(Ir *ir, Arena *a)
     Str types = sb_done(&e.b, a);
     e.b = outer;
 
-    // A span goes above the types if they name it, and stays with the runtime
-    // if only the runtime reaches it. One a header reaches nowhere is dropped.
+    // Place spans used by public types above them; keep private spans below.
     bool below[MAX_OPT];
     for (int32_t i = 0; i < n_val; i++) {
         Str      s  = opt_emitted(a, &nm, opts[i].sym);
@@ -1055,9 +915,6 @@ Str emit_header(Ir *ir, Arena *a)
 
     sb_str(&e.b, types);
 
-    // Everything else the runtime declares: the arena's body, the error enum,
-    // the decoder and encoder state, and the primitives the implementation
-    // calls. None of it is needed to read the types or to call an entry point.
     sb_fmt(&e.b,
         "\n/* The runtime below is internal to whichever translation unit\n"
         "   implements this: the compiler sees it and the decoders as one\n"
@@ -1068,20 +925,9 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, values_h, &nm, opts, n_opt);
     emit_runtime(&e.b, runtime_h, &nm, opts, n_opt);
 
-    // The encoders' own hook, separate from the decoders'. The two report
-    // different things: a decode failure is about bytes a peer sent and points
-    // into them, an encode failure is about a value this program built and
-    // names it. One `at` parameter cannot be both, and a name arriving where a
-    // buffer position was expected is indistinguishable from an offset.
     sb_fmt(&e.b,
-        "\n/* Supplied by the caller, like %S_fail, and with the same contract:\n"
-        "   it may log, longjmp or abort, but must not return normally. Raised\n"
-        "   when a value cannot be written as it stands -- a required member\n"
-        "   left null, a union tag never chosen, a key that would go out twice.\n"
-        "   That is this program's own bug, so it is checked in every build.\n"
-        "\n"
-        "   `what` names the value: \"CallToolResultResponse_Result\",\n"
-        "   \"Tool.name\", or the offending key. A string, never an offset. */\n"
+        "\n/* Like %S_fail, this hook must not return normally.\n"
+        "   `what` names the invalid value or key. */\n"
         "void %S_enc_fail(const char *what, enum %SErr err);\n",
         lower, lower, e.prefix);
     sb_fmt(&e.b, "#ifndef %S__ENC_FAIL\n"
@@ -1095,8 +941,6 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, defaults_h, &nm, opts, 0);
     sb_cstr(&e.b, "#endif\n#endif\n\n");
 
-    // STB style: one header, with the implementation behind a macro that
-    // exactly one translation unit defines.
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n#ifndef %S_IMPLEMENTED\n"
                  "#define %S_IMPLEMENTED\n\n",
            e.screaming, e.screaming, e.screaming);
@@ -1107,13 +951,11 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_str(&e.b, code);
-    // Nothing below needs these, and a caller should not inherit them.
     sb_fmt(&e.b, "\n#undef %S__API\n#undef %S__NEW\n#undef %S__ONES\n"
                  "#undef %S__HIGHS\n#undef %S_ENC_NEST\n",
            e.screaming, e.screaming, e.screaming, e.screaming, e.screaming);
     if (opt_kept(opts, n_opt, S("SCHEMAC__ONCE")))
         sb_fmt(&e.b, "#undef %S__ONCE\n", e.screaming);
-    // The float reader's tables, and so present only where it is.
     if (opt_kept(opts, n_opt, S("schemac_f64")))
         sb_fmt(&e.b, "#undef %S__POW10_EXACT_MAX\n"
                      "#undef %S__MANTISSA_EXACT_DIGITS\n",
@@ -1122,8 +964,6 @@ Str emit_header(Ir *ir, Arena *a)
                  "\n#ifdef __cplusplus\n}\n#endif\n",
            e.screaming, e.screaming);
 
-    // At the foot, stb style: it has to be in the file, and nobody opening one
-    // came to read it first.
     sb_cstr(&e.b,
         "\n/* LICENCE\n"
         "\n"

@@ -1,10 +1,5 @@
-// How each union's branches are told apart, and how each object's keys are
-// matched.
-//
-// Objects are read closed-world here: a key the schema does not mention is
-// assumed not to appear. That is used only to choose between branches, never
-// to reject input, since omitting additionalProperties is the norm rather
-// than a statement.
+// Plan union and object-key dispatch. Assume undeclared keys absent only for branch
+// selection, never for input rejection.
 #include "ir.h"
 
 #include <string.h>
@@ -38,8 +33,7 @@ int8_t ir_min_byte(const Str *values, int32_t n)
 
 // --- key dispatch ------------------------------------------------------------
 
-// Real schemas separate their keys by length, or by length and one byte, so
-// dispatch is two compares and no hash.
+// Dispatch keys by length and, where sufficient, one byte.
 static void plan_keys(Ir *ir, Type *t)
 {
     Str *names = New(ir->a, Str, t->st.n);
@@ -87,8 +81,7 @@ static bool declares(Ir *ir, TypeId id, Str key)
     return false;
 }
 
-// A const-valued property lowers to a one-member enum, which is what makes a
-// tag recognisable here.
+// Recognize tags as single-member enums lowered from const properties.
 static Str const_value(Ir *ir, TypeId id, Str key)
 {
     Type *t = ir_at(ir, id);
@@ -117,9 +110,8 @@ static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n,
     return true;
 }
 
-// Each branch is the keys it must have and the keys it cannot; two branches
-// are separable when no document satisfies both. One distinguishing key
-// cannot express "a request without an id", a pair of masks can.
+// Represent required and forbidden keys as masks; branches are separable when no object
+// satisfies both.
 static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
 {
     Str    *keys   = New(ir->a, Str, 64);
@@ -179,9 +171,8 @@ static void plan_union(Ir *ir, Type *u)
         return;
     }
 
-    // The decoder must look at the opening token anyway, so branches that it
-    // already separates need no further evidence. What is left is the group
-    // that all arrive as objects.
+    // Opening tokens distinguish scalar branches; remaining object branches need
+    // further dispatch.
     unsigned seen = 0;
     bool     disjoint = true;
     for (int32_t i = 0; i < u->un.n; i++) {

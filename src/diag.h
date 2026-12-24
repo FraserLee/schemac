@@ -1,15 +1,11 @@
-// Where in a schema document something went wrong, said the way a compiler
-// says it: file:line:column, the source line quoted, a caret under the token,
-// and the JSON Pointer that reaches it.
+// Source diagnostics with file:line:column, source excerpt, caret and JSON Pointer.
 #ifndef SCHEMAC_DIAG_H
 #define SCHEMAC_DIAG_H
 
 #include "base.h"
 
-// Every document read, so a pointer into any of their buffers can be placed.
-// `live` is what the decoder reads and writes through; `pristine` is the copy
-// kept to quote and to re-walk, because by the time anything fails the live
-// one has had its strings unescaped over.
+// Register document buffers for source lookup. Decode in live; retain pristine text for
+// diagnostics and path traversal.
 void diag_document (Arena *a, const char *path, Str live, Str pristine);
 
 typedef struct {
@@ -30,18 +26,14 @@ typedef struct {
 
 Where diag_at (const char *at);
 
-// Messages are built rather than formatted in: every name in one is a Str,
-// which sb_fmt understands and printf does not. `note` goes on a line of its
-// own, for the thing the author probably meant; empty for no note.
-// diag_warn renders exactly as diag_die does, saying "warning:" where the
-// error says nothing, and returns: a warning leaves the exit status alone.
+// Build Str messages with sb_fmt. Nonempty notes get separate lines; warnings return
+// without changing exit status.
 Sb                diag_msg  (void);
 Str               diag_text (Sb *b); // for a note, which is not the message
              void diag_warn (Where w, Sb *msg, Str note);
 [[noreturn]] void diag_die  (Where w, Sb *msg, Str note);
 
-// The nearest of `names` to `want` by edit distance, when one is near enough
-// to read as a typo rather than a different word. Empty when none is.
+// Return the nearest plausible typo by edit distance, or an empty string.
 Str diag_nearest (Str want, const Str *names, int32_t n);
 
 #endif

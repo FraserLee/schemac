@@ -22,8 +22,7 @@ static void usage(void)
     exit(2);
 }
 
-// A document's own $id is its base; without one it answers to the path it was
-// read from, so relative references between local files still resolve.
+// Use $id as the base URI, falling back to the source path for local references.
 static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
 {
     Str id = doc->kind == JS_SCHEMA_OBJECT ? str_of(doc->object->_id)
@@ -32,10 +31,8 @@ static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
     return str_cat(a, S("file:"), str_from(path));
 }
 
-// Whatever the names in a header are grouped under: the prefix where -p gave
-// one, and otherwise the schema's own file name. It names the file, the include
-// guard and every other macro, and the runtime's internal types are spelled
-// from it, so it has to be an identifier even where nothing else is prefixed.
+// Derive the module identifier from -p or the schema filename for files, macros and
+// runtime types.
 static Str module_of(Arena *a, const char *prefix, const char *path)
 {
     if (prefix) return str_from(prefix);
@@ -80,8 +77,7 @@ int main(int argc, char **argv)
     }
     if (!path) usage();
 
-    // The prefix is pasted into every generated identifier, so it has to be a
-    // valid one, and not start with an underscore: C reserves those.
+    // Require a valid identifier prefix without a reserved leading underscore.
     if (prefix) {
         if (!*prefix) die("the prefix is empty");
         for (const char *c = prefix; *c; c++) {
@@ -109,14 +105,11 @@ int main(int argc, char **argv)
     }
     ir.command = sb_done(&cmd, &a);
 
-    // This schema is indexed first, so that where several documents declare
-    // the same $dynamicAnchor -- every 2020-12 meta-schema declares "meta" --
-    // a $dynamicRef resolves to this one's.
+    // Index the root first so its dynamic anchors take precedence.
     Str base = doc_base(&a, root, path);
     refs_index(&refs, root, base);
 
-    // -r documents are loaded for their $id alone, so a $ref reaching outside
-    // this schema resolves locally rather than over the network.
+    // Load -r documents by $id for local external-reference resolution.
     for (int i = 0; i < n_also; i++) {
         Str              text = read_file(&a, also[i]);
         struct JsSchema *doc  = schema_read(&a, text, also[i]);

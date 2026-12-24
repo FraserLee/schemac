@@ -1,6 +1,4 @@
-// Schema documents are read through js.h, a header this generator produced from
-// the dialect it accepts; this is that header's one implementation unit. The
-// documents are written by hand, so they are checked rather than trusted.
+// Implement the generated js.h schema decoder with validation enabled.
 #define JS_IMPLEMENTATION
 #define JS_VALIDATE 1
 #include "schema.h"
@@ -18,9 +16,7 @@ typedef struct {
     Arena     scratch; // per-object working space, LIFO
     Refs     *refs;
 
-    // Cycle breaking. A node is entered here with a placeholder TypeId before
-    // its body is lowered, so a $ref that comes back around finds the id
-    // instead of recursing forever.
+    // Cache placeholder TypeIds before lowering to break reference cycles.
     struct { const struct JsSchema *node; TypeId id; } *cache;
 } L;
 
@@ -30,8 +26,7 @@ static void   lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, S
 
 // --- the schema reader -------------------------------------------------------
 
-// The JSON type of what is written at the failure, which is all a decoder ever
-// disagrees with the author about.
+// Identify the JSON type at the error offset.
 static Str found_kind(char c)
 {
     switch (c) {
@@ -46,17 +41,14 @@ static Str found_kind(char c)
     }
 }
 
-// The two arrays the meta-schema requires to be non-empty: schemaArray, which
-// allOf, anyOf, oneOf and prefixItems all $ref, and `type`'s own.
+// Identify schemaArray and type arrays, which must be nonempty.
 static Str empty_array(Str key)
 {
     return str_eq(key, S("type")) ? S("needs at least one type name")
                                   : S("needs at least one subschema");
 }
 
-// A keyword whose type belongs to an older draft says which draft the author
-// was writing, and that is worth saying: each of these is a real migration, and
-// naming it is the difference between a fix and a search.
+// Diagnose obsolete keyword types with their source draft and migration.
 static Str older_draft(Where w)
 {
     bool flag = w.found == 't' || w.found == 'f';
@@ -81,18 +73,11 @@ static void named(Sb *b, Str key)
     if (key.n) sb_fmt(b, "%S: ", key);
 }
 
-// What went wrong, in the terms the schema was written in. The error code says
-// which check failed and the document says what it was applied to; together
-// they name a constraint. RANGE on an empty array under `oneOf` is the
-// meta-schema's minItems on schemaArray, and reporting that as "a number out of
-// range" was the whole of the problem.
+// Translate decoder errors into keyword-specific schema constraints.
 static void explain(Sb *b, Where w, enum JsErr err)
 {
-    // The two codes disagree with the document about which of them applies. A
-    // well-formed value of the wrong type reads as malformed JSON to a decoder
-    // watching for another type's first byte; a byte that begins no value at
-    // all reads as the wrong type to one that was expecting a digit. Each is
-    // reported as what is written rather than as what was looked for.
+    // Classify malformed JSON versus type mismatch from the input token, not the
+    // decoder expectation.
     if (err == JS_ERR_SYNTAX && w.value_slot && w.is_value) err = JS_ERR_TYPE;
     else if (err == JS_ERR_TYPE && !w.is_value)             err = JS_ERR_SYNTAX;
 
@@ -105,19 +90,15 @@ static void explain(Sb *b, Where w, enum JsErr err)
         return;
 
     case JS_ERR_TYPE:
-        // At the root there is no keyword to name, because the document itself
-        // is not a schema -- these arrive as whole files that are something
-        // else, and naming the dialect would not say which.
+        // Report invalid root values without a keyword name.
         if (!w.key.n && w.pointer.n <= 1) {
             sb_fmt(b, "a schema is an object or a boolean, and this document "
                       "is %S", found_kind(w.found));
             return;
         }
         named(b, w.key);
-        // A number is quoted rather than called one. Most of the keywords that
-        // refuse a number do take one, and the spelling is the whole
-        // complaint: maxItems reads 2, and 2.0 is the same value written as a
-        // fraction. "does not take a number" would deny what it does take.
+        // Quote rejected numeric spellings to distinguish integer syntax from
+        // fractional syntax.
         sb_fmt(b, "this dialect does not take %S here",
                w.found == '-' || (w.found >= '0' && w.found <= '9')
                    ? w.token : found_kind(w.found));
@@ -168,8 +149,7 @@ static void explain(Sb *b, Where w, enum JsErr err)
     }
 }
 
-// A malformed schema is the author's mistake, and the generator has nothing to
-// carry on with, so it says where it gave up and stops.
+// Report malformed schemas with a source location and stop.
 void js_fail(const char *at, enum JsErr err)
 {
     Where w = diag_at(at);
@@ -178,10 +158,8 @@ void js_fail(const char *at, enum JsErr err)
     diag_die(w, &b, older_draft(w));
 }
 
-// The generator re-encodes a schema, so this is reachable from a document
-// rather than only from a bug: 1e400 is well-formed JSON and decodes to an
-// infinity, which cannot be written back. Anything else here is a generator
-// bug, and says so by naming the value it was writing.
+// Report nonfinite decoded numbers as schema errors; other re-encoding failures
+// indicate generator bugs.
 void js_enc_fail(const char *what, enum JsErr err)
 {
     if (err == JS_ERR_RANGE)
@@ -189,10 +167,8 @@ void js_enc_fail(const char *what, enum JsErr err)
     die("encoding %s: error %d", what, (int)err);
 }
 
-// The decoder rewrites `text` in place and points into it, so `text` has to
-// outlive the result. Both its arenas chain onto `a`, which hands out zeroed
-// memory: a decoded struct needs it, because the decoder writes only the
-// keywords a document mentions and leaves the rest as it found them.
+// Decode in place; text must outlive the result. Allocate zeroed structs from arenas
+// chained to a.
 static int arena_grow(struct JsArena *ja, size_t need)
 {
     size_t n = need < (1 << 20) ? (1 << 20) : need;
@@ -207,10 +183,8 @@ struct JsSchema *schema_read(Arena *a, Str text, const char *path)
     struct JsArena   scratch = {.grow = arena_grow, .grow_ctx = a};
     struct JsSchema *doc     = New(a, struct JsSchema, 1);
 
-    // The decoder unescapes strings over the buffer it is handed, so what the
-    // author wrote is copied first: every diagnostic quotes and re-walks that
-    // copy. Unescaping only shortens a string within its own quotes, so an
-    // offset into one buffer is the same offset in the other.
+    // Preserve input before in-place unescaping for diagnostics. Offsets remain aligned
+    // between buffers.
     Str pristine = {New(a, char, text.n), text.n};
     memcpy(pristine.p, text.p, (size_t)text.n);
     diag_document(a, path, text, pristine);
@@ -219,8 +193,7 @@ struct JsSchema *schema_read(Arena *a, Str text, const char *path)
     return doc;
 }
 
-// A `true`/`false` schema holds no keywords, so reading one reads an empty
-// object and the callers below need no second path for it.
+// Treat boolean schemas as empty keyword objects here.
 static const struct JsObject empty;
 
 static const struct JsObject *keywords(const struct JsSchema *s)
@@ -228,17 +201,13 @@ static const struct JsObject *keywords(const struct JsSchema *s)
     return s->kind == JS_SCHEMA_OBJECT ? s->object : &empty;
 }
 
-// `{}` as a subschema: every keyword absent, so nothing is constrained. A
-// decode zeroes the whole struct and every keyword it then writes leaves
-// something non-zero behind -- a pointer, a presence bit, a tag -- so one
-// comparison reads all seventy keywords at once.
+// An unconstrained object has no keywords and compares equal to a zeroed schema struct.
 static bool no_keywords(const struct JsObject *o)
 {
     return memcmp(o, &empty, sizeof *o) == 0;
 }
 
-// The schema written back out, minified. Measuring first costs a second walk
-// and saves guessing at a buffer size.
+// Measure then encode minified schema text.
 static Str encode(Arena *a, const struct JsSchema *node)
 {
     ptrdiff_t n   = (ptrdiff_t)js_encode_schema(node, nullptr, 0);
@@ -249,8 +218,7 @@ static Str encode(Arena *a, const struct JsSchema *node)
 
 // --- identifiers -------------------------------------------------------------
 
-// MCP carries keys like "io.modelcontextprotocol/serverInfo", and "enum" is
-// both a property name in its elicitation schemas and a C keyword.
+// Sanitize arbitrary property names, including C keywords.
 static Str cname_of(Arena *a, Str json)
 {
     Sb b = sb_new(a);
@@ -262,18 +230,15 @@ static Str cname_of(Arena *a, Str json)
     }
     Str out = sb_done(&b, a);
     if (out.n == 0) return S("_");
-    // C reserves __x and _X everywhere, so those need a letter in front. A
-    // single underscore then lowercase is reserved only at file scope, and
-    // these are struct members, so _meta and its like are left alone -- MCP
-    // uses them throughout. A digit cannot lead an identifier at all.
+    // Prefix reserved __x, _X and digit-leading names; retain member-scope _lowercase
+    // names.
     bool reserved = out.p[0] == '_' && out.n > 1 &&
                     (out.p[1] == '_' || (out.p[1] >= 'A' && out.p[1] <= 'Z'));
     if (reserved) out = str_cat(a, S("m"), out);
     else if (out.p[0] >= '0' && out.p[0] <= '9') out = str_cat(a, S("_"), out);
     if (is_c_keyword(out)) out = str_cat(a, out, S("_"));
 
-    // Members a generated struct or tuple declares itself, and the handful of
-    // macro names a system header is most likely to have claimed.
+    // Reserve generated members and common system macros.
     static const char *taken[] = {
         "has", "is_null", "extra", "raw", "rest",
         "NULL", "EOF", "errno", "stdin", "stdout", "stderr", "I", "complex",
@@ -345,12 +310,11 @@ static bool type_is(const struct JsObject *o, enum JsSimpleTypes want)
     return false;
 }
 
-// How each member of `type` is spelled, for the paths and branch names a type
-// array turns into. In declaration order, which is the order js.h assigns.
+// Map type tags to spellings used in paths and branch names.
 static Str type_name(enum JsSimpleTypes t)
 {
-    // Designated, not positional: the generated enum reserves 0 for unset, and
-    // a table keyed by order silently shifts the next time one is renumbered.
+    // Use designated indices because generated enum numbering reserves zero and may
+    // change.
     static const Str names[] = {
         [JS_SIMPLE_TYPES_ARRAY]   = S("array"),
         [JS_SIMPLE_TYPES_BOOLEAN] = S("boolean"),
@@ -365,8 +329,7 @@ static Str type_name(enum JsSimpleTypes t)
 
 static bool schema_is_nullable(const struct JsSchema *schema)
 {
-    // A null inside anyOf/oneOf is kept as a branch of the union, so it needs
-    // no bit on the field.
+    // Keep null union branches separate; no field null bit is needed.
     const struct JsObject *o = keywords(schema);
     return o->nullable /* OpenAPI 3.0 */ || type_is(o, JS_SIMPLE_TYPES_NULL);
 }
@@ -406,9 +369,8 @@ static ptrdiff_t utf8_put(char *w, uint32_t cp)
     return 4;
 }
 
-// An `enum` value or a `const` arrives as the bytes of a JSON string: checked
-// by the decoder, but neither unquoted nor unescaped. No escape is shorter than
-// what it stands for, so the text it decodes to fits in the span it came from.
+// Unquote and unescape validated raw JSON strings; decoded text fits within the
+// original span.
 static Str unquote(Arena *a, struct JsRaw raw)
 {
     Str in = {(char *)raw.p + 1, (ptrdiff_t)raw.n - 2};
@@ -427,11 +389,8 @@ static Str unquote(Arena *a, struct JsRaw raw)
         case 'u': {
             uint32_t cp = hex4(in.p + i + 1);
             i += 4;
-            // The one escape left undecoded, because the runtime leaves it
-            // undecoded: a NUL in the middle of the bytes would end the string
-            // early for every reader of them. A value the decoder hands back as
-            // six characters has to be compared against six, or the memcmp the
-            // enum generates can never match what arrives.
+            // Preserve escaped NUL to match the runtime representation used by enum
+            // comparisons.
             if (cp == 0) {
                 memcpy(out + w, in.p + i - 5, 6); // w is at or before the '\\'
                 w += 6;
@@ -451,8 +410,8 @@ static Str unquote(Arena *a, struct JsRaw raw)
     return (Str){out, w};
 }
 
-// A `const` number, from its bytes: the value, and whether it was written as an
-// integer, which is what decides between a C integer and a double.
+// Parse numeric const values and retain integer-versus-fractional syntax for C type
+// selection.
 static double const_num(struct JsRaw raw, bool *is_int)
 {
     *is_int = true;
@@ -462,10 +421,7 @@ static double const_num(struct JsRaw raw, bool *is_int)
     return strtod(raw.p, nullptr);
 }
 
-// OpenAPI spells integer and float widths as `format`, and it is the only
-// trustworthy source for them: 7,500+ occurrences across the GitHub, Stripe and
-// Kubernetes schemas, against which inferring a width from minimum/maximum
-// would silently change struct layout whenever a bound moved.
+// Derive numeric widths from format, never bounds, to preserve struct layout.
 static NumRepr num_repr_of(const struct JsObject *o, bool is_integer)
 {
     Str f = str_of(o->format);
@@ -475,8 +431,7 @@ static NumRepr num_repr_of(const struct JsObject *o, bool is_integer)
     if (str_eq(f, S("uint64")))    return NUM_U64;
     if (str_eq(f, S("float")))     return NUM_F32;
     if (str_eq(f, S("double")))    return NUM_F64;
-    // Stripe timestamps: seconds since the epoch, and they must not land in a
-    // double.
+    // Represent epoch timestamps as integers.
     if (str_eq(f, S("unix-time"))) return NUM_I64;
     return is_integer ? NUM_I64 : NUM_F64;
 }
@@ -488,14 +443,11 @@ static Str doc_of(const struct JsSchema *schema)
 
 // --- object accumulation -----------------------------------------------------
 
-// allOf in the wild is refinement: a $ref to a base plus a narrowing overlay.
-// Flattening it means walking every branch and letting later ones win.
+// Flatten allOf branches in order; later refinements win.
 typedef struct {
     struct JsSchema **prop_schema;
     Str       *prop_name;
-    // The base URI in force where each property was found. A member collected
-    // from another document resolves its own references against that
-    // document, not against whichever schema pulled it in.
+    // Retain each property's source base URI for reference resolution.
     Str       *prop_base;
     int32_t    nprops, cap;
 
@@ -533,8 +485,7 @@ static void acc_require(Acc *acc, Str name)
     acc->required[acc->nreq++] = name;
 }
 
-// `conditional` means the members found here belong to a branch that may not
-// apply, so they join as optional however that branch marks them.
+// Collect conditional branch members as optional regardless of required declarations.
 static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base,
                     bool conditional)
 {
@@ -562,9 +513,8 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
         for (uint32_t i = 0; i < o->allOf->n; i++)
             collect(l, o->allOf->v[i], acc, depth + 1, base, conditional);
 
-    // then/else and dependentSchemas describe shapes a document may also have.
-    // A generated struct cannot be conditional, so their members are merged in
-    // as optional -- the condition itself stays a validation matter.
+    // Merge then/else and dependentSchemas members as optional; leave conditions to
+    // validation.
     if (o->then)  collect(l, o->then,  acc, depth + 1, base, true);
     if (o->else_) collect(l, o->else_, acc, depth + 1, base, true);
     if (o->dependentSchemas)
@@ -582,9 +532,7 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
 
     if (o->additionalProperties) acc->additional = o->additionalProperties;
 
-    // patternProperties types members the schema does not name individually.
-    // Matching the pattern needs a regex, which this does not have, so the
-    // members land with the undeclared ones and keep their declared value type.
+    // Store patternProperties values with extra members; regex matching is unsupported.
     if (o->patternProperties && o->patternProperties->n > 0) {
         acc->pattern_value = o->patternProperties->v[0].v;
         acc->pattern_at    = o->patternProperties->v[0].k;
@@ -602,9 +550,7 @@ static bool is_required(const Acc *acc, Str name)
 
 // --- lowering ----------------------------------------------------------------
 
-// An enum of strings becomes a C enum. Anything else -- numbers, mixed kinds --
-// leaves the type to `type` and stays a validation matter, because there is no
-// C type whose values are "1, 2 or 3".
+// Lower string enums to C enums; leave other enum constraints to validation.
 static bool all_strings(const struct JsObject *o)
 {
     for (uint32_t i = 0; i < o->enum_.n; i++)
@@ -630,8 +576,7 @@ static void lower_enum(L *l, Type *t, const struct JsObject *o)
         t->en.values[i] = unquote(l->a, o->enum_.v[i]);
         Str bare = enum_member_name(l->a, t->en.values[i]);
 
-        // Distinct values can reduce to the same identifier, and NONE is spoken
-        // for by the reserved zero, so a name already taken is numbered.
+        // Number identifier collisions, including the reserved NONE constant.
         t->en.names[i] = bare;
         for (int32_t suffix = 2; enum_name_taken(t, i); suffix++) {
             Sb b = sb_new(l->a);
@@ -663,8 +608,7 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
         };
     }
 
-    // `items` applies to whatever follows the prefix; `false` there means the
-    // tuple is exactly this long.
+    // Use items for the tuple tail; false forbids additional positions.
     struct JsSchema *items = o->items;
     TypeId    rest  = NO_TYPE;
     if (items && !(items->kind == JS_SCHEMA_BOOLEAN && !items->boolean))
@@ -699,8 +643,7 @@ static void lower_array(L *l, TypeId id, const struct JsObject *o, Str path, Str
     t->arr.max_items = o->has.maxItems ? o->maxItems : -1;
 }
 
-// A two-branch union of some type and null, on a member, is better spelled as
-// that type plus the member's null bit.
+// Lower nullable two-branch member unions to a type plus a null bit.
 static TypeId without_null(L *l, TypeId id)
 {
     Type *t = ir_at(l->ir, id);
@@ -717,10 +660,8 @@ static TypeId without_null(L *l, TypeId id)
 
 static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str base)
 {
-    // Scratch must be its own arena, not a copy of the persistent one: the
-    // property walk below allocates types, names and paths that have to
-    // outlive this call, and those would land on top of the accumulator.
-    // Save and restore gives the recursion a stack discipline.
+    // Use a separate scratch arena so persistent allocations cannot overwrite
+    // accumulators. Save and restore it across recursion.
     Arena saved = l->scratch;
     Acc   acc = {
         .cap          = 256,
@@ -759,9 +700,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         }
     }
 
-    // No declared properties and nothing to type the values with: an opaque
-    // bag. k8s RawExtension, DAP `body`, MCP `_meta` all land here, and a span
-    // of the original bytes serves them better than a parse would.
+    // Retain objects without declared properties or value types as raw bytes.
     if (acc.nprops == 0 && extra == NO_TYPE) {
         Type *t = ir_at(l->ir, id);
         t->kind = closed ? T_STRUCT : T_RAW;
@@ -806,8 +745,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         }
     }
 
-    // Two members can sanitise to the same identifier, so later collisions
-    // are numbered.
+    // Number member names that collide after sanitization.
     for (int32_t i = 0; i < acc.nprops; i++) {
         for (int32_t j = 0; j < i; j++) {
             if (!same_ident(fields[i].cname, fields[j].cname)) continue;
@@ -835,18 +773,14 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     t->st.n        = acc.nprops;
     t->st.extra    = extra;
     t->st.closed   = closed;
-    // Properties *and* an open bag: keep the whole object so a proxy can echo
-    // what it did not understand. Kubernetes says the same thing its own way.
+    // Retain open objects verbatim to preserve undeclared members.
     t->st.keep_raw = open_bag ||
                      keywords(schema)->x_kubernetes_preserve_unknown_fields;
     l->scratch     = saved;
 }
 
-// OpenAPI `discriminator`, in both spellings seen in the wild: the Swagger 2
-// bare string (Kubernetes) and the OpenAPI 3 object with an optional mapping
-// from tag value to branch (GitHub). Rare -- about 25 occurrences across the
-// surveyed schemas -- but decisive, because it settles unions that no amount of
-// structural reasoning can.
+// Read Swagger 2 string discriminators and OpenAPI 3 discriminator objects with
+// optional mappings.
 static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, Str base)
 {
     const struct JsObject_Discriminator *d = &parent->discriminator;
@@ -888,8 +822,7 @@ static void lower_union(L *l, TypeId id, const struct JsSchemaArray *alts, Str p
     t->un.n        = n;
 }
 
-// A bare `type` array like ["string","integer"] is a union over scalars,
-// discriminated at decode time by the JSON token itself.
+// Lower type arrays to token-discriminated unions.
 static void lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, Str base)
 {
     const struct JsObject *o = node->object;
@@ -903,9 +836,7 @@ static void lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, S
         ir_at(l->ir, bt)->path = bpath;
         ir_at(l->ir, bt)->uses = 1;
 
-        // "object" and "array" mean this same node read as that kind. The
-        // 2020-12 meta-schema says ["object","boolean"]: a schema is either an
-        // object with schema members or a bare true/false.
+        // Lower object and array branches from the current schema node.
         switch (o->type.array.v[i]) {
         case JS_SIMPLE_TYPES_OBJECT:  lower_object(l, bt, node, bpath, base); break;
         case JS_SIMPLE_TYPES_ARRAY:   lower_array(l, bt, o, bpath, base);     break;
@@ -957,8 +888,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     Str self = str_of(o->_id);
     if (self.n) base = uri_resolve(l->a, base, self);
 
-    // A lone reference is followed to its target, so that the target's own
-    // identity, name and cycle membership are what get recorded.
+    // Follow lone references to preserve target identity, names and cycle membership.
     for (int dyn = 0; dyn < 2; dyn++) {
         Str rn = dyn ? str_of(o->_dynamicRef) : str_of(o->_ref);
         if (!rn.n) continue;
@@ -976,9 +906,8 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     TypeId *slot = cache_slot(l, node);
     if (*slot != NO_TYPE) { ir_at(l->ir, *slot)->uses++; return *slot; }
 
-    // Structural dedup, so the same inline shape in twenty places is one type.
-    // Re-encoding through the generated encoder keys it on what the dialect
-    // describes, in declaration order, whatever order the document wrote.
+    // Deduplicate using schema re-encoding in declaration order, independent of input
+    // key order.
     Str canonical = encode(l->a, node);
     TypeId existing = ir_lookup(l->ir, canonical);
     if (existing != NO_TYPE) {
@@ -998,8 +927,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         t->uses       = 1;
     }
 
-    // Kubernetes marks these two shapes with extensions rather than with
-    // schema keywords, and a CRD-derived schema is full of them.
+    // Handle Kubernetes shape extensions.
     if (o->x_kubernetes_int_or_string) {
         Variant *vs = New(l->a, Variant, 2);
         TypeId   si = ir_add(l->ir, T_STR);
@@ -1020,8 +948,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         Type *t = ir_at(l->ir, id);
         switch (o->const_.p[0]) {
         case '"':
-            // A const string is a one-member enum, which keeps it usable as a
-            // discriminator rather than erasing it to a plain string.
+            // Lower const strings to single-member enums for discriminator support.
             t->kind         = T_ENUM;
             t->en.n         = 1;
             t->en.values    = New(l->a, Str, 1);
@@ -1036,8 +963,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         case 'n':
         case '{':
         case '[':
-            // A const object, array or null carries no information worth a
-            // field of its own; the bytes are kept so it can be echoed.
+            // Retain composite and null constants as raw bytes.
             t->kind = T_RAW;
             return id;
         default: {
@@ -1111,8 +1037,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
 
 // --- entry -------------------------------------------------------------------
 
-// Type names the runtime defines under the same prefix. A definition called
-// Str or Arena would generate a header that does not compile.
+// Reserve runtime type names to prevent generated declaration conflicts.
 static bool runtime_owns(Str bare)
 {
     static const char *mine[] = {"Str", "Bytes", "Raw", "Arena", "Err", "Heap",
@@ -1157,9 +1082,8 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
     };
     const struct JsObject *o = keywords(root);
 
-    // Named definitions first, so they own their names and so later $refs hit
-    // an already-lowered type. $defs and definitions decode to the same two
-    // arrays under two names.
+    // Lower named definitions first to reserve names and populate the reference cache.
+    // Include $defs and definitions.
     for (int pass = 0; pass < 2; pass++) {
         const struct JsProperties *defs = pass ? (const struct JsProperties *)o->definitions
                                         : (const struct JsProperties *)o->_defs;
@@ -1172,10 +1096,8 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
             t->is_def  = true;
 
             Str cname = def_cname(a, ir->prefix, name);
-            // Identical definitions share one type; the extra names become
-            // typedefs. The type's own path picks the real name, so a
-            // definition that is only a $ref to another does not claim it by
-            // appearing earlier.
+            // Deduplicate definitions and emit aliases as typedefs. Use the type path
+            // to choose its primary name.
             if (t->name.n == 0) {
                 t->name = cname;
                 t->at   = name.p;
@@ -1191,9 +1113,8 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         }
     }
 
-    // A root schema that is itself a type, named from the last segment of its
-    // $id: .../2020-12/schema becomes <prefix>Schema. A union tag of zero is no
-    // branch at all, so `type` is present exactly when the tag is set.
+    // Name root types from the final $id segment. A nonzero type tag indicates a
+    // present type keyword.
     if (o->type.kind || o->properties || o->anyOf ||
         o->allOf) {
         TypeId id = lower(&l, root, S("#"), base);

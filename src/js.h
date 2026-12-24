@@ -2,22 +2,21 @@
 
        ./build/schemac -p Js -o src -r schemas/json-schema-2020-12/meta-applicator.json -r schemas/json-schema-2020-12/meta-content.json -r schemas/json-schema-2020-12/meta-core.json -r schemas/json-schema-2020-12/meta-format-annotation.json -r schemas/json-schema-2020-12/meta-meta-data.json -r schemas/json-schema-2020-12/meta-unevaluated.json -r schemas/json-schema-2020-12/meta-validation.json -r schemas/json-schema-2020-12/schema.json schemas/schemac-dialect.json
 
-   Structs, decoders and encoders for this schema, over <stdint.h>,
-   <stddef.h> and <string.h> and nothing else. In *one* C file:
+   Requires <stdint.h>, <stddef.h> and <string.h>. In one C file:
 
       #define JS_IMPLEMENTATION
       #include "js.h"
 
-   Options, in that unit. A release build trusts its input:
-   JS_VALIDATE follows NDEBUG. An encode always checks your own
-   values, bar the duplicate key that costs a scan. Without
+   Define options in the implementation unit.
+   JS_VALIDATE defaults to 0 with NDEBUG, 1 otherwise. Encoding checks
+   values; duplicate-key checks require validation. Without
    JS_DEFAULTS you define js_fail and js_enc_fail. The licence
    is at the foot of this file.
 
-     JS_VALIDATE 0|1    check the peer's bytes on decode
-     JS_PRETTY          lay encoded output Elm style, not one line
+     JS_VALIDATE 0|1    validate decoded input
+     JS_PRETTY          multiline encoded output
      JS_DEFAULTS        arena and failure hooks; define in one unit
-     JS_MAX_DEPTH 512   how deep a document may nest before refusal
+     JS_MAX_DEPTH 512   maximum nesting depth
 */
 #ifdef __cplusplus
 extern "C" {
@@ -34,11 +33,9 @@ extern "C" {
 #include <stdint.h>
 #include <stddef.h>
 
-// Handed to every entry point; a pointer to it is all a declaration needs.
 struct JsArena;
 
-// Undecoded JSON, verbatim and not a string. Valid only as long as the input
-// buffer is.
+// Raw JSON span; valid while the input buffer remains valid.
 struct JsRaw { const char *p; uint32_t n; };
 
 // --- types -------------------------------------------------------------------
@@ -237,7 +234,7 @@ void js_decode_schema(char *buf, size_t n,
 size_t js_encode_schema(const struct JsSchema *v, char *out,
         size_t cap);
 
-// Tag names, where C++ would otherwise have lost them to the struct.
+// Expose nested enum tags for C++.
 #ifdef __cplusplus
 #  if __cplusplus >= 202002L
 using enum JsSchema::JsSchemaKind;
@@ -270,14 +267,12 @@ using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_Discriminato
    schema never reaches. */
 #define JS__API [[maybe_unused]] static
 
-// Points into the input buffer, which the decoder rewrote in place. p[n] is
-// always '\0'. A null p is a member the document did not carry, an empty one a
-// member that arrived empty -- which is why no span carries a presence bit.
+// NUL-terminated decoded string. Null p means absent; nonnull p with n == 0
+// means empty. Storage belongs to the input buffer or permanent arena.
 struct JsStr { char *p; uint32_t n; };
 
-// Runtime for generated decoders and encoders. Nothing here allocates: the
-// caller owns the input buffer, which is rewritten in place, and two bump
-// arenas.
+// Runtime for generated decoders and encoders. The caller owns the mutable
+// input buffer and both arenas.
 #ifndef JS_RUNTIME_H
 #define JS_RUNTIME_H
 
@@ -285,9 +280,8 @@ struct JsStr { char *p; uint32_t n; };
 #include <stdint.h>
 #include <string.h>
 
-// Validation is an assertion about the peer, so it follows NDEBUG: a release
-// build trusts whatever it is sent, and a server reading untrusted traffic
-// wants -DJS_VALIDATE=1. Overridable either way.
+// Validation defaults off under NDEBUG. Define JS_VALIDATE=1 for
+// untrusted input, or set it explicitly to override the default.
 #ifndef JS_VALIDATE
 #  ifdef NDEBUG
 #    define JS_VALIDATE 0
@@ -314,10 +308,8 @@ enum JsErr {
     JS_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
 };
 
-// Supplied by the caller; may log, longjmp, or abort, but must not return
-// normally if it wants the decode abandoned. Generated code calls it instead of
-// threading an error return through every function. `at` is a position in the
-// input buffer: an encode has none to give and reports through the hook below.
+// Caller-supplied decode failure hook. Must longjmp or abort to stop decoding.
+// at identifies the failure location; encoding uses the separate hook below.
 void js_fail(const char *at, enum JsErr err);
 
 #ifndef JS__FAIL
@@ -328,16 +320,13 @@ void js_fail(const char *at, enum JsErr err);
 
 struct JsArena {
     char *beg, *end;
-    // Optional. Called when a request does not fit; should install a fresh
-    // block in beg/end and return 1, or return 0 to fail the decode. Blocks
-    // already handed out are never moved, because decoded values point into
-    // them -- which is why this chains rather than reallocating.
+    // Optional growth hook: install a new block in beg/end and return 1,
+    // or return 0 on failure. Existing allocations must remain valid.
     int  (*grow)(struct JsArena *a, size_t need);
     void  *grow_ctx;
 };
 
-// An arena over memory you already have. Worth having because the struct grew
-// an optional growth hook, and writing it out positionally now warns.
+// Fixed arena over caller-owned memory.
 static inline struct JsArena js_arena(void *mem, size_t n)
 {
     return (struct JsArena){.beg = (char *)mem, .end = (char *)mem + n};
@@ -372,39 +361,25 @@ static inline void *js_alloc(struct JsArena *a, size_t size,
 #define JS__NEW(a, T, n) ((T *)js_alloc((a), sizeof(T), alignof(T), (n)))
 
 // --- decoding ----------------------------------------------------------------
-//
-// A member the schema declares may arrive once. Under JS_VALIDATE a second
-// copy is refused with JS_ERR_DUPLICATE rather than decoded over the first:
-// a struct has one place to put it, so taking the last would let a validating
-// proxy and the consumer behind it disagree about what the document said. Keys
-// the schema does not declare are not tracked -- a map's, and whatever an open
-// object keeps to echo back -- so duplicates there arrive as they were sent and
-// a map holds both entries. Without validation nothing is tracked and the last
-// copy wins, as JavaScript and most parsers do.
+// Validation rejects duplicate declared members with JS_ERR_DUPLICATE.
+// Without validation, the last declared value wins. Map entries and unknown
+// members of open objects retain duplicates.
 
-// The refusal above, as one line of generated code rather than three: `w` and
-// `b` are the member's word and bit in the caller's `seen`, and `at` the key
-// the second copy arrived under. Every declared member of every struct in the
-// schema expands this, which is what makes it worth a macro.
+// Track a declared member using word w and bit b in seen; at points to its key.
 #define JS__ONCE(seen, w, b, at) do {                                    \
         if ((seen)[(w)] & (UINT64_C(1) << (b)))                               \
             JS__FAIL((at), JS_ERR_DUPLICATE);                       \
         (seen)[(w)] |= UINT64_C(1) << (b);                                    \
     } while (0)
 
-// Where a container starts, and how many members it holds once it closes.
-// Keyed by position rather than by sequence, so a decoder that skips a region
-// needs no bookkeeping to stay in step, and only the decoders that actually
-// need a count ask for one.
+// Container bounds and member count, indexed by input offset.
 struct Js__Count {
     uint32_t at; // offset of the opening bracket
     uint32_t end; // one past the closing bracket
     uint32_t n; // members; UINT32_MAX until the container closes
 };
 
-// A container the scan has opened and not yet closed. One bit for which
-// bracket closes it keeps this to eight bytes, so the stack is smaller at
-// every depth than the three parallel arrays it replaces.
+// Stack entry for an open container.
 struct Js__Open {
     uint32_t slot; // its entry in the count table
     uint32_t len : 31; // members taken so far
@@ -416,9 +391,7 @@ struct Js__Dec {
     char                  *base; // for reporting offsets
     struct JsArena   *perm, *scratch;
 
-    // Runs over one container at a time, ahead of the parse, when the parse
-    // asks what that container holds or where it ends. Iterative rather than
-    // recursive: the nesting it tracks belongs to the input, not to the schema.
+    // Iterative scanner for container counts and extents, run on demand.
     char                  *scan_p;
     struct Js__Count *counts;
     uint32_t               count_n, count_cap, count_at;
@@ -427,21 +400,17 @@ struct Js__Dec {
     int                    scan_depth;
     uint8_t                scan_done;
 
-    // Nesting of the kept regions the cursor is inside. Non-zero means the
-    // input must survive exactly as it arrived, so the decoders that would
-    // otherwise rewrite it write somewhere else instead.
+    // Nonzero inside preserved regions; decoded values must not overwrite input.
     uint32_t               keep_depth;
 };
 
-// `buf` is mutated by decoding and must outlive every value decoded from it.
-// Nothing is scanned yet: the scan happens as the parse asks for it.
+// buf is modified during decoding and must outlive all decoded values.
+// Scanning starts on demand.
 JS__API void js_dec_init(struct Js__Dec *d, char *buf, size_t n,
                                    struct JsArena *perm,
                                    struct JsArena *scratch);
 
-// Members of the container at the cursor, driving the scanner as far as it
-// takes to know. Only arrays and maps need this; an object is driven by its
-// keys and ended by '}'.
+// Count the current container's members, scanning as needed.
 JS__API uint32_t js_count(struct Js__Dec *d);
 
 // Checks that nothing follows the value the parse read. Validation only.
@@ -466,55 +435,40 @@ static inline void js_byte(struct Js__Dec *d, char c)
     d->p++;
 }
 
-// The string body, unescaped in place and NUL-terminated over the closing
-// quote. Every escape shrinks, so the writer never overtakes the reader.
+// Decode and NUL-terminate a string in place, or in perm inside kept regions.
+// The writer never overtakes the reader.
 JS__API struct JsStr   js_str  (struct Js__Dec *d);
 JS__API int64_t             js_i64  (struct Js__Dec *d);
-// Bit-exact when the mantissa fits in 2^53 -- any 15 digits -- and the
-// exponent is within +/-22. Outside that it is within a few ulp: above 2^53
-// the mantissa rounds once on the way to a double and again when scaled.
-// Correct rounding everywhere would mean a 128-bit power table.
+// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
+// Other values may differ by a few ulp due to repeated rounding.
 JS__API double              js_f64  (struct Js__Dec *d);
 JS__API int                 js_bool (struct Js__Dec *d);
-// The next value's bytes, verbatim and unparsed. Nothing inside is rewritten,
-// so the span stays re-encodable.
+// Return the next value verbatim without modifying its bytes.
 JS__API struct JsRaw   js_raw  (struct Js__Dec *d);
 JS__API void                js_skip (struct Js__Dec *d);
 
-// An object key. Not NUL-terminated and not rewritten in place: a key inside a
-// region that may be handed back raw must survive untouched. A key containing
-// an escape -- legal, and essentially unseen in practice -- is unescaped into
-// scratch instead, so comparisons stay correct either way.
+// Read an object key without modifying input. Escaped keys use scratch.
+// The result is not guaranteed to be NUL-terminated.
 JS__API struct JsStr   js_key  (struct Js__Dec *d);
 
 // --- encoding ----------------------------------------------------------------
 
-// snprintf-style: always reports the length the output needs, writing only
-// what fits. Never allocates.
-// Output is one line with no whitespace, which is what a line-delimited
-// transport needs. Define JS_PRETTY to lay it out Elm style instead: the
-// separator leads the line and members line up under the container that
-// opened them.
-//
-//     { "name": "get_weather"
-//     , "inputSchema": { "type": "object"
-//                      }
-//     }
+// Write up to capacity and track the full required length without allocating.
+// Output is compact by default. JS_PRETTY enables indented output with
+// leading separators.
 #define JS_ENC_NEST 32
 
 struct Js__Enc {
     char  *p;
     size_t cap, len;
 
-    // Where each open container began, so members line up under it the way
-    // Elm lays out a record. Past JS_ENC_NEST levels the column is reused,
-    // which costs alignment and nothing else.
+    // Container columns for pretty output. Deeper nesting reuses the last column.
     size_t line;
     uint16_t col[JS_ENC_NEST];
     int      depth;
 };
 
-// Writing into `out`, or measuring when it is null.
+// Write to out; use null with zero capacity to measure output.
 static inline struct Js__Enc js_enc(char *out, size_t cap)
 {
     return (struct Js__Enc){.p = out, .cap = cap};
@@ -542,25 +496,14 @@ JS__API void js_enc_chars(struct Js__Enc *e, const char *s,
 JS__API void js_enc_i64(struct Js__Enc *e, int64_t v);
 JS__API void js_enc_u64(struct Js__Enc *e, uint64_t v);
 JS__API void js_enc_f64(struct Js__Enc *e, double v);
-// Splices an undecoded span. Insignificant whitespace is dropped on the way so
-// that a span carrying newlines cannot break a line-delimited transport.
-//
-// A span that came from a decode is well formed by construction, but one can
-// also be built by hand, in which case splicing it would emit invalid JSON.
-// Under validation it is scanned first, and a malformed span goes to the
-// failure hook like anything else malformed.
+// Write a raw span, removing insignificant whitespace. With validation enabled,
+// reject malformed JSON through the encoding failure hook.
 JS__API void js_enc_raw(struct Js__Enc *e, struct JsRaw r);
 
 #endif
 
-/* Supplied by the caller, like js_fail, and with the same contract:
-   it may log, longjmp or abort, but must not return normally. Raised
-   when a value cannot be written as it stands -- a required member
-   left null, a union tag never chosen, a key that would go out twice.
-   That is this program's own bug, so it is checked in every build.
-
-   `what` names the value: "CallToolResultResponse_Result",
-   "Tool.name", or the offending key. A string, never an offset. */
+/* Like js_fail, this hook must not return normally.
+   `what` names the invalid value or key. */
 void js_enc_fail(const char *what, enum JsErr err);
 #ifndef JS__ENC_FAIL
 #  define JS__ENC_FAIL(what, err) js_enc_fail((what), (err))
@@ -572,13 +515,8 @@ void js_enc_fail(const char *what, enum JsErr err);
 #ifndef JS_DEFAULTS_DECLARED
 #define JS_DEFAULTS_DECLARED
 
-// A heap-backed arena and a failure hook that aborts, so a generated header
-// works without the caller writing either.
-//
-// The chain of blocks hangs off the arena's own grow_ctx, so an arena from
-// js_heap() is complete where it is declared: there is no separate heap to
-// declare beside it, and so nothing a caller can leave uninitialised. Freeing
-// takes the arena back to the state js_heap() returns, ready to use again.
+// Heap-backed arena and aborting failure hooks.
+// Blocks are linked through grow_ctx. Freeing resets the arena for reuse.
 struct JsArena js_heap(void);
 void js_heap_free(struct JsArena *a);
 #endif
@@ -591,13 +529,9 @@ void js_heap_free(struct JsArena *a);
 #include <float.h>
 
 // --- scan --------------------------------------------------------------------
-//
-// One resumable pass recording how many members each container holds, and
-// checking well-formedness on the way. It never writes to the buffer: a region
-// handed back as a raw span must still be the bytes that arrived.
+// Resumable, read-only scan for container counts and JSON validation.
 
-// Four hex digits, as \uXXXX spells a code unit. The caller has already
-// checked that four bytes are there.
+// Decode four hex digits; the caller checks that all four bytes exist.
 static uint32_t js__hex4(const char *p)
 {
     uint32_t v = 0;
@@ -625,14 +559,8 @@ static void js__scan_ws(struct Js__Dec *d)
     }
 }
 
-// Where a run of ordinary string content ends. The scan stops at a quote, a
-// backslash, a control character, or any byte with the high bit set, since
-// multi-byte UTF-8 needs checking that this does not do; decoding and skipping
-// stop only at a quote or a backslash, having nothing to validate.
-//
-// One masked compare finds all of them eight bytes at a time, and the result
-// names the stopping byte rather than the word it was found in -- otherwise the
-// caller walks that word again a byte at a time.
+// Find the first quote or backslash, eight bytes at a time when supported.
+// Validation also stops at control and non-ASCII bytes for further checks.
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define JS__ONES  UINT64_C(0x0101010101010101)
 #define JS__HIGHS UINT64_C(0x8080808080808080)
@@ -654,19 +582,16 @@ static inline const char *js__run_end(const char *p, const char *end,
 
         uint64_t stop = js__has_byte(v, '"') | js__has_byte(v, '\\');
         if (validating) {
-            // Below 0x20, and anything non-ASCII, both need looking at.
+            // Check control and non-ASCII bytes separately.
             stop |= (v - JS__ONES * 0x20) & ~v & JS__HIGHS;
             stop |= v & JS__HIGHS;
         }
-        // The has-byte trick can set a high bit from a borrow, but only above a
-        // true match, so the lowest one is exact.
+        // Borrow can mark bytes above a match; the lowest marked byte is exact.
         if (stop) return p + (__builtin_ctzll(stop) >> 3);
         p += 8;
     }
 #endif
-    // The last partial word, and the whole string where the word-at-a-time
-    // path is not available. Callers rely on the answer naming a byte that
-    // needs attention, so this cannot be left to them.
+    // Handle the remaining bytes, or the whole string on other platforms.
     while (p < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\') break;
@@ -676,9 +601,8 @@ static inline const char *js__run_end(const char *p, const char *end,
     return p;
 }
 
-// The byte after an escape sequence, its form checked. `p` is at the byte
-// after the backslash. A surrogate pair is one sequence: its low half is
-// checked here rather than left for a second visit to rediscover.
+// Validate an escape, including any surrogate pair, and return its end.
+// p starts immediately after the backslash.
 static char *js__esc_end(char *p, char *end)
 {
     if (p >= end) {
@@ -723,9 +647,7 @@ static char *js__esc_end(char *p, char *end)
 #endif
 }
 
-// The byte after one UTF-8 sequence. Reached only for a byte that stopped a
-// validating run: a control character, which JSON forbids unescaped, or the
-// lead byte of a multi-byte sequence, which has to be checked whole.
+// Validate one UTF-8 sequence; reject unescaped control bytes.
 static char *js__utf8_end(char *p, char *end)
 {
 #if JS_VALIDATE
@@ -768,11 +690,8 @@ static char *js__utf8_end(char *p, char *end)
 #endif
 }
 
-// One string, as it stands in the input: escapes and UTF-8 checked, nothing
-// written. Every pass that crosses a string goes through here, so a string is
-// held to the same rules whichever pass reaches it first. `escaped` reports
-// whether an escape was crossed, which a caller would otherwise rediscover by
-// searching the bytes this just walked.
+// Scan a string without writing. Validate escapes and UTF-8 when enabled;
+// report whether the string contains an escape.
 static char *js__str_end(char *p, char *end, bool *escaped)
 {
     if (p >= end || *p != '"') {
@@ -794,8 +713,7 @@ static char *js__str_end(char *p, char *end, bool *escaped)
     return end;
 }
 
-// The end of a JSON number, held to the grammar: no leading zero, no bare
-// point, an exponent with at least one digit.
+// Validate JSON number syntax and return its end.
 static char *js__num_end(char *p, char *end)
 {
     if (p < end && *p == '-') p++;
@@ -841,7 +759,6 @@ static char *js__num_end(char *p, char *end)
     return p;
 }
 
-// One of the three bare words, checked.
 static char *js__lit_end(char *p, char *end, const char *lit, size_t n)
 {
 #if JS_VALIDATE
@@ -856,24 +773,11 @@ static char *js__lit_end(char *p, char *end, const char *lit, size_t n)
     return p + n;
 }
 
-// Both of the scan's tables are sized by what it finds rather than by the
-// length of the document: a 60 KB message holding 622 containers nested four
-// deep wants 7 KB of counts and 32 bytes of open containers, where reserving a
-// count per byte and a level per JS_MAX_DEPTH wanted 700 KB and 4,608.
-//
-// Doubling copies, because the arena cannot resize in place and the entries
-// have to stay contiguous for a cursor to walk. Every read goes through the
-// pointer in d, so moving a table is invisible to the scan in progress.
-//
-// A bump arena cannot reclaim what it hands out, so each generation before the
-// last is stranded -- 12,096 bytes of the 24,384 of counts that message
-// reserves. That is deliberate, not a leak: the alternative is a pre-pass over
-// the document to count containers before reserving for them, and it buys
-// 12 KB against the 700 KB the per-byte reservation cost.
+// Grow scanner tables geometrically in the arena. Old storage remains until
+// arena reset; all reads use the current pointers in d.
 #define JS__SEED 16 // enough for ordinary traffic to never grow at all
 
-// `have` is both the table's length and its old capacity, because a table only
-// grows at the moment those meet.
+// Tables grow only when length equals capacity.
 static void *js__regrow(struct JsArena *a, const void *old,
                              size_t size, size_t align, uint32_t have,
                              uint32_t want)
@@ -883,7 +787,7 @@ static void *js__regrow(struct JsArena *a, const void *old,
     return p;
 }
 
-// Cast like JS__NEW, because a generated header also compiles as C++.
+// Explicit cast for generated C++ headers.
 #define JS__REGROW(a, T, p, have, want)                                   \
     ((T *)js__regrow((a), (p), sizeof(T), alignof(T), (have), (want)))
 
@@ -988,17 +892,13 @@ static void js__scan_step(struct Js__Dec *d)
 JS__API void js_dec_init(struct Js__Dec *d, char *buf, size_t n,
                    struct JsArena *perm, struct JsArena *scratch)
 {
-    // The count table starts empty and grows as containers are found, so a
-    // document with none reserves none.
     *d = (struct Js__Dec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
         .scan_p = buf,
     };
 }
 
-// Scans the container at the cursor and nothing else: a fresh scan starting
-// there, run until that container closes. Everything nested inside is recorded
-// on the way, so one scan answers for a whole subtree.
+// Scan the current container and record all nested containers.
 static void js__scan_here(struct Js__Dec *d)
 {
     d->scan_p     = d->p;
@@ -1007,15 +907,12 @@ static void js__scan_here(struct Js__Dec *d)
     while (!d->scan_done) js__scan_step(d);
 }
 
-// The entry for the container at the cursor, with the scan driven far enough
-// to have closed it. Both the member count and the extent come from here, so
-// skipping a container costs a lookup rather than another walk over its bytes.
+// Return the current container's count and extent, scanning if needed.
 static struct Js__Count *js__container_at_cursor(struct Js__Dec *d)
 {
     uint32_t want = (uint32_t)(d->p - d->base);
 
-    // The cursor only moves forward, so entries an earlier scan recorded and
-    // the parse then skipped past are simply stepped over.
+    // Skip entries preceding the parse cursor.
     while (d->count_at < d->count_n && d->counts[d->count_at].at < want)
         d->count_at++;
     if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
@@ -1039,10 +936,7 @@ JS__API uint32_t js_count(struct Js__Dec *d)
     return c ? c->n : 0;
 }
 
-// The parse reads every byte it is given, and the scan only ever runs ahead of
-// it, over a container the parse is about to enter or step over -- so by the
-// time the parse is done the whole document has been checked except whatever
-// follows it.
+// Parsing and scanning validated the value; check for trailing data.
 JS__API void js_dec_finish(struct Js__Dec *d)
 {
 #if JS_VALIDATE
@@ -1076,11 +970,7 @@ static char *js__utf8_put(char *w, uint32_t cp)
 
 static bool js__skip_string(struct Js__Dec *d);
 
-// A string inside a kept region, where unescaping over the input would destroy
-// bytes the caller still means to echo. The quoted text is copied to perm --
-// the value outlives the decode -- and unescaped there by js_str itself,
-// so the escape rules stay in one place. js_key does the same for the one
-// key in a thousand that carries an escape.
+// Copy a preserved string to perm, then unescape it with the shared decoder.
 static struct JsStr js__str_kept(struct Js__Dec *d)
 {
     char *start = d->p;
@@ -1106,8 +996,7 @@ JS__API struct JsStr js_str(struct Js__Dec *d)
     char *end = d->end; // nothing below moves it, and the scan reads it often
     char *start = d->p, *w = d->p, *r = d->p;
     while (1) {
-        // Clean runs are the overwhelming majority, so move them in one go and
-        // only decode at a backslash.
+        // Copy unescaped runs in bulk.
         char *run = r;
         while ((r = (char *)js__run_end(r, end, JS_VALIDATE)) < end) {
             unsigned char c = (unsigned char)*r;
@@ -1145,12 +1034,7 @@ JS__API struct JsStr js_str(struct Js__Dec *d)
             }
             uint32_t cp = js__hex4(r);
             r += 4;
-            // The one escape left undecoded. A NUL in the middle of the bytes
-            // would end the string early for every reader of it, so these six
-            // characters stay as they arrived and pass back out unchanged --
-            // which round-trips, where truncating or rejecting would not.
-            // \u0000 is the only way a JSON string can hold U+0000 at all: a
-            // raw control byte is invalid and refused above.
+            // Preserve \u0000 as six bytes so C strings round-trip without truncation.
             if (cp == 0) {
                 memcpy(w, r - 6, 6); // w is at or before the backslash
                 w += 6;
@@ -1188,10 +1072,7 @@ JS__API struct JsStr js_str(struct Js__Dec *d)
 
 // --- scalars -----------------------------------------------------------------
 
-// After its sign, a JSON number starts with a digit, and a leading zero stands
-// alone. Neither is enforced by what the readers below accept -- ".5" would
-// read as 5 and "01" as 1 -- so it is enforced here, where the walk is the
-// only pass over the number.
+// Reject a missing first digit or a leading zero before scalar conversion.
 static inline void js__number_head(struct Js__Dec *d)
 {
 #if JS_VALIDATE
@@ -1225,9 +1106,7 @@ JS__API int64_t js_i64(struct Js__Dec *d)
         u = u * 10 + digit;
     }
 
-    // The negative limit has no positive counterpart, so the magnitude is
-    // checked as unsigned and converted by complement rather than by negating a
-    // value that cannot be represented.
+    // Check the magnitude as unsigned: INT64_MIN has no signed positive value.
     uint64_t limit = neg ? (uint64_t)INT64_MAX + 1 : (uint64_t)INT64_MAX;
 #if JS_VALIDATE
     if (over || u > limit) {
@@ -1241,15 +1120,13 @@ JS__API int64_t js_i64(struct Js__Dec *d)
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
-// Powers of ten that a double holds exactly. Within this range a single
-// multiply or divide is correctly rounded, so the result is bit-exact.
+// Exact powers of ten for single-rounding conversion.
 static const double js__pow10_exact[] = {
     1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
-// Macros, not enum constants: a generated header #undefs these on its way
-// out, and an enum constant cannot be undefined.
+// Macros allow generated headers to #undef these names.
 #define JS__POW10_EXACT_MAX       22
 #define JS__MANTISSA_EXACT_DIGITS 19
 
@@ -1265,9 +1142,7 @@ JS__API double js_f64(struct Js__Dec *d)
         d->p++;
     }
 
-    // The mantissa is accumulated as an integer; digits past what a uint64 can
-    // hold only move the exponent, since they cannot change the value by more
-    // than the rounding already applied.
+    // Accumulate the mantissa in uint64; excess digits adjust the exponent.
     js__number_head(d);
     uint64_t mant = 0;
     int      digits = 0, exp = 0;
@@ -1316,8 +1191,7 @@ JS__API double js_f64(struct Js__Dec *d)
 #endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-            // Clamped rather than accumulated: an exponent this large already
-            // decides the answer, and overflowing the counter is undefined.
+            // Clamp the exponent to avoid integer overflow.
             if (e < 100000) e = e * 10 + (*d->p - '0');
             d->p++;
         }
@@ -1329,7 +1203,6 @@ JS__API double js_f64(struct Js__Dec *d)
     double v;
     if (exp >= -JS__POW10_EXACT_MAX && exp <= JS__POW10_EXACT_MAX &&
         mant <= (UINT64_C(1) << 53)) {
-        // One rounding, so this is the correctly rounded result.
         v = exp >= 0 ? (double)mant * js__pow10_exact[exp]
                      : (double)mant / js__pow10_exact[-exp];
     } else if (exp > 308 + JS__MANTISSA_EXACT_DIGITS) {
@@ -1337,9 +1210,7 @@ JS__API double js_f64(struct Js__Dec *d)
     } else if (exp < -340 - JS__MANTISSA_EXACT_DIGITS) {
         v = 0.0;
     } else {
-        // Outside the exact range the scaling is done in the largest exact
-        // steps available, which keeps the error to a small number of ulp
-        // rather than compounding it digit by digit.
+        // Scale in exact-power steps to limit rounding error.
         v = (double)mant;
         int e = exp;
         while (e > 0) {
@@ -1373,11 +1244,7 @@ JS__API int js_bool(struct Js__Dec *d)
 
 // --- spans -------------------------------------------------------------------
 
-// Walks a string without writing. The region may yet be handed back as a raw
-// span, so skipping must leave the bytes as they arrived -- keys included.
-//
-// Reports whether it crossed an escape, which a caller would otherwise
-// rediscover by searching the bytes this just walked.
+// Scan without modifying raw bytes; report whether an escape was present.
 static bool js__skip_string(struct Js__Dec *d)
 {
     bool escaped = false;
@@ -1397,8 +1264,6 @@ JS__API void js_skip(struct Js__Dec *d)
     switch (*d->p) {
     case '{':
     case '[': {
-        // The scanner recorded where this container ends, so there is nothing
-        // to rediscover.
         struct Js__Count *c = js__container_at_cursor(d);
         if (c) d->p = d->base + c->end;
         return;
@@ -1421,8 +1286,7 @@ JS__API struct JsStr js_key(struct Js__Dec *d)
 
     if (!escaped) return (struct JsStr){body, n};
 
-    // Rare path: unescape a scratch copy, so the escape rules stay in one
-    // place and the input is still untouched.
+    // Unescape in scratch to preserve the input.
     char *copy = JS__NEW(d->scratch, char, n + 2);
     memcpy(copy, start, n + 2);
     struct Js__Dec tmp = *d;
@@ -1490,8 +1354,7 @@ JS__API void js_enc_open(struct Js__Enc *e, char open)
     js_putc(e, ' ');
 }
 
-// Leading separator: the first member gets none, the rest start their line
-// with one, so every member reads the same way down the column.
+// Prefix each member after the first with a separator.
 JS__API void js_enc_next(struct Js__Enc *e, int first)
 {
     if (first) return;
@@ -1513,10 +1376,8 @@ JS__API void js_enc_colon(struct Js__Enc *e)
 
 #endif
 
-// \u0000 reaches here as its six literal bytes, having been the one escape the
-// decoder left alone, and goes back out as those six. Called with s[0] == '\\\\',
-// so on a NUL-terminated string the comparisons stop at the terminator of
-// their own accord; a counted one has to bound itself first.
+// Recognize the preserved six-byte \u0000 escape. s starts at a backslash.
+// Counted strings need a length check; C strings stop at their terminator.
 static int js__nul_escape(const char *s)
 {
     return s[1] == 'u' && s[2] == '0' && s[3] == '0' && s[4] == '0' &&
@@ -1569,8 +1430,7 @@ JS__API void js_enc_chars(struct Js__Enc *e, const char *s, size_t n)
 JS__API void js_enc_str(struct Js__Enc *e, struct JsStr s)
 { js_enc_chars(e, s.p, s.n); }
 
-// The escape scan was already looking for the control range, quote and
-// backslash, so it stops at the terminator without a pass to find it first.
+// The escape scan also finds the NUL terminator.
 JS__API void js_enc_cstr(struct Js__Enc *e, const char *s)
 {
     js_putc(e, '"');
@@ -1610,16 +1470,14 @@ JS__API void js_enc_i64(struct Js__Enc *e, int64_t v)
 
 JS__API void js_enc_f64(struct Js__Enc *e, double v)
 {
-    // JSON has no infinity or NaN, and decoding can produce one: 1e400 is
-    // syntactically fine and overflows. Encoding has to cope rather than spin,
-    // since the digit loops below never terminate on an infinity.
+    // Reject nonfinite values: JSON cannot encode them.
     if (!(v > -DBL_MAX && v < DBL_MAX)) {
         JS__ENC_FAIL("an infinity or a NaN", JS_ERR_RANGE);
         js_put(e, "null", 4);
         return;
     }
 
-    // Integral values are the common case in practice and round-trip exactly.
+    // Encode integral values exactly.
     if (v == (double)(int64_t)v && v > -1e15 && v < 1e15) {
         js_enc_i64(e, (int64_t)v);
         return;
@@ -1650,16 +1508,11 @@ JS__API void js_enc_f64(struct Js__Enc *e, double v)
 }
 
 #if JS_VALIDATE
-// Structural check for a span nobody decoded. It needs no counts and has no
-// arena to keep a stack in, so the nesting rides in two words: one bit per
-// level for object-or-array, one for whether that level has a member yet. 64
-// levels is far past anything a hand-built span should reach.
+// Validate raw JSON with two 64-bit nesting masks: container type and
+// whether each container has a member. Maximum depth is 64.
 static void js__check_span(struct JsRaw r)
 {
-    // No bytes is not a well-formed value, and the span of a member left unset
-    // is a null pointer, which may not have even a zero added to it. Reported
-    // as what it is -- a value of the caller's that cannot be written -- since
-    // there is no position in it to point at.
+    // Reject empty spans before pointer arithmetic on a possibly null p.
     if (!r.n) {
         JS__ENC_FAIL("a raw span", JS_ERR_SYNTAX);
         return;
@@ -1760,8 +1613,7 @@ JS__API void js_enc_raw(struct Js__Enc *e, struct JsRaw r)
     js__check_span(r);
 #endif
 
-    // Dropping insignificant whitespace keeps a spliced span from carrying a
-    // newline into a line-delimited transport.
+    // Remove whitespace so raw spans cannot break line-delimited output.
     int in_string = 0;
     for (uint32_t i = 0; i < r.n; i++) {
         char c = r.p[i];
@@ -1786,10 +1638,7 @@ JS__API void js_enc_raw(struct Js__Enc *e, struct JsRaw r)
 #include <stdio.h>
 #include <stdlib.h>
 
-// Blocks are chained, never moved: decoded values point into them. The head of
-// the chain is the arena's grow_ctx, which is what lets an arena be the whole
-// of the heap: a null one is an empty chain, so the zero this returns is also
-// the initialised state.
+// grow_ctx heads the block chain. Blocks never move; decoded values reference them.
 struct Js__Block { struct Js__Block *prev; size_t size; };
 
 static int js__heap_grow(struct JsArena *a, size_t need)
@@ -1830,12 +1679,8 @@ void js_fail(const char *at, enum JsErr err)
     abort();
 }
 
-// Four codes reach here and no more, so they are spelled out: a number to look
-// up is the wrong answer to "which value, and what was wrong with it".
 void js_enc_fail(const char *what, enum JsErr err)
 {
-    // No continuation line: the prefix rewrite changes every name's width and
-    // would leave an aligned one ragged in the generated header.
     const char *why = "nothing set";
     if (err == JS_ERR_DUPLICATE)   why = "would be written twice";
     else if (err == JS_ERR_RANGE)  why = "JSON cannot spell it";

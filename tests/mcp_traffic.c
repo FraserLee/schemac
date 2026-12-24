@@ -26,8 +26,7 @@ void mcp_fail(const char *at, enum McpErr err)
     abort();
 }
 
-// The encode direction reports a name, not a buffer position, so a test can
-// assert on which value it was.
+// Encoding errors identify the value by name.
 void mcp_enc_fail(const char *what, enum McpErr err)
 {
     last_what = what;
@@ -66,8 +65,7 @@ static void test_initialize_request(void)
     struct McpJSONRPCMessage m;
     mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
 
-    // A request carries an id; a notification declares none. That is the whole
-    // discriminator.
+    // The id member distinguishes requests from notifications.
     CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_REQUEST);
     CHECK(strcmp(m.jsonrpc_request.method, "initialize") == 0);
     CHECK(m.jsonrpc_request.id.kind == MCP_REQUEST_ID_INTEGER);
@@ -122,8 +120,7 @@ static void test_tool_with_optionals(void)
 
 static void test_content_block_tag_last(void)
 {
-    // The discriminating tag is the final key, which is legal and which a
-    // decoder that assumed tag-first would get wrong.
+    // The discriminator may be the final key.
     const char *msg = "{\"text\":\"hello\",\"type\":\"text\"}";
     LOAD(msg);
 
@@ -166,8 +163,7 @@ static void test_escapes_and_unicode(void)
 
 static void test_meta_passes_through_verbatim(void)
 {
-    // _meta is an opaque bag: kept as the bytes that arrived, so a proxy can
-    // echo it untouched.
+    // _meta preserves its original JSON bytes.
     const char *msg =
         "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"},"
         "\"_meta\":{\"trace\":\"a\\nb\",\"depth\":3}}";
@@ -196,8 +192,7 @@ static void test_base64_blob(void)
 
 static void test_unknown_keys_are_skipped(void)
 {
-    // Omitting additionalProperties is not a statement that nothing else may
-    // appear, so an unknown member is skipped rather than rejected.
+    // Unknown members are allowed when additionalProperties is omitted.
     const char *msg =
         "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"},"
         "\"futureField\":{\"nested\":[1,2,3]},\"another\":\"x\"}";
@@ -208,14 +203,12 @@ static void test_unknown_keys_are_skipped(void)
     CHECK(strcmp(tool.name, "t") == 0);
 }
 
-// Trusted mode dispatches on the least that separates the keys this schema
-// permits, so a near-miss key is only caught when validation is on.
+// Trusted dispatch assumes valid keys; validation rejects near matches.
 #if MCP_VALIDATE
 static void test_near_miss_key_is_unknown(void)
 {
-    // "nQme" shares a length and a first byte with "name", which is all the
-    // trusted dispatch looks at. Validating, it is skipped as unknown -- and
-    // then `name` is genuinely missing, so the required check rejects it.
+    // Trusted dispatch matches "nQme" to "name" by length and first byte.
+    // Validation skips it, then reports the missing required name.
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
@@ -256,9 +249,7 @@ static void test_missing_required_member(void)
 #endif
 
 #if MCP_VALIDATE
-// A truncated document must be refused without reading past the buffer. The
-// buffer here is allocated to the exact length, so there is no slack for an
-// over-read to hide in.
+// Allocate exactly the input length to expose over-reads on truncated JSON.
 static void test_truncated_input_stays_in_bounds(void)
 {
     static const char *cut[] = {
@@ -286,9 +277,7 @@ static void test_truncated_input_stays_in_bounds(void)
     }
 }
 
-// A member the schema declared, arriving twice. The bit that refuses it is the
-// one already tracking whether a required member arrived, so this is a test on
-// a bit the decoder was setting anyway.
+// Duplicate declared members use the required-member presence bits.
 static void test_duplicate_declared_member(void)
 {
     checks++;
@@ -306,9 +295,7 @@ static void test_duplicate_declared_member(void)
     trapped = 0;
 }
 #else
-// Without validation nothing is tracked, so the second copy decodes over the
-// first and the struct keeps it. Documented at the decode entry points: the
-// trusting build takes the last, as JavaScript and most parsers do.
+// Trusted decoding keeps the last value of a duplicate member.
 static void test_duplicate_declared_member(void)
 {
     LOAD("{\"name\":\"first\",\"name\":\"second\","
@@ -320,8 +307,7 @@ static void test_duplicate_declared_member(void)
 #endif
 
 #if MCP_VALIDATE
-// An escaped key is unescaped into scratch rather than over the input, and
-// that copy must not drag the scanner across it.
+// Unescape keys into scratch without scanning the copy.
 static void test_escaped_key(void)
 {
     LOAD("{\"\\u006eame\":\"t\",\"inputSchema\":{\"type\":\"object\"}}");
@@ -360,11 +346,7 @@ static void test_rejects_malformed(void)
 
 static void test_open_object_keeps_its_bytes(void)
 {
-    // Tool.inputSchema declares members and also accepts anything else, so it
-    // keeps the bytes it arrived as -- unknown members and all -- for a proxy
-    // to echo. $schema is one of the declared ones and carries an escape here,
-    // which is exactly what would ruin the span: unescaping shrinks the value
-    // and drops a terminator on its closing quote.
+    // Decode escaped declared members without modifying the retained raw object.
     const char *msg =
         "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\","
         "\"$schema\":\"a\\nb\",\"vendorThing\":\"c\\nd\"}}";
@@ -379,15 +361,11 @@ static void test_open_object_keeps_its_bytes(void)
     CHECK(memchr(tool.inputSchema.raw.p, '\n', tool.inputSchema.raw.n) == NULL);
     // The declared member decoded all the same, into a real newline.
     CHECK(strcmp(tool.inputSchema._schema, "a\nb") == 0);
-    // And the span is the input, not a second copy of it: keeping these bytes
-    // costs the escaped value, not the length of the object.
+    // The raw span points into the input; only escaped values need copies.
     CHECK(tool.inputSchema.raw.p >= buf && tool.inputSchema.raw.p < buf + sizeof buf);
 }
 
-// The other half of the duplicate rule. A key the schema never declared has no
-// bit to collide with, so a duplicate of one is neither refused nor merged:
-// both copies stay in the span, in the order they arrived, and go back out that
-// way. The declared member beside them is still only allowed once.
+// Preserve duplicate undeclared keys in order. Declared keys must be unique.
 static void test_duplicate_undeclared_member_is_kept(void)
 {
     LOAD("{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\","
@@ -407,9 +385,7 @@ static void test_duplicate_undeclared_member_is_kept(void)
 // subtraction, which is exactly how the README's peak column was measured, and
 // the column stops being a figure someone has to notice has gone stale.
 
-// The 60 KB tools/list response the README's own table is measured on, vendored
-// out of the benchmark harness, so the bound asserted here and the figure
-// published there are the same number on the same bytes.
+// Use the README benchmark document for the peak-memory assertion.
 static const char tools_list[] = {
 #embed "mcp_tools_list.json"
     , 0
@@ -428,8 +404,7 @@ static size_t decode_tools_list(void)
     struct McpListToolsResultResponse r;
     mcp_decode_list_tools_result_response(buf, len, &perm, &scratch, &r);
     CHECK(r.result.tools.n == PEAK_TOOLS);
-    // Read the far end, so that a peak which stops covering the whole document
-    // cannot pass by decoding less of it.
+    // Check the final tool to ensure the whole document was decoded.
     CHECK(strcmp(r.result.tools.v[PEAK_TOOLS - 1].name, "tool_052_workspace") == 0);
 
     return (size_t)(perm.beg - perm_mem) + (size_t)(scratch.beg - scratch_mem);
@@ -441,20 +416,14 @@ static void test_peak_memory(void)
 
     size_t peak = decode_tools_list();
 
-    // 34.8 KB for a 58.6 KB document: 10.9 KB of decoded tools, which is what
-    // the caller asked for, and the rest the count table and the copies its
-    // doubling left behind. An eighth either way, so that a real change in what
-    // a decode holds fails here rather than going out in a README column.
+    // Expected peak: 34.8 KB for 58.6 KB of JSON, including 10.9 KB of tools.
+    // Allow a one-eighth margin for allocation changes.
     CHECK(peak < PEAK_BYTES + PEAK_BYTES / 8);
     CHECK(peak > PEAK_BYTES - PEAK_BYTES / 8);
-    // And under the document itself, which is the shape of the claim: schemac
-    // holds the values, not a representation of the bytes around them.
+    // Peak arena use must remain below the input size.
     CHECK(peak < sizeof tools_list - 1);
 
-    // The same arena, reset and used again, comes back to the same mark. A
-    // decode that held anything over would show up here as growth. This runs
-    // in the MCP_VALIDATE=0 build too, against the same figure: the build that
-    // trusts its input must never allocate more than the one that checks it.
+    // Resetting and reusing the arenas must reproduce the same peak in both modes.
     for (int i = 0; i < 4; i++) CHECK(decode_tools_list() == peak);
 }
 
@@ -478,9 +447,7 @@ static void test_roundtrip_tool(void)
     CHECK(need > 0 && need < sizeof out);
     out[need] = 0;
 
-    // Re-decoding what we wrote gives back the same values. Byte equality with
-    // the input is not the claim: declared members are written in schema order
-    // and whitespace is gone.
+    // Compare decoded values; encoding normalizes member order and whitespace.
     struct McpArena p2 = mcp_arena(perm_mem, sizeof perm_mem);
     struct McpArena s2 = mcp_arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
@@ -498,9 +465,7 @@ static void test_roundtrip_tool(void)
 
 static void test_open_object_survives_a_round_trip(void)
 {
-    // An open object's undeclared members have to come back. A proxy that
-    // re-encoded a tools/list response was stripping every tool's parameter
-    // schema, which is the whole point of keeping the bytes.
+    // Preserve undeclared members when re-encoding an open object.
     const char *msg =
         "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\","
         "\"properties\":{\"loc\":{\"type\":\"string\"}},"
@@ -517,9 +482,8 @@ static void test_open_object_survives_a_round_trip(void)
     CHECK(strstr(out, "\"loc\"") != NULL);
     CHECK(strstr(out, "\"required\"") != NULL);
 
-    // The declared member is written once: it comes from the struct, and the
-    // merge skips it in the kept bytes. (A second "type" belongs to the nested
-    // property, which is a different object.)
+    // Emit each declared member once, skipping its retained raw entry.
+    // The second "type" belongs to a nested object.
     int object_types = 0;
     for (const char *q = out; (q = strstr(q, "\"type\":\"object\"")); q++)
         object_types++;
@@ -583,9 +547,7 @@ static void test_encoder_reports_length_without_writing(void)
     CHECK((unsigned char)small[sizeof small - 1] != 0x7f || need <= sizeof small);
 }
 
-// Outside the MCP_VALIDATE guard on purpose: this is the one that used to pass
-// in the trusted build by writing `"result":` and nothing after it. What the
-// encoder checks is the caller's own value, so it has to hold in both builds.
+// Encoding must reject unset values in both validation modes.
 static void test_encode_refuses_an_unset_union(void)
 {
     static char out[256];
@@ -602,17 +564,13 @@ static void test_encode_refuses_an_unset_union(void)
         fprintf(stderr, "\n  encoded an unset union as %.*s", (int)n, out);
     } else {
         CHECK(last_err == MCP_ERR_MISSING);
-        // The name is the point: CallToolResultResponse_Result is exactly
-        // CallToolResultResponse.result, and it used to print as 0x0.
+        // Report the failing member by name.
         CHECK(strcmp(last_what, "CallToolResultResponse_Result") == 0);
     }
     trapped = 0;
 }
 
-// A union the document cannot separate keeps its bytes instead of a branch, so
-// an unset one has neither. That is the same nothing-set bug as above and now
-// reports as one: splicing the null span used to go to the decode hook, which
-// takes a position in the input, with a pointer that was never in it.
+// An unset ambiguous union has no raw span; report it through the encode hook.
 static void test_encode_refuses_an_undecided_union_with_no_bytes(void)
 {
     static char out[64];

@@ -1,12 +1,5 @@
-// Emits the encoders. snprintf-style throughout: the length needed is always
-// reported, only what fits is written, and nothing is allocated.
-//
-// What the encoder checks is not gated on <PREFIX>_VALIDATE. That switch is a
-// statement about the peer; everything here is a statement about the caller's
-// own value, and a program does not stop being wrong about itself because it
-// was compiled with NDEBUG. Each check is a compare the value's own tag or
-// pointer already answers, and what it buys is the difference between a crash
-// and `"result":` with nothing after it going down the wire.
+// Emit allocation-free encoders with snprintf-style lengths and truncation. Caller-
+// value checks remain enabled independently of <PREFIX>_VALIDATE.
 #include "emit.h"
 
 #include <string.h>
@@ -43,13 +36,8 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
     Type *t  = ir_at(n->ir, id);
     Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
 
-    // One line per value, and the bodies line up under each other where the
-    // widest of them still leaves the line inside 80 columns -- a switch over
-    // constants reads as the table it is. Each body is measured by writing it
-    // out and taking its length: %Q escapes on the way into the header, so a
-    // value holding a quote, a control byte or UTF-8 is wider there than the
-    // schema text it came from, and counting the schema text promised a width
-    // the line did not keep.
+    // Align case bodies when they fit within 80 columns. Measure emitted text,
+    // including %Q escapes.
     Str      *body  = New(n->a, Str, t->en.n ? t->en.n : 1);
     ptrdiff_t label = 0, widest = 0;
     for (int32_t i = 0; i < t->en.n; i++) {
@@ -63,15 +51,8 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
         if (w > label)         label = w;
         if (body[i].n > widest) widest = body[i].n;
     }
-    // Three forms, chosen for the switch and not case by case, so that what it
-    // reads as does not change halfway down. `lead` is the indent plus `case `;
-    // every form puts at least one space after the colon.
-    //
-    //   pad    the widest label sets a column and the bodies line up in it
-    //   plain  one line each, one space, no column: the widest body does not
-    //          leave room for the widest label
-    //   split  the label on its own line with the body indented under it, the
-    //          way it would be written by hand
+    // Choose one layout per switch: aligned bodies, single-space bodies, or split
+    // labels and bodies. Every colon is followed by whitespace.
     ptrdiff_t lead = (ptrdiff_t)strlen(ind) + 5;
     ptrdiff_t own  = 0; // widest line with each label paying only its own width
     for (int32_t i = 0; i < t->en.n; i++) {
@@ -85,8 +66,7 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
     for (int32_t i = 0; i < t->en.n; i++) {
         ptrdiff_t w = n->tag.n + up.n + t->en.names[i].n + 2;
         sb_fmt(n->b, "%scase %S%S_%S:", ind, n->tag, up, t->en.names[i]);
-        // A label or a body wider than the line on its own stays over: both are
-        // one token, and breaking either is not this emitter's call to make.
+        // Leave indivisible labels and bodies over the line limit.
         if (split) sb_fmt(n->b, "\n%s    ", ind);
         else
             for (ptrdiff_t s = pad ? label - w : 0; s >= 0; s--)
@@ -94,9 +74,7 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%S\n", body[i]);
     }
 
-    // NONE, or a value from outside the enum. Writing nothing would leave the
-    // key with no value after its colon -- the same malformed output an unset
-    // union tag used to produce, reached a different way.
+    // Reject unset or invalid enum values to avoid emitting a key without a value.
     Sb d = sb_new(n->a);
     sb_fmt(&d, "%S__ENC_FAIL(\"%Q\", %S_ERR_MISSING); break;", n->screaming,
            schemac_bare(n->ir, t->name), n->screaming);
@@ -188,8 +166,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->lower);
-    // keep_raw merges undeclared members afterwards, so it needs the comma
-    // bookkeeping too.
+    // Include keep_raw members in comma tracking.
     bool track_first = t->st.keep_raw;
     for (int32_t i = 0; i < t->st.n; i++)
         track_first |= !t->st.fields[i].required;
@@ -201,9 +178,8 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                                         : join(n, "$    ", str_from(ind), (Str){0});
         const char *at    = schemac_absent_at(n->ir, f->type);
 
-        // A span carries its own answer: a null pointer is absent, a non-null
-        // one with nothing behind it is present and empty. A null one is also
-        // how a nullable member arrives, so the bit still has to be consulted.
+        // A null span pointer means absent; a non-null empty span means present. Check
+        // the null bit for nullable members.
         if (!f->required && !at)
             sb_fmt(n->b, "%sif (%S.has.%S) {\n", ind, v, f->cname);
         else if (!f->required && f->nullable)
@@ -212,14 +188,12 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         else if (!f->required)
             sb_fmt(n->b, "%sif (%S.%S%s) {\n", ind, v, f->cname, at);
 
-        // Required and null is a bug here, not an empty value: writing "" for
-        // it is valid-looking JSON with the wrong field in it.
+        // Reject null required values rather than emitting empty strings.
         if (f->required && at) {
             sb_fmt(n->b, "%sif (!%S.%S%s", ind, v, f->cname, at);
             if (f->nullable) sb_fmt(n->b, " && !%S.is_null.%S", v, f->cname);
             sb_fmt(n->b, ")\n%s    %S__ENC_FAIL(\"", ind, n->screaming);
-            // An inline sub-struct has no name of its own to give, so the key
-            // goes out alone rather than qualified by the wrong type.
+            // Report the key alone for unnamed inline structs.
             if (t->name.n) sb_fmt(n->b, "%Q.", schemac_bare(n->ir, t->name));
             sb_fmt(n->b, "%Q\", %S_ERR_MISSING);\n", f->json, n->screaming);
         }
@@ -237,9 +211,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
         Str member = join(n, "$.@", v, f->cname);
         if (f->nullable) {
-            // Braced: a composite encodes as several statements, and an
-            // unbraced else would guard only the first of them -- which wrote
-            // null and then the closing bracket of the array it skipped.
+            // Brace composite encoders so else guards every emitted statement.
             sb_fmt(n->b, "%Sif (%S.is_null.%S) {\n", inner, v, f->cname);
             sb_fmt(n->b, "%S    %S_put(e, \"null\", 4);\n", inner, n->lower);
             sb_fmt(n->b, "%S} else {\n", inner);
@@ -254,16 +226,9 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
     if (t->st.extra != NO_TYPE) {
         sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.extra.n; i++) {\n", ind, v);
-        // An extra key that repeats a declared member would put that member in
-        // the output twice; RFC 8259 leaves the result up to whoever reads it.
-        //
-        // The one encoder check that is gated, and the only one that is not a
-        // compare the value already answers: a strcmp against every declared
-        // key for every extra, n*m calls, paid only by a caller who uses
-        // `extra` at all. It does not ride on enc_raw_except's skip walk --
-        // that serves keep_raw, and skips declared keys rather than failing on
-        // them. Duplicated keys are also still JSON, where what the ungated
-        // checks prevent is output that is not, so this one is worth a switch.
+        // Under validation, reject extra keys that duplicate declared keys. This costs
+        // O(extras * declared keys); enc_raw_except instead skips declared keys for
+        // keep_raw.
         if (t->st.n) sb_fmt(n->b, "#if %S_VALIDATE\n", n->screaming);
         for (int32_t f = 0; f < t->st.n; f++)
             sb_fmt(n->b, "%s    if (strcmp(%S.extra.v[i].k, \"%Q\") == 0)\n"
@@ -285,8 +250,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%s}\n", ind);
     }
 
-    // Whatever the schema did not declare comes back from the kept bytes, so
-    // an open object survives a round trip instead of being stripped.
+    // Merge retained undeclared members for round-trip preservation.
     if (t->st.keep_raw) {
         sb_fmt(n->b, "%sstatic const char *const declared[] = {", ind);
         for (int32_t i = 0; i < t->st.n; i++)
@@ -309,17 +273,12 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
     Type *t  = ir_at(n->ir, id);
     Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
 
-    // Tag 0 is no branch at all. Where the document cannot separate the
-    // branches that is the undecided state, and the bytes it kept are the
-    // answer. Tested with `if` rather than a `case 0:`: zero is reserved and
-    // unnamed, and a case label outside an enum's named values is a -Wswitch
-    // warning in every translation unit that includes the header.
+    // Tag zero selects retained undecided bytes. Use if, since an unnamed enum case
+    // triggers -Wswitch.
     Str body = str_from(ind);
     if (t->un.disc == DISC_NONE) {
         sb_fmt(n->b, "%sif (!%S.kind) {\n", ind, v);
-        // No branch and no bytes either: the same nothing-set failure a tagged
-        // union reports below, rather than a splice of a null span -- which
-        // read as malformed input, at a position the input never had.
+        // Reject unions with neither a selected branch nor retained bytes.
         sb_fmt(n->b, "%s    if (!%S.undecided.p)\n"
                      "%s        %S__ENC_FAIL(\"%Q\", %S_ERR_MISSING);\n",
                ind, v, ind, n->screaming, schemac_bare(n->ir, t->name),
@@ -339,12 +298,8 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
                      join(n, "$.@", v, schemac_snake(n->a, var->cname)), deep.p);
         sb_fmt(n->b, "%S    break;\n", body);
     }
-    // The union's own name is the diagnostic, and the generator is holding it:
-    // for an inline union it is already parent-plus-member, so
-    // CallToolResultResponse_Result is CallToolResultResponse.result. The path
-    // from the root is not available for a shared named union -- one
-    // mcp_enc_ContentBlock serves every user of it -- and the type name alone
-    // covers the distance that matters.
+    // Use the union type name in diagnostics; inline names encode the parent and
+    // member. Shared types have no unique root path.
     sb_fmt(n->b, "%Sdefault:\n", body);
     sb_fmt(n->b, "%S    %S__ENC_FAIL(\"%Q\", %S_ERR_MISSING);\n",
            body, n->screaming, schemac_bare(n->ir, t->name), n->screaming);

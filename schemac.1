@@ -3,171 +3,172 @@
 .Os
 .Sh NAME
 .Nm schemac
-.Nd generate a C header from a JSON Schema
+.Nd compile JSON Schema to C23 types and codecs
 .Sh SYNOPSIS
 .Nm
 .Op Fl p Ar prefix
 .Op Fl o Ar dir
 .Op Fl r Ar file
+.Op Fl -dump-ir
 .Ar schema.json
 .Sh DESCRIPTION
 .Nm
-reads a JSON Schema and writes one C23 header holding structs for the types it
-describes, a decoder and an encoder.
-The header depends on nothing but
+writes one header containing C types, decoders, encoders and their runtime.
+The header records the generating command.
+Its core requires only
 .In stdint.h ,
 .In stddef.h
 and
-.In string.h ,
-and carries the command that produced it at the top.
+.In string.h .
 .Pp
-The header is named after the schema's file, or after the
-.Fl p
-prefix where one is given; so are its include guard and all of its macros.
-The schema's own types otherwise carry the names the schema gave them.
+Objects become structs, arrays become slices, and
+.Ic prefixItems
+becomes a positional struct with an optional tail.
+.Ic anyOf
+and
+.Ic oneOf
+become tagged unions.
+Strings become
+.Vt const char *
+or string enums; base64 strings become byte spans.
+Schema-valued
+.Ic additionalProperties
+becomes a slice of key/value pairs.
+Unstructured JSON is retained as a raw span.
 .Pp
-Decoding rewrites the buffer it is given, unescaping strings and decoding
-base64 where they sit, and allocates only from two bump arenas the caller
-supplies.
-Strings point into that buffer, so it has to outlive every value read from it.
-Encoding is snprintf-style: it returns the length needed, writes only what
-fits, and never allocates.
-.Pp
-Schema constructs map onto C as follows.
-.Bl -tag -width "additionalProperties" -compact
-.It Ic object
-a struct; optional members sit in a
+Optional fields use a null pointer when their representation permits it,
+otherwise a
 .Va has
-bitfield and nullable ones in an
+bit.
+Nullable fields use
 .Va is_null
-bitfield, but a value that can express absence itself carries no bit
-.It Ic anyOf , oneOf
-a tagged union
-.It Ic array
-a slice
-.It Ic prefixItems
-a positional struct, with a tail where
-.Ic items
-allows one
-.It Ic additionalProperties
-with a schema, a slice of key/value pairs; an object with no declared members
-at all becomes an undecoded span of the original bytes
-.It Ic string
-.Vt const char * ,
-or a C enum where the schema gives an
-.Ic enum
-.El
+bits.
+Zero is reserved for unset enum values and union tags.
+Initialize values built for encoding with
+.Li = {0} .
 .Sh OPTIONS
-.Bl -tag -width "-r file"
+.Bl -tag -width "--dump-ir"
 .It Fl p Ar prefix
-Prefix every generated name, and name the header after the prefix rather than
-after the schema's file.
-Needed where two generated headers share a translation unit, and where the
-file name is not a C identifier.
+Prefix generated identifiers and derive the header name from this prefix.
+Use distinct prefixes for headers included together.
+The prefix must be a C identifier starting with a letter.
 .It Fl o Ar dir
-Directory to write the header into.
-Defaults to the current directory.
+Write to this existing directory; default is the current directory.
 .It Fl r Ar file
-Load another schema document for its
-.Ic $id ,
-so that a
-.Ic $ref
-reaching outside this schema resolves against it.
-May be repeated.
-Nothing is fetched over the network.
+Load a reference document locally.
+May be repeated up to 64 times.
+Documents resolve through their
+.Ic $id
+or, without one, their file path.
+No network requests are made.
 .It Fl -dump-ir
-Print the lowered type table and generate nothing.
-.El
-.Sh GENERATED HEADER
-Below,
-.Dv <MODULE>
-is the
-.Fl p
-prefix or, without one, the schema's file name, upper-cased;
-.Fn <module>_fail
-and the rest of the runtime carry the same name in lower case.
-Type names stand as they do without
-.Fl p ,
-which prefixes them.
-.Pp
-Define
-.Dv <MODULE>_IMPLEMENTATION
-in exactly one translation unit before including the header.
-The header documents its own options:
-.Bl -tag -width "<MODULE>_MAX_DEPTH" -compact
-.It Dv <MODULE>_VALIDATE
-whether a decode checks what it is given, and whether an encode checks for a
-duplicated key; follows
-.Dv NDEBUG
-unless set
-.It Dv <MODULE>_PRETTY
-lay encoded output out over several lines instead of one
-.It Dv <MODULE>_DEFAULTS
-supply a heap-backed arena and both failure hooks; define it in exactly one
-translation unit
-.It Dv <MODULE>_MAX_DEPTH
-how deeply a document may nest before it is refused
+Print the lowered type table without writing a header.
 .El
 .Pp
 Without
-.Dv <MODULE>_DEFAULTS
-the caller defines both hooks:
-.Fn <module>_fail "const char *at" "enum Err err" ,
-which a decode calls with a position in the input, and
-.Fn <module>_enc_fail "const char *what" "enum Err err" ,
-which an encode calls with the name of the offending value.
-Generated code calls them instead of returning errors, and neither may return
-normally.
+.Fl p ,
+the schema filename supplies the module name and schema types are unprefixed.
+Header names use snake case, macros use upper snake case.
+For example,
+.Fl p Ar Mcp
+produces
+.Pa mcp.h ,
+.Vt struct McpTool
+and
+.Fn mcp_decode_tool ;
+without a prefix the corresponding entry point is
+.Fn decode_Tool .
+.Sh GENERATED HEADER
+Define
+.Dv <MODULE>_IMPLEMENTATION
+before inclusion in exactly one translation unit.
+Set its options in that unit:
+.Bl -tag -width "<MODULE>_MAX_DEPTH"
+.It Dv <MODULE>_VALIDATE
+Set to 1 for untrusted input.
+Defaults to 0 under
+.Dv NDEBUG ,
+otherwise 1.
+Controls decode validation and additional encode checks,
+including duplicate keys.
+.It Dv <MODULE>_PRETTY
+Enable indented output.
+.It Dv <MODULE>_DEFAULTS
+Provide heap arenas and aborting failure hooks.
+Define alongside
+.Dv <MODULE>_IMPLEMENTATION
+in one translation unit.
+This option also uses the standard I/O and allocation libraries.
+.It Dv <MODULE>_MAX_DEPTH
+Scanner nesting limit; default 512.
+.El
 .Pp
-For a union whose branches the document does not separate, define
-.Fn <MODULE>_CHOOSE_<UNION> "span"
-to name the branch as it is read, from context the document does not carry.
-Left undefined, the bytes are kept in an
+Without defaults, provide the generated
+.Fn <module>_fail
+and
+.Fn <module>_enc_fail
+hooks with the signatures declared in the header.
+The decode hook receives an input position; the encode hook receives a value
+name.
+Neither hook may return normally.
+.Pp
+Decoders take a writable input buffer, its length, permanent and scratch
+arenas, and an output pointer.
+They modify the input while unescaping strings and decoding base64.
+Keep the input and permanent allocations alive while using decoded values.
+Within preserved raw objects, decoded strings and bytes are copied into the
+permanent arena so the original bytes remain intact.
+.Pp
+Encoders allocate nothing and return the full required byte count,
+writing at most the supplied capacity.
+They do not append a NUL terminator.
+Pass a null output pointer and zero capacity to measure the output.
+.Pp
+A union that cannot be distinguished from its JSON representation exposes a
+.Dv <MODULE>_CHOOSE_<UNION>
+macro.
+Define it to select a branch from the supplied span.
+Otherwise the bytes remain in an
 .Va undecided
-span to decode later.
+span for later decoding.
 .Sh EXIT STATUS
 .Ex -std
 .Sh EXAMPLES
-Generate and use a header for a schema:
+Generate a header from the supplied shape example:
 .Bd -literal -offset indent
-schemac -o src shape.json
+schemac -p Ex -o src schemas/examples/shape.json
 
-#define SHAPE_IMPLEMENTATION
-#define SHAPE_DEFAULTS
-#include "shape.h"
+#define EX_IMPLEMENTATION
+#define EX_DEFAULTS
+#define EX_VALIDATE 1
+#include "ex.h"
 
-struct Arena perm = shape_heap(), scratch = shape_heap();
-
-struct Shape shape;
-decode_Shape(json, len, &perm, &scratch, &shape);
-if (shape.name) use(shape.name);
+struct ExArena perm = ex_heap(), scratch = ex_heap();
+struct ExShape shape;
+ex_decode_shape(json, len, &perm, &scratch, &shape);
+size_t needed = ex_encode_shape(&shape, out, capacity);
+/* Use shape before releasing its storage. */
+ex_heap_free(&scratch);
+ex_heap_free(&perm);
 .Ed
 .Pp
-Generate two headers that one translation unit can include:
-.Bd -literal -offset indent
-schemac -p Mcp  -o src mcp/schema.json
-schemac -p Mcp6 -o src mcp/2025-06-18/schema.json
-.Ed
-.Pp
-Resolve a schema whose references point at other documents:
+Load external reference documents:
 .Bd -literal -offset indent
 schemac -p Js -r meta/core.json -r meta/applicator.json schema.json
 .Ed
-.Sh STANDARDS
-JSON Schema 2020-12.
-Reference resolution follows RFC 3986 and RFC 6901; documents are parsed per
-RFC 8259.
-.Pp
-Keywords that constrain a value without changing its type are checked where
-that is cheap and ignored otherwise;
+.Sh LIMITATIONS
+Supports JSON Schema 2020-12 types and selected validation keywords,
+not full schema validation.
 .Ic pattern
-is not checked, for want of a regular expression engine.
-.Sh BUGS
-A value needing more than 17 significant digits decodes to within a few units
-in the last place rather than exactly.
-.Pp
+is not checked.
 .Ic if , then , else
 and
 .Ic dependentSchemas
-cannot make a struct conditional, so their members join it as optional and the
-condition itself is not evaluated.
+contribute optional fields; their conditions are not evaluated.
+.Pp
+Reference resolution uses RFC 3986 URIs and RFC 6901 pointers.
+.Ic $dynamicRef
+uses the outermost indexed anchor rather than runtime dynamic scope.
+.Pp
+Floating-point decoding is not always correctly rounded and can differ by a
+few units in the last place.

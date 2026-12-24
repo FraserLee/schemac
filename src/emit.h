@@ -6,14 +6,11 @@
 
 #include "ir.h"
 
-// The whole module: declarations, and the implementation behind
-// <MODULE>_IMPLEMENTATION.
+// Emit declarations and implementation guarded by <MODULE>_IMPLEMENTATION.
 Str emit_header (Ir *ir, Arena *a);
 
-// How a generated name is spelled. The schema's own vocabulary -- its types,
-// its enumerators, its entry points -- takes the prefix, which -p supplies and
-// which is otherwise empty. The runtime underneath it takes the module name,
-// which the header and its macros are named after and which is never empty.
+// Schema identifiers use the optional -p prefix; runtime identifiers and macros use the
+// nonempty module name.
 typedef struct {
     Str prefix;    // Mcp, or empty: the schema's types
     Str tag;       // MCP_, or empty: the schema's enumerators
@@ -38,19 +35,15 @@ bool schemac_has_fn    (const Type *t);     // a named composite: gets a
 void schemac_emit_ref  (Ir *ir, Sb *b, TypeId id, Str prefix,
                         const char *indent);
 
-// A member whose own value can say it was absent: a span, whose pointer is
-// null exactly when the document carried nothing there. Returns what to append
-// to the member's lvalue to reach that pointer -- "", ".p" or ".v" -- or null
-// for a member that needs a presence bit of its own.
+// Return the nullable-pointer suffix ("", ".p", or ".v") for self-tracking members, or
+// null if a presence bit is required.
 const char *schemac_absent_at (Ir *ir, TypeId id);
 
-// Schema text on one comment line, with nothing left in it that ends a comment
-// or continues a line.
+// Sanitize schema text for a single comment line.
 void schemac_comment   (Sb *b, Str text);
 
-// Schema text escaped to go inside JSON the encoder writes -- a key, an enum
-// value. Only for text that is written; text compared against decoded input
-// must not be escaped.
+// Escape schema keys and enum values for JSON output; do not escape decoded comparison
+// values.
 Str  schemac_json      (Arena *a, Str text);
 
 void emit_decoders  (Ir *ir, Arena *a, Sb *b);

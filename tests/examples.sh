@@ -1,11 +1,5 @@
 #!/bin/bash
-# Runs examples/client.c against examples/server.c the way their header
-# comments say to, over a pipe and a fifo for the way back.
-#
-# Building them was not enough. The pair was failing at runtime for several
-# commits -- the client never sent the per-request _meta the schema requires --
-# while `make check` stayed green, because a build-only rule catches an example
-# that stops compiling and nothing else.
+# Run the example client and server over a pipe and return FIFO.
 set -u
 
 bin=${1:?usage: tests/examples.sh <build-dir>}
@@ -23,13 +17,10 @@ want() { # <description> <pattern>
 
 mkfifo "$work/back"
 
-# Job control, so the pair lands in a process group of its own and a timeout can
-# take both halves down. Without it `kill` reaches the subshell and leaves two
-# orphans blocked on the fifo.
+# Use a process group so a timeout kills both ends of the FIFO.
 set -m
 
-# Requests go to the server's stdin, replies back through the fifo. stdout is
-# the transport, so what a human reads is on stderr, from both sides.
+# Use stdin/stdout for transport and capture both programs' stderr.
 (
     set -o pipefail
     "$bin/ex_client" < "$work/back" 2> "$work/out" \

@@ -1,6 +1,4 @@
-// Emits the decoders. One function per named type; unnamed types are decoded
-// inline at their single use site, since an anonymous struct cannot be a
-// parameter.
+// Emit one decoder per named type; decode unnamed types inline.
 #include "emit.h"
 
 #include <string.h>
@@ -10,8 +8,7 @@ typedef struct {
     Arena *a;
     Sb    *b;
     Str    prefix, tag, module, lower, screaming;
-    // Labels are function-scoped, and one function can inline the same deduped
-    // type twice, so they are numbered per emission rather than per type.
+    // Number labels per emission because a function can inline the same type twice.
     int32_t label;
 } D;
 
@@ -30,8 +27,7 @@ static Str fmt(D *d, const char *f, Str x, Str y)
     return sb_done(&b, d->a);
 }
 
-// A member bitmask, which reads as hex and not as the negative decimal that
-// sb_fmt's signed verb would make of anything with the top bit set.
+// Format masks as hexadecimal to avoid signed decimal output.
 static Str hex64(D *d, uint64_t v)
 {
     Sb b = sb_new(d->a);
@@ -61,8 +57,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         return;
     case T_INT:
     case T_NUM: {
-        // A narrow format is a promise about range, and it has to be checked
-        // before the cast: afterwards the value has already wrapped.
+        // Check numeric bounds before narrowing casts.
         bool narrow = t->kind == T_INT && t->num.repr != NUM_I64 &&
                       t->num.repr != NUM_U64;
         const char *reader = t->kind == T_NUM ? "f64"
@@ -106,8 +101,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         return;
     }
     case T_STR:
-        // The decoder terminates every string over its closing quote, so a
-        // member needs nothing but the pointer.
+        // Strings are terminated in place; members store only the pointer.
         sb_fmt(d->b, "%s%S = %S_str(d).p;\n", ind, lv, d->lower);
         return;
     case T_BYTES:
@@ -131,8 +125,7 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
 
     sb_fmt(d->b, "%s{\n%s    struct %SStr s = %S_str(d);\n", ind, ind, d->prefix, d->lower);
 
-    // Enum members are schema constants, so the same minimum differentiation
-    // that matches object keys matches these.
+    // Use object-key dispatch planning for enum constants.
     int8_t byte = ir_min_byte(t->en.values, t->en.n);
     for (int32_t i = 0; i < t->en.n; i++) {
         Str v = t->en.values[i];
@@ -168,9 +161,8 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
         sb_cstr(d->b, "#endif\n");
     }
     sb_fmt(d->b, "%s    %S.n = n;\n", ind, lv);
-    // Allocated even when empty, so the pointer is non-null: that is what
-    // separates [] from no member at all. An empty request costs the
-    // alignment padding and nothing else.
+    // Allocate even empty arrays to distinguish [] from absence; only alignment padding
+    // is consumed.
     sb_fmt(d->b, "%s    %S.v = %S__NEW(d->perm, ", ind, lv, d->screaming);
     if (schemac_indirect(d->ir, t->arr.elem)) {
         Type *e = ir_at(d->ir, t->arr.elem);
@@ -193,8 +185,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s}\n", ind);
 }
 
-// prefixItems decode positionally; anything after the prefix, if `items`
-// allows it, goes to the tail.
+// Decode prefixItems positionally and remaining items into the permitted tail.
 static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
@@ -271,31 +262,24 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 
     int32_t n_required = 0;
     for (int32_t i = 0; i < t->st.n; i++) n_required += t->st.fields[i].required;
-    // One bit per declared member, not per required one: the bit that catches a
-    // member arriving twice is the same bit that records it arrived at all.
+    // Track each declared member for both presence and duplicate detection.
     int32_t seen_words = (t->st.n + 63) / 64;
 
     sb_fmt(d->b, "%s{\n", ind);
 
-    // Only the members the document carries get written, so everything else has
-    // to start at zero -- which is how an absent span reads as a null pointer.
-    // Arena memory is not zeroed, so an array of these would otherwise be read
-    // as whatever the arena last held.
+    // Zero structs before decoding: absent members are untouched and arena memory is
+    // uninitialized.
     sb_fmt(d->b, "%s    memset(&%S, 0, sizeof %S);\n", ind, lv, lv);
 
-    // An object that declares members *and* accepts anything else keeps the
-    // bytes it arrived as, so a proxy can echo what it did not understand. The
-    // span is the input, which decoding must therefore leave alone until the
-    // object closes -- what schemac_keep arranges.
+    // Retain open objects verbatim. schemac_keep preserves input bytes until the object
+    // closes.
     if (t->st.keep_raw)
         sb_fmt(d->b, "%s    %S.raw = %S_keep(d);\n", ind, lv, d->lower);
 
     if (t->st.extra != NO_TYPE) {
-        // Sized by the object's own member count: an upper bound on the ones
-        // the schema did not name, reached in one pass with nothing to grow.
+        // Use the input member count as an allocation bound for extra members.
         sb_fmt(d->b, "%s    %S.extra.n = 0;\n", ind, lv);
-        // An upper bound on the members the schema did not name, which is
-        // the only place a struct needs the scanner at all.
+        // Scan once for an upper bound on extra members.
         sb_fmt(d->b, "%s    uint32_t extra_cap = %S_count(d);\n", ind, d->lower);
         sb_fmt(d->b, "%s    %S.extra.v = extra_cap ? %S__NEW(d->perm,"
                      " __typeof__(*%S.extra.v), extra_cap) : NULL;\n",
@@ -335,13 +319,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             else
                 sb_fmt(d->b, "%s            {\n", ind);
 
-            // The dispatch above is the least that separates the keys this
-            // schema permits. When the input is not assumed to match, the rest
-            // of the key still has to be confirmed -- and then that this is the
-            // member's first copy, which the bit it is about to set already
-            // says. The second copy is refused rather than decoded over the
-            // first: a struct has one place to put it, and which copy a reader
-            // got would otherwise depend on which reader it was.
+            // Under validation, confirm the full key and reject duplicates using the
+            // presence mask.
             sb_fmt(d->b, "#if %S_VALIDATE\n", d->screaming);
             if (t->st.key_byte != -2)
                 sb_fmt(d->b, "%s                if (memcmp(k.p, \"%Q\", %d) != 0)"
@@ -355,8 +334,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             Str   field_ind = fmt(d, "$                ", str_from(ind), (Str){0});
 
             if (f->nullable) {
-                // A required member records its null too: without the bit a
-                // null is indistinguishable from an empty string or a zero.
+                // Track null on required members to distinguish it from zero or empty
+                // values.
                 sb_fmt(d->b, "%s                if (%S_is_null(d)) {\n",
                        ind, d->lower);
                 sb_fmt(d->b, "%s                    %S.is_null.%S = true;\n",
@@ -381,12 +360,10 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s        default: goto unknown_%d;\n", ind, label);
     sb_fmt(d->b, "%s        unknown_%d:\n", ind, label);
 
-    // An unknown key is skipped, not rejected: omitting additionalProperties is
-    // the norm rather than a statement about what may appear.
+    // Skip unknown keys; omitted additionalProperties permits them.
     if (t->st.extra != NO_TYPE) {
-        // schemac_key does not terminate its result, because peeking at a
-        // union's keys must not write to the buffer. Here the member is being
-        // kept, so it needs a terminator from somewhere.
+        // schemac_key leaves input unchanged for union probing; terminate keys retained
+        // here.
         sb_fmt(d->b, "%s            %S.extra.v[%S.extra.n].k = %S_key_cstr(d, k);\n",
                ind, lv, lv, d->lower);
         decode_into(d, t->st.extra,
@@ -408,8 +385,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s        if (d->p >= d->end || *d->p != ',') break;\n", ind);
     sb_fmt(d->b, "%s        d->p++;\n", ind);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
-    // A comma owes another member. Nothing else here would notice: the loop
-    // would see the brace, leave, and the close would be accepted.
+    // Reject trailing commas before the closing brace.
     sb_fmt(d->b, "#if %S_VALIDATE\n"
                  "%s        if (d->p < d->end && *d->p == '}')\n"
                  "%s            %S__FAIL(d->p, %S_ERR_SYNTAX);\n"
@@ -418,8 +394,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    }\n", ind);
     sb_fmt(d->b, "%s    %S_byte(d, '}');\n", ind, d->lower);
 
-    // Required members are checked once, when the object closes: the bits that
-    // have been refusing duplicates all along, masked down to the required ones.
+    // Check required members at object close using the presence mask.
     if (n_required) {
         uint64_t *want = New(d->a, uint64_t, seen_words);
         for (int32_t i = 0; i < t->st.n; i++)
@@ -560,9 +535,8 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
     Type *t = ir_at(d->ir, id);
 
     if (t->un.disc == DISC_NONE) {
-        // Nothing in the document separates these branches. Either the caller
-        // names the branch as it is read -- it has context the document does
-        // not -- or the bytes are kept for it to decode later.
+        // For inseparable branches, use caller dispatch or retain bytes for later
+        // decoding.
         Str chooser = fmt(d, "$_CHOOSE_@", d->screaming,
                           schemac_screaming(d->a, schemac_bare(d->ir, t->name)));
         Str deep = fmt(d, "$        ", str_from(ind), (Str){0});
@@ -595,8 +569,8 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
     Str deep = fmt(d, "$    ", str_from(ind), (Str){0});
     sb_fmt(d->b, "%s%S_ws(d);\n", ind, d->lower);
 
-    // Branches with a token of their own are picked by it; what remains are the
-    // objects, which need the tag or the key masks to tell them apart.
+    // Dispatch unique opening tokens directly; distinguish remaining objects by tags or
+    // key masks.
     int32_t objs = 0, others = 0;
     for (int32_t i = 0; i < t->un.n; i++) {
         if (t->un.variants[i].tokens == (1u << 0)) objs++;
@@ -664,8 +638,7 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
 
-    // A member whose type closes a cycle is a pointer, so it is allocated here
-    // and decoded through.
+    // Allocate cycle-closing pointer members before decoding.
     if (schemac_indirect(d->ir, id)) {
         sb_fmt(d->b, "%s%S = %S__NEW(d->perm, struct %S, 1);\n", ind, lv, d->screaming,
                t->name);
@@ -708,8 +681,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b)
         sb_cstr(b, "}\n\n");
     }
 
-    // One public entry per definition. Failure goes through the hook, so there
-    // is no return value to forget to check.
+    // Emit one public entry per definition; report failures through the hook.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;

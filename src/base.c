@@ -76,11 +76,7 @@ bool is_c_keyword(Str s)
         "sizeof", "static", "static_assert", "struct", "switch", "thread_local",
         "true", "typedef", "typeof", "typeof_unqual", "union", "unsigned",
         "void", "volatile", "while",
-        // C++ as well: the header is declared extern "C" and so has to parse
-        // as C++, where these are keywords too. Through C++20, because the
-        // generated headers are built at both C++17 and C++20 -- `requires` is
-        // an ordinary property name in plenty of schemas and a keyword in one
-        // of those, and suffixing it in the other costs nothing.
+        // Include C++20 keywords for headers compiled as C++17 or C++20.
         "and", "and_eq", "asm", "bitand", "bitor", "catch", "char16_t",
         "char32_t", "char8_t", "class", "co_await", "co_return", "co_yield",
         "compl", "concept", "const_cast", "consteval", "constinit", "decltype",
@@ -167,13 +163,8 @@ void sb_f64(Sb *b, double v)
     sb_str(b, (Str){tmp, n});
 }
 
-// Schema text reaching a generated literal is still code to the C tokenizer: a
-// quote or a backslash ends the literal, a newline ends the line. Octal is
-// fixed width where hex is not -- "\x41" "B" is a letter and a letter, "\x41B"
-// one character -- so a byte without a short escape takes three digits and can
-// never swallow the one after it. Escaping both quotes keeps the result good
-// inside '...' as well, where a stray byte would otherwise be a multi-character
-// literal the compiler only warns about.
+// Escape schema text for C string and character literals. Use fixed-width octal escapes
+// to avoid consuming subsequent digits.
 static void sb_escaped(Sb *b, Str s)
 {
     for (ptrdiff_t i = 0; i < s.n; i++) {

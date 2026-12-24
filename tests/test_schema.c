@@ -244,8 +244,7 @@ static void test_names_are_unique(Arena *a)
 
 static void test_conventions(Arena *a)
 {
-    // Conventions that are not in the JSON Schema spec but are universal in
-    // the schemas people actually have.
+    // Test supported schema extensions.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"W\":{\"type\":\"object\",\"properties\":{"
@@ -319,10 +318,8 @@ static void test_discriminator(Arena *a)
     CHECK(str_eq(ir_at(&ir, by_name(&ir, "TLegacy"))->un.disc_prop, S("type")));
 }
 
-// The generator has one warning, and this is where its rendering is pinned:
-// that it places itself like an error does, and that lowering carries on past
-// it. stderr goes to a file for the duration so a green suite stays quiet --
-// and only for the lowering, since CHECK reports through stderr too.
+// Check warning location and continued lowering.
+// Capture stderr only during lowering so CHECK failures remain visible.
 static void test_pattern_warning(Arena *a)
 {
     char  out[512];
@@ -347,7 +344,7 @@ static void test_pattern_warning(Arena *a)
     CHECK(strstr(out, "^^^^^") != nullptr); // under "^x-", quotes included
     CHECK(strstr(out, "in #/$defs/Headers/patternProperties/^x-") != nullptr);
 
-    // Carried on, and the pattern the caret named is the one that typed it.
+    // Lowering continues with the indicated pattern.
     Type *h = ir_at(&ir, by_name(&ir, "THeaders"));
     CHECK(h->kind == T_MAP);
     CHECK(ir_at(&ir, h->map.val)->kind == T_STR);

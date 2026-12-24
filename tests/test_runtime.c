@@ -9,8 +9,7 @@
 
 #include "check.h"
 
-// The failure hook is the caller's: here it unwinds to whoever armed it, which
-// is how a test asserts that bad input is rejected.
+// Use longjmp to test rejected input.
 static jmp_buf  trap;
 static int      trapped;
 static enum SchemacErr  last_err;
@@ -26,8 +25,7 @@ void schemac_fail(const char *at, enum SchemacErr err)
     abort();
 }
 
-// The encode direction names the value instead of pointing into a buffer it
-// has not got.
+// Encoding errors identify the value by name.
 void schemac_enc_fail(const char *what, enum SchemacErr err)
 {
     last_what = what;
@@ -61,9 +59,7 @@ static struct Schemac__Dec open(const char *text, struct SchemacArena *perm,
 
 static void test_the_scan_runs_only_where_it_is_asked_to(void)
 {
-    // The scan is not a first pass over the document. It runs over one
-    // container, when the parse asks what that container holds or where it
-    // ends, and over nothing else.
+    // Scan containers on demand to determine counts and boundaries.
     WITH("{\"a\":[1,2,3],\"b\":{\"c\":[4]},\"tail\":\"x\"}", d);
     CHECK(d.count_n == 0);
     CHECK(d.scan_p == d.base);
@@ -108,9 +104,7 @@ static void test_the_scan_runs_only_where_it_is_asked_to(void)
 
 static void test_string_is_scanned_before_it_is_rewritten(void)
 {
-    // Unescaping writes over the closing quote, so nothing may read those
-    // bytes afterwards. The scan only ever runs ahead of the cursor, which is
-    // what makes that safe.
+    // Unescaping overwrites the closing quote; scanning must stay ahead of decoding.
     WITH("{\"s\":\"hello\",\"t\":\"a\\nb\"}", d);
 
     schemac_byte(&d, '{');
@@ -137,8 +131,7 @@ static void test_string_is_scanned_before_it_is_rewritten(void)
 
 static void test_counts_are_positional(void)
 {
-    // Counts are keyed by where the container starts, so a decode that skips a
-    // region needs no bookkeeping to stay in step.
+    // Container offsets identify counts even when decoding skips a region.
     WITH("{\"skipped\":{\"deep\":[1,2,3,4]},\"wanted\":[9]}", d);
 
     schemac_byte(&d, '{');
@@ -194,9 +187,7 @@ static void test_unescape_in_place(void)
 
 static void test_raw_is_untouched(void)
 {
-    // The hazard worth guarding: a span handed back for pass-through or
-    // deferred decoding must still be the bytes that arrived. Skipping must
-    // therefore never unescape.
+    // Skipping must preserve raw bytes for forwarding or deferred decoding.
     const char *text = "{\"keep\":{\"s\":\"a\\nb\",\"n\":[1,2]},\"then\":\"x\"}";
     WITH(text, d);
 
@@ -375,11 +366,8 @@ static void test_encoder_numbers(void)
     CHECK(strcmp(out, "42") == 0);
 }
 
-// 1e400 is well-formed JSON and overflows, so a decode can put an infinity in a
-// struct that an encode is then asked to write. JSON cannot spell one, and the
-// failure is about this program's value rather than about anyone's bytes: it
-// goes to the encode hook, which takes a name, and not to the decode hook,
-// which would take a position that does not exist.
+// Decoding 1e400 can produce infinity. Encoding must reject it through
+// the encode hook because JSON has no infinity literal.
 static void test_encode_refuses_an_infinity(void)
 {
     double inf;
@@ -418,17 +406,13 @@ static void test_raw_splices_compacted(void)
 
 static void test_raw_validation(void)
 {
-    // A span that came from a decode is well formed by construction, but one
-    // can be built by hand, and splicing a malformed one would emit invalid
-    // JSON.
+    // Reject malformed caller-supplied spans before emitting invalid JSON.
     char    sink[64];
     struct Schemac__Enc ok = schemac_enc(sink, sizeof sink);
     schemac_enc_raw(&ok, (struct SchemacRaw){"{\"a\": [1, 2]}", 13});
     CHECK(ok.len == 11); // whitespace dropped on the way through
 
-    // A span with no bytes is the one malformed case with no byte to blame --
-    // a member left unset carries a null pointer -- so it reports as a value
-    // that cannot be written rather than as input that cannot be read.
+    // An empty span has no input position; report it through the encode hook.
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
@@ -477,10 +461,7 @@ static void test_bytes_roundtrip(void)
 // from below, so neither an off-by-one nor a silently lowered cap passes.
 static void test_keep_decodes_without_rewriting(void)
 {
-    // An open object hands back its own bytes rather than a copy of them, so
-    // decoding its declared members must not write over them. The escape is
-    // the proof: unescaping in place shrinks the value and drops a terminator
-    // on its closing quote, which would leave the span unparseable.
+    // Preserve raw open-object bytes when decoding escaped declared members.
     const char *text = "{\"s\":\"a\\nb\"}";
     WITH(text, d);
 
@@ -529,8 +510,7 @@ static size_t scan_scratch(const char *text)
 
 static void test_scratch_is_sized_by_containers(void)
 {
-    // The count table used to reserve a slot per input byte, so scratch cost
-    // twelve bytes for every byte of document however few containers it held.
+    // Scratch allocation must depend on container count, not input length.
     static char sparse[3000], padded[3000], dense[3000];
     int         n = 0;
 
@@ -560,10 +540,7 @@ static void test_scratch_is_sized_by_containers(void)
 
 static void test_scratch_is_sized_by_nesting(void)
 {
-    // The stack of open containers used to be SCHEMAC_MAX_DEPTH levels however
-    // shallow the document, which was 4,608 of the 4,800 bytes an ordinary
-    // message reserved. The same containers side by side or nested now differ,
-    // and the shallow case costs a fraction of the limit.
+    // Scanner stack allocation must scale with nesting depth.
     static char flat[512], nested[512];
     int         n = 0;
 
@@ -596,9 +573,7 @@ static void test_accepts_just_under_the_depth_limit(void)
     CHECK(true); // reaching here without the hook firing is the assertion
 }
 
-// The walk is the only pass over most of a document now, so every check the
-// scan used to make has to hold on the typed readers too -- test_rejects
-// covers the same ground through schemac_skip.
+// Typed readers must validate input; test_rejects covers schemac_skip.
 static void test_the_typed_readers_check_what_they_read(void)
 {
     const char *bad_strings[] = {

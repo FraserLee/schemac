@@ -1,6 +1,5 @@
-// Two generated headers, both implemented here, beside names of our own that
-// they must not have taken. The Makefile also checks with nm that nothing but
-// the entry points and the failure hooks reached the link.
+// Check two generated implementations for symbol collisions.
+// The Makefile also checks exported symbols with nm.
 #define MCP_IMPLEMENTATION
 #define EX_IMPLEMENTATION
 #include "ex.h"

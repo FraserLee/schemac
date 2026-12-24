@@ -1,7 +1,5 @@
-// The type IR: what a schema means, stripped of how it was spelled.
-//
-// Types live in one flat table addressed by index, so recursion is a TypeId
-// pointing backwards and needs no special case, and dedup is a hash lookup.
+// Schema type IR: a flat, index-addressed table supporting recursive TypeIds and hash-
+// based deduplication.
 #ifndef SCHEMAC_IR_H
 #define SCHEMAC_IR_H
 
@@ -27,8 +25,7 @@ typedef enum : uint8_t {
     T_UNION, // anyOf
 } TypeKind;
 
-// Taken from an explicit `format` only: a bound that moves should not change
-// a struct's layout.
+// Derive numeric width only from format, keeping layout independent of bounds.
 typedef enum : uint8_t {
     NUM_I64, // the default for `integer`
     NUM_I32,
@@ -38,8 +35,7 @@ typedef enum : uint8_t {
     NUM_F32,
 } NumRepr;
 
-// A definition's C name, with the document byte its key starts at. Only a
-// diagnostic reads `at`; it is what diag_at wants to place a caret.
+// Definition name and source offset for diagnostics.
 typedef struct {
     Str         name;
     const char *at;
@@ -72,8 +68,7 @@ typedef struct {
     TypeId  type;
     Str      disc_value; // DISC_TAG: the constant that selects it
     unsigned tokens; // JSON tokens this branch can open with
-    // DISC_KEYS: the branch whose required keys are all present and whose
-    // undeclared keys are all absent, as bits over Type.un.keys.
+    // DISC_KEYS masks over Type.un.keys: required keys present, undeclared keys absent.
     uint64_t need, deny;
 } Variant;
 
@@ -88,8 +83,7 @@ typedef struct {
     bool      in_cycle; // must be named: cannot nest forever
     bool      must_name; // an array element or map value, so never nested
 
-    // Another definition's name for this same type, kept with where it was
-    // written so a collision between two of them can be placed.
+    // Alias name and source location for collision diagnostics.
     Alias    *aliases;
     int32_t   n_aliases;
 
@@ -100,18 +94,15 @@ typedef struct {
             TypeId   extra; // typed map tail, or NO_TYPE
             bool     keep_raw; // also keep the whole object verbatim
             bool     closed; // additionalProperties: false
-            // Cheapest key dispatch: -1 if length alone separates the keys,
-            // else the one byte offset that settles the ties, or -2 if they
-            // must be compared in full.
+            // Key dispatch: -1 for length, byte offset for ties, -2 for full
+            // comparison.
             int8_t   key_byte;
         } st;
 
         struct { // T_UNION
             Variant *variants;
             int32_t  n;
-            // OpenAPI `discriminator`: the property that names the branch.
-            // Worth honouring because it settles unions that no amount of
-            // structural reasoning can.
+            // OpenAPI discriminator property for selecting union branches.
             Str      disc_prop;
             DiscKind disc;
             Str     *keys; // the branches' combined key universe
@@ -147,8 +138,7 @@ typedef struct {
     };
 } Type;
 
-// The table. Types are appended and never moved, so a TypeId stays valid for
-// the life of the run.
+// Append-only type table; TypeIds remain valid throughout the run.
 typedef struct {
     Type     *types;
     int32_t   n;
@@ -157,10 +147,8 @@ typedef struct {
     // Structural dedup: canonical subschema text -> TypeId.
     struct DedupSlot *slots;
 
-    // What -p asked for, pasted onto every name the schema itself spells, and
-    // empty when it asked for nothing. The module names the header, its macros
-    // and the runtime inside it, and is never empty: two headers that share a
-    // module name share an include guard.
+    // Optional -p prefix for schema names. The nonempty module names the header, macros
+    // and runtime; duplicate modules share an include guard.
     Str         prefix;
     Str         module;
     Str         command; // the argv that produced it, for the header
@@ -170,28 +158,23 @@ Ir      ir_new      (Arena *a, Str prefix, Str module);
 TypeId  ir_add      (Ir *ir, TypeKind kind);
 Type   *ir_at       (Ir *ir, TypeId id);
 
-// Returns an existing TypeId for this canonical text, or NO_TYPE. On a miss the
-// caller lowers the schema and calls ir_intern to record the result.
+// Look up canonical text; on NO_TYPE, lower the schema and call ir_intern.
 TypeId  ir_lookup   (Ir *ir, Str canonical);
 void    ir_intern   (Ir *ir, Str canonical, TypeId id);
 
-// Marks every type reachable from a cycle, so the emitter knows which ones must
-// be named and referenced by pointer rather than nested inline.
+// Mark types reachable from cycles for named, pointer-based emission.
 void    ir_mark_cycles (Ir *ir);
 
-// Decides which types get a name and a top-level definition, and which stay
-// inline at their single use site. Must run after ir_mark_cycles.
+// Choose named definitions versus single-use inline types. Run after ir_mark_cycles.
 void    ir_assign_names (Ir *ir);
 
 void    ir_add_alias (Ir *ir, TypeId id, Str name, const char *at);
 
-// Works out how each union is told apart and how each object's keys are
-// dispatched. Reports the unions it could not separate.
+// Plan union and object-key dispatch; report inseparable unions.
 void    ir_plan_dispatch (Ir *ir);
 
-// The cheapest test that tells a set of constant strings apart: -1 when their
-// lengths already differ, otherwise the one byte offset that settles the ties,
-// or -2 when they must be compared in full.
+// String dispatch: -1 for distinct lengths, byte offset to break ties, -2 for full
+// comparison.
 int8_t  ir_min_byte (const Str *values, int32_t n);
 
 void    ir_dump     (Ir *ir, Sb *out);

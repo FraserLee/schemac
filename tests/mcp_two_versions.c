@@ -1,8 +1,5 @@
-// Two releases of one spec in a single translation unit. Every definition is
-// declared by both -- Tool, CallToolResult, Implementation -- so this is the
-// collision a user actually hits, and it is the older header that can read the
-// first two messages of a session: the current draft replaced `initialize`
-// with `server/discover` and dropped `notifications/initialized` entirely.
+// Check symbol isolation between two MCP releases. The older version uses
+// initialize and notifications/initialized; the newer uses server/discover.
 #define MCP_IMPLEMENTATION
 #define MCP_DEFAULTS
 #include "mcp.h"
@@ -35,8 +32,7 @@ int main(void)
     CHECK(strcmp(req.params.protocolVersion, "2025-06-18") == 0);
     CHECK(strcmp(req.params.clientInfo.name, "probe") == 0);
 
-    // The current draft is still linked in and still works; the point of the
-    // pair is that neither header's symbols or macros reach the other.
+    // Both headers must work independently in one translation unit.
     struct McpArena perm2    = mcp_heap();
     struct McpArena scratch2 = mcp_heap();
 
