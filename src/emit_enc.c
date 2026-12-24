@@ -117,8 +117,7 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
 
 static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 {
-    Type *t  = ir_at(n->ir, id);
-    Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
+    Type *t    = ir_at(n->ir, id);
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->lower);
@@ -134,8 +133,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         Str    inner = f->required ? str_from(ind) : join(n, "$    ", str_from(ind), (Str){0});
 
         if (!f->required)
-            sb_fmt(n->b, "%sif (%S_%S_HAS_%S(%S)) {\n", ind,
-                   n->screaming, up, schemac_screaming(n->a, f->cname), v);
+            sb_fmt(n->b, "%sif (%S.has.%S) {\n", ind, v, f->cname);
 
         if (track_first) {
             sb_fmt(n->b, "%S%S_enc_next(e, first);\n", inner, n->lower);
@@ -152,8 +150,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             // Braced: a composite encodes as several statements, and an
             // unbraced else would guard only the first of them -- which wrote
             // null and then the closing bracket of the array it skipped.
-            sb_fmt(n->b, "%Sif (%S_%S_NULL_%S(%S)) {\n",
-                   inner, n->screaming, up, schemac_screaming(n->a, f->cname), v);
+            sb_fmt(n->b, "%Sif (%S.is_null.%S) {\n", inner, v, f->cname);
             sb_fmt(n->b, "%S    %S_put(e, \"null\", 4);\n", inner, n->lower);
             sb_fmt(n->b, "%S} else {\n", inner);
             encode_value(n, f->type, member, deep.p);

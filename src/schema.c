@@ -86,6 +86,14 @@ static const struct JsObject *keywords(const struct JsSchema *s)
     return s->kind == JS_SCHEMA_OBJECT ? s->object : &empty;
 }
 
+// `{}` as a subschema: every keyword absent, so nothing is constrained. The
+// presence bank is bits the decoder only ever sets, over memory that arrived
+// zeroed, so one comparison against zero reads all seventy of them.
+static bool no_keywords(const struct JsObject *o)
+{
+    return memcmp(&o->has, &empty.has, sizeof o->has) == 0;
+}
+
 // The schema written back out, minified. Measuring first costs a second walk
 // and saves guessing at a buffer size.
 static Str encode(Arena *a, const struct JsSchema *node)
@@ -162,12 +170,10 @@ static Str cname_of(Arena *a, Str json)
     else if (out.p[0] >= '0' && out.p[0] <= '9') out = str_cat(a, S("_"), out);
     if (is_c_keyword(out)) out = str_cat(a, out, S("_"));
 
-    // Names a generated struct uses for its own bookkeeping.
-    // Names a generated struct uses itself, and the handful of macro names a
-    // system header is likely to have claimed.
+    // Members a generated struct or tuple declares itself, and the handful of
+    // macro names a system header is most likely to have claimed.
     static const char *taken[] = {
-        "present", "extra", "raw", "rest",
-        // And the macro names a system header is most likely to have claimed.
+        "has", "is_null", "extra", "raw", "rest",
         "NULL", "EOF", "errno", "stdin", "stdout", "stderr", "I", "complex",
         "INT_MAX", "INT_MIN", "SEEK_SET", "SEEK_CUR", "SEEK_END", "BUFSIZ",
     };
@@ -570,8 +576,8 @@ static void lower_array(L *l, TypeId id, const struct JsObject *o, Str path, Str
     Type *t          = ir_at(l->ir, id);
     t->kind          = T_ARRAY;
     t->arr.elem      = elem;
-    t->arr.min_items = JS_OBJECT_HAS_MIN_ITEMS(*o) ? o->minItems : 0;
-    t->arr.max_items = JS_OBJECT_HAS_MAX_ITEMS(*o) ? o->maxItems : -1;
+    t->arr.min_items = o->has.minItems ? o->minItems : 0;
+    t->arr.max_items = o->has.maxItems ? o->maxItems : -1;
 }
 
 // A two-branch union of some type and null, on a member, is better spelled as
@@ -623,7 +629,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         if (ap->kind == JS_SCHEMA_BOOLEAN) {
             open_bag = ap->boolean;
             closed   = !ap->boolean;
-        } else if (!ap->object->present[0] && !ap->object->present[1]) {
+        } else if (no_keywords(ap->object)) {
             open_bag = true; // an object with no keywords constrains nothing
         } else {
             extra = lower(l, ap, path_child(l, path, S("additionalProperties")),
@@ -898,7 +904,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         return id;
     }
 
-    if (JS_OBJECT_HAS_CONST_(*o)) {
+    if (o->has.const_) {
         Type *t = ir_at(l->ir, id);
         switch (o->const_.p[0]) {
         case '"':
@@ -974,8 +980,8 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         bool is_int = type_is(o, JS_SIMPLE_TYPES_INTEGER);
         t->kind     = is_int ? T_INT : T_NUM;
         t->num.repr = num_repr_of(o, is_int);
-        if (JS_OBJECT_HAS_MINIMUM(*o)) { t->num.has_min = true; t->num.min = o->minimum; }
-        if (JS_OBJECT_HAS_MAXIMUM(*o)) { t->num.has_max = true; t->num.max = o->maximum; }
+        if (o->has.minimum) { t->num.has_min = true; t->num.min = o->minimum; }
+        if (o->has.maximum) { t->num.has_max = true; t->num.max = o->maximum; }
         return id;
     }
     if (type_is(o, JS_SIMPLE_TYPES_BOOLEAN)) {

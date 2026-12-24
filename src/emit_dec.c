@@ -247,8 +247,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 // Dispatches on key length, then on the one byte that settles the ties.
 static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
-    Type *t  = ir_at(d->ir, id);
-    Str   up = t->name.n ? schemac_screaming(d->a, schemac_bare(d->ir, t->name)) : (Str){0};
+    Type   *t     = ir_at(d->ir, id);
     int32_t label = d->label++;
 
     int32_t n_required = 0;
@@ -339,8 +338,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                 // null is indistinguishable from an empty string or a zero.
                 sb_fmt(d->b, "%s                if (%S_is_null(d)) {\n",
                        ind, d->lower);
-                sb_fmt(d->b, "%s                    %S_%S_SET_NULL_%S(%S);\n",
-                       ind, d->screaming, up, schemac_screaming(d->a, f->cname), lv);
+                sb_fmt(d->b, "%s                    %S.is_null.%S = true;\n",
+                       ind, lv, f->cname);
                 sb_fmt(d->b, "%s                } else {\n", ind);
                 decode_into(d, f->type, target,
                             fmt(d, "$                    ", str_from(ind), (Str){0}).p);
@@ -350,8 +349,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             }
 
             if (!f->required) {
-                sb_fmt(d->b, "%s                %S_%S_SET_HAS_%S(%S);\n",
-                       ind, d->screaming, up, schemac_screaming(d->a, f->cname), lv);
+                sb_fmt(d->b, "%s                %S.has.%S = true;\n",
+                       ind, lv, f->cname);
             } else {
                 int32_t bit = 0;
                 for (int32_t k = 0; k < j; k++) bit += t->st.fields[k].required;

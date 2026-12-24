@@ -296,14 +296,6 @@ static int32_t count_nullable(const Type *t)
     return n;
 }
 
-// One bit per optional member, then one per member that can be null, in as many
-// 64-bit words as that needs. A required member needs no presence bit but still
-// needs a null bit, so a struct can want words without an optional member.
-static int32_t presence_words(const Type *t)
-{
-    return (count_optional(t) + count_nullable(t) + 63) / 64;
-}
-
 // Several $defs can lower to one type, and C has no way to give a tag a second
 // name. A #define would do it and is worse than no alias at all, so the names
 // that were dropped are left here, where whoever goes looking for one lands on
@@ -315,38 +307,34 @@ static void emit_aliases(E *e, const Type *t)
                t->aliases[i]);
 }
 
-// Read and written through a macro so the storage can widen past one word
-// without changing how a caller tests a member.
-static void emit_bit(E *e, Str owner, Str kind, Str member, int32_t bit,
-                     int32_t words)
+// A bank of one-bit bools rather than a word of flags behind macros: a bitfield
+// member is assignable and, the point of it, can sit in the same designated
+// initializer as the value it guards. The flags also pack to the bytes they
+// need and keep working past 64 members, which a single word does not.
+static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
 {
-    Str m = schemac_screaming(e->a, member);
-    if (words == 1) {
-        sb_fmt(&e->b, "#define %S_%S_%S_%S(v) (((v).present >> %d) & 1)\n",
-               e->screaming, owner, kind, m, bit);
-        sb_fmt(&e->b, "#define %S_%S_SET_%S_%S(v) ((v).present |= UINT64_C(1) << %d)\n",
-               e->screaming, owner, kind, m, bit);
-        return;
+    if (!(nulls ? count_nullable(t) : count_optional(t))) return;
+
+    sb_cstr(&e->b, "\n    struct {");
+    ptrdiff_t col = 12;
+    for (int32_t i = 0; i < t->st.n; i++) {
+        Field *f = &t->st.fields[i];
+        if (nulls ? !f->nullable : f->required) continue;
+        if (col + 11 + f->cname.n > 78) { sb_cstr(&e->b, "\n            "); col = 12; }
+        sb_fmt(&e->b, " bool %S : 1;", f->cname);
+        col += 11 + f->cname.n;
     }
-    sb_fmt(&e->b, "#define %S_%S_%S_%S(v) (((v).present[%d] >> %d) & 1)\n",
-           e->screaming, owner, kind, m, bit / 64, bit % 64);
-    sb_fmt(&e->b, "#define %S_%S_SET_%S_%S(v)"
-                  " ((v).present[%d] |= UINT64_C(1) << %d)\n",
-           e->screaming, owner, kind, m, bit / 64, bit % 64);
+    sb_fmt(&e->b, " } %s;\n", name);
 }
 
 static void emit_struct(E *e, TypeId id)
 {
-    Type *t    = ir_at(e->ir, id);
-    Str   up   = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
+    Type *t = ir_at(e->ir, id);
 
     emit_doc(e, t->doc, "");
     emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
 
-    int32_t words = presence_words(t);
-    if (words == 1)     sb_cstr(&e->b, "    uint64_t present;\n");
-    else if (words > 1) sb_fmt(&e->b, "    uint64_t present[%d];\n", words);
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
         if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
@@ -372,27 +360,12 @@ static void emit_struct(E *e, TypeId id)
     if (t->st.keep_raw)
         sb_fmt(&e->b, "\n    // the whole object, for lossless echo\n"
                       "    struct %SRaw raw;\n", e->prefix);
-    sb_cstr(&e->b, "};\n");
 
-    if (words) {
-        int32_t n_opt = count_optional(t);
-        sb_ch(&e->b, '\n');
-
-        int32_t bit = 0;
-        for (int32_t i = 0; i < t->st.n; i++) {
-            if (t->st.fields[i].required) continue;
-            emit_bit(e, up, S("HAS"), t->st.fields[i].cname, bit++, words);
-        }
-        // Null bits are packed densely over every nullable member, required or
-        // not, so they do not follow the optional members' numbering.
-        bit = 0;
-        for (int32_t i = 0; i < t->st.n; i++) {
-            if (!t->st.fields[i].nullable) continue;
-            emit_bit(e, up, S("NULL"), t->st.fields[i].cname, n_opt + bit++,
-                     words);
-        }
-    }
-    sb_ch(&e->b, '\n');
+    // A required member needs no presence bit but can still need a null bit, so
+    // a struct can want the second bank without the first.
+    emit_bank(e, t, "has", false);
+    emit_bank(e, t, "is_null", true);
+    sb_cstr(&e->b, "};\n\n");
 }
 
 static void emit_union(E *e, TypeId id)

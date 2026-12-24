@@ -46,9 +46,9 @@ static void reply_discover(struct McpRequestId id)
         .id      = id,
         .jsonrpc = MCP_JSONRPC_N2_0,
         .result  = {.resultType        = STR("complete"),
-                    .supportedVersions = {versions, 1}},
+                    .supportedVersions = {versions, 1},
+                    .capabilities      = {.has.tools = true}},
     };
-    MCP_SERVER_CAPABILITIES_SET_HAS_TOOLS(res.result.capabilities);
 
     emit(mcp_encode_discover_result_response(&res, out, sizeof out));
 }
@@ -67,8 +67,8 @@ static void reply_tools(struct McpRequestId id)
         .description = STR("Add two integers."),
         .inputSchema = {.type = MCP_TOOL_INPUT_SCHEMA_TYPE_OBJECT,
                         .raw  = {schema, sizeof schema - 1}},
+        .has         = {.description = true},
     };
-    MCP_TOOL_SET_HAS_DESCRIPTION(add);
 
     struct McpListToolsResultResponse res = {
         .id      = id,

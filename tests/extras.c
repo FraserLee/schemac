@@ -98,15 +98,15 @@ static void test_absent_null_and_value(void)
         LOAD("{\"score\":1}");
         struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(!(EX_BOUNDED_HAS_MAYBE(v)));
-        CHECK(!(EX_BOUNDED_NULL_MAYBE(v)));
+        CHECK(!v.has.maybe);
+        CHECK(!v.is_null.maybe);
     }
     {
         LOAD("{\"score\":1,\"maybe\":null}");
         struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(EX_BOUNDED_HAS_MAYBE(v));
-        CHECK(EX_BOUNDED_NULL_MAYBE(v));
+        CHECK(v.has.maybe);
+        CHECK(v.is_null.maybe);
 
         // And null is written back as null, not dropped.
         size_t need = ex_encode_bounded(&v, out, sizeof out);
@@ -117,8 +117,8 @@ static void test_absent_null_and_value(void)
         LOAD("{\"score\":1,\"maybe\":\"here\"}");
         struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(EX_BOUNDED_HAS_MAYBE(v));
-        CHECK(!(EX_BOUNDED_NULL_MAYBE(v)));
+        CHECK(v.has.maybe);
+        CHECK(!v.is_null.maybe);
         CHECK(strcmp(v.maybe.p, "here") == 0);
     }
 }
@@ -196,8 +196,8 @@ static void test_conditional_members_are_optional(void)
     struct ExCond v = {0};
     ex_decode_cond(buf, len, &perm, &scratch, &v);
     CHECK(streq(v.kind, "x"));
-    CHECK(EX_COND_HAS_XDATA(v));
-    CHECK(!(EX_COND_HAS_YDATA(v)));
+    CHECK(v.has.xdata);
+    CHECK(!v.has.ydata);
     CHECK(streq(v.xdata, "here"));
 }
 
@@ -243,8 +243,8 @@ static void test_null_everywhere(void)
 
     struct ExNullPositions v = {0};
     ex_decode_null_positions(buf, len, &perm, &scratch, &v);
-    CHECK(EX_NULL_POSITIONS_HAS_MEMBER(v));
-    CHECK(EX_NULL_POSITIONS_NULL_MEMBER(v));
+    CHECK(v.has.member);
+    CHECK(v.is_null.member);
     // The element union's own name depends on which identical shape was seen
     // first, so check the behaviour: the two items took different branches.
     CHECK(v.items.n == 2);
@@ -269,7 +269,7 @@ static void test_hostile_schema_text(void)
     struct ExHostile v = {0};
     ex_decode_hostile(buf, len, &perm, &scratch, &v);
     CHECK(v.a_b.n == 3 && memcmp(v.a_b.p, "one", 3) == 0);
-    CHECK(EX_HOSTILE_HAS_BACK_SLASH(v));
+    CHECK(v.has.back_slash);
     CHECK(v.back_slash.n == 3 && memcmp(v.back_slash.p, "two", 3) == 0);
     CHECK(v.a___int_injected____b.n == 5);
     CHECK(v.quoted == EX_HOSTILE_QUOTED_NL_A);

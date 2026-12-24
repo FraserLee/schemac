@@ -459,13 +459,11 @@ struct JsStringArray {
 };
 
 struct JsObject_Discriminator_Alt {
-    uint64_t present;
     struct JsStr propertyName;
     struct { struct { struct JsStr k; struct JsStr v; } *v; uint32_t n; } mapping;
-};
 
-#define JS_OBJECT_DISCRIMINATOR_ALT_HAS_MAPPING(v) (((v).present >> 0) & 1)
-#define JS_OBJECT_DISCRIMINATOR_ALT_SET_HAS_MAPPING(v) ((v).present |= UINT64_C(1) << 0)
+    struct { bool mapping : 1; } has;
+};
 
 enum JsObject_DiscriminatorKind : uint8_t {
     JS_OBJECT_DISCRIMINATOR_NONE = 0,
@@ -482,7 +480,6 @@ struct JsObject_Discriminator {
 };
 
 struct JsObject {
-    uint64_t present[2];
     struct JsStr _id;
     struct JsStr _schema;
     struct JsStr _ref;
@@ -548,138 +545,34 @@ struct JsObject {
     struct JsObject_Discriminator discriminator;
     bool x_kubernetes_int_or_string; // default false
     bool x_kubernetes_preserve_unknown_fields; // default false
-};
 
-#define JS_OBJECT_HAS_ID(v) (((v).present[0] >> 0) & 1)
-#define JS_OBJECT_SET_HAS_ID(v) ((v).present[0] |= UINT64_C(1) << 0)
-#define JS_OBJECT_HAS_SCHEMA(v) (((v).present[0] >> 1) & 1)
-#define JS_OBJECT_SET_HAS_SCHEMA(v) ((v).present[0] |= UINT64_C(1) << 1)
-#define JS_OBJECT_HAS_REF(v) (((v).present[0] >> 2) & 1)
-#define JS_OBJECT_SET_HAS_REF(v) ((v).present[0] |= UINT64_C(1) << 2)
-#define JS_OBJECT_HAS_ANCHOR(v) (((v).present[0] >> 3) & 1)
-#define JS_OBJECT_SET_HAS_ANCHOR(v) ((v).present[0] |= UINT64_C(1) << 3)
-#define JS_OBJECT_HAS_DYNAMIC_REF(v) (((v).present[0] >> 4) & 1)
-#define JS_OBJECT_SET_HAS_DYNAMIC_REF(v) ((v).present[0] |= UINT64_C(1) << 4)
-#define JS_OBJECT_HAS_DYNAMIC_ANCHOR(v) (((v).present[0] >> 5) & 1)
-#define JS_OBJECT_SET_HAS_DYNAMIC_ANCHOR(v) ((v).present[0] |= UINT64_C(1) << 5)
-#define JS_OBJECT_HAS_VOCABULARY(v) (((v).present[0] >> 6) & 1)
-#define JS_OBJECT_SET_HAS_VOCABULARY(v) ((v).present[0] |= UINT64_C(1) << 6)
-#define JS_OBJECT_HAS_COMMENT(v) (((v).present[0] >> 7) & 1)
-#define JS_OBJECT_SET_HAS_COMMENT(v) ((v).present[0] |= UINT64_C(1) << 7)
-#define JS_OBJECT_HAS_DEFS(v) (((v).present[0] >> 8) & 1)
-#define JS_OBJECT_SET_HAS_DEFS(v) ((v).present[0] |= UINT64_C(1) << 8)
-#define JS_OBJECT_HAS_PREFIX_ITEMS(v) (((v).present[0] >> 9) & 1)
-#define JS_OBJECT_SET_HAS_PREFIX_ITEMS(v) ((v).present[0] |= UINT64_C(1) << 9)
-#define JS_OBJECT_HAS_ITEMS(v) (((v).present[0] >> 10) & 1)
-#define JS_OBJECT_SET_HAS_ITEMS(v) ((v).present[0] |= UINT64_C(1) << 10)
-#define JS_OBJECT_HAS_CONTAINS(v) (((v).present[0] >> 11) & 1)
-#define JS_OBJECT_SET_HAS_CONTAINS(v) ((v).present[0] |= UINT64_C(1) << 11)
-#define JS_OBJECT_HAS_ADDITIONAL_PROPERTIES(v) (((v).present[0] >> 12) & 1)
-#define JS_OBJECT_SET_HAS_ADDITIONAL_PROPERTIES(v) ((v).present[0] |= UINT64_C(1) << 12)
-#define JS_OBJECT_HAS_PROPERTIES(v) (((v).present[0] >> 13) & 1)
-#define JS_OBJECT_SET_HAS_PROPERTIES(v) ((v).present[0] |= UINT64_C(1) << 13)
-#define JS_OBJECT_HAS_PATTERN_PROPERTIES(v) (((v).present[0] >> 14) & 1)
-#define JS_OBJECT_SET_HAS_PATTERN_PROPERTIES(v) ((v).present[0] |= UINT64_C(1) << 14)
-#define JS_OBJECT_HAS_DEPENDENT_SCHEMAS(v) (((v).present[0] >> 15) & 1)
-#define JS_OBJECT_SET_HAS_DEPENDENT_SCHEMAS(v) ((v).present[0] |= UINT64_C(1) << 15)
-#define JS_OBJECT_HAS_PROPERTY_NAMES(v) (((v).present[0] >> 16) & 1)
-#define JS_OBJECT_SET_HAS_PROPERTY_NAMES(v) ((v).present[0] |= UINT64_C(1) << 16)
-#define JS_OBJECT_HAS_IF_(v) (((v).present[0] >> 17) & 1)
-#define JS_OBJECT_SET_HAS_IF_(v) ((v).present[0] |= UINT64_C(1) << 17)
-#define JS_OBJECT_HAS_THEN(v) (((v).present[0] >> 18) & 1)
-#define JS_OBJECT_SET_HAS_THEN(v) ((v).present[0] |= UINT64_C(1) << 18)
-#define JS_OBJECT_HAS_ELSE_(v) (((v).present[0] >> 19) & 1)
-#define JS_OBJECT_SET_HAS_ELSE_(v) ((v).present[0] |= UINT64_C(1) << 19)
-#define JS_OBJECT_HAS_ALL_OF(v) (((v).present[0] >> 20) & 1)
-#define JS_OBJECT_SET_HAS_ALL_OF(v) ((v).present[0] |= UINT64_C(1) << 20)
-#define JS_OBJECT_HAS_ANY_OF(v) (((v).present[0] >> 21) & 1)
-#define JS_OBJECT_SET_HAS_ANY_OF(v) ((v).present[0] |= UINT64_C(1) << 21)
-#define JS_OBJECT_HAS_ONE_OF(v) (((v).present[0] >> 22) & 1)
-#define JS_OBJECT_SET_HAS_ONE_OF(v) ((v).present[0] |= UINT64_C(1) << 22)
-#define JS_OBJECT_HAS_NOT_(v) (((v).present[0] >> 23) & 1)
-#define JS_OBJECT_SET_HAS_NOT_(v) ((v).present[0] |= UINT64_C(1) << 23)
-#define JS_OBJECT_HAS_UNEVALUATED_ITEMS(v) (((v).present[0] >> 24) & 1)
-#define JS_OBJECT_SET_HAS_UNEVALUATED_ITEMS(v) ((v).present[0] |= UINT64_C(1) << 24)
-#define JS_OBJECT_HAS_UNEVALUATED_PROPERTIES(v) (((v).present[0] >> 25) & 1)
-#define JS_OBJECT_SET_HAS_UNEVALUATED_PROPERTIES(v) ((v).present[0] |= UINT64_C(1) << 25)
-#define JS_OBJECT_HAS_TYPE(v) (((v).present[0] >> 26) & 1)
-#define JS_OBJECT_SET_HAS_TYPE(v) ((v).present[0] |= UINT64_C(1) << 26)
-#define JS_OBJECT_HAS_CONST_(v) (((v).present[0] >> 27) & 1)
-#define JS_OBJECT_SET_HAS_CONST_(v) ((v).present[0] |= UINT64_C(1) << 27)
-#define JS_OBJECT_HAS_ENUM_(v) (((v).present[0] >> 28) & 1)
-#define JS_OBJECT_SET_HAS_ENUM_(v) ((v).present[0] |= UINT64_C(1) << 28)
-#define JS_OBJECT_HAS_MULTIPLE_OF(v) (((v).present[0] >> 29) & 1)
-#define JS_OBJECT_SET_HAS_MULTIPLE_OF(v) ((v).present[0] |= UINT64_C(1) << 29)
-#define JS_OBJECT_HAS_MAXIMUM(v) (((v).present[0] >> 30) & 1)
-#define JS_OBJECT_SET_HAS_MAXIMUM(v) ((v).present[0] |= UINT64_C(1) << 30)
-#define JS_OBJECT_HAS_EXCLUSIVE_MAXIMUM(v) (((v).present[0] >> 31) & 1)
-#define JS_OBJECT_SET_HAS_EXCLUSIVE_MAXIMUM(v) ((v).present[0] |= UINT64_C(1) << 31)
-#define JS_OBJECT_HAS_MINIMUM(v) (((v).present[0] >> 32) & 1)
-#define JS_OBJECT_SET_HAS_MINIMUM(v) ((v).present[0] |= UINT64_C(1) << 32)
-#define JS_OBJECT_HAS_EXCLUSIVE_MINIMUM(v) (((v).present[0] >> 33) & 1)
-#define JS_OBJECT_SET_HAS_EXCLUSIVE_MINIMUM(v) ((v).present[0] |= UINT64_C(1) << 33)
-#define JS_OBJECT_HAS_MAX_LENGTH(v) (((v).present[0] >> 34) & 1)
-#define JS_OBJECT_SET_HAS_MAX_LENGTH(v) ((v).present[0] |= UINT64_C(1) << 34)
-#define JS_OBJECT_HAS_MIN_LENGTH(v) (((v).present[0] >> 35) & 1)
-#define JS_OBJECT_SET_HAS_MIN_LENGTH(v) ((v).present[0] |= UINT64_C(1) << 35)
-#define JS_OBJECT_HAS_PATTERN(v) (((v).present[0] >> 36) & 1)
-#define JS_OBJECT_SET_HAS_PATTERN(v) ((v).present[0] |= UINT64_C(1) << 36)
-#define JS_OBJECT_HAS_MAX_ITEMS(v) (((v).present[0] >> 37) & 1)
-#define JS_OBJECT_SET_HAS_MAX_ITEMS(v) ((v).present[0] |= UINT64_C(1) << 37)
-#define JS_OBJECT_HAS_MIN_ITEMS(v) (((v).present[0] >> 38) & 1)
-#define JS_OBJECT_SET_HAS_MIN_ITEMS(v) ((v).present[0] |= UINT64_C(1) << 38)
-#define JS_OBJECT_HAS_UNIQUE_ITEMS(v) (((v).present[0] >> 39) & 1)
-#define JS_OBJECT_SET_HAS_UNIQUE_ITEMS(v) ((v).present[0] |= UINT64_C(1) << 39)
-#define JS_OBJECT_HAS_MAX_CONTAINS(v) (((v).present[0] >> 40) & 1)
-#define JS_OBJECT_SET_HAS_MAX_CONTAINS(v) ((v).present[0] |= UINT64_C(1) << 40)
-#define JS_OBJECT_HAS_MIN_CONTAINS(v) (((v).present[0] >> 41) & 1)
-#define JS_OBJECT_SET_HAS_MIN_CONTAINS(v) ((v).present[0] |= UINT64_C(1) << 41)
-#define JS_OBJECT_HAS_MAX_PROPERTIES(v) (((v).present[0] >> 42) & 1)
-#define JS_OBJECT_SET_HAS_MAX_PROPERTIES(v) ((v).present[0] |= UINT64_C(1) << 42)
-#define JS_OBJECT_HAS_MIN_PROPERTIES(v) (((v).present[0] >> 43) & 1)
-#define JS_OBJECT_SET_HAS_MIN_PROPERTIES(v) ((v).present[0] |= UINT64_C(1) << 43)
-#define JS_OBJECT_HAS_REQUIRED(v) (((v).present[0] >> 44) & 1)
-#define JS_OBJECT_SET_HAS_REQUIRED(v) ((v).present[0] |= UINT64_C(1) << 44)
-#define JS_OBJECT_HAS_DEPENDENT_REQUIRED(v) (((v).present[0] >> 45) & 1)
-#define JS_OBJECT_SET_HAS_DEPENDENT_REQUIRED(v) ((v).present[0] |= UINT64_C(1) << 45)
-#define JS_OBJECT_HAS_TITLE(v) (((v).present[0] >> 46) & 1)
-#define JS_OBJECT_SET_HAS_TITLE(v) ((v).present[0] |= UINT64_C(1) << 46)
-#define JS_OBJECT_HAS_DESCRIPTION(v) (((v).present[0] >> 47) & 1)
-#define JS_OBJECT_SET_HAS_DESCRIPTION(v) ((v).present[0] |= UINT64_C(1) << 47)
-#define JS_OBJECT_HAS_DEFAULT_(v) (((v).present[0] >> 48) & 1)
-#define JS_OBJECT_SET_HAS_DEFAULT_(v) ((v).present[0] |= UINT64_C(1) << 48)
-#define JS_OBJECT_HAS_DEPRECATED(v) (((v).present[0] >> 49) & 1)
-#define JS_OBJECT_SET_HAS_DEPRECATED(v) ((v).present[0] |= UINT64_C(1) << 49)
-#define JS_OBJECT_HAS_READ_ONLY(v) (((v).present[0] >> 50) & 1)
-#define JS_OBJECT_SET_HAS_READ_ONLY(v) ((v).present[0] |= UINT64_C(1) << 50)
-#define JS_OBJECT_HAS_WRITE_ONLY(v) (((v).present[0] >> 51) & 1)
-#define JS_OBJECT_SET_HAS_WRITE_ONLY(v) ((v).present[0] |= UINT64_C(1) << 51)
-#define JS_OBJECT_HAS_EXAMPLES(v) (((v).present[0] >> 52) & 1)
-#define JS_OBJECT_SET_HAS_EXAMPLES(v) ((v).present[0] |= UINT64_C(1) << 52)
-#define JS_OBJECT_HAS_FORMAT(v) (((v).present[0] >> 53) & 1)
-#define JS_OBJECT_SET_HAS_FORMAT(v) ((v).present[0] |= UINT64_C(1) << 53)
-#define JS_OBJECT_HAS_CONTENT_ENCODING(v) (((v).present[0] >> 54) & 1)
-#define JS_OBJECT_SET_HAS_CONTENT_ENCODING(v) ((v).present[0] |= UINT64_C(1) << 54)
-#define JS_OBJECT_HAS_CONTENT_MEDIA_TYPE(v) (((v).present[0] >> 55) & 1)
-#define JS_OBJECT_SET_HAS_CONTENT_MEDIA_TYPE(v) ((v).present[0] |= UINT64_C(1) << 55)
-#define JS_OBJECT_HAS_CONTENT_SCHEMA(v) (((v).present[0] >> 56) & 1)
-#define JS_OBJECT_SET_HAS_CONTENT_SCHEMA(v) ((v).present[0] |= UINT64_C(1) << 56)
-#define JS_OBJECT_HAS_DEFINITIONS(v) (((v).present[0] >> 57) & 1)
-#define JS_OBJECT_SET_HAS_DEFINITIONS(v) ((v).present[0] |= UINT64_C(1) << 57)
-#define JS_OBJECT_HAS_DEPENDENCIES(v) (((v).present[0] >> 58) & 1)
-#define JS_OBJECT_SET_HAS_DEPENDENCIES(v) ((v).present[0] |= UINT64_C(1) << 58)
-#define JS_OBJECT_HAS_RECURSIVE_ANCHOR(v) (((v).present[0] >> 59) & 1)
-#define JS_OBJECT_SET_HAS_RECURSIVE_ANCHOR(v) ((v).present[0] |= UINT64_C(1) << 59)
-#define JS_OBJECT_HAS_RECURSIVE_REF(v) (((v).present[0] >> 60) & 1)
-#define JS_OBJECT_SET_HAS_RECURSIVE_REF(v) ((v).present[0] |= UINT64_C(1) << 60)
-#define JS_OBJECT_HAS_NULLABLE(v) (((v).present[0] >> 61) & 1)
-#define JS_OBJECT_SET_HAS_NULLABLE(v) ((v).present[0] |= UINT64_C(1) << 61)
-#define JS_OBJECT_HAS_DISCRIMINATOR(v) (((v).present[0] >> 62) & 1)
-#define JS_OBJECT_SET_HAS_DISCRIMINATOR(v) ((v).present[0] |= UINT64_C(1) << 62)
-#define JS_OBJECT_HAS_X_KUBERNETES_INT_OR_STRING(v) (((v).present[0] >> 63) & 1)
-#define JS_OBJECT_SET_HAS_X_KUBERNETES_INT_OR_STRING(v) ((v).present[0] |= UINT64_C(1) << 63)
-#define JS_OBJECT_HAS_X_KUBERNETES_PRESERVE_UNKNOWN_FIELDS(v) (((v).present[1] >> 0) & 1)
-#define JS_OBJECT_SET_HAS_X_KUBERNETES_PRESERVE_UNKNOWN_FIELDS(v) ((v).present[1] |= UINT64_C(1) << 0)
+    struct { bool _id : 1; bool _schema : 1; bool _ref : 1; bool _anchor : 1;
+             bool _dynamicRef : 1; bool _dynamicAnchor : 1;
+             bool _vocabulary : 1; bool _comment : 1; bool _defs : 1;
+             bool prefixItems : 1; bool items : 1; bool contains : 1;
+             bool additionalProperties : 1; bool properties : 1;
+             bool patternProperties : 1; bool dependentSchemas : 1;
+             bool propertyNames : 1; bool if_ : 1; bool then : 1;
+             bool else_ : 1; bool allOf : 1; bool anyOf : 1; bool oneOf : 1;
+             bool not_ : 1; bool unevaluatedItems : 1;
+             bool unevaluatedProperties : 1; bool type : 1; bool const_ : 1;
+             bool enum_ : 1; bool multipleOf : 1; bool maximum : 1;
+             bool exclusiveMaximum : 1; bool minimum : 1;
+             bool exclusiveMinimum : 1; bool maxLength : 1;
+             bool minLength : 1; bool pattern : 1; bool maxItems : 1;
+             bool minItems : 1; bool uniqueItems : 1; bool maxContains : 1;
+             bool minContains : 1; bool maxProperties : 1;
+             bool minProperties : 1; bool required : 1;
+             bool dependentRequired : 1; bool title : 1; bool description : 1;
+             bool default_ : 1; bool deprecated : 1; bool readOnly : 1;
+             bool writeOnly : 1; bool examples : 1; bool format : 1;
+             bool contentEncoding : 1; bool contentMediaType : 1;
+             bool contentSchema : 1; bool definitions : 1;
+             bool dependencies : 1; bool _recursiveAnchor : 1;
+             bool _recursiveRef : 1; bool nullable : 1;
+             bool discriminator : 1; bool x_kubernetes_int_or_string : 1;
+             bool x_kubernetes_preserve_unknown_fields : 1; } has;
+};
 
 struct JsObject_Defs {
     struct { struct JsStr k; struct JsSchema *v; } *v;
@@ -2237,69 +2130,69 @@ void js_fail(const char *at, enum JsErr err)
             case 3:
                 if (memcmp(k.p, "$id", 3) == 0) {
                     (*out)._id = js_str(d);
-                    JS_OBJECT_SET_HAS_ID((*out));
+                    (*out).has._id = true;
                     break;
                 }
                 if (memcmp(k.p, "not", 3) == 0) {
                     (*out).not_ = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).not_));
-                    JS_OBJECT_SET_HAS_NOT_((*out));
+                    (*out).has.not_ = true;
                     break;
                 }
                 goto unknown_0;
             case 7:
                 if (memcmp(k.p, "$schema", 7) == 0) {
                     (*out)._schema = js_str(d);
-                    JS_OBJECT_SET_HAS_SCHEMA((*out));
+                    (*out).has._schema = true;
                     break;
                 }
                 if (memcmp(k.p, "$anchor", 7) == 0) {
                     (*out)._anchor = js_str(d);
-                    JS_OBJECT_SET_HAS_ANCHOR((*out));
+                    (*out).has._anchor = true;
                     break;
                 }
                 if (memcmp(k.p, "maximum", 7) == 0) {
                     (*out).maximum = (double)js_f64(d);
-                    JS_OBJECT_SET_HAS_MAXIMUM((*out));
+                    (*out).has.maximum = true;
                     break;
                 }
                 if (memcmp(k.p, "minimum", 7) == 0) {
                     (*out).minimum = (double)js_f64(d);
-                    JS_OBJECT_SET_HAS_MINIMUM((*out));
+                    (*out).has.minimum = true;
                     break;
                 }
                 if (memcmp(k.p, "pattern", 7) == 0) {
                     (*out).pattern = js_str(d);
-                    JS_OBJECT_SET_HAS_PATTERN((*out));
+                    (*out).has.pattern = true;
                     break;
                 }
                 if (memcmp(k.p, "default", 7) == 0) {
                     (*out).default_ = js_raw(d);
-                    JS_OBJECT_SET_HAS_DEFAULT_((*out));
+                    (*out).has.default_ = true;
                     break;
                 }
                 goto unknown_0;
             case 4:
                 if (memcmp(k.p, "$ref", 4) == 0) {
                     (*out)._ref = js_str(d);
-                    JS_OBJECT_SET_HAS_REF((*out));
+                    (*out).has._ref = true;
                     break;
                 }
                 if (memcmp(k.p, "then", 4) == 0) {
                     (*out).then = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).then));
-                    JS_OBJECT_SET_HAS_THEN((*out));
+                    (*out).has.then = true;
                     break;
                 }
                 if (memcmp(k.p, "else", 4) == 0) {
                     (*out).else_ = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).else_));
-                    JS_OBJECT_SET_HAS_ELSE_((*out));
+                    (*out).has.else_ = true;
                     break;
                 }
                 if (memcmp(k.p, "type", 4) == 0) {
                     js_dec_Object_Type(d, &(*out).type);
-                    JS_OBJECT_SET_HAS_TYPE((*out));
+                    (*out).has.type = true;
                     break;
                 }
                 if (memcmp(k.p, "enum", 4) == 0) {
@@ -2317,14 +2210,14 @@ void js_fail(const char *at, enum JsErr err)
                         js_ws(d);
                         js_byte(d, ']');
                     }
-                    JS_OBJECT_SET_HAS_ENUM_((*out));
+                    (*out).has.enum_ = true;
                     break;
                 }
                 goto unknown_0;
             case 11:
                 if (memcmp(k.p, "$dynamicRef", 11) == 0) {
                     (*out)._dynamicRef = js_str(d);
-                    JS_OBJECT_SET_HAS_DYNAMIC_REF((*out));
+                    (*out).has._dynamicRef = true;
                     break;
                 }
                 if (memcmp(k.p, "$vocabulary", 11) == 0) {
@@ -2345,18 +2238,18 @@ void js_fail(const char *at, enum JsErr err)
                         js_ws(d);
                         js_byte(d, '}');
                     }
-                    JS_OBJECT_SET_HAS_VOCABULARY((*out));
+                    (*out).has._vocabulary = true;
                     break;
                 }
                 if (memcmp(k.p, "prefixItems", 11) == 0) {
                     (*out).prefixItems = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).prefixItems));
-                    JS_OBJECT_SET_HAS_PREFIX_ITEMS((*out));
+                    (*out).has.prefixItems = true;
                     break;
                 }
                 if (memcmp(k.p, "uniqueItems", 11) == 0) {
                     (*out).uniqueItems = js_bool(d);
-                    JS_OBJECT_SET_HAS_UNIQUE_ITEMS((*out));
+                    (*out).has.uniqueItems = true;
                     break;
                 }
                 if (memcmp(k.p, "maxContains", 11) == 0) {
@@ -2364,7 +2257,7 @@ void js_fail(const char *at, enum JsErr err)
 #if JS_VALIDATE
                         if ((*out).maxContains < 0) JS__FAIL(d->p, JS_ERR_RANGE);
 #endif
-                    JS_OBJECT_SET_HAS_MAX_CONTAINS((*out));
+                    (*out).has.maxContains = true;
                     break;
                 }
                 if (memcmp(k.p, "minContains", 11) == 0) {
@@ -2372,38 +2265,38 @@ void js_fail(const char *at, enum JsErr err)
 #if JS_VALIDATE
                         if ((*out).minContains < 0) JS__FAIL(d->p, JS_ERR_RANGE);
 #endif
-                    JS_OBJECT_SET_HAS_MIN_CONTAINS((*out));
+                    (*out).has.minContains = true;
                     break;
                 }
                 if (memcmp(k.p, "description", 11) == 0) {
                     (*out).description = js_str(d);
-                    JS_OBJECT_SET_HAS_DESCRIPTION((*out));
+                    (*out).has.description = true;
                     break;
                 }
                 if (memcmp(k.p, "definitions", 11) == 0) {
                     (*out).definitions = JS__NEW(d->perm, struct JsObject_Definitions, 1);
                     js_dec_Object_Definitions(d, &(*(*out).definitions));
-                    JS_OBJECT_SET_HAS_DEFINITIONS((*out));
+                    (*out).has.definitions = true;
                     break;
                 }
                 goto unknown_0;
             case 14:
                 if (memcmp(k.p, "$dynamicAnchor", 14) == 0) {
                     (*out)._dynamicAnchor = js_str(d);
-                    JS_OBJECT_SET_HAS_DYNAMIC_ANCHOR((*out));
+                    (*out).has._dynamicAnchor = true;
                     break;
                 }
                 goto unknown_0;
             case 8:
                 if (memcmp(k.p, "$comment", 8) == 0) {
                     (*out)._comment = js_str(d);
-                    JS_OBJECT_SET_HAS_COMMENT((*out));
+                    (*out).has._comment = true;
                     break;
                 }
                 if (memcmp(k.p, "contains", 8) == 0) {
                     (*out).contains = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).contains));
-                    JS_OBJECT_SET_HAS_CONTAINS((*out));
+                    (*out).has.contains = true;
                     break;
                 }
                 if (memcmp(k.p, "maxItems", 8) == 0) {
@@ -2411,7 +2304,7 @@ void js_fail(const char *at, enum JsErr err)
 #if JS_VALIDATE
                         if ((*out).maxItems < 0) JS__FAIL(d->p, JS_ERR_RANGE);
 #endif
-                    JS_OBJECT_SET_HAS_MAX_ITEMS((*out));
+                    (*out).has.maxItems = true;
                     break;
                 }
                 if (memcmp(k.p, "minItems", 8) == 0) {
@@ -2419,17 +2312,17 @@ void js_fail(const char *at, enum JsErr err)
 #if JS_VALIDATE
                         if ((*out).minItems < 0) JS__FAIL(d->p, JS_ERR_RANGE);
 #endif
-                    JS_OBJECT_SET_HAS_MIN_ITEMS((*out));
+                    (*out).has.minItems = true;
                     break;
                 }
                 if (memcmp(k.p, "required", 8) == 0) {
                     js_dec_StringArray(d, &(*out).required);
-                    JS_OBJECT_SET_HAS_REQUIRED((*out));
+                    (*out).has.required = true;
                     break;
                 }
                 if (memcmp(k.p, "readOnly", 8) == 0) {
                     (*out).readOnly = js_bool(d);
-                    JS_OBJECT_SET_HAS_READ_ONLY((*out));
+                    (*out).has.readOnly = true;
                     break;
                 }
                 if (memcmp(k.p, "examples", 8) == 0) {
@@ -2447,12 +2340,12 @@ void js_fail(const char *at, enum JsErr err)
                         js_ws(d);
                         js_byte(d, ']');
                     }
-                    JS_OBJECT_SET_HAS_EXAMPLES((*out));
+                    (*out).has.examples = true;
                     break;
                 }
                 if (memcmp(k.p, "nullable", 8) == 0) {
                     (*out).nullable = js_bool(d);
-                    JS_OBJECT_SET_HAS_NULLABLE((*out));
+                    (*out).has.nullable = true;
                     break;
                 }
                 goto unknown_0;
@@ -2460,41 +2353,41 @@ void js_fail(const char *at, enum JsErr err)
                 if (memcmp(k.p, "$defs", 5) == 0) {
                     (*out)._defs = JS__NEW(d->perm, struct JsObject_Defs, 1);
                     js_dec_Object_Defs(d, &(*(*out)._defs));
-                    JS_OBJECT_SET_HAS_DEFS((*out));
+                    (*out).has._defs = true;
                     break;
                 }
                 if (memcmp(k.p, "items", 5) == 0) {
                     (*out).items = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).items));
-                    JS_OBJECT_SET_HAS_ITEMS((*out));
+                    (*out).has.items = true;
                     break;
                 }
                 if (memcmp(k.p, "allOf", 5) == 0) {
                     (*out).allOf = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).allOf));
-                    JS_OBJECT_SET_HAS_ALL_OF((*out));
+                    (*out).has.allOf = true;
                     break;
                 }
                 if (memcmp(k.p, "anyOf", 5) == 0) {
                     (*out).anyOf = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).anyOf));
-                    JS_OBJECT_SET_HAS_ANY_OF((*out));
+                    (*out).has.anyOf = true;
                     break;
                 }
                 if (memcmp(k.p, "oneOf", 5) == 0) {
                     (*out).oneOf = JS__NEW(d->perm, struct JsSchemaArray, 1);
                     js_dec_SchemaArray(d, &(*(*out).oneOf));
-                    JS_OBJECT_SET_HAS_ONE_OF((*out));
+                    (*out).has.oneOf = true;
                     break;
                 }
                 if (memcmp(k.p, "const", 5) == 0) {
                     (*out).const_ = js_raw(d);
-                    JS_OBJECT_SET_HAS_CONST_((*out));
+                    (*out).has.const_ = true;
                     break;
                 }
                 if (memcmp(k.p, "title", 5) == 0) {
                     (*out).title = js_str(d);
-                    JS_OBJECT_SET_HAS_TITLE((*out));
+                    (*out).has.title = true;
                     break;
                 }
                 goto unknown_0;
@@ -2502,7 +2395,7 @@ void js_fail(const char *at, enum JsErr err)
                 if (memcmp(k.p, "additionalProperties", 20) == 0) {
                     (*out).additionalProperties = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).additionalProperties));
-                    JS_OBJECT_SET_HAS_ADDITIONAL_PROPERTIES((*out));
+                    (*out).has.additionalProperties = true;
                     break;
                 }
                 goto unknown_0;
@@ -2510,17 +2403,17 @@ void js_fail(const char *at, enum JsErr err)
                 if (memcmp(k.p, "properties", 10) == 0) {
                     (*out).properties = JS__NEW(d->perm, struct JsProperties, 1);
                     js_dec_Properties(d, &(*(*out).properties));
-                    JS_OBJECT_SET_HAS_PROPERTIES((*out));
+                    (*out).has.properties = true;
                     break;
                 }
                 if (memcmp(k.p, "multipleOf", 10) == 0) {
                     (*out).multipleOf = (double)js_f64(d);
-                    JS_OBJECT_SET_HAS_MULTIPLE_OF((*out));
+                    (*out).has.multipleOf = true;
                     break;
                 }
                 if (memcmp(k.p, "deprecated", 10) == 0) {
                     (*out).deprecated = js_bool(d);
-                    JS_OBJECT_SET_HAS_DEPRECATED((*out));
+                    (*out).has.deprecated = true;
                     break;
                 }
                 goto unknown_0;
@@ -2528,7 +2421,7 @@ void js_fail(const char *at, enum JsErr err)
                 if (memcmp(k.p, "patternProperties", 17) == 0) {
                     (*out).patternProperties = JS__NEW(d->perm, struct JsObject_PatternProperties, 1);
                     js_dec_Object_PatternProperties(d, &(*(*out).patternProperties));
-                    JS_OBJECT_SET_HAS_PATTERN_PROPERTIES((*out));
+                    (*out).has.patternProperties = true;
                     break;
                 }
                 if (memcmp(k.p, "dependentRequired", 17) == 0) {
@@ -2549,7 +2442,7 @@ void js_fail(const char *at, enum JsErr err)
                         js_ws(d);
                         js_byte(d, '}');
                     }
-                    JS_OBJECT_SET_HAS_DEPENDENT_REQUIRED((*out));
+                    (*out).has.dependentRequired = true;
                     break;
                 }
                 goto unknown_0;
@@ -2557,33 +2450,33 @@ void js_fail(const char *at, enum JsErr err)
                 if (memcmp(k.p, "dependentSchemas", 16) == 0) {
                     (*out).dependentSchemas = JS__NEW(d->perm, struct JsProperties, 1);
                     js_dec_Properties(d, &(*(*out).dependentSchemas));
-                    JS_OBJECT_SET_HAS_DEPENDENT_SCHEMAS((*out));
+                    (*out).has.dependentSchemas = true;
                     break;
                 }
                 if (memcmp(k.p, "unevaluatedItems", 16) == 0) {
                     (*out).unevaluatedItems = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).unevaluatedItems));
-                    JS_OBJECT_SET_HAS_UNEVALUATED_ITEMS((*out));
+                    (*out).has.unevaluatedItems = true;
                     break;
                 }
                 if (memcmp(k.p, "exclusiveMaximum", 16) == 0) {
                     (*out).exclusiveMaximum = (double)js_f64(d);
-                    JS_OBJECT_SET_HAS_EXCLUSIVE_MAXIMUM((*out));
+                    (*out).has.exclusiveMaximum = true;
                     break;
                 }
                 if (memcmp(k.p, "exclusiveMinimum", 16) == 0) {
                     (*out).exclusiveMinimum = (double)js_f64(d);
-                    JS_OBJECT_SET_HAS_EXCLUSIVE_MINIMUM((*out));
+                    (*out).has.exclusiveMinimum = true;
                     break;
                 }
                 if (memcmp(k.p, "contentMediaType", 16) == 0) {
                     (*out).contentMediaType = js_str(d);
-                    JS_OBJECT_SET_HAS_CONTENT_MEDIA_TYPE((*out));
+                    (*out).has.contentMediaType = true;
                     break;
                 }
                 if (memcmp(k.p, "$recursiveAnchor", 16) == 0) {
                     (*out)._recursiveAnchor = js_str(d);
-                    JS_OBJECT_SET_HAS_RECURSIVE_ANCHOR((*out));
+                    (*out).has._recursiveAnchor = true;
                     break;
                 }
                 goto unknown_0;
@@ -2591,7 +2484,7 @@ void js_fail(const char *at, enum JsErr err)
                 if (memcmp(k.p, "propertyNames", 13) == 0) {
                     (*out).propertyNames = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).propertyNames));
-                    JS_OBJECT_SET_HAS_PROPERTY_NAMES((*out));
+                    (*out).has.propertyNames = true;
                     break;
                 }
                 if (memcmp(k.p, "maxProperties", 13) == 0) {
@@ -2599,7 +2492,7 @@ void js_fail(const char *at, enum JsErr err)
 #if JS_VALIDATE
                         if ((*out).maxProperties < 0) JS__FAIL(d->p, JS_ERR_RANGE);
 #endif
-                    JS_OBJECT_SET_HAS_MAX_PROPERTIES((*out));
+                    (*out).has.maxProperties = true;
                     break;
                 }
                 if (memcmp(k.p, "minProperties", 13) == 0) {
@@ -2607,23 +2500,23 @@ void js_fail(const char *at, enum JsErr err)
 #if JS_VALIDATE
                         if ((*out).minProperties < 0) JS__FAIL(d->p, JS_ERR_RANGE);
 #endif
-                    JS_OBJECT_SET_HAS_MIN_PROPERTIES((*out));
+                    (*out).has.minProperties = true;
                     break;
                 }
                 if (memcmp(k.p, "contentSchema", 13) == 0) {
                     (*out).contentSchema = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).contentSchema));
-                    JS_OBJECT_SET_HAS_CONTENT_SCHEMA((*out));
+                    (*out).has.contentSchema = true;
                     break;
                 }
                 if (memcmp(k.p, "$recursiveRef", 13) == 0) {
                     (*out)._recursiveRef = js_str(d);
-                    JS_OBJECT_SET_HAS_RECURSIVE_REF((*out));
+                    (*out).has._recursiveRef = true;
                     break;
                 }
                 if (memcmp(k.p, "discriminator", 13) == 0) {
                     js_dec_Object_Discriminator(d, &(*out).discriminator);
-                    JS_OBJECT_SET_HAS_DISCRIMINATOR((*out));
+                    (*out).has.discriminator = true;
                     break;
                 }
                 goto unknown_0;
@@ -2631,7 +2524,7 @@ void js_fail(const char *at, enum JsErr err)
                 if (memcmp(k.p, "if", 2) == 0) {
                     (*out).if_ = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).if_));
-                    JS_OBJECT_SET_HAS_IF_((*out));
+                    (*out).has.if_ = true;
                     break;
                 }
                 goto unknown_0;
@@ -2639,7 +2532,7 @@ void js_fail(const char *at, enum JsErr err)
                 if (memcmp(k.p, "unevaluatedProperties", 21) == 0) {
                     (*out).unevaluatedProperties = JS__NEW(d->perm, struct JsSchema, 1);
                     js_dec_Schema(d, &(*(*out).unevaluatedProperties));
-                    JS_OBJECT_SET_HAS_UNEVALUATED_PROPERTIES((*out));
+                    (*out).has.unevaluatedProperties = true;
                     break;
                 }
                 goto unknown_0;
@@ -2649,7 +2542,7 @@ void js_fail(const char *at, enum JsErr err)
 #if JS_VALIDATE
                         if ((*out).maxLength < 0) JS__FAIL(d->p, JS_ERR_RANGE);
 #endif
-                    JS_OBJECT_SET_HAS_MAX_LENGTH((*out));
+                    (*out).has.maxLength = true;
                     break;
                 }
                 if (memcmp(k.p, "minLength", 9) == 0) {
@@ -2657,26 +2550,26 @@ void js_fail(const char *at, enum JsErr err)
 #if JS_VALIDATE
                         if ((*out).minLength < 0) JS__FAIL(d->p, JS_ERR_RANGE);
 #endif
-                    JS_OBJECT_SET_HAS_MIN_LENGTH((*out));
+                    (*out).has.minLength = true;
                     break;
                 }
                 if (memcmp(k.p, "writeOnly", 9) == 0) {
                     (*out).writeOnly = js_bool(d);
-                    JS_OBJECT_SET_HAS_WRITE_ONLY((*out));
+                    (*out).has.writeOnly = true;
                     break;
                 }
                 goto unknown_0;
             case 6:
                 if (memcmp(k.p, "format", 6) == 0) {
                     (*out).format = js_str(d);
-                    JS_OBJECT_SET_HAS_FORMAT((*out));
+                    (*out).has.format = true;
                     break;
                 }
                 goto unknown_0;
             case 15:
                 if (memcmp(k.p, "contentEncoding", 15) == 0) {
                     (*out).contentEncoding = js_str(d);
-                    JS_OBJECT_SET_HAS_CONTENT_ENCODING((*out));
+                    (*out).has.contentEncoding = true;
                     break;
                 }
                 goto unknown_0;
@@ -2684,21 +2577,21 @@ void js_fail(const char *at, enum JsErr err)
                 if (memcmp(k.p, "dependencies", 12) == 0) {
                     (*out).dependencies = JS__NEW(d->perm, struct JsObject_Dependencies_2, 1);
                     js_dec_Object_Dependencies_2(d, &(*(*out).dependencies));
-                    JS_OBJECT_SET_HAS_DEPENDENCIES((*out));
+                    (*out).has.dependencies = true;
                     break;
                 }
                 goto unknown_0;
             case 26:
                 if (memcmp(k.p, "x-kubernetes-int-or-string", 26) == 0) {
                     (*out).x_kubernetes_int_or_string = js_bool(d);
-                    JS_OBJECT_SET_HAS_X_KUBERNETES_INT_OR_STRING((*out));
+                    (*out).has.x_kubernetes_int_or_string = true;
                     break;
                 }
                 goto unknown_0;
             case 36:
                 if (memcmp(k.p, "x-kubernetes-preserve-unknown-fields", 36) == 0) {
                     (*out).x_kubernetes_preserve_unknown_fields = js_bool(d);
-                    JS_OBJECT_SET_HAS_X_KUBERNETES_PRESERVE_UNKNOWN_FIELDS((*out));
+                    (*out).has.x_kubernetes_preserve_unknown_fields = true;
                     break;
                 }
                 goto unknown_0;
@@ -3077,7 +2970,7 @@ void js_fail(const char *at, enum JsErr err)
                         js_ws(d);
                         js_byte(d, '}');
                     }
-                    JS_OBJECT_DISCRIMINATOR_ALT_SET_HAS_MAPPING((*out));
+                    (*out).has.mapping = true;
                     break;
                 }
                 goto unknown_1;
@@ -3159,49 +3052,49 @@ void js_decode_schema(char *buf, size_t n,
 {
     js_enc_open(e, '{');
     int first = 1;
-    if (JS_OBJECT_HAS_ID((*v))) {
+    if ((*v).has._id) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$id\"", 5);
         js_enc_colon(e);
         js_enc_str(e, (*v)._id);
     }
-    if (JS_OBJECT_HAS_SCHEMA((*v))) {
+    if ((*v).has._schema) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$schema\"", 9);
         js_enc_colon(e);
         js_enc_str(e, (*v)._schema);
     }
-    if (JS_OBJECT_HAS_REF((*v))) {
+    if ((*v).has._ref) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$ref\"", 6);
         js_enc_colon(e);
         js_enc_str(e, (*v)._ref);
     }
-    if (JS_OBJECT_HAS_ANCHOR((*v))) {
+    if ((*v).has._anchor) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$anchor\"", 9);
         js_enc_colon(e);
         js_enc_str(e, (*v)._anchor);
     }
-    if (JS_OBJECT_HAS_DYNAMIC_REF((*v))) {
+    if ((*v).has._dynamicRef) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$dynamicRef\"", 13);
         js_enc_colon(e);
         js_enc_str(e, (*v)._dynamicRef);
     }
-    if (JS_OBJECT_HAS_DYNAMIC_ANCHOR((*v))) {
+    if ((*v).has._dynamicAnchor) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$dynamicAnchor\"", 16);
         js_enc_colon(e);
         js_enc_str(e, (*v)._dynamicAnchor);
     }
-    if (JS_OBJECT_HAS_VOCABULARY((*v))) {
+    if ((*v).has._vocabulary) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$vocabulary\"", 13);
@@ -3215,154 +3108,154 @@ void js_decode_schema(char *buf, size_t n,
         }
         js_enc_close(e, '}');
     }
-    if (JS_OBJECT_HAS_COMMENT((*v))) {
+    if ((*v).has._comment) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$comment\"", 10);
         js_enc_colon(e);
         js_enc_str(e, (*v)._comment);
     }
-    if (JS_OBJECT_HAS_DEFS((*v))) {
+    if ((*v).has._defs) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$defs\"", 7);
         js_enc_colon(e);
         js_enc_Object_Defs(e, &(*(*v)._defs));
     }
-    if (JS_OBJECT_HAS_PREFIX_ITEMS((*v))) {
+    if ((*v).has.prefixItems) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"prefixItems\"", 13);
         js_enc_colon(e);
         js_enc_SchemaArray(e, &(*(*v).prefixItems));
     }
-    if (JS_OBJECT_HAS_ITEMS((*v))) {
+    if ((*v).has.items) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"items\"", 7);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).items));
     }
-    if (JS_OBJECT_HAS_CONTAINS((*v))) {
+    if ((*v).has.contains) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"contains\"", 10);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).contains));
     }
-    if (JS_OBJECT_HAS_ADDITIONAL_PROPERTIES((*v))) {
+    if ((*v).has.additionalProperties) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"additionalProperties\"", 22);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).additionalProperties));
     }
-    if (JS_OBJECT_HAS_PROPERTIES((*v))) {
+    if ((*v).has.properties) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"properties\"", 12);
         js_enc_colon(e);
         js_enc_Properties(e, &(*(*v).properties));
     }
-    if (JS_OBJECT_HAS_PATTERN_PROPERTIES((*v))) {
+    if ((*v).has.patternProperties) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"patternProperties\"", 19);
         js_enc_colon(e);
         js_enc_Object_PatternProperties(e, &(*(*v).patternProperties));
     }
-    if (JS_OBJECT_HAS_DEPENDENT_SCHEMAS((*v))) {
+    if ((*v).has.dependentSchemas) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"dependentSchemas\"", 18);
         js_enc_colon(e);
         js_enc_Properties(e, &(*(*v).dependentSchemas));
     }
-    if (JS_OBJECT_HAS_PROPERTY_NAMES((*v))) {
+    if ((*v).has.propertyNames) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"propertyNames\"", 15);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).propertyNames));
     }
-    if (JS_OBJECT_HAS_IF_((*v))) {
+    if ((*v).has.if_) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"if\"", 4);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).if_));
     }
-    if (JS_OBJECT_HAS_THEN((*v))) {
+    if ((*v).has.then) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"then\"", 6);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).then));
     }
-    if (JS_OBJECT_HAS_ELSE_((*v))) {
+    if ((*v).has.else_) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"else\"", 6);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).else_));
     }
-    if (JS_OBJECT_HAS_ALL_OF((*v))) {
+    if ((*v).has.allOf) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"allOf\"", 7);
         js_enc_colon(e);
         js_enc_SchemaArray(e, &(*(*v).allOf));
     }
-    if (JS_OBJECT_HAS_ANY_OF((*v))) {
+    if ((*v).has.anyOf) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"anyOf\"", 7);
         js_enc_colon(e);
         js_enc_SchemaArray(e, &(*(*v).anyOf));
     }
-    if (JS_OBJECT_HAS_ONE_OF((*v))) {
+    if ((*v).has.oneOf) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"oneOf\"", 7);
         js_enc_colon(e);
         js_enc_SchemaArray(e, &(*(*v).oneOf));
     }
-    if (JS_OBJECT_HAS_NOT_((*v))) {
+    if ((*v).has.not_) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"not\"", 5);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).not_));
     }
-    if (JS_OBJECT_HAS_UNEVALUATED_ITEMS((*v))) {
+    if ((*v).has.unevaluatedItems) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"unevaluatedItems\"", 18);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).unevaluatedItems));
     }
-    if (JS_OBJECT_HAS_UNEVALUATED_PROPERTIES((*v))) {
+    if ((*v).has.unevaluatedProperties) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"unevaluatedProperties\"", 23);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).unevaluatedProperties));
     }
-    if (JS_OBJECT_HAS_TYPE((*v))) {
+    if ((*v).has.type) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"type\"", 6);
         js_enc_colon(e);
         js_enc_Object_Type(e, &(*v).type);
     }
-    if (JS_OBJECT_HAS_CONST_((*v))) {
+    if ((*v).has.const_) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"const\"", 7);
         js_enc_colon(e);
         js_enc_raw(e, (*v).const_);
     }
-    if (JS_OBJECT_HAS_ENUM_((*v))) {
+    if ((*v).has.enum_) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"enum\"", 6);
@@ -3374,119 +3267,119 @@ void js_decode_schema(char *buf, size_t n,
         }
         js_enc_close(e, ']');
     }
-    if (JS_OBJECT_HAS_MULTIPLE_OF((*v))) {
+    if ((*v).has.multipleOf) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"multipleOf\"", 12);
         js_enc_colon(e);
         js_enc_f64(e, (*v).multipleOf);
     }
-    if (JS_OBJECT_HAS_MAXIMUM((*v))) {
+    if ((*v).has.maximum) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"maximum\"", 9);
         js_enc_colon(e);
         js_enc_f64(e, (*v).maximum);
     }
-    if (JS_OBJECT_HAS_EXCLUSIVE_MAXIMUM((*v))) {
+    if ((*v).has.exclusiveMaximum) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"exclusiveMaximum\"", 18);
         js_enc_colon(e);
         js_enc_f64(e, (*v).exclusiveMaximum);
     }
-    if (JS_OBJECT_HAS_MINIMUM((*v))) {
+    if ((*v).has.minimum) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"minimum\"", 9);
         js_enc_colon(e);
         js_enc_f64(e, (*v).minimum);
     }
-    if (JS_OBJECT_HAS_EXCLUSIVE_MINIMUM((*v))) {
+    if ((*v).has.exclusiveMinimum) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"exclusiveMinimum\"", 18);
         js_enc_colon(e);
         js_enc_f64(e, (*v).exclusiveMinimum);
     }
-    if (JS_OBJECT_HAS_MAX_LENGTH((*v))) {
+    if ((*v).has.maxLength) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"maxLength\"", 11);
         js_enc_colon(e);
         js_enc_i64(e, (*v).maxLength);
     }
-    if (JS_OBJECT_HAS_MIN_LENGTH((*v))) {
+    if ((*v).has.minLength) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"minLength\"", 11);
         js_enc_colon(e);
         js_enc_i64(e, (*v).minLength);
     }
-    if (JS_OBJECT_HAS_PATTERN((*v))) {
+    if ((*v).has.pattern) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"pattern\"", 9);
         js_enc_colon(e);
         js_enc_str(e, (*v).pattern);
     }
-    if (JS_OBJECT_HAS_MAX_ITEMS((*v))) {
+    if ((*v).has.maxItems) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"maxItems\"", 10);
         js_enc_colon(e);
         js_enc_i64(e, (*v).maxItems);
     }
-    if (JS_OBJECT_HAS_MIN_ITEMS((*v))) {
+    if ((*v).has.minItems) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"minItems\"", 10);
         js_enc_colon(e);
         js_enc_i64(e, (*v).minItems);
     }
-    if (JS_OBJECT_HAS_UNIQUE_ITEMS((*v))) {
+    if ((*v).has.uniqueItems) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"uniqueItems\"", 13);
         js_enc_colon(e);
         js_put(e, (*v).uniqueItems ? "true" : "false", (*v).uniqueItems ? 4 : 5);
     }
-    if (JS_OBJECT_HAS_MAX_CONTAINS((*v))) {
+    if ((*v).has.maxContains) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"maxContains\"", 13);
         js_enc_colon(e);
         js_enc_i64(e, (*v).maxContains);
     }
-    if (JS_OBJECT_HAS_MIN_CONTAINS((*v))) {
+    if ((*v).has.minContains) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"minContains\"", 13);
         js_enc_colon(e);
         js_enc_i64(e, (*v).minContains);
     }
-    if (JS_OBJECT_HAS_MAX_PROPERTIES((*v))) {
+    if ((*v).has.maxProperties) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"maxProperties\"", 15);
         js_enc_colon(e);
         js_enc_i64(e, (*v).maxProperties);
     }
-    if (JS_OBJECT_HAS_MIN_PROPERTIES((*v))) {
+    if ((*v).has.minProperties) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"minProperties\"", 15);
         js_enc_colon(e);
         js_enc_i64(e, (*v).minProperties);
     }
-    if (JS_OBJECT_HAS_REQUIRED((*v))) {
+    if ((*v).has.required) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"required\"", 10);
         js_enc_colon(e);
         js_enc_StringArray(e, &(*v).required);
     }
-    if (JS_OBJECT_HAS_DEPENDENT_REQUIRED((*v))) {
+    if ((*v).has.dependentRequired) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"dependentRequired\"", 19);
@@ -3500,49 +3393,49 @@ void js_decode_schema(char *buf, size_t n,
         }
         js_enc_close(e, '}');
     }
-    if (JS_OBJECT_HAS_TITLE((*v))) {
+    if ((*v).has.title) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"title\"", 7);
         js_enc_colon(e);
         js_enc_str(e, (*v).title);
     }
-    if (JS_OBJECT_HAS_DESCRIPTION((*v))) {
+    if ((*v).has.description) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"description\"", 13);
         js_enc_colon(e);
         js_enc_str(e, (*v).description);
     }
-    if (JS_OBJECT_HAS_DEFAULT_((*v))) {
+    if ((*v).has.default_) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"default\"", 9);
         js_enc_colon(e);
         js_enc_raw(e, (*v).default_);
     }
-    if (JS_OBJECT_HAS_DEPRECATED((*v))) {
+    if ((*v).has.deprecated) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"deprecated\"", 12);
         js_enc_colon(e);
         js_put(e, (*v).deprecated ? "true" : "false", (*v).deprecated ? 4 : 5);
     }
-    if (JS_OBJECT_HAS_READ_ONLY((*v))) {
+    if ((*v).has.readOnly) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"readOnly\"", 10);
         js_enc_colon(e);
         js_put(e, (*v).readOnly ? "true" : "false", (*v).readOnly ? 4 : 5);
     }
-    if (JS_OBJECT_HAS_WRITE_ONLY((*v))) {
+    if ((*v).has.writeOnly) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"writeOnly\"", 11);
         js_enc_colon(e);
         js_put(e, (*v).writeOnly ? "true" : "false", (*v).writeOnly ? 4 : 5);
     }
-    if (JS_OBJECT_HAS_EXAMPLES((*v))) {
+    if ((*v).has.examples) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"examples\"", 10);
@@ -3554,84 +3447,84 @@ void js_decode_schema(char *buf, size_t n,
         }
         js_enc_close(e, ']');
     }
-    if (JS_OBJECT_HAS_FORMAT((*v))) {
+    if ((*v).has.format) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"format\"", 8);
         js_enc_colon(e);
         js_enc_str(e, (*v).format);
     }
-    if (JS_OBJECT_HAS_CONTENT_ENCODING((*v))) {
+    if ((*v).has.contentEncoding) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"contentEncoding\"", 17);
         js_enc_colon(e);
         js_enc_str(e, (*v).contentEncoding);
     }
-    if (JS_OBJECT_HAS_CONTENT_MEDIA_TYPE((*v))) {
+    if ((*v).has.contentMediaType) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"contentMediaType\"", 18);
         js_enc_colon(e);
         js_enc_str(e, (*v).contentMediaType);
     }
-    if (JS_OBJECT_HAS_CONTENT_SCHEMA((*v))) {
+    if ((*v).has.contentSchema) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"contentSchema\"", 15);
         js_enc_colon(e);
         js_enc_Schema(e, &(*(*v).contentSchema));
     }
-    if (JS_OBJECT_HAS_DEFINITIONS((*v))) {
+    if ((*v).has.definitions) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"definitions\"", 13);
         js_enc_colon(e);
         js_enc_Object_Definitions(e, &(*(*v).definitions));
     }
-    if (JS_OBJECT_HAS_DEPENDENCIES((*v))) {
+    if ((*v).has.dependencies) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"dependencies\"", 14);
         js_enc_colon(e);
         js_enc_Object_Dependencies_2(e, &(*(*v).dependencies));
     }
-    if (JS_OBJECT_HAS_RECURSIVE_ANCHOR((*v))) {
+    if ((*v).has._recursiveAnchor) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$recursiveAnchor\"", 18);
         js_enc_colon(e);
         js_enc_str(e, (*v)._recursiveAnchor);
     }
-    if (JS_OBJECT_HAS_RECURSIVE_REF((*v))) {
+    if ((*v).has._recursiveRef) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$recursiveRef\"", 15);
         js_enc_colon(e);
         js_enc_str(e, (*v)._recursiveRef);
     }
-    if (JS_OBJECT_HAS_NULLABLE((*v))) {
+    if ((*v).has.nullable) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"nullable\"", 10);
         js_enc_colon(e);
         js_put(e, (*v).nullable ? "true" : "false", (*v).nullable ? 4 : 5);
     }
-    if (JS_OBJECT_HAS_DISCRIMINATOR((*v))) {
+    if ((*v).has.discriminator) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"discriminator\"", 15);
         js_enc_colon(e);
         js_enc_Object_Discriminator(e, &(*v).discriminator);
     }
-    if (JS_OBJECT_HAS_X_KUBERNETES_INT_OR_STRING((*v))) {
+    if ((*v).has.x_kubernetes_int_or_string) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"x-kubernetes-int-or-string\"", 28);
         js_enc_colon(e);
         js_put(e, (*v).x_kubernetes_int_or_string ? "true" : "false", (*v).x_kubernetes_int_or_string ? 4 : 5);
     }
-    if (JS_OBJECT_HAS_X_KUBERNETES_PRESERVE_UNKNOWN_FIELDS((*v))) {
+    if ((*v).has.x_kubernetes_preserve_unknown_fields) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"x-kubernetes-preserve-unknown-fields\"", 38);
@@ -3813,7 +3706,7 @@ void js_decode_schema(char *buf, size_t n,
     js_put(e, "\"propertyName\"", 14);
     js_enc_colon(e);
     js_enc_str(e, (*v).propertyName);
-    if (JS_OBJECT_DISCRIMINATOR_ALT_HAS_MAPPING((*v))) {
+    if ((*v).has.mapping) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"mapping\"", 9);
