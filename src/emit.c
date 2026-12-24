@@ -731,13 +731,18 @@ Str emit_header(Ir *ir, Arena *a)
     }
     sb_ch(&e.b, '\n');
 
-    // Then a forward declaration for everything else, so that order of
-    // definition stops mattering for pointers and cycles close themselves.
+    // Then a forward declaration for the types in a cycle, which are exactly
+    // the ones that can be named before they are defined: emit_deps walks a
+    // definition's members before emitting it, and stops only at the pointer
+    // closing a cycle. Everything else already follows what it names.
+    bool cycles = false;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (schemac_has_fn(t)) sb_fmt(&e.b, "struct %S;\n", t->name);
+        if (!schemac_has_fn(t) || !t->in_cycle) continue;
+        sb_fmt(&e.b, "struct %S;\n", t->name);
+        cycles = true;
     }
-    sb_ch(&e.b, '\n');
+    if (cycles) sb_ch(&e.b, '\n');
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) emit_def(&e, id);
 
