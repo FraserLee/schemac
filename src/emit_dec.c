@@ -11,7 +11,7 @@ typedef struct {
     // Whether any union here can be chosen, and so whether objects must note
     // themselves for a chooser to read siblings from.
     bool   choosers;
-    // Number labels per emission because a function can inline the same type twice.
+    // Number labels per function because a function can inline the same type twice.
     int32_t label;
 } D;
 
@@ -282,7 +282,13 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     Type   *t     = ir_at(d->ir, id);
     Str     m     = dot(d, lv);
     Str     p     = schemac_deref(lv);
-    int32_t label = d->label++;
+    int32_t label   = d->label++;
+    Str     unknown = S("unknown");
+    if (label) {
+        Sb b = sb_new(d->a);
+        sb_fmt(&b, "unknown_%d", (int)label);
+        unknown = sb_done(&b, d->a);
+    }
 
     int32_t n_required = 0;
     for (int32_t i = 0; i < t->st.n; i++) n_required += t->st.fields[i].required;
@@ -321,12 +327,23 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s%S_byte(d, '{');\n", ind, d->fn);
     sb_fmt(d->b, "%s%S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%swhile (d->p < d->end && *d->p != '}') {\n", ind);
-    sb_fmt(d->b, "%s    struct %SStr k = %S_key(d);\n", ind, d->prefix, d->fn);
+    // With nothing to match, an object rejects or skips every key unread.
+    bool keyless = !t->st.n && t->st.extra == NO_TYPE;
+    if (keyless && t->st.closed)
+        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    %S_FAIL(d->p, %S_ERR_UNKNOWN);\n#endif\n",
+               ind, d->mac, d->screaming);
+    if (keyless) sb_fmt(d->b, "%s    %S_key(d);\n", ind, d->fn);
+    else sb_fmt(d->b, "%s    struct %SStr k = %S_key(d);\n", ind, d->prefix, d->fn);
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
 
-    // Group the fields by key length so the switch has one arm per length.
-    sb_fmt(d->b, "%s    switch (k.n) {\n", ind);
+    // Group the fields by key length so the switch has one arm per length. When
+    // lengths alone settle the key, the label is reached only to reject a key that
+    // validation finds misspelt.
+    bool        arm  = t->st.key_byte == -1;
+    const char *body = fmt(d, t->st.n ? "$        " : "$    ", str_from(ind),
+                           (Str){0}).p;
+    if (t->st.n) sb_fmt(d->b, "%s    switch (k.n) {\n", ind);
     bool *emitted = New(d->a, bool, t->st.n ? t->st.n : 1);
     for (int32_t i = 0; i < t->st.n; i++) {
         if (emitted[i]) continue;
@@ -338,26 +355,21 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             if (f->json.n != len) continue;
             emitted[j] = true;
 
-            // Lengths alone settle the key when no byte is needed, so the case
-            // is the field's whole arm.
-            bool        arm = t->st.key_byte == -1;
-            const char *in  = fmt(d, arm ? "$        " : "$            ",
-                                  str_from(ind), (Str){0}).p;
+            const char *in = arm ? body : fmt(d, "$    ", str_from(body), (Str){0}).p;
             if (t->st.key_byte >= 0)
-                sb_fmt(d->b, "%s        if (k.p[%d] == '%Q') {\n",
-                       ind, (int)t->st.key_byte,
+                sb_fmt(d->b, "%sif (k.p[%d] == '%Q') {\n",
+                       body, (int)t->st.key_byte,
                        (Str){&f->json.p[t->st.key_byte], 1});
             else if (t->st.key_byte == -2)
-                sb_fmt(d->b, "%s        if (memcmp(k.p, \"%Q\", %d) == 0) {\n",
-                       ind, f->json, (int)len);
+                sb_fmt(d->b, "%sif (memcmp(k.p, \"%Q\", %d) == 0) {\n",
+                       body, f->json, (int)len);
 
             // Under validation, confirm the full key and reject duplicates using the
             // presence mask.
             sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
             if (t->st.key_byte != -2)
-                sb_fmt(d->b, "%sif (memcmp(k.p, \"%Q\", %d) != 0)"
-                             " goto unknown_%d;\n",
-                       in, f->json, (int)len, label);
+                sb_fmt(d->b, "%sif (memcmp(k.p, \"%Q\", %d) != 0) goto %S;\n",
+                       in, f->json, (int)len, unknown);
             sb_fmt(d->b, "%s%S_ONCE(seen, %d, %d, k.p);\n"
                          "#endif\n",
                    in, d->mac, j / 64, j % 64);
@@ -379,34 +391,35 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             if (!f->required && !schemac_absent_at(d->ir, f->type))
                 sb_fmt(d->b, "%s%Shas.%S = true;\n", in, m, f->cname);
             sb_fmt(d->b, "%sbreak;\n", in);
-            if (!arm) sb_fmt(d->b, "%s        }\n", ind);
+            if (!arm) sb_fmt(d->b, "%s}\n", body);
         }
         // A key of the right length that matched no field.
-        sb_fmt(d->b, "%s        goto unknown_%d;\n", ind, label);
+        if (!arm) sb_fmt(d->b, "%sgoto %S;\n", body, unknown);
     }
-    sb_fmt(d->b, "%s    default: goto unknown_%d;\n", ind, label);
-    sb_fmt(d->b, "%s    unknown_%d:\n", ind, label);
+    if (t->st.n) sb_fmt(d->b, "%s    default:\n", ind);
+    if (!arm)         sb_fmt(d->b, "%s    %S:\n", ind, unknown);
+    else if (t->st.n) sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    %S:\n", ind, unknown);
 
     // Skip unknown keys; omitted additionalProperties permits them.
     if (t->st.extra != NO_TYPE) {
+        if (arm && t->st.n) sb_cstr(d->b, "#endif\n");
         // schemac_key leaves input unchanged for union probing; terminate keys retained
         // here.
-        sb_fmt(d->b, "%s        %Sextra.v[%Sextra.n].k = %S_key_cstr(d, k);\n",
-               ind, m, m, d->fn);
-        decode_into(d, t->st.extra,
-                    fmt(d, "$extra.v[@extra.n].v", m, m),
-                    fmt(d, "$        ", str_from(ind), (Str){0}).p, false);
-        sb_fmt(d->b, "%s        %Sextra.n++;\n", ind, m);
-    } else if (t->st.closed) {
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
-                     "%s        %S_FAIL(k.p, %S_ERR_UNKNOWN);\n"
-                     "#endif\n",
-               ind, d->mac, d->screaming);
-        sb_fmt(d->b, "%s        %S_skip(d);\n", ind, d->fn);
+        sb_fmt(d->b, "%s%Sextra.v[%Sextra.n].k = %S_key_cstr(d, k);\n",
+               body, m, m, d->fn);
+        decode_into(d, t->st.extra, fmt(d, "$extra.v[@extra.n].v", m, m), body,
+                    !t->st.n);
+        sb_fmt(d->b, "%s%Sextra.n++;\n", body, m);
+    } else if (t->st.closed && t->st.n) {
+        if (!arm) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+        sb_fmt(d->b, "%s%S_FAIL(k.p, %S_ERR_UNKNOWN);\n#endif\n",
+               body, d->mac, d->screaming);
+        sb_fmt(d->b, "%s%S_skip(d);\n", body, d->fn);
     } else {
-        sb_fmt(d->b, "%s        %S_skip(d);\n", ind, d->fn);
+        if (arm && t->st.n) sb_cstr(d->b, "#endif\n");
+        sb_fmt(d->b, "%s%S_skip(d);\n", body, d->fn);
     }
-    sb_fmt(d->b, "%s        break;\n%s    }\n", ind, ind);
+    if (t->st.n) sb_fmt(d->b, "%s    }\n", ind);
 
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s    if (d->p >= d->end || *d->p != ',') break;\n", ind);
@@ -940,6 +953,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b)
     for (int32_t i = 0; i < o.n; i++) {
         TypeId id = o.ids[i];
         Type  *t  = &ir->types[id];
+        d.label = 0;
         sb_fmt(b, "[[maybe_unused]] static void %S(struct %SDec *d, "
                   "struct %S *out)\n{\n", dec_fn(&d, id),
                d.ty, t->name);
