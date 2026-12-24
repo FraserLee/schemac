@@ -97,9 +97,13 @@ Usage
 #define MCP_DEFAULTS
 #include "mcp.h"
 
-struct McpArena perm = mcp_heap(), scratch = mcp_heap();
+struct McpArena data = mcp_heap();
+
 struct McpTool tool;
-mcp_decode_tool(json, len, &perm, &scratch, &tool);
+struct McpArena scratch = mcp_heap();
+mcp_decode_tool(json, strlen(json), &data, &scratch, &tool);
+mcp_heap_free(&scratch);
+
 if (tool.title) use(tool.title);
 if (tool.has.outputSchema) use_schema(tool);
 
@@ -109,7 +113,7 @@ size_t n = mcp_encode_tool(&tool, out, sizeof out);
 Define MCP_IMPLEMENTATION in one translation unit. MCP_DEFAULTS supplies
 heap arenas and aborting failure hooks; omit it to supply your own hooks.
 
-Decoding modifies the input buffer. Keep it and the permanent arena alive
+Decoding modifies the input buffer. Keep it and the data arena alive
 while using decoded values. Strings and base64 decode in place. Objects
 retained for pass-through preserve their original bytes; decoded members
 of those objects use arena storage.
