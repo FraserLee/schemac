@@ -141,6 +141,15 @@ static Str opt_emitted(Arena *a, const Names *nm, Str sym)
                    str_cut(sym, S("schemac").n));
 }
 
+// Whether a named block reached this header. Dies on a name no block carries,
+// so a block renamed in the runtime cannot leave a caller silently guessing.
+static bool opt_kept(const Opt *opts, int32_t n, Str sym)
+{
+    for (int32_t i = 0; i < n; i++)
+        if (str_eq(opts[i].sym, sym)) return opts[i].want;
+    die("runtime: no //#opt %.*s", (int)sym.n, sym.p);
+}
+
 // Which blocks this schema reaches, from the generated code outwards.
 static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
                          const Names *nm, const char *const *srcs,
@@ -1099,10 +1108,13 @@ Str emit_header(Ir *ir, Arena *a)
     sb_str(&e.b, code);
     // Nothing below needs these, and a caller should not inherit them.
     sb_fmt(&e.b, "\n#undef %S__API\n#undef %S__NEW\n#undef %S__ONES\n"
-                 "#undef %S__HIGHS\n#undef %S__POW10_EXACT_MAX\n"
-                 "#undef %S__MANTISSA_EXACT_DIGITS\n#undef %S_ENC_NEST\n",
-           e.screaming, e.screaming, e.screaming, e.screaming, e.screaming,
-           e.screaming, e.screaming);
+                 "#undef %S__HIGHS\n#undef %S_ENC_NEST\n",
+           e.screaming, e.screaming, e.screaming, e.screaming, e.screaming);
+    // The float reader's tables, and so present only where it is.
+    if (opt_kept(opts, n_opt, S("schemac_f64")))
+        sb_fmt(&e.b, "#undef %S__POW10_EXACT_MAX\n"
+                     "#undef %S__MANTISSA_EXACT_DIGITS\n",
+               e.screaming, e.screaming);
     sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n"
                  "\n#ifdef __cplusplus\n}\n#endif\n",
            e.screaming, e.screaming);

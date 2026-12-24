@@ -3796,9 +3796,9 @@ size_t js_encode_schema(const struct JsSchema *v, char *out,
 #undef JS__NEW
 #undef JS__ONES
 #undef JS__HIGHS
+#undef JS_ENC_NEST
 #undef JS__POW10_EXACT_MAX
 #undef JS__MANTISSA_EXACT_DIGITS
-#undef JS_ENC_NEST
 
 #endif // JS_IMPLEMENTED
 #endif // JS_IMPLEMENTATION
