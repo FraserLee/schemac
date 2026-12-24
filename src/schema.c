@@ -172,23 +172,20 @@ static void explain(Sb *b, Where w, enum JsErr err)
 // carry on with, so it says where it gave up and stops.
 void js_fail(const char *at, enum JsErr err)
 {
-    // One encode site still reports through this hook, and passes no position
-    // because it has none: js_enc_f64 on a value JSON cannot write. A schema is
-    // only ever re-encoded after being decoded, so the value arrived as a
-    // literal like 1e400 and overflowed on the way in.
-    if (!at) die("a number in the schema is outside what a double can hold");
-
     Where w = diag_at(at);
     Sb    b = diag_msg();
     explain(&b, w, err);
     diag_die(w, &b, older_draft(w));
 }
 
-// The generator never encodes a schema, but js.h's public entry points are
-// declared whether or not anything calls them, so the hook has to exist. Being
-// reached at all is a bug in the generator, not in a schema.
+// The generator re-encodes a schema, so this is reachable from a document
+// rather than only from a bug: 1e400 is well-formed JSON and decodes to an
+// infinity, which cannot be written back. Anything else here is a generator
+// bug, and says so by naming the value it was writing.
 void js_enc_fail(const char *what, enum JsErr err)
 {
+    if (err == JS_ERR_RANGE)
+        die("a number in the schema is outside what a double can hold");
     die("encoding %s: error %d", what, (int)err);
 }
 
