@@ -98,14 +98,14 @@ static void test_absent_null_and_value(void)
         LOAD("{\"score\":1}");
         struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(!v.has.maybe);
+        CHECK(!v.maybe.p);
         CHECK(!v.is_null.maybe);
     }
     {
         LOAD("{\"score\":1,\"maybe\":null}");
         struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(v.has.maybe);
+        CHECK(!v.maybe.p); // null, and the bit is what says it was there
         CHECK(v.is_null.maybe);
 
         // And null is written back as null, not dropped.
@@ -117,7 +117,7 @@ static void test_absent_null_and_value(void)
         LOAD("{\"score\":1,\"maybe\":\"here\"}");
         struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(v.has.maybe);
+        CHECK(v.maybe.p);
         CHECK(!v.is_null.maybe);
         CHECK(strcmp(v.maybe.p, "here") == 0);
     }
@@ -196,7 +196,7 @@ static void test_conditional_members_are_optional(void)
     struct ExCond v = {0};
     ex_decode_cond(buf, len, &perm, &scratch, &v);
     CHECK(streq(v.kind, "x"));
-    CHECK(v.has.xdata);
+    CHECK(v.xdata.p);
     CHECK(!v.has.ydata);
     CHECK(streq(v.xdata, "here"));
 }
@@ -243,7 +243,7 @@ static void test_null_everywhere(void)
 
     struct ExNullPositions v = {0};
     ex_decode_null_positions(buf, len, &perm, &scratch, &v);
-    CHECK(v.has.member);
+    CHECK(!v.member.p);
     CHECK(v.is_null.member);
     // The element union's own name depends on which identical shape was seen
     // first, so check the behaviour: the two items took different branches.
@@ -269,7 +269,7 @@ static void test_hostile_schema_text(void)
     struct ExHostile v = {0};
     ex_decode_hostile(buf, len, &perm, &scratch, &v);
     CHECK(v.a_b.n == 3 && memcmp(v.a_b.p, "one", 3) == 0);
-    CHECK(v.has.back_slash);
+    CHECK(v.back_slash.p);
     CHECK(v.back_slash.n == 3 && memcmp(v.back_slash.p, "two", 3) == 0);
     CHECK(v.a___int_injected____b.n == 5);
     CHECK(v.quoted == EX_HOSTILE_QUOTED_NL_A);

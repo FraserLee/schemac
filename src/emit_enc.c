@@ -129,11 +129,31 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     if (track_first) sb_fmt(n->b, "%sint first = 1;\n", ind);
 
     for (int32_t i = 0; i < t->st.n; i++) {
-        Field *f     = &t->st.fields[i];
-        Str    inner = f->required ? str_from(ind) : join(n, "$    ", str_from(ind), (Str){0});
+        Field      *f     = &t->st.fields[i];
+        Str         inner = f->required ? str_from(ind)
+                                        : join(n, "$    ", str_from(ind), (Str){0});
+        const char *at    = schemac_absent_at(n->ir, f->type);
 
-        if (!f->required)
+        // A span carries its own answer: a null pointer is absent, a non-null
+        // one with nothing behind it is present and empty. A null one is also
+        // how a nullable member arrives, so the bit still has to be consulted.
+        if (!f->required && !at)
             sb_fmt(n->b, "%sif (%S.has.%S) {\n", ind, v, f->cname);
+        else if (!f->required && f->nullable)
+            sb_fmt(n->b, "%sif (%S.%S%s || %S.is_null.%S) {\n", ind, v,
+                   f->cname, at, v, f->cname);
+        else if (!f->required)
+            sb_fmt(n->b, "%sif (%S.%S%s) {\n", ind, v, f->cname, at);
+
+        // Required and null is a bug here, not an empty value: writing "" for
+        // it is valid-looking JSON with the wrong field in it.
+        if (f->required && at) {
+            sb_fmt(n->b, "#if %S_VALIDATE\n%sif (!%S.%S%s", n->screaming, ind,
+                   v, f->cname, at);
+            if (f->nullable) sb_fmt(n->b, " && !%S.is_null.%S", v, f->cname);
+            sb_fmt(n->b, ")\n%s    %S__FAIL((const char *)0, %S_ERR_MISSING);\n"
+                         "#endif\n", ind, n->screaming, n->screaming);
+        }
 
         if (track_first) {
             sb_fmt(n->b, "%S%S_enc_next(e, first);\n", inner, n->lower);

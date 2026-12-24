@@ -75,8 +75,7 @@ static void ask_add(int64_t a, int64_t b)
         .jsonrpc = MCP_JSONRPC_N2_0,
         .method  = MCP_CALL_TOOL_REQUEST_METHOD_TOOLS_CALL,
         .params  = {.name      = STR("add"),
-                    .arguments = {args, (uint32_t)args_n},
-                    .has       = {.arguments = true}},
+                    .arguments = {args, (uint32_t)args_n}},
     };
 
     send(mcp_encode_call_tool_request(&req, out, sizeof out));
@@ -115,7 +114,7 @@ int main(void)
     for (uint32_t i = 0; i < tools.result.tools.n; i++) {
         const struct McpTool *t = &tools.result.tools.v[i];
         fprintf(stderr, "tool %s -- %s\n  schema %.*s\n", t->name.p,
-                t->has.description ? t->description.p : "(none)",
+                t->description.p ? t->description.p : "(none)",
                 (int)t->inputSchema.raw.n, t->inputSchema.raw.p);
     }
 

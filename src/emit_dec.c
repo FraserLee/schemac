@@ -152,14 +152,17 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
         sb_cstr(d->b, "#endif\n");
     }
     sb_fmt(d->b, "%s    %S.n = n;\n", ind, lv);
-    sb_fmt(d->b, "%s    %S.v = n ? %S__NEW(d->perm, ", ind, lv, d->screaming);
+    // Allocated even when empty, so the pointer is non-null: that is what
+    // separates [] from no member at all. An empty request costs the
+    // alignment padding and nothing else.
+    sb_fmt(d->b, "%s    %S.v = %S__NEW(d->perm, ", ind, lv, d->screaming);
     if (schemac_indirect(d->ir, t->arr.elem)) {
         Type *e = ir_at(d->ir, t->arr.elem);
         sb_fmt(d->b, "struct %S *", e->name);
     } else {
         schemac_emit_ref(d->ir, d->b, t->arr.elem, d->prefix, deep.p);
     }
-    sb_cstr(d->b, ", n) : NULL;\n");
+    sb_cstr(d->b, ", n);\n");
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s    %S_byte(d, '[');\n", ind, d->lower);
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
@@ -223,7 +226,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 
     sb_fmt(d->b, "%s{\n%s    uint32_t n = %S_count(d);\n", ind, ind, d->lower);
     sb_fmt(d->b, "%s    %S.n = n;\n", ind, lv);
-    sb_fmt(d->b, "%s    %S.v = n ? %S__NEW(d->perm, typeof(*%S.v), n) : NULL;\n",
+    sb_fmt(d->b, "%s    %S.v = %S__NEW(d->perm, typeof(*%S.v), n);\n",
            ind, lv, d->screaming, lv);
     sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '{');\n", ind, d->lower, d->lower);
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
@@ -255,6 +258,12 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     int32_t req_words = (n_required + 63) / 64;
 
     sb_fmt(d->b, "%s{\n", ind);
+
+    // Only the members the document carries get written, so everything else has
+    // to start at zero -- which is how an absent span reads as a null pointer.
+    // Arena memory is not zeroed, so an array of these would otherwise be read
+    // as whatever the arena last held.
+    sb_fmt(d->b, "%s    memset(&%S, 0, sizeof %S);\n", ind, lv, lv);
 
     // An object that declares members *and* accepts anything else keeps a copy
     // of the bytes it arrived as, so a proxy can echo what it did not
@@ -348,10 +357,10 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                 decode_into(d, f->type, target, field_ind.p);
             }
 
-            if (!f->required) {
+            if (!f->required && !schemac_absent_at(d->ir, f->type)) {
                 sb_fmt(d->b, "%s                %S.has.%S = true;\n",
                        ind, lv, f->cname);
-            } else {
+            } else if (f->required) {
                 int32_t bit = 0;
                 for (int32_t k = 0; k < j; k++) bit += t->st.fields[k].required;
                 sb_fmt(d->b, "#if %S_VALIDATE\n"

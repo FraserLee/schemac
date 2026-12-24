@@ -108,6 +108,16 @@ static inline void *schemac_alloc(struct SchemacArena *a, size_t size,
 
 // Points into the input buffer, which the decoder rewrote in place. p[n] is
 // always '\0'.
+//
+// A null pointer means the member was not in the document; a non-null one with
+// n == 0 means it was there and empty. Every span works this way -- a string,
+// these bytes, a raw region, an array, a map -- which is why none of them
+// carries a presence bit. The encoder reads the same invariant back: an
+// optional member with a null pointer is left out, and a required one with a
+// null pointer is a bug rather than an empty value.
+//
+// A decode zeroes every byte of the struct it writes into, padding included,
+// so a struct that holds nothing compares equal to a zeroed one.
 struct SchemacStr { char *p; uint32_t n; };
 struct SchemacBytes { unsigned char *p; uint32_t n; };
 // Undecoded JSON, verbatim. Valid only as long as the input buffer is.

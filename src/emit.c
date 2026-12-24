@@ -211,6 +211,26 @@ bool schemac_indirect(Ir *ir, TypeId id)
     return t->in_cycle && t->name.n > 0;
 }
 
+// Every span already tells absent from present-and-empty, so none of them needs
+// a presence bit: the decoder leaves the pointer null for a member that was not
+// there, and sets it for one that was, however empty.
+//
+// This does not reach an inline sub-struct. No value of one can mean absent,
+// and that is a real distinction rather than a gap -- for a capability object,
+// `{}` and nothing at all are different messages.
+const char *schemac_absent_at(Ir *ir, TypeId id)
+{
+    if (schemac_indirect(ir, id)) return ""; // the member is the pointer
+    switch (ir_at(ir, id)->kind) {
+    case T_STR:
+    case T_BYTES:
+    case T_RAW:   return ".p";
+    case T_ARRAY:
+    case T_MAP:   return ".v";
+    default:      return nullptr;
+    }
+}
+
 
 // Writes the type of one member, up to but not including its name.
 static void emit_ref(E *e, TypeId id, const char *indent);
@@ -282,18 +302,10 @@ static void emit_ref(E *e, TypeId id, const char *indent)
 
 // --- definitions -------------------------------------------------------------
 
-static int32_t count_optional(const Type *t)
+// Optional, and with no way of its own to say so.
+static bool wants_has(Ir *ir, const Field *f)
 {
-    int32_t n = 0;
-    for (int32_t i = 0; i < t->st.n; i++) n += !t->st.fields[i].required;
-    return n;
-}
-
-static int32_t count_nullable(const Type *t)
-{
-    int32_t n = 0;
-    for (int32_t i = 0; i < t->st.n; i++) n += t->st.fields[i].nullable;
-    return n;
+    return !f->required && !schemac_absent_at(ir, f->type);
 }
 
 // Several $defs can lower to one type, and C has no way to give a tag a second
@@ -313,13 +325,17 @@ static void emit_aliases(E *e, const Type *t)
 // need and keep working past 64 members, which a single word does not.
 static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
 {
-    if (!(nulls ? count_nullable(t) : count_optional(t))) return;
+    bool any = false;
+    for (int32_t i = 0; i < t->st.n; i++)
+        any |= nulls ? t->st.fields[i].nullable
+                     : wants_has(e->ir, &t->st.fields[i]);
+    if (!any) return;
 
     sb_cstr(&e->b, "\n    struct {");
     ptrdiff_t col = 12;
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
-        if (nulls ? !f->nullable : f->required) continue;
+        if (!(nulls ? f->nullable : wants_has(e->ir, f))) continue;
         if (col + 11 + f->cname.n > 78) { sb_cstr(&e->b, "\n            "); col = 12; }
         sb_fmt(&e->b, " bool %S : 1;", f->cname);
         col += 11 + f->cname.n;

@@ -67,7 +67,6 @@ static void reply_tools(struct McpRequestId id)
         .description = STR("Add two integers."),
         .inputSchema = {.type = MCP_TOOL_INPUT_SCHEMA_TYPE_OBJECT,
                         .raw  = {schema, sizeof schema - 1}},
-        .has         = {.description = true},
     };
 
     struct McpListToolsResultResponse res = {

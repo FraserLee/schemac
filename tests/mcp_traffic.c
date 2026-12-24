@@ -104,11 +104,11 @@ static void test_tool_with_optionals(void)
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
 
     CHECK(streq(tool.name, "get_weather"));
-    CHECK(tool.has.title);
-    CHECK(tool.has.description);
+    CHECK(tool.title.p);
+    CHECK(tool.description.p);
     CHECK(streq(tool.title, "Weather"));
     // Absent optionals are reported absent rather than zero-looking.
-    CHECK(!tool.has.icons);
+    CHECK(!tool.icons.v);
     CHECK(!tool.has.outputSchema);
 }
 
@@ -167,7 +167,7 @@ static void test_meta_passes_through_verbatim(void)
 
     struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
-    CHECK(tool.has._meta);
+    CHECK(tool._meta.p);
     CHECK(raweq(tool._meta, "{\"trace\":\"a\\nb\",\"depth\":3}"));
     // Still an escape, not a newline: the span was never rewritten.
     CHECK(memchr(tool._meta.p, '\n', tool._meta.n) == NULL);
@@ -368,11 +368,11 @@ static void test_roundtrip_tool(void)
     mcp_decode_tool(again, need, &p2, &s2, &back);
 
     CHECK(streq(back.name, "get_weather"));
-    CHECK(back.has.title);
+    CHECK(back.title.p);
     CHECK(streq(back.title, "Weather"));
-    CHECK(!back.has.description);
+    CHECK(!back.description.p);
     // The opaque bag survived the round trip intact.
-    CHECK(back.has._meta);
+    CHECK(back._meta.p);
     CHECK(raweq(back._meta, "{\"trace\":\"a\\nb\"}"));
 }
 

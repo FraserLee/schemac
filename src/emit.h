@@ -2,7 +2,7 @@
 #define SCHEMAC_EMIT_H
 
 // Bumped by hand; recorded in every generated header.
-#define SCHEMAC_VERSION "0.1"
+#define SCHEMAC_VERSION "0.2"
 
 #include "ir.h"
 
@@ -17,6 +17,12 @@ Str  schemac_bare      (Ir *ir, Str name); // strips the prefix
 bool schemac_indirect  (Ir *ir, TypeId id); // stored as a pointer to close a cycle
 bool schemac_has_fn    (const Type *t); // named composite: gets a definition and a pair of functions
 void schemac_emit_ref  (Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent);
+
+// A member whose own value can say it was absent: a span, whose pointer is null
+// exactly when the document carried nothing there. Returns what to append to
+// the member's lvalue to reach that pointer -- "", ".p" or ".v" -- or null for
+// a member that needs a presence bit of its own.
+const char *schemac_absent_at (Ir *ir, TypeId id);
 
 // Schema text on one comment line, with nothing left in it that ends a comment
 // or continues a line.

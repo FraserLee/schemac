@@ -86,12 +86,13 @@ static const struct JsObject *keywords(const struct JsSchema *s)
     return s->kind == JS_SCHEMA_OBJECT ? s->object : &empty;
 }
 
-// `{}` as a subschema: every keyword absent, so nothing is constrained. The
-// presence bank is bits the decoder only ever sets, over memory that arrived
-// zeroed, so one comparison against zero reads all seventy of them.
+// `{}` as a subschema: every keyword absent, so nothing is constrained. A
+// decode zeroes the whole struct and every keyword it then writes leaves
+// something non-zero behind -- a pointer, a presence bit, a tag -- so one
+// comparison reads all seventy keywords at once.
 static bool no_keywords(const struct JsObject *o)
 {
-    return memcmp(&o->has, &empty.has, sizeof o->has) == 0;
+    return memcmp(o, &empty, sizeof *o) == 0;
 }
 
 // The schema written back out, minified. Measuring first costs a second walk
@@ -904,7 +905,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         return id;
     }
 
-    if (o->has.const_) {
+    if (o->const_.p) {
         Type *t = ir_at(l->ir, id);
         switch (o->const_.p[0]) {
         case '"':
