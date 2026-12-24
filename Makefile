@@ -23,6 +23,10 @@ build/jshg: $(SRC) | build
 build/test_%: tests/test_%.c $(LIB) | build
 	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ $< $(LIB)
 
+# The runtime is standalone: it links against nothing in src.
+build/test_runtime: tests/test_runtime.c runtime/jshg.c | build
+	$(CC) $(STD) -g -O1 $(SAN) -Iruntime -o $@ $^
+
 # die() exits 1, so the sanitizers must exit with something else -- otherwise a
 # real memory bug inside a rejection test reads as a correct rejection.
 check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0

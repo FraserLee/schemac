@@ -1,0 +1,187 @@
+// Runtime for generated decoders and encoders. Emitted verbatim into the
+// generated .c, with JSHG/jshg_ rewritten to the schema's prefix, and compiled
+// and tested standalone from runtime/.
+//
+// Nothing here allocates: the caller owns the input buffer, which is rewritten
+// in place, and two bump arenas.
+#ifndef JSHG_RUNTIME_H
+#define JSHG_RUNTIME_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+// Validation is an assertion about the peer, so it follows NDEBUG. Override
+// either way with -DJSHG_VALIDATE=1 or =0.
+//
+// A release build therefore trusts whatever it is sent. A server reading
+// untrusted traffic wants -DJSHG_VALIDATE=1.
+#ifndef JSHG_VALIDATE
+#  ifdef NDEBUG
+#    define JSHG_VALIDATE 0
+#  else
+#    define JSHG_VALIDATE 1
+#  endif
+#endif
+
+#ifndef JSHG_MAX_DEPTH
+#  define JSHG_MAX_DEPTH 512
+#endif
+
+typedef enum {
+    JSHG_ERR_SYNTAX = 1,
+    JSHG_ERR_DEPTH,
+    JSHG_ERR_UTF8,
+    JSHG_ERR_TYPE,
+    JSHG_ERR_MISSING, // a required member was absent
+    JSHG_ERR_UNKNOWN, // an unknown member, where the schema closed the object
+    JSHG_ERR_ENUM,
+    JSHG_ERR_RANGE,
+    JSHG_ERR_AMBIGUOUS, // a union whose branch could not be determined
+    JSHG_ERR_SPACE, // the arena ran out
+} JshgErr;
+
+// Supplied by the caller; may log, longjmp, or abort, but must not return
+// normally if it wants the decode abandoned. Generated code calls it instead of
+// threading an error return through every function.
+void jshg_fail(const char *at, JshgErr err);
+
+#define JSHG_FAIL(at, err) jshg_fail((at), (err))
+
+// --- memory ------------------------------------------------------------------
+
+typedef struct {
+    char *beg, *end;
+} JshgArena;
+
+static inline void *jshg_alloc(JshgArena *a, size_t size, size_t align, size_t n)
+{
+    size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
+    if (n > ((size_t)(a->end - a->beg) - pad) / size) {
+        JSHG_FAIL(a->beg, JSHG_ERR_SPACE);
+        return NULL;
+    }
+    char *p = a->beg + pad;
+    a->beg += pad + size * n;
+    return p;
+}
+
+#define JSHG_NEW(a, T, n) ((T *)jshg_alloc((a), sizeof(T), _Alignof(T), (n)))
+
+// --- values ------------------------------------------------------------------
+
+// Points into the input buffer, which the decoder rewrote in place. p[n] is
+// always '\0'.
+typedef struct { char *p; uint32_t n; } JshgStr;
+typedef struct { unsigned char *p; uint32_t n; } JshgBytes;
+// Undecoded JSON, verbatim. Valid only as long as the input buffer is.
+typedef struct { const char *p; uint32_t n; } JshgRaw;
+
+// --- decoding ----------------------------------------------------------------
+
+typedef struct {
+    char      *p, *end;
+    char      *base; // for reporting offsets
+    JshgArena *perm, *scratch;
+
+    // Element counts in pre-order, one per container, so each array can be
+    // allocated exactly once with no growth and no copy.
+    //
+    // Produced by one scan before the typed walk. The parser only reaches them
+    // through jshg_count(), so turning that scan into a coroutine running one
+    // container ahead of the parser changes nothing above this line.
+    uint32_t  *counts;
+    uint32_t   count_at, count_n;
+
+    int        depth;
+} JshgDec;
+
+// Runs the structural scan. `buf` is mutated by decoding and must outlive
+// every value decoded from it.
+void jshg_dec_init(JshgDec *d, char *buf, size_t n,
+                   JshgArena *perm, JshgArena *scratch);
+
+static inline uint32_t jshg_count(JshgDec *d)
+{
+#if JSHG_VALIDATE
+    if (d->count_at >= d->count_n) JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
+#endif
+    return d->counts[d->count_at++];
+}
+
+static inline void jshg_ws(JshgDec *d)
+{
+    while (d->p < d->end) {
+        char c = *d->p;
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') break;
+        d->p++;
+    }
+}
+
+static inline void jshg_byte(JshgDec *d, char c)
+{
+#if JSHG_VALIDATE
+    if (d->p >= d->end || *d->p != c) JSHG_FAIL(d->p, JSHG_ERR_SYNTAX);
+#endif
+    d->p++;
+}
+
+// The string body, unescaped in place and NUL-terminated over the closing
+// quote. Every escape shrinks, so the writer never overtakes the reader.
+JshgStr   jshg_str   (JshgDec *d);
+int64_t   jshg_i64   (JshgDec *d);
+uint64_t  jshg_u64   (JshgDec *d);
+double    jshg_f64   (JshgDec *d);
+int       jshg_bool  (JshgDec *d);
+void      jshg_null  (JshgDec *d);
+// base64, decoded in place: four characters become three bytes, so it fits.
+JshgBytes jshg_bytes (JshgDec *d);
+// The next value's bytes, verbatim and unparsed. Nothing inside is rewritten,
+// so the span stays re-encodable.
+JshgRaw   jshg_raw   (JshgDec *d);
+void      jshg_skip  (JshgDec *d);
+
+// True when the next value is literally `null`, having consumed it if so.
+static inline int jshg_is_null(JshgDec *d)
+{
+    jshg_ws(d);
+    if (d->end - d->p < 4 || memcmp(d->p, "null", 4) != 0) return 0;
+    d->p += 4;
+    return 1;
+}
+
+// --- encoding ----------------------------------------------------------------
+
+// snprintf-style: always reports the length the output needs, writing only
+// what fits. Never allocates.
+typedef struct {
+    char  *p;
+    size_t cap, len;
+} JshgEnc;
+
+static inline void jshg_put(JshgEnc *e, const char *s, size_t n)
+{
+    if (e->len < e->cap) {
+        size_t room = e->cap - e->len;
+        memcpy(e->p + e->len, s, n < room ? n : room);
+    }
+    e->len += n;
+}
+
+static inline void jshg_putc(JshgEnc *e, char c)
+{
+    if (e->len < e->cap) e->p[e->len] = c;
+    e->len++;
+}
+
+void jshg_enc_str   (JshgEnc *e, JshgStr s);
+void jshg_enc_chars (JshgEnc *e, const char *s, size_t n);
+void jshg_enc_i64   (JshgEnc *e, int64_t v);
+void jshg_enc_u64   (JshgEnc *e, uint64_t v);
+void jshg_enc_f64   (JshgEnc *e, double v);
+void jshg_enc_bytes (JshgEnc *e, JshgBytes b);
+// Splices an undecoded span. Insignificant whitespace is dropped on the way so
+// that a span carrying newlines cannot break a line-delimited transport.
+void jshg_enc_raw   (JshgEnc *e, JshgRaw r);
+
+#endif
