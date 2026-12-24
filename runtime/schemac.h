@@ -53,7 +53,9 @@ typedef enum {
 // threading an error return through every function.
 void schemac_fail(const char *at, SchemacErr err);
 
-#define SCHEMAC__FAIL(at, err) schemac_fail((at), (err))
+#ifndef SCHEMAC__FAIL
+#  define SCHEMAC__FAIL(at, err) schemac_fail((at), (err))
+#endif
 
 // --- memory ------------------------------------------------------------------
 

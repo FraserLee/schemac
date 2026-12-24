@@ -1,6 +1,6 @@
 #include "schemac.h"
 
-#include <math.h>
+#include <float.h>
 
 // --- scan --------------------------------------------------------------------
 //
@@ -712,7 +712,7 @@ SCHEMAC__API double schemac_f64(Schemac__Dec *d)
         v = exp >= 0 ? (double)mant * schemac__pow10_exact[exp]
                      : (double)mant / schemac__pow10_exact[-exp];
     } else if (exp > 308 + SCHEMAC__MANTISSA_EXACT_DIGITS) {
-        v = (double)INFINITY;
+        v = DBL_MAX * 2; // overflows to infinity
     } else if (exp < -340 - SCHEMAC__MANTISSA_EXACT_DIGITS) {
         v = 0.0;
     } else {

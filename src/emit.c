@@ -517,7 +517,7 @@ Str emit_header(Ir *ir, Arena *a)
         "\n"
         "     Whether a decode checks what it is given. Follows NDEBUG when\n"
         "     unset, so a release build trusts its input. Set it to 1 for a\n"
-        "     server reading untrusted traffic. Must agree everywhere.\n"
+        "     server reading untrusted traffic. Implementation unit only.\n"
         "\n"
         "  #define %S_PRETTY\n"
         "\n"
@@ -533,7 +533,9 @@ Str emit_header(Ir *ir, Arena *a)
         "  #define %S_MAX_DEPTH 512\n"
         "\n"
         "     How deeply a document may nest before it is refused.\n"
+        "     Implementation unit only.\n"
         "*/\n"
+        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"
         "#ifndef %S_H\n#define %S_H\n\n"
         "#include <stdint.h>\n#include <stddef.h>\n\n"
         "/* The runtime is internal to whichever translation unit implements\n"
@@ -548,84 +550,6 @@ Str emit_header(Ir *ir, Arena *a)
 
     emit_runtime(&e.b, runtime_h, e.prefix, schemac_snake(a, ir->prefix), e.screaming);
     sb_ch(&e.b, '\n');
-
-    // Everything needed to decode something without first deciding how memory
-    // and failure are handled. Off by default, because a server usually wants
-    // its own answers to both.
-    sb_fmt(&e.b,
-        "// Define %S_DEFAULTS in exactly one translation unit, before\n"
-        "// including this header, for a heap-backed arena and a failure hook\n"
-        "// that reports and aborts. Leave it undefined to supply your own.\n"
-        "//\n"
-        "//     #define %S_DEFAULTS\n"
-        "//     #include \"%S.h\"\n"
-        "//\n"
-        "//     %SHeap heap = {0};\n"
-        "//     %SArena perm = %S_heap(&heap), scratch = %S_heap(&heap);\n"
-        "//     %S_decode_...(buf, len, &perm, &scratch, &out);\n"
-        "//     %S_heap_free(&heap);\n"
-        "#ifdef %S_DEFAULTS\n"
-        "#include <stdio.h>\n"
-        "#include <stdlib.h>\n"
-        "\n"
-        "// Blocks are chained, never moved: decoded values point into them.\n"
-        "typedef struct %S__Block %S__Block;\n"
-        "struct %S__Block { %S__Block *prev; size_t size; };\n"
-        "typedef struct { %S__Block *last; } %SHeap;\n"
-        "\n"
-        "static int %S_heap_grow(%SArena *a, size_t need)\n"
-        "{\n"
-        "    %SHeap *h = (%SHeap *)a->grow_ctx;\n"
-        "    size_t last = h->last ? h->last->size : (size_t)1 << 16;\n"
-        "    size_t size = last * 2;\n"
-        "    while (size < need + sizeof(%S__Block)) size *= 2;\n"
-        "\n"
-        "    %S__Block *b = (%S__Block *)malloc(size);\n"
-        "    if (!b) return 0;\n"
-        "    b->prev = h->last;\n"
-        "    b->size = size;\n"
-        "    h->last = b;\n"
-        "    a->beg = (char *)(b + 1);\n"
-        "    a->end = (char *)b + size;\n"
-        "    return 1;\n"
-        "}\n"
-        "\n"
-        "// An arena holding nothing yet; the first allocation asks for a block.\n"
-        "static inline %SArena %S_heap(%SHeap *h)\n"
-        "{\n"
-        "    return (%SArena){.grow = %S_heap_grow, .grow_ctx = h};\n"
-        "}\n"
-        "\n"
-        "static inline void %S_heap_free(%SHeap *h)\n"
-        "{\n"
-        "    for (%S__Block *b = h->last; b;) { %S__Block *prev = b->prev; free(b); b = prev; }\n"
-        "    h->last = NULL;\n"
-        "}\n"
-        "\n"
-        "// The hook is not told where the buffer began, so it reports the\n"
-        "// position it was given rather than an offset.\n"
-        "void %S_fail(const char *at, %SErr err)\n"
-        "{\n"
-        "    fprintf(stderr, \"%S: decode failed at %%p, error %%d\\n\",\n"
-        "            (const void *)at, (int)err);\n"
-        "    abort();\n"
-        "}\n"
-        "#endif\n\n",
-        e.screaming, e.screaming, schemac_snake(a, ir->prefix),
-        e.prefix, e.prefix, schemac_snake(a, ir->prefix), schemac_snake(a, ir->prefix),
-        schemac_snake(a, ir->prefix), schemac_snake(a, ir->prefix),
-        e.screaming,
-        e.prefix, e.prefix, e.prefix, e.prefix, e.prefix, e.prefix,
-        schemac_snake(a, ir->prefix), e.prefix,
-        e.prefix, e.prefix,
-        e.prefix,
-        e.prefix, e.prefix,
-        e.prefix, schemac_snake(a, ir->prefix), e.prefix,
-        e.prefix, schemac_snake(a, ir->prefix),
-        schemac_snake(a, ir->prefix), e.prefix,
-        e.prefix, e.prefix,
-        schemac_snake(a, ir->prefix), e.prefix,
-        schemac_snake(a, ir->prefix));
 
     // Enums and opaque spans first: they have no dependencies, and every
     // other definition may need them complete.
@@ -703,7 +627,21 @@ Str emit_header(Ir *ir, Arena *a)
                t->name);
     }
 
-    sb_fmt(&e.b, "\n#endif // %S_H\n", e.screaming);
+    sb_fmt(&e.b, "\n#endif // %S_H\n\n", e.screaming);
+    // Outside the declaration guard, so defining %S_DEFAULTS after a first
+    // include still brings these in; defined under IMPLEMENTATION below.
+    sb_fmt(&e.b,
+        "#ifdef %S_DEFAULTS\n#ifndef %S_DEFAULTS_DECLARED\n"
+        "#define %S_DEFAULTS_DECLARED\n"
+        "typedef struct %S__Block %S__Block;\n"
+        "typedef struct { %S__Block *last; } %SHeap;\n"
+        "%SArena %S_heap(%SHeap *h);\n"
+        "void %S_heap_free(%SHeap *h);\n"
+        "#endif\n#endif\n\n",
+        e.screaming, e.screaming, e.screaming, e.prefix, e.prefix, e.prefix, e.prefix,
+        e.prefix, schemac_snake(a, ir->prefix), e.prefix,
+        schemac_snake(a, ir->prefix), e.prefix);
+
 
     // STB style: one header, with the implementation behind a macro that
     // exactly one translation unit defines.
@@ -712,9 +650,69 @@ Str emit_header(Ir *ir, Arena *a)
            e.screaming, e.screaming, e.screaming);
     emit_runtime(&e.b, runtime_c, e.prefix, schemac_snake(a, ir->prefix), e.screaming);
     sb_ch(&e.b, '\n');
+    sb_fmt(&e.b,
+        "#ifdef %S_DEFAULTS\n"
+        "#include <stdio.h>\n"
+        "#include <stdlib.h>\n"
+        "\n"
+        "// Blocks are chained, never moved: decoded values point into them.\n"
+        "struct %S__Block { %S__Block *prev; size_t size; };\n"
+        "\n"
+        "static int %S__heap_grow(%SArena *a, size_t need)\n"
+        "{\n"
+        "    %SHeap *h = (%SHeap *)a->grow_ctx;\n"
+        "    size_t size = (h->last ? h->last->size : (size_t)1 << 16) * 2;\n"
+        "    while (size < need + sizeof(%S__Block)) size *= 2;\n"
+        "\n"
+        "    %S__Block *b = (%S__Block *)malloc(size);\n"
+        "    if (!b) return 0;\n"
+        "    b->prev = h->last;\n"
+        "    b->size = size;\n"
+        "    h->last = b;\n"
+        "    a->beg = (char *)(b + 1);\n"
+        "    a->end = (char *)b + size;\n"
+        "    return 1;\n"
+        "}\n"
+        "\n"
+        "%SArena %S_heap(%SHeap *h)\n"
+        "{\n"
+        "    return (%SArena){.grow = %S__heap_grow, .grow_ctx = h};\n"
+        "}\n"
+        "\n"
+        "void %S_heap_free(%SHeap *h)\n"
+        "{\n"
+        "    for (%S__Block *b = h->last; b;) {\n"
+        "        %S__Block *prev = b->prev;\n"
+        "        free(b);\n"
+        "        b = prev;\n"
+        "    }\n"
+        "    h->last = NULL;\n"
+        "}\n"
+        "\n"
+        "void %S_fail(const char *at, %SErr err)\n"
+        "{\n"
+        "    fprintf(stderr, \"%S: decode failed at %%p, error %%d\\n\",\n"
+        "            (const void *)at, (int)err);\n"
+        "    abort();\n"
+        "}\n"
+        "#endif\n\n",
+        e.screaming,
+        e.prefix, e.prefix, // struct Block
+        schemac_snake(a, ir->prefix), e.prefix, // heap_grow(Arena
+        e.prefix, e.prefix, // Heap *h = (Heap *)
+        e.prefix, // sizeof Block
+        e.prefix, e.prefix, // Block *b = (Block *)
+        e.prefix, schemac_snake(a, ir->prefix), e.prefix, // Arena heap(Heap *)
+        e.prefix, schemac_snake(a, ir->prefix), // (Arena){ heap_grow
+        schemac_snake(a, ir->prefix), e.prefix, // heap_free(Heap *)
+        e.prefix, e.prefix, // Block *b, *prev
+        schemac_snake(a, ir->prefix), e.prefix, // fail(at, Err)
+        schemac_snake(a, ir->prefix)); // "prefix: decode"
+
     emit_decoders(ir, a, &e.b, schemac_snake(a, ir->prefix), e.screaming);
     emit_encoders(ir, a, &e.b, schemac_snake(a, ir->prefix), e.screaming);
-    sb_fmt(&e.b, "#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n",
+    sb_fmt(&e.b, "#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n"
+                 "\n#ifdef __cplusplus\n}\n#endif\n",
            e.screaming, e.screaming);
 
     return sb_done(&e.b, a);
