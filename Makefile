@@ -96,8 +96,8 @@ check: $(TESTBIN) $(GENBIN) $(EXAMPLES) build/schemac
 
 # One reduced schema per bug found by the corpus runs, in tests/cases, with the
 # outcome each must produce in tests/cases/EXPECT. Most rows there pin
-# behaviour that is wrong today, so that fixing one of these bugs fails the
-# suite and the row gets flipped, rather than the fix going unrecorded.
+# behaviour that is wrong today, so fixing one of these bugs fails the suite
+# and the row gets flipped.
 RUNCASES := CC='$(CC)' STD='$(STD)' SAN='$(SAN)' \
             ./tests/cases.sh build/schemac tests/cases
 
