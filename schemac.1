@@ -21,6 +21,11 @@ and
 .In string.h ,
 and carries the command that produced it at the top.
 .Pp
+The header is named after the schema's file, or after the
+.Fl p
+prefix where one is given; so are its include guard and all of its macros.
+The schema's own types otherwise carry the names the schema gave them.
+.Pp
 Decoding rewrites the buffer it is given, unescaping strings and decoding
 base64 where they sit, and allocates only from two bump arenas the caller
 supplies.
@@ -55,13 +60,12 @@ or a C enum where the schema gives an
 .Sh OPTIONS
 .Bl -tag -width "-r file"
 .It Fl p Ar prefix
-Prefix for every generated symbol, and the name of the output file.
-Defaults to
-.Cm Schemac .
+Prefix every generated name, and name the header after the prefix rather than
+after the schema's file.
+Needed where two generated headers share a translation unit, and where the
+file name is not a C identifier.
 .It Fl o Ar dir
-Directory to write
-.Pa <prefix>.h
-into.
+Directory to write the header into.
 Defaults to the current directory.
 .It Fl r Ar file
 Load another schema document for its
@@ -75,37 +79,48 @@ Nothing is fetched over the network.
 Print the lowered type table and generate nothing.
 .El
 .Sh GENERATED HEADER
+Below,
+.Dv <MODULE>
+is the
+.Fl p
+prefix or, without one, the schema's file name, upper-cased;
+.Fn <module>_fail
+and the rest of the runtime carry the same name in lower case.
+Type names stand as they do without
+.Fl p ,
+which prefixes them.
+.Pp
 Define
-.Dv <PREFIX>_IMPLEMENTATION
+.Dv <MODULE>_IMPLEMENTATION
 in exactly one translation unit before including the header.
 The header documents its own options:
-.Bl -tag -width "<PREFIX>_MAX_DEPTH" -compact
-.It Dv <PREFIX>_VALIDATE
+.Bl -tag -width "<MODULE>_MAX_DEPTH" -compact
+.It Dv <MODULE>_VALIDATE
 whether a decode checks what it is given, and whether an encode checks for a
 duplicated key; follows
 .Dv NDEBUG
 unless set
-.It Dv <PREFIX>_PRETTY
+.It Dv <MODULE>_PRETTY
 lay encoded output out over several lines instead of one
-.It Dv <PREFIX>_DEFAULTS
+.It Dv <MODULE>_DEFAULTS
 supply a heap-backed arena and both failure hooks; define it in exactly one
 translation unit
-.It Dv <PREFIX>_MAX_DEPTH
+.It Dv <MODULE>_MAX_DEPTH
 how deeply a document may nest before it is refused
 .El
 .Pp
 Without
-.Dv <PREFIX>_DEFAULTS
+.Dv <MODULE>_DEFAULTS
 the caller defines both hooks:
-.Fn <prefix>_fail "const char *at" "enum <Prefix>Err err" ,
+.Fn <module>_fail "const char *at" "enum Err err" ,
 which a decode calls with a position in the input, and
-.Fn <prefix>_enc_fail "const char *what" "enum <Prefix>Err err" ,
+.Fn <module>_enc_fail "const char *what" "enum Err err" ,
 which an encode calls with the name of the offending value.
 Generated code calls them instead of returning errors, and neither may return
 normally.
 .Pp
 For a union whose branches the document does not separate, define
-.Fn <PREFIX>_CHOOSE_<UNION> "span"
+.Fn <MODULE>_CHOOSE_<UNION> "span"
 to name the branch as it is read, from context the document does not carry.
 Left undefined, the bytes are kept in an
 .Va undecided
@@ -115,17 +130,23 @@ span to decode later.
 .Sh EXAMPLES
 Generate and use a header for a schema:
 .Bd -literal -offset indent
-schemac -p Mcp -o src schema.json
+schemac -o src shape.json
 
-#define MCP_IMPLEMENTATION
-#define MCP_DEFAULTS
-#include "mcp.h"
+#define SHAPE_IMPLEMENTATION
+#define SHAPE_DEFAULTS
+#include "shape.h"
 
-struct McpArena perm = mcp_heap(), scratch = mcp_heap();
+struct Arena perm = shape_heap(), scratch = shape_heap();
 
-struct McpTool tool;
-mcp_decode_tool(json, len, &perm, &scratch, &tool);
-if (tool.title) use(tool.title);
+struct Shape shape;
+decode_Shape(json, len, &perm, &scratch, &shape);
+if (shape.name) use(shape.name);
+.Ed
+.Pp
+Generate two headers that one translation unit can include:
+.Bd -literal -offset indent
+schemac -p Mcp  -o src mcp/schema.json
+schemac -p Mcp6 -o src mcp/2025-06-18/schema.json
 .Ed
 .Pp
 Resolve a schema whose references point at other documents:
