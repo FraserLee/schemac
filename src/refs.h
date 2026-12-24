@@ -6,9 +6,10 @@
 #include "base.h"
 #include "js.h"
 
-// The schema reader's strings and the generator's differ only in the width of
-// the length, and both point into the document buffer.
-static inline Str str_of(struct JsStr s) { return (Str){s.p, s.n}; }
+// The schema reader hands back NUL-terminated strings into the document buffer;
+// the generator works in slices. A keyword that was absent is a null pointer,
+// and reads here as the empty slice.
+static inline Str str_of(const char *s) { return s ? str_from(s) : (Str){0}; }
 
 typedef struct {
     Str       uri; // absolute, with any fragment

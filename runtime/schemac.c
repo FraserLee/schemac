@@ -515,6 +515,17 @@ SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
             }
             uint32_t cp = schemac__hex4(r);
             r += 4;
+            // The one escape left undecoded. A NUL in the middle of the bytes
+            // would end the string early for every reader of it, so these six
+            // characters stay as they arrived and pass back out unchanged --
+            // which round-trips, where truncating or rejecting would not.
+            // \u0000 is the only way a JSON string can hold U+0000 at all: a
+            // raw control byte is invalid and refused above.
+            if (cp == 0) {
+                memcpy(w, r - 6, 6); // w is at or before the backslash
+                w += 6;
+                break;
+            }
             if (cp >= 0xD800 && cp <= 0xDBFF) {
                 if (r + 6 > d->end || r[0] != '\\' || r[1] != 'u') {
                     SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
@@ -1038,6 +1049,49 @@ SCHEMAC__API void schemac_enc_colon(struct Schemac__Enc *e)
 
 #endif
 
+// \u0000 reaches here as its six literal bytes, having been the one escape the
+// decoder left alone, and goes back out as those six. Called with s[0] == '\\\\',
+// so on a NUL-terminated string the comparisons stop at the terminator of
+// their own accord; a counted one has to bound itself first.
+static int schemac__nul_escape(const char *s)
+{
+    return s[1] == 'u' && s[2] == '0' && s[3] == '0' && s[4] == '0' &&
+           s[5] == '0';
+}
+
+static void schemac__esc_one(struct Schemac__Enc *e, char c)
+{
+    switch (c) {
+    case '"':
+        schemac_put(e, "\\\"", 2);
+        return;
+    case '\\':
+        schemac_put(e, "\\\\", 2);
+        return;
+    case '\b':
+        schemac_put(e, "\\b", 2);
+        return;
+    case '\f':
+        schemac_put(e, "\\f", 2);
+        return;
+    case '\n':
+        schemac_put(e, "\\n", 2);
+        return;
+    case '\r':
+        schemac_put(e, "\\r", 2);
+        return;
+    case '\t':
+        schemac_put(e, "\\t", 2);
+        return;
+    default: {
+        static const char hex[] = "0123456789abcdef";
+        char u[6] = {'\\', 'u', '0', '0', hex[(unsigned char)c >> 4],
+                     hex[c & 0xF]};
+        schemac_put(e, u, 6);
+    }
+    }
+}
+
 SCHEMAC__API void schemac_enc_chars(struct Schemac__Enc *e, const char *s, size_t n)
 {
     schemac_putc(e, '"');
@@ -1047,40 +1101,16 @@ SCHEMAC__API void schemac_enc_chars(struct Schemac__Enc *e, const char *s, size_
             run++;
             continue;
         }
+        if (s[i] == '\\' && n - i >= 6 && schemac__nul_escape(s + i)) {
+            run += 6;
+            i += 5;
+            continue;
+        }
         if (run) {
             schemac_put(e, s + i - run, run);
             run = 0;
         }
-        char c = s[i];
-        switch (c) {
-        case '"':
-            schemac_put(e, "\\\"", 2);
-            break;
-        case '\\':
-            schemac_put(e, "\\\\", 2);
-            break;
-        case '\b':
-            schemac_put(e, "\\b", 2);
-            break;
-        case '\f':
-            schemac_put(e, "\\f", 2);
-            break;
-        case '\n':
-            schemac_put(e, "\\n", 2);
-            break;
-        case '\r':
-            schemac_put(e, "\\r", 2);
-            break;
-        case '\t':
-            schemac_put(e, "\\t", 2);
-            break;
-        default: {
-            static const char hex[] = "0123456789abcdef";
-            char u[6] = {'\\', 'u', '0', '0', hex[(unsigned char)c >> 4],
-                         hex[c & 0xF]};
-            schemac_put(e, u, 6);
-        }
-        }
+        schemac__esc_one(e, s[i]);
     }
     if (run) schemac_put(e, s + n - run, run);
     schemac_putc(e, '"');
@@ -1088,6 +1118,25 @@ SCHEMAC__API void schemac_enc_chars(struct Schemac__Enc *e, const char *s, size_
 
 SCHEMAC__API void schemac_enc_str(struct Schemac__Enc *e, struct SchemacStr s)
 { schemac_enc_chars(e, s.p, s.n); }
+
+// The escape scan was already looking for the control range, quote and
+// backslash, so it stops at the terminator without a pass to find it first.
+SCHEMAC__API void schemac_enc_cstr(struct Schemac__Enc *e, const char *s)
+{
+    schemac_putc(e, '"');
+    for (const char *run = s;;) {
+        while (!schemac__esc_table[(unsigned char)*s]) s++;
+        if (*s == '\\' && schemac__nul_escape(s)) {
+            s += 6;
+            continue;
+        }
+        if (s > run) schemac_put(e, run, (size_t)(s - run));
+        if (!*s) break;
+        schemac__esc_one(e, *s++);
+        run = s;
+    }
+    schemac_putc(e, '"');
+}
 
 SCHEMAC__API void schemac_enc_u64(struct Schemac__Enc *e, uint64_t v)
 {

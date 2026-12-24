@@ -15,10 +15,6 @@
 #include <stdio.h>
 #include <string.h>
 
-// A string literal as the wire type. McpStr.p is char *, not const char *,
-// so the cast is the price of every literal that goes out.
-#define STR(lit) ((struct McpStr){(char *)(lit), sizeof (lit) - 1})
-
 static char line[1 << 16];
 static char out[1 << 16];
 
@@ -74,7 +70,7 @@ static void ask_add(int64_t a, int64_t b)
         .id      = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 3},
         .jsonrpc = MCP_JSONRPC_N2_0,
         .method  = MCP_CALL_TOOL_REQUEST_METHOD_TOOLS_CALL,
-        .params  = {.name      = STR("add"),
+        .params  = {.name      = "add",
                     .arguments = {args, (uint32_t)args_n}},
     };
 
@@ -100,11 +96,11 @@ int main(void)
     struct McpDiscoverResultResponse discover = {0};
     mcp_decode_discover_result_response(line, n, &perm, &scratch, &discover);
 
-    // stdout is the transport, so what a human reads goes to stderr. A decoded
-    // McpStr is NUL-terminated at p[n], so %s is safe on one; a raw span is
-    // not, and needs its length.
+    // stdout is the transport, so what a human reads goes to stderr. A string
+    // is an ordinary C string, so %s takes it; a raw span is not a string and
+    // needs its length.
     fprintf(stderr, "server speaks %s, offers tools: %s\n",
-            discover.result.supportedVersions.v[0].p,
+            discover.result.supportedVersions.v[0],
             discover.result.capabilities.has.tools ? "yes" : "no");
 
     n = receive();
@@ -113,8 +109,8 @@ int main(void)
 
     for (uint32_t i = 0; i < tools.result.tools.n; i++) {
         const struct McpTool *t = &tools.result.tools.v[i];
-        fprintf(stderr, "tool %s -- %s\n  schema %.*s\n", t->name.p,
-                t->description.p ? t->description.p : "(none)",
+        fprintf(stderr, "tool %s -- %s\n  schema %.*s\n", t->name,
+                t->description ? t->description : "(none)",
                 (int)t->inputSchema.raw.n, t->inputSchema.raw.p);
     }
 
@@ -126,7 +122,7 @@ int main(void)
 
     const struct McpCallToolResult *result = &called.result.call_tool_result;
     fprintf(stderr, "add(2, 40) -> %s%s\n",
-            result->content.v[0].text_content.text.p,
+            result->content.v[0].text_content.text,
             result->isError ? " (error)" : "");
 
     mcp_heap_free(&heap);

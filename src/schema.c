@@ -738,7 +738,7 @@ static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, 
     if (d->kind != JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT) return;
 
     const struct JsObject_Discriminator_Alt *alt = &d->object_discriminator_alt;
-    if (alt->propertyName.n) t->un.disc_prop = str_of(alt->propertyName);
+    if (alt->propertyName) t->un.disc_prop = str_of(alt->propertyName);
 
     for (uint32_t i = 0; i < alt->mapping.n; i++) {
         Str    mbase;

@@ -92,7 +92,9 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         return;
     }
     case T_STR:
-        sb_fmt(d->b, "%s%S = %S_str(d);\n", ind, lv, d->lower);
+        // The decoder terminates every string over its closing quote, so a
+        // member needs nothing but the pointer.
+        sb_fmt(d->b, "%s%S = %S_str(d).p;\n", ind, lv, d->lower);
         return;
     case T_BYTES:
         sb_fmt(d->b, "%s%S = %S_bytes(d);\n", ind, lv, d->lower);
@@ -231,7 +233,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '{');\n", ind, d->lower, d->lower);
     sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
-    sb_fmt(d->b, "%s        %S.v[i].k = %S_str(d);\n", ind, lv, d->lower);
+    sb_fmt(d->b, "%s        %S.v[i].k = %S_str(d).p;\n", ind, lv, d->lower);
     sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s        %S_byte(d, ':');\n", ind, d->lower);
 
@@ -384,7 +386,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         // keys must not write to the buffer. Here the member is being kept, so
         // the closing quote becomes its terminator.
         sb_fmt(d->b, "%s            k.p[k.n] = '\\0';\n", ind);
-        sb_fmt(d->b, "%s            %S.extra.v[%S.extra.n].k = k;\n", ind, lv, lv);
+        sb_fmt(d->b, "%s            %S.extra.v[%S.extra.n].k = k.p;\n", ind, lv, lv);
         decode_into(d, t->st.extra,
                     fmt(d, "$.extra.v[@.extra.n].v", lv, lv),
                     fmt(d, "$            ", str_from(ind), (Str){0}).p);

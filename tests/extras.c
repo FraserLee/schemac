@@ -51,9 +51,9 @@ static void test_typed_extras(void)
 
     CHECK(v.extra.n == 2);
     // Keys are terminated, so they read as ordinary C strings.
-    CHECK(strcmp(v.extra.v[0].k.p, "vendor") == 0);
-    CHECK(strcmp(v.extra.v[0].v.p, "x") == 0);
-    CHECK(strcmp(v.extra.v[1].k.p, "other") == 0);
+    CHECK(strcmp(v.extra.v[0].k, "vendor") == 0);
+    CHECK(strcmp(v.extra.v[0].v, "x") == 0);
+    CHECK(strcmp(v.extra.v[1].k, "other") == 0);
 
     // Order is preserved on the way out.
     size_t need = ex_encode_labelled(&v, out, sizeof out);
@@ -61,7 +61,7 @@ static void test_typed_extras(void)
     CHECK(strcmp(out, "{\"name\":\"n\",\"vendor\":\"x\",\"other\":\"y\"}") == 0);
 
     // An extra key that repeats a declared member would emit it twice.
-    v.extra.v[0].k = (struct ExStr){(char *)"name", 4};
+    v.extra.v[0].k = "name";
     REJECTS(ex_encode_labelled(&v, out, sizeof out));
     CHECK(last_err == EX_ERR_DUPLICATE);
 }
@@ -98,14 +98,14 @@ static void test_absent_null_and_value(void)
         LOAD("{\"score\":1}");
         struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(!v.maybe.p);
+        CHECK(!v.maybe);
         CHECK(!v.is_null.maybe);
     }
     {
         LOAD("{\"score\":1,\"maybe\":null}");
         struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(!v.maybe.p); // null, and the bit is what says it was there
+        CHECK(!v.maybe); // null, and the bit is what says it was there
         CHECK(v.is_null.maybe);
 
         // And null is written back as null, not dropped.
@@ -117,18 +117,13 @@ static void test_absent_null_and_value(void)
         LOAD("{\"score\":1,\"maybe\":\"here\"}");
         struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(v.maybe.p);
+        CHECK(v.maybe);
         CHECK(!v.is_null.maybe);
-        CHECK(strcmp(v.maybe.p, "here") == 0);
+        CHECK(strcmp(v.maybe, "here") == 0);
     }
 }
 
 // --- 2020-12 keywords --------------------------------------------------------
-
-static int streq(struct ExStr s, const char *want)
-{
-    return s.n == strlen(want) && memcmp(s.p, want, s.n) == 0;
-}
 
 static void decode_wide_int(void)
 {
@@ -159,7 +154,7 @@ static void test_tuple(void)
 
     struct ExTuple v = {0};
     ex_decode_tuple(buf, len, &perm, &scratch, &v);
-    CHECK(streq(v._0, "head"));
+    CHECK(strcmp(v._0, "head") == 0);
     CHECK(v._1 == 7);
     CHECK(v.rest.n == 2);
     CHECK(v.rest.v[0] == 1);
@@ -181,10 +176,10 @@ static void test_pattern_properties(void)
 
     struct ExPatterns v = {0};
     ex_decode_patterns(buf, len, &perm, &scratch, &v);
-    CHECK(streq(v.id, "a"));
+    CHECK(strcmp(v.id, "a") == 0);
     CHECK(v.extra.n == 1);
-    CHECK(strcmp(v.extra.v[0].k.p, "x-trace") == 0);
-    CHECK(strcmp(v.extra.v[0].v.p, "t") == 0);
+    CHECK(strcmp(v.extra.v[0].k, "x-trace") == 0);
+    CHECK(strcmp(v.extra.v[0].v, "t") == 0);
 }
 
 static void test_conditional_members_are_optional(void)
@@ -195,10 +190,10 @@ static void test_conditional_members_are_optional(void)
 
     struct ExCond v = {0};
     ex_decode_cond(buf, len, &perm, &scratch, &v);
-    CHECK(streq(v.kind, "x"));
-    CHECK(v.xdata.p);
+    CHECK(strcmp(v.kind, "x") == 0);
+    CHECK(v.xdata);
     CHECK(!v.has.ydata);
-    CHECK(streq(v.xdata, "here"));
+    CHECK(strcmp(v.xdata, "here") == 0);
 }
 
 static void test_null_is_a_branch(void)
@@ -208,7 +203,7 @@ static void test_null_is_a_branch(void)
         struct ExMaybe v = {0};
         ex_decode_maybe(buf, len, &perm, &scratch, &v);
         CHECK(v.kind == EX_MAYBE_STRING);
-        CHECK(streq(v.string, "here"));
+        CHECK(strcmp(v.string, "here") == 0);
         size_t need = ex_encode_maybe(&v, out, sizeof out);
         out[need] = 0;
         CHECK(strcmp(out, "\"here\"") == 0);
@@ -243,7 +238,7 @@ static void test_null_everywhere(void)
 
     struct ExNullPositions v = {0};
     ex_decode_null_positions(buf, len, &perm, &scratch, &v);
-    CHECK(!v.member.p);
+    CHECK(!v.member);
     CHECK(v.is_null.member);
     // The element union's own name depends on which identical shape was seen
     // first, so check the behaviour: the two items took different branches.
@@ -268,10 +263,10 @@ static void test_hostile_schema_text(void)
          "\"tied\":\"q'x\"}");
     struct ExHostile v = {0};
     ex_decode_hostile(buf, len, &perm, &scratch, &v);
-    CHECK(v.a_b.n == 3 && memcmp(v.a_b.p, "one", 3) == 0);
-    CHECK(v.back_slash.p);
-    CHECK(v.back_slash.n == 3 && memcmp(v.back_slash.p, "two", 3) == 0);
-    CHECK(v.a___int_injected____b.n == 5);
+    CHECK(strcmp(v.a_b, "one") == 0);
+    CHECK(v.back_slash);
+    CHECK(strcmp(v.back_slash, "two") == 0);
+    CHECK(strlen(v.a___int_injected____b) == 5);
     CHECK(v.quoted == EX_HOSTILE_QUOTED_NL_A);
     // The byte that separates these three is the one a char literal cannot
     // hold raw, so the dispatch on it is where an unescaped one would show.

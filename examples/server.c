@@ -14,17 +14,8 @@
 #include <stdio.h>
 #include <string.h>
 
-// A string literal as the wire type. McpStr.p is char *, not const char *,
-// so the cast is the price of every literal that goes out.
-#define STR(lit) ((struct McpStr){(char *)(lit), sizeof (lit) - 1})
-
 static char line[1 << 16];
 static char out[1 << 16];
-
-static int streq(struct McpStr s, const char *lit)
-{
-    return s.n == strlen(lit) && memcmp(s.p, lit, s.n) == 0;
-}
 
 // The encoders are snprintf-style: they report what the message needed, so a
 // message that did not fit is a bug here, not a condition to recover from.
@@ -40,12 +31,12 @@ static void emit(size_t n)
 
 static void reply_discover(struct McpRequestId id)
 {
-    struct McpStr versions[] = {STR("2025-11-25")};
+    const char *versions[] = {"2025-11-25"};
 
     struct McpDiscoverResultResponse res = {
         .id      = id,
         .jsonrpc = MCP_JSONRPC_N2_0,
-        .result  = {.resultType        = STR("complete"),
+        .result  = {.resultType        = "complete",
                     .supportedVersions = {versions, 1},
                     .capabilities      = {.has.tools = true}},
     };
@@ -63,8 +54,8 @@ static void reply_tools(struct McpRequestId id)
         ",\"required\":[\"a\",\"b\"]}";
 
     struct McpTool add = {
-        .name        = STR("add"),
-        .description = STR("Add two integers."),
+        .name        = "add",
+        .description = "Add two integers.",
         .inputSchema = {.type = MCP_TOOL_INPUT_SCHEMA_TYPE_OBJECT,
                         .raw  = {schema, sizeof schema - 1}},
     };
@@ -72,7 +63,7 @@ static void reply_tools(struct McpRequestId id)
     struct McpListToolsResultResponse res = {
         .id      = id,
         .jsonrpc = MCP_JSONRPC_N2_0,
-        .result  = {.resultType = STR("complete"), .tools = {&add, 1}},
+        .result  = {.resultType = "complete", .tools = {&add, 1}},
     };
 
     emit(mcp_encode_list_tools_result_response(&res, out, sizeof out));
@@ -81,7 +72,7 @@ static void reply_tools(struct McpRequestId id)
 static void reply_call(const struct McpCallToolRequest *req,
                        struct McpArena *perm, struct McpArena *scratch)
 {
-    assert(streq(req->params.name, "add"));
+    assert(strcmp(req->params.name, "add") == 0);
 
     // `arguments` is any JSON object as far as the schema knows, so the tool's
     // own two integers arrive as a generic member list over a span the decoder
@@ -94,16 +85,16 @@ static void reply_call(const struct McpCallToolRequest *req,
     int64_t a = 0, b = 0;
     for (uint32_t i = 0; i < args.n; i++) {
         int64_t v = args.v[i].v->json_value_alt.integer;
-        if (streq(args.v[i].k, "a")) a = v;
-        if (streq(args.v[i].k, "b")) b = v;
+        if (strcmp(args.v[i].k, "a") == 0) a = v;
+        if (strcmp(args.v[i].k, "b") == 0) b = v;
     }
 
     char text[32];
-    int  text_n = snprintf(text, sizeof text, "%lld", (long long)(a + b));
+    snprintf(text, sizeof text, "%lld", (long long)(a + b));
 
     struct McpContentBlock content = {
         .kind         = MCP_CONTENT_BLOCK_TEXT_CONTENT,
-        .text_content = {.text = {text, (uint32_t)text_n}},
+        .text_content = {.text = text},
     };
     struct McpCallToolResultResponse res = {
         .id      = req->id,
@@ -113,7 +104,7 @@ static void reply_call(const struct McpCallToolRequest *req,
     // is set by hand -- and the tag's name does not fit beside a field.
     res.result.kind = MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT;
     res.result.call_tool_result = (struct McpCallToolResult){
-        .resultType = STR("complete"),
+        .resultType = "complete",
         .content    = {&content, 1},
     };
 

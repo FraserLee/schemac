@@ -57,7 +57,7 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
                (t->num.repr == NUM_U32 || t->num.repr == NUM_U64) ? "u64" : "i64", v);
         return;
     case T_NUM:   sb_fmt(n->b, "%s%S_enc_f64(e, %S);\n",   ind, n->lower, v); return;
-    case T_STR:   sb_fmt(n->b, "%s%S_enc_str(e, %S);\n",   ind, n->lower, v); return;
+    case T_STR:   sb_fmt(n->b, "%s%S_enc_cstr(e, %S);\n",  ind, n->lower, v); return;
     case T_BYTES: sb_fmt(n->b, "%s%S_enc_bytes(e, %S);\n", ind, n->lower, v); return;
     case T_RAW:   sb_fmt(n->b, "%s%S_enc_raw(e, %S);\n",   ind, n->lower, v); return;
     case T_NULL:  sb_fmt(n->b, "%s%S_put(e, \"null\", 4);\n", ind, n->lower);  return;
@@ -88,7 +88,7 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
     sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->lower);
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, v);
     sb_fmt(n->b, "%s    %S_enc_next(e, i == 0);\n", ind, n->lower);
-    sb_fmt(n->b, "%s    %S_enc_str(e, %S.v[i].k);\n", ind, n->lower, v);
+    sb_fmt(n->b, "%s    %S_enc_cstr(e, %S.v[i].k);\n", ind, n->lower, v);
     sb_fmt(n->b, "%s    %S_enc_colon(e);\n", ind, n->lower);
     encode_value(n, t->map.val, join(n, "$.v[i].v", v, (Str){0}), deep.p);
     sb_fmt(n->b, "%s}\n", ind);
@@ -189,11 +189,10 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         if (t->st.n) {
             sb_fmt(n->b, "#if %S_VALIDATE\n", n->screaming);
             for (int32_t f = 0; f < t->st.n; f++)
-                sb_fmt(n->b, "%s    if (%S.extra.v[i].k.n == %d &&"
-                             " memcmp(%S.extra.v[i].k.p, \"%Q\", %d) == 0)\n"
-                             "%s        %S__FAIL(%S.extra.v[i].k.p, %S_ERR_DUPLICATE);\n",
-                       ind, v, (int)t->st.fields[f].json.n, v,
-                       t->st.fields[f].json, (int)t->st.fields[f].json.n,
+                sb_fmt(n->b, "%s    if (strcmp(%S.extra.v[i].k, \"%Q\") == 0)\n"
+                             "%s        %S__FAIL(%S.extra.v[i].k,"
+                             " %S_ERR_DUPLICATE);\n",
+                       ind, v, t->st.fields[f].json,
                        ind, n->screaming, v, n->screaming);
             sb_cstr(n->b, "#endif\n");
         }
@@ -203,7 +202,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         } else if (t->st.n) {
             sb_fmt(n->b, "%s    %S_putc(e, ',');\n", ind, n->lower);
         }
-        sb_fmt(n->b, "%s    %S_enc_str(e, %S.extra.v[i].k);\n", ind, n->lower, v);
+        sb_fmt(n->b, "%s    %S_enc_cstr(e, %S.extra.v[i].k);\n", ind, n->lower, v);
         sb_fmt(n->b, "%s    %S_enc_colon(e);\n", ind, n->lower);
         encode_value(n, t->st.extra, join(n, "$.extra.v[i].v", v, (Str){0}),
                      deep.p);

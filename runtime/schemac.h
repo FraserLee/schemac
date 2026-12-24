@@ -105,22 +105,35 @@ static inline void *schemac_alloc(struct SchemacArena *a, size_t size,
 #define SCHEMAC__NEW(a, T, n) ((T *)schemac_alloc((a), sizeof(T), _Alignof(T), (n)))
 
 // --- values ------------------------------------------------------------------
-
-// Points into the input buffer, which the decoder rewrote in place. p[n] is
-// always '\0'.
 //
 // A null pointer means the member was not in the document; a non-null one with
-// n == 0 means it was there and empty. Every span works this way -- a string,
-// these bytes, a raw region, an array, a map -- which is why none of them
-// carries a presence bit. The encoder reads the same invariant back: an
+// nothing behind it means it was there and empty. Every span works this way --
+// a string, a byte array, a raw region, an array, a map -- which is why none of
+// them carries a presence bit. The encoder reads the same invariant back: an
 // optional member with a null pointer is left out, and a required one with a
 // null pointer is a bug rather than an empty value.
 //
-// A decode zeroes every byte of the struct it writes into, padding included,
-// so a struct that holds nothing compares equal to a zeroed one.
+// A decode zeroes every byte of the struct it writes into, padding included, so
+// a struct that holds nothing compares equal to a zeroed one.
+//
+// A JSON string member is a plain `const char *`. The decoder unescapes in
+// place and writes the terminator over the closing quote, so `"add"` goes in as
+// a literal and comes back out as one, with no length to carry.
+//
+// That leaves one escape undecoded: \u0000 stays as its six characters. A NUL
+// in the middle of the bytes would end the string early for every reader, so
+// those six pass straight back out instead and the document round-trips.
+// \u0000 is the only route to U+0000 in a JSON string -- a raw control byte is
+// invalid and refused -- so this is the whole of the exception.
+
+// Points into the input buffer, which the decoder rewrote in place. p[n] is
+// always '\0'.
 struct SchemacStr { char *p; uint32_t n; };
+// Base64 in the document, bytes here. Binary, so it holds NULs legitimately and
+// keeps its length.
 struct SchemacBytes { unsigned char *p; uint32_t n; };
-// Undecoded JSON, verbatim. Valid only as long as the input buffer is.
+// Undecoded JSON, verbatim and not a string. Valid only as long as the input
+// buffer is.
 struct SchemacRaw { const char *p; uint32_t n; };
 
 // --- decoding ----------------------------------------------------------------
@@ -299,6 +312,7 @@ static inline void schemac_putc(struct Schemac__Enc *e, char c)
 }
 
 SCHEMAC__API void schemac_enc_str(struct Schemac__Enc *e, struct SchemacStr s);
+SCHEMAC__API void schemac_enc_cstr(struct Schemac__Enc *e, const char *s);
 SCHEMAC__API void schemac_enc_chars(struct Schemac__Enc *e, const char *s,
                                     size_t n);
 SCHEMAC__API void schemac_enc_i64(struct Schemac__Enc *e, int64_t v);

@@ -185,22 +185,35 @@ static inline void *js_alloc(struct JsArena *a, size_t size,
 #define JS__NEW(a, T, n) ((T *)js_alloc((a), sizeof(T), _Alignof(T), (n)))
 
 // --- values ------------------------------------------------------------------
-
-// Points into the input buffer, which the decoder rewrote in place. p[n] is
-// always '\0'.
 //
 // A null pointer means the member was not in the document; a non-null one with
-// n == 0 means it was there and empty. Every span works this way -- a string,
-// these bytes, a raw region, an array, a map -- which is why none of them
-// carries a presence bit. The encoder reads the same invariant back: an
+// nothing behind it means it was there and empty. Every span works this way --
+// a string, a byte array, a raw region, an array, a map -- which is why none of
+// them carries a presence bit. The encoder reads the same invariant back: an
 // optional member with a null pointer is left out, and a required one with a
 // null pointer is a bug rather than an empty value.
 //
-// A decode zeroes every byte of the struct it writes into, padding included,
-// so a struct that holds nothing compares equal to a zeroed one.
+// A decode zeroes every byte of the struct it writes into, padding included, so
+// a struct that holds nothing compares equal to a zeroed one.
+//
+// A JSON string member is a plain `const char *`. The decoder unescapes in
+// place and writes the terminator over the closing quote, so `"add"` goes in as
+// a literal and comes back out as one, with no length to carry.
+//
+// That leaves one escape undecoded: \u0000 stays as its six characters. A NUL
+// in the middle of the bytes would end the string early for every reader, so
+// those six pass straight back out instead and the document round-trips.
+// \u0000 is the only route to U+0000 in a JSON string -- a raw control byte is
+// invalid and refused -- so this is the whole of the exception.
+
+// Points into the input buffer, which the decoder rewrote in place. p[n] is
+// always '\0'.
 struct JsStr { char *p; uint32_t n; };
+// Base64 in the document, bytes here. Binary, so it holds NULs legitimately and
+// keeps its length.
 struct JsBytes { unsigned char *p; uint32_t n; };
-// Undecoded JSON, verbatim. Valid only as long as the input buffer is.
+// Undecoded JSON, verbatim and not a string. Valid only as long as the input
+// buffer is.
 struct JsRaw { const char *p; uint32_t n; };
 
 // --- decoding ----------------------------------------------------------------
@@ -379,6 +392,7 @@ static inline void js_putc(struct Js__Enc *e, char c)
 }
 
 JS__API void js_enc_str(struct Js__Enc *e, struct JsStr s);
+JS__API void js_enc_cstr(struct Js__Enc *e, const char *s);
 JS__API void js_enc_chars(struct Js__Enc *e, const char *s,
                                     size_t n);
 JS__API void js_enc_i64(struct Js__Enc *e, int64_t v);
@@ -464,13 +478,13 @@ struct JsObject_Type {
 };
 
 struct JsStringArray {
-    struct JsStr *v;
+    const char **v;
     uint32_t n;
 };
 
 struct JsObject_Discriminator_Alt {
-    struct JsStr propertyName;
-    struct { struct { struct JsStr k; struct JsStr v; } *v; uint32_t n; } mapping;
+    const char *propertyName;
+    struct { struct { const char *k; const char *v; } *v; uint32_t n; } mapping;
 };
 
 enum JsObject_DiscriminatorKind : uint8_t {
@@ -482,20 +496,20 @@ enum JsObject_DiscriminatorKind : uint8_t {
 struct JsObject_Discriminator {
     enum JsObject_DiscriminatorKind kind;
     union {
-        struct JsStr string;
+        const char *string;
         struct JsObject_Discriminator_Alt object_discriminator_alt;
     };
 };
 
 struct JsObject {
-    struct JsStr _id;
-    struct JsStr _schema;
-    struct JsStr _ref;
-    struct JsStr _anchor;
-    struct JsStr _dynamicRef;
-    struct JsStr _dynamicAnchor;
-    struct { struct { struct JsStr k; bool v; } *v; uint32_t n; } _vocabulary;
-    struct JsStr _comment;
+    const char *_id;
+    const char *_schema;
+    const char *_ref;
+    const char *_anchor;
+    const char *_dynamicRef;
+    const char *_dynamicAnchor;
+    struct { struct { const char *k; bool v; } *v; uint32_t n; } _vocabulary;
+    const char *_comment;
     struct JsObject_Defs *_defs;
     struct JsSchemaArray *prefixItems;
     struct JsSchema *items;
@@ -524,7 +538,7 @@ struct JsObject {
     double exclusiveMinimum;
     int64_t maxLength;
     int64_t minLength;
-    struct JsStr pattern;
+    const char *pattern;
     int64_t maxItems;
     int64_t minItems;
     bool uniqueItems; // default false
@@ -533,22 +547,22 @@ struct JsObject {
     int64_t maxProperties;
     int64_t minProperties;
     struct JsStringArray required;
-    struct { struct { struct JsStr k; struct JsStringArray v; } *v; uint32_t n; } dependentRequired;
-    struct JsStr title;
-    struct JsStr description;
+    struct { struct { const char *k; struct JsStringArray v; } *v; uint32_t n; } dependentRequired;
+    const char *title;
+    const char *description;
     struct JsRaw default_;
     bool deprecated; // default false
     bool readOnly; // default false
     bool writeOnly; // default false
     struct { struct JsRaw *v; uint32_t n; } examples;
-    struct JsStr format;
-    struct JsStr contentEncoding;
-    struct JsStr contentMediaType;
+    const char *format;
+    const char *contentEncoding;
+    const char *contentMediaType;
     struct JsSchema *contentSchema;
     struct JsObject_Definitions *definitions; // deprecated // default {}
     struct JsObject_Dependencies_2 *dependencies; // deprecated // default {}
-    struct JsStr _recursiveAnchor; // deprecated
-    struct JsStr _recursiveRef; // deprecated
+    const char *_recursiveAnchor; // deprecated
+    const char *_recursiveRef; // deprecated
     bool nullable; // default false
     struct JsObject_Discriminator discriminator;
     bool x_kubernetes_int_or_string; // default false
@@ -567,7 +581,7 @@ struct JsObject {
 };
 
 struct JsObject_Defs {
-    struct { struct JsStr k; struct JsSchema *v; } *v;
+    struct { const char *k; struct JsSchema *v; } *v;
     uint32_t n;
 };
 
@@ -577,22 +591,22 @@ struct JsSchemaArray {
 };
 
 struct JsProperties {
-    struct { struct JsStr k; struct JsSchema *v; } *v;
+    struct { const char *k; struct JsSchema *v; } *v;
     uint32_t n;
 };
 
 struct JsObject_PatternProperties {
-    struct { struct JsStr k; struct JsSchema *v; } *v;
+    struct { const char *k; struct JsSchema *v; } *v;
     uint32_t n;
 };
 
 struct JsObject_Definitions {
-    struct { struct JsStr k; struct JsSchema *v; } *v;
+    struct { const char *k; struct JsSchema *v; } *v;
     uint32_t n;
 };
 
 struct JsObject_Dependencies_2 {
-    struct { struct JsStr k; struct JsObject_Dependencies *v; } *v;
+    struct { const char *k; struct JsObject_Dependencies *v; } *v;
     uint32_t n;
 };
 
@@ -1157,6 +1171,17 @@ JS__API struct JsStr js_str(struct Js__Dec *d)
             }
             uint32_t cp = js__hex4(r);
             r += 4;
+            // The one escape left undecoded. A NUL in the middle of the bytes
+            // would end the string early for every reader of it, so these six
+            // characters stay as they arrived and pass back out unchanged --
+            // which round-trips, where truncating or rejecting would not.
+            // \u0000 is the only way a JSON string can hold U+0000 at all: a
+            // raw control byte is invalid and refused above.
+            if (cp == 0) {
+                memcpy(w, r - 6, 6); // w is at or before the backslash
+                w += 6;
+                break;
+            }
             if (cp >= 0xD800 && cp <= 0xDBFF) {
                 if (r + 6 > d->end || r[0] != '\\' || r[1] != 'u') {
                     JS__FAIL(r, JS_ERR_UTF8);
@@ -1680,6 +1705,49 @@ JS__API void js_enc_colon(struct Js__Enc *e)
 
 #endif
 
+// \u0000 reaches here as its six literal bytes, having been the one escape the
+// decoder left alone, and goes back out as those six. Called with s[0] == '\\\\',
+// so on a NUL-terminated string the comparisons stop at the terminator of
+// their own accord; a counted one has to bound itself first.
+static int js__nul_escape(const char *s)
+{
+    return s[1] == 'u' && s[2] == '0' && s[3] == '0' && s[4] == '0' &&
+           s[5] == '0';
+}
+
+static void js__esc_one(struct Js__Enc *e, char c)
+{
+    switch (c) {
+    case '"':
+        js_put(e, "\\\"", 2);
+        return;
+    case '\\':
+        js_put(e, "\\\\", 2);
+        return;
+    case '\b':
+        js_put(e, "\\b", 2);
+        return;
+    case '\f':
+        js_put(e, "\\f", 2);
+        return;
+    case '\n':
+        js_put(e, "\\n", 2);
+        return;
+    case '\r':
+        js_put(e, "\\r", 2);
+        return;
+    case '\t':
+        js_put(e, "\\t", 2);
+        return;
+    default: {
+        static const char hex[] = "0123456789abcdef";
+        char u[6] = {'\\', 'u', '0', '0', hex[(unsigned char)c >> 4],
+                     hex[c & 0xF]};
+        js_put(e, u, 6);
+    }
+    }
+}
+
 JS__API void js_enc_chars(struct Js__Enc *e, const char *s, size_t n)
 {
     js_putc(e, '"');
@@ -1689,40 +1757,16 @@ JS__API void js_enc_chars(struct Js__Enc *e, const char *s, size_t n)
             run++;
             continue;
         }
+        if (s[i] == '\\' && n - i >= 6 && js__nul_escape(s + i)) {
+            run += 6;
+            i += 5;
+            continue;
+        }
         if (run) {
             js_put(e, s + i - run, run);
             run = 0;
         }
-        char c = s[i];
-        switch (c) {
-        case '"':
-            js_put(e, "\\\"", 2);
-            break;
-        case '\\':
-            js_put(e, "\\\\", 2);
-            break;
-        case '\b':
-            js_put(e, "\\b", 2);
-            break;
-        case '\f':
-            js_put(e, "\\f", 2);
-            break;
-        case '\n':
-            js_put(e, "\\n", 2);
-            break;
-        case '\r':
-            js_put(e, "\\r", 2);
-            break;
-        case '\t':
-            js_put(e, "\\t", 2);
-            break;
-        default: {
-            static const char hex[] = "0123456789abcdef";
-            char u[6] = {'\\', 'u', '0', '0', hex[(unsigned char)c >> 4],
-                         hex[c & 0xF]};
-            js_put(e, u, 6);
-        }
-        }
+        js__esc_one(e, s[i]);
     }
     if (run) js_put(e, s + n - run, run);
     js_putc(e, '"');
@@ -1730,6 +1774,25 @@ JS__API void js_enc_chars(struct Js__Enc *e, const char *s, size_t n)
 
 JS__API void js_enc_str(struct Js__Enc *e, struct JsStr s)
 { js_enc_chars(e, s.p, s.n); }
+
+// The escape scan was already looking for the control range, quote and
+// backslash, so it stops at the terminator without a pass to find it first.
+JS__API void js_enc_cstr(struct Js__Enc *e, const char *s)
+{
+    js_putc(e, '"');
+    for (const char *run = s;;) {
+        while (!js__esc_table[(unsigned char)*s]) s++;
+        if (*s == '\\' && js__nul_escape(s)) {
+            s += 6;
+            continue;
+        }
+        if (s > run) js_put(e, run, (size_t)(s - run));
+        if (!*s) break;
+        js__esc_one(e, *s++);
+        run = s;
+    }
+    js_putc(e, '"');
+}
 
 JS__API void js_enc_u64(struct Js__Enc *e, uint64_t v)
 {
@@ -2122,7 +2185,7 @@ void js_fail(const char *at, enum JsErr err)
             switch (k.n) {
             case 3:
                 if (memcmp(k.p, "$id", 3) == 0) {
-                    (*out)._id = js_str(d);
+                    (*out)._id = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "not", 3) == 0) {
@@ -2133,11 +2196,11 @@ void js_fail(const char *at, enum JsErr err)
                 goto unknown_0;
             case 7:
                 if (memcmp(k.p, "$schema", 7) == 0) {
-                    (*out)._schema = js_str(d);
+                    (*out)._schema = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "$anchor", 7) == 0) {
-                    (*out)._anchor = js_str(d);
+                    (*out)._anchor = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "maximum", 7) == 0) {
@@ -2151,7 +2214,7 @@ void js_fail(const char *at, enum JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "pattern", 7) == 0) {
-                    (*out).pattern = js_str(d);
+                    (*out).pattern = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "default", 7) == 0) {
@@ -2161,7 +2224,7 @@ void js_fail(const char *at, enum JsErr err)
                 goto unknown_0;
             case 4:
                 if (memcmp(k.p, "$ref", 4) == 0) {
-                    (*out)._ref = js_str(d);
+                    (*out)._ref = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "then", 4) == 0) {
@@ -2199,7 +2262,7 @@ void js_fail(const char *at, enum JsErr err)
                 goto unknown_0;
             case 11:
                 if (memcmp(k.p, "$dynamicRef", 11) == 0) {
-                    (*out)._dynamicRef = js_str(d);
+                    (*out)._dynamicRef = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "$vocabulary", 11) == 0) {
@@ -2210,7 +2273,7 @@ void js_fail(const char *at, enum JsErr err)
                         js_ws(d); js_byte(d, '{');
                         for (uint32_t i = 0; i < n; i++) {
                             js_ws(d);
-                            (*out)._vocabulary.v[i].k = js_str(d);
+                            (*out)._vocabulary.v[i].k = js_str(d).p;
                             js_ws(d);
                             js_byte(d, ':');
                             (*out)._vocabulary.v[i].v = js_bool(d);
@@ -2249,7 +2312,7 @@ void js_fail(const char *at, enum JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "description", 11) == 0) {
-                    (*out).description = js_str(d);
+                    (*out).description = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "definitions", 11) == 0) {
@@ -2260,13 +2323,13 @@ void js_fail(const char *at, enum JsErr err)
                 goto unknown_0;
             case 14:
                 if (memcmp(k.p, "$dynamicAnchor", 14) == 0) {
-                    (*out)._dynamicAnchor = js_str(d);
+                    (*out)._dynamicAnchor = js_str(d).p;
                     break;
                 }
                 goto unknown_0;
             case 8:
                 if (memcmp(k.p, "$comment", 8) == 0) {
-                    (*out)._comment = js_str(d);
+                    (*out)._comment = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "contains", 8) == 0) {
@@ -2353,7 +2416,7 @@ void js_fail(const char *at, enum JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "title", 5) == 0) {
-                    (*out).title = js_str(d);
+                    (*out).title = js_str(d).p;
                     break;
                 }
                 goto unknown_0;
@@ -2395,7 +2458,7 @@ void js_fail(const char *at, enum JsErr err)
                         js_ws(d); js_byte(d, '{');
                         for (uint32_t i = 0; i < n; i++) {
                             js_ws(d);
-                            (*out).dependentRequired.v[i].k = js_str(d);
+                            (*out).dependentRequired.v[i].k = js_str(d).p;
                             js_ws(d);
                             js_byte(d, ':');
                             js_dec_StringArray(d, &(*out).dependentRequired.v[i].v);
@@ -2430,11 +2493,11 @@ void js_fail(const char *at, enum JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "contentMediaType", 16) == 0) {
-                    (*out).contentMediaType = js_str(d);
+                    (*out).contentMediaType = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "$recursiveAnchor", 16) == 0) {
-                    (*out)._recursiveAnchor = js_str(d);
+                    (*out)._recursiveAnchor = js_str(d).p;
                     break;
                 }
                 goto unknown_0;
@@ -2466,7 +2529,7 @@ void js_fail(const char *at, enum JsErr err)
                     break;
                 }
                 if (memcmp(k.p, "$recursiveRef", 13) == 0) {
-                    (*out)._recursiveRef = js_str(d);
+                    (*out)._recursiveRef = js_str(d).p;
                     break;
                 }
                 if (memcmp(k.p, "discriminator", 13) == 0) {
@@ -2514,13 +2577,13 @@ void js_fail(const char *at, enum JsErr err)
                 goto unknown_0;
             case 6:
                 if (memcmp(k.p, "format", 6) == 0) {
-                    (*out).format = js_str(d);
+                    (*out).format = js_str(d).p;
                     break;
                 }
                 goto unknown_0;
             case 15:
                 if (memcmp(k.p, "contentEncoding", 15) == 0) {
-                    (*out).contentEncoding = js_str(d);
+                    (*out).contentEncoding = js_str(d).p;
                     break;
                 }
                 goto unknown_0;
@@ -2569,7 +2632,7 @@ void js_fail(const char *at, enum JsErr err)
         js_ws(d); js_byte(d, '{');
         for (uint32_t i = 0; i < n; i++) {
             js_ws(d);
-            (*out).v[i].k = js_str(d);
+            (*out).v[i].k = js_str(d).p;
             js_ws(d);
             js_byte(d, ':');
             (*out).v[i].v = JS__NEW(d->perm, struct JsSchema, 1);
@@ -2615,7 +2678,7 @@ void js_fail(const char *at, enum JsErr err)
         js_ws(d); js_byte(d, '{');
         for (uint32_t i = 0; i < n; i++) {
             js_ws(d);
-            (*out).v[i].k = js_str(d);
+            (*out).v[i].k = js_str(d).p;
             js_ws(d);
             js_byte(d, ':');
             (*out).v[i].v = JS__NEW(d->perm, struct JsSchema, 1);
@@ -2638,7 +2701,7 @@ void js_fail(const char *at, enum JsErr err)
         js_ws(d); js_byte(d, '{');
         for (uint32_t i = 0; i < n; i++) {
             js_ws(d);
-            (*out).v[i].k = js_str(d);
+            (*out).v[i].k = js_str(d).p;
             js_ws(d);
             js_byte(d, ':');
             (*out).v[i].v = JS__NEW(d->perm, struct JsSchema, 1);
@@ -2770,11 +2833,11 @@ void js_fail(const char *at, enum JsErr err)
     {
         uint32_t n = js_count(d);
         (*out).n = n;
-        (*out).v = JS__NEW(d->perm, struct JsStr, n);
+        (*out).v = JS__NEW(d->perm, const char *, n);
         js_ws(d);
         js_byte(d, '[');
         for (uint32_t i = 0; i < n; i++) {
-            (*out).v[i] = js_str(d);
+            (*out).v[i] = js_str(d).p;
             js_ws(d);
             if (i + 1 < n) js_byte(d, ',');
         }
@@ -2793,7 +2856,7 @@ void js_fail(const char *at, enum JsErr err)
         js_ws(d); js_byte(d, '{');
         for (uint32_t i = 0; i < n; i++) {
             js_ws(d);
-            (*out).v[i].k = js_str(d);
+            (*out).v[i].k = js_str(d).p;
             js_ws(d);
             js_byte(d, ':');
             (*out).v[i].v = JS__NEW(d->perm, struct JsSchema, 1);
@@ -2816,7 +2879,7 @@ void js_fail(const char *at, enum JsErr err)
         js_ws(d); js_byte(d, '{');
         for (uint32_t i = 0; i < n; i++) {
             js_ws(d);
-            (*out).v[i].k = js_str(d);
+            (*out).v[i].k = js_str(d).p;
             js_ws(d);
             js_byte(d, ':');
             (*out).v[i].v = JS__NEW(d->perm, struct JsObject_Dependencies, 1);
@@ -2860,7 +2923,7 @@ void js_fail(const char *at, enum JsErr err)
     case '"':
         {
             (*out).kind = JS_OBJECT_DISCRIMINATOR_STRING;
-            (*out).string = js_str(d);
+            (*out).string = js_str(d).p;
         }
         break;
     default: {
@@ -2892,7 +2955,7 @@ void js_fail(const char *at, enum JsErr err)
 #if JS_VALIDATE
                     if (memcmp(k.p, "propertyName", 12) != 0) goto unknown_1;
 #endif
-                    (*out).propertyName = js_str(d);
+                    (*out).propertyName = js_str(d).p;
 #if JS_VALIDATE
                     seen[0] |= UINT64_C(1) << 0;
 #endif
@@ -2911,10 +2974,10 @@ void js_fail(const char *at, enum JsErr err)
                         js_ws(d); js_byte(d, '{');
                         for (uint32_t i = 0; i < n; i++) {
                             js_ws(d);
-                            (*out).mapping.v[i].k = js_str(d);
+                            (*out).mapping.v[i].k = js_str(d).p;
                             js_ws(d);
                             js_byte(d, ':');
-                            (*out).mapping.v[i].v = js_str(d);
+                            (*out).mapping.v[i].v = js_str(d).p;
                             js_ws(d);
                             if (i + 1 < n) js_byte(d, ',');
                         }
@@ -3002,47 +3065,47 @@ void js_decode_schema(char *buf, size_t n,
 {
     js_enc_open(e, '{');
     int first = 1;
-    if ((*v)._id.p) {
+    if ((*v)._id) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$id\"", 5);
         js_enc_colon(e);
-        js_enc_str(e, (*v)._id);
+        js_enc_cstr(e, (*v)._id);
     }
-    if ((*v)._schema.p) {
+    if ((*v)._schema) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$schema\"", 9);
         js_enc_colon(e);
-        js_enc_str(e, (*v)._schema);
+        js_enc_cstr(e, (*v)._schema);
     }
-    if ((*v)._ref.p) {
+    if ((*v)._ref) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$ref\"", 6);
         js_enc_colon(e);
-        js_enc_str(e, (*v)._ref);
+        js_enc_cstr(e, (*v)._ref);
     }
-    if ((*v)._anchor.p) {
+    if ((*v)._anchor) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$anchor\"", 9);
         js_enc_colon(e);
-        js_enc_str(e, (*v)._anchor);
+        js_enc_cstr(e, (*v)._anchor);
     }
-    if ((*v)._dynamicRef.p) {
+    if ((*v)._dynamicRef) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$dynamicRef\"", 13);
         js_enc_colon(e);
-        js_enc_str(e, (*v)._dynamicRef);
+        js_enc_cstr(e, (*v)._dynamicRef);
     }
-    if ((*v)._dynamicAnchor.p) {
+    if ((*v)._dynamicAnchor) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$dynamicAnchor\"", 16);
         js_enc_colon(e);
-        js_enc_str(e, (*v)._dynamicAnchor);
+        js_enc_cstr(e, (*v)._dynamicAnchor);
     }
     if ((*v)._vocabulary.v) {
         js_enc_next(e, first);
@@ -3052,18 +3115,18 @@ void js_decode_schema(char *buf, size_t n,
         js_enc_open(e, '{');
         for (uint32_t i = 0; i < (*v)._vocabulary.n; i++) {
             js_enc_next(e, i == 0);
-            js_enc_str(e, (*v)._vocabulary.v[i].k);
+            js_enc_cstr(e, (*v)._vocabulary.v[i].k);
             js_enc_colon(e);
                 js_put(e, (*v)._vocabulary.v[i].v ? "true" : "false", (*v)._vocabulary.v[i].v ? 4 : 5);
         }
         js_enc_close(e, '}');
     }
-    if ((*v)._comment.p) {
+    if ((*v)._comment) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$comment\"", 10);
         js_enc_colon(e);
-        js_enc_str(e, (*v)._comment);
+        js_enc_cstr(e, (*v)._comment);
     }
     if ((*v)._defs) {
         js_enc_next(e, first);
@@ -3266,12 +3329,12 @@ void js_decode_schema(char *buf, size_t n,
         js_enc_colon(e);
         js_enc_i64(e, (*v).minLength);
     }
-    if ((*v).pattern.p) {
+    if ((*v).pattern) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"pattern\"", 9);
         js_enc_colon(e);
-        js_enc_str(e, (*v).pattern);
+        js_enc_cstr(e, (*v).pattern);
     }
     if ((*v).has.maxItems) {
         js_enc_next(e, first);
@@ -3337,25 +3400,25 @@ void js_decode_schema(char *buf, size_t n,
         js_enc_open(e, '{');
         for (uint32_t i = 0; i < (*v).dependentRequired.n; i++) {
             js_enc_next(e, i == 0);
-            js_enc_str(e, (*v).dependentRequired.v[i].k);
+            js_enc_cstr(e, (*v).dependentRequired.v[i].k);
             js_enc_colon(e);
                 js_enc_StringArray(e, &(*v).dependentRequired.v[i].v);
         }
         js_enc_close(e, '}');
     }
-    if ((*v).title.p) {
+    if ((*v).title) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"title\"", 7);
         js_enc_colon(e);
-        js_enc_str(e, (*v).title);
+        js_enc_cstr(e, (*v).title);
     }
-    if ((*v).description.p) {
+    if ((*v).description) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"description\"", 13);
         js_enc_colon(e);
-        js_enc_str(e, (*v).description);
+        js_enc_cstr(e, (*v).description);
     }
     if ((*v).default_.p) {
         js_enc_next(e, first);
@@ -3397,26 +3460,26 @@ void js_decode_schema(char *buf, size_t n,
         }
         js_enc_close(e, ']');
     }
-    if ((*v).format.p) {
+    if ((*v).format) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"format\"", 8);
         js_enc_colon(e);
-        js_enc_str(e, (*v).format);
+        js_enc_cstr(e, (*v).format);
     }
-    if ((*v).contentEncoding.p) {
+    if ((*v).contentEncoding) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"contentEncoding\"", 17);
         js_enc_colon(e);
-        js_enc_str(e, (*v).contentEncoding);
+        js_enc_cstr(e, (*v).contentEncoding);
     }
-    if ((*v).contentMediaType.p) {
+    if ((*v).contentMediaType) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"contentMediaType\"", 18);
         js_enc_colon(e);
-        js_enc_str(e, (*v).contentMediaType);
+        js_enc_cstr(e, (*v).contentMediaType);
     }
     if ((*v).contentSchema) {
         js_enc_next(e, first);
@@ -3439,19 +3502,19 @@ void js_decode_schema(char *buf, size_t n,
         js_enc_colon(e);
         js_enc_Object_Dependencies_2(e, &(*(*v).dependencies));
     }
-    if ((*v)._recursiveAnchor.p) {
+    if ((*v)._recursiveAnchor) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$recursiveAnchor\"", 18);
         js_enc_colon(e);
-        js_enc_str(e, (*v)._recursiveAnchor);
+        js_enc_cstr(e, (*v)._recursiveAnchor);
     }
-    if ((*v)._recursiveRef.p) {
+    if ((*v)._recursiveRef) {
         js_enc_next(e, first);
         first = 0;
         js_put(e, "\"$recursiveRef\"", 15);
         js_enc_colon(e);
-        js_enc_str(e, (*v)._recursiveRef);
+        js_enc_cstr(e, (*v)._recursiveRef);
     }
     if ((*v).has.nullable) {
         js_enc_next(e, first);
@@ -3490,7 +3553,7 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
         js_enc_next(e, i == 0);
-        js_enc_str(e, (*v).v[i].k);
+        js_enc_cstr(e, (*v).v[i].k);
         js_enc_colon(e);
             js_enc_Schema(e, &(*(*v).v[i].v));
     }
@@ -3514,7 +3577,7 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
         js_enc_next(e, i == 0);
-        js_enc_str(e, (*v).v[i].k);
+        js_enc_cstr(e, (*v).v[i].k);
         js_enc_colon(e);
             js_enc_Schema(e, &(*(*v).v[i].v));
     }
@@ -3527,7 +3590,7 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
         js_enc_next(e, i == 0);
-        js_enc_str(e, (*v).v[i].k);
+        js_enc_cstr(e, (*v).v[i].k);
         js_enc_colon(e);
             js_enc_Schema(e, &(*(*v).v[i].v));
     }
@@ -3579,7 +3642,7 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_open(e, '[');
     for (uint32_t i = 0; i < (*v).n; i++) {
         js_enc_next(e, i == 0);
-            js_enc_str(e, (*v).v[i]);
+            js_enc_cstr(e, (*v).v[i]);
     }
     js_enc_close(e, ']');
 }
@@ -3590,7 +3653,7 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
         js_enc_next(e, i == 0);
-        js_enc_str(e, (*v).v[i].k);
+        js_enc_cstr(e, (*v).v[i].k);
         js_enc_colon(e);
             js_enc_Schema(e, &(*(*v).v[i].v));
     }
@@ -3603,7 +3666,7 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_open(e, '{');
     for (uint32_t i = 0; i < (*v).n; i++) {
         js_enc_next(e, i == 0);
-        js_enc_str(e, (*v).v[i].k);
+        js_enc_cstr(e, (*v).v[i].k);
         js_enc_colon(e);
             js_enc_Object_Dependencies(e, &(*(*v).v[i].v));
     }
@@ -3633,7 +3696,7 @@ void js_decode_schema(char *buf, size_t n,
 {
     switch ((*v).kind) {
     case JS_OBJECT_DISCRIMINATOR_STRING:
-            js_enc_str(e, (*v).string);
+            js_enc_cstr(e, (*v).string);
         break;
     case JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT:
             js_enc_Object_Discriminator_Alt(e, &(*v).object_discriminator_alt);
@@ -3652,14 +3715,14 @@ void js_decode_schema(char *buf, size_t n,
     js_enc_open(e, '{');
     int first = 1;
 #if JS_VALIDATE
-    if (!(*v).propertyName.p)
+    if (!(*v).propertyName)
         JS__FAIL((const char *)0, JS_ERR_MISSING);
 #endif
     js_enc_next(e, first);
     first = 0;
     js_put(e, "\"propertyName\"", 14);
     js_enc_colon(e);
-    js_enc_str(e, (*v).propertyName);
+    js_enc_cstr(e, (*v).propertyName);
     if ((*v).mapping.v) {
         js_enc_next(e, first);
         first = 0;
@@ -3668,9 +3731,9 @@ void js_decode_schema(char *buf, size_t n,
         js_enc_open(e, '{');
         for (uint32_t i = 0; i < (*v).mapping.n; i++) {
             js_enc_next(e, i == 0);
-            js_enc_str(e, (*v).mapping.v[i].k);
+            js_enc_cstr(e, (*v).mapping.v[i].k);
             js_enc_colon(e);
-                js_enc_str(e, (*v).mapping.v[i].v);
+                js_enc_cstr(e, (*v).mapping.v[i].v);
         }
         js_enc_close(e, '}');
     }

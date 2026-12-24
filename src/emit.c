@@ -222,7 +222,7 @@ const char *schemac_absent_at(Ir *ir, TypeId id)
 {
     if (schemac_indirect(ir, id)) return ""; // the member is the pointer
     switch (ir_at(ir, id)->kind) {
-    case T_STR:
+    case T_STR:   return "";    // so is a string
     case T_BYTES:
     case T_RAW:   return ".p";
     case T_ARRAY:
@@ -232,8 +232,13 @@ const char *schemac_absent_at(Ir *ir, TypeId id)
 }
 
 
-// Writes the type of one member, up to but not including its name.
-static void emit_ref(E *e, TypeId id, const char *indent);
+// Writes the type of one member, up to but not including its name. True when
+// it ended in `*`, which is where the name follows with no space between.
+static bool emit_ref(E *e, TypeId id, const char *indent);
+
+// A member name follows its type across a space, unless the type was a
+// pointer and already ends in the `*` that binds to the name.
+#define GAP(ptr) ((ptr) ? "" : " ")
 
 void schemac_emit_ref(Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent)
 {
@@ -242,7 +247,7 @@ void schemac_emit_ref(Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent)
     *b = e.b;
 }
 
-static void emit_ref(E *e, TypeId id, const char *indent)
+static bool emit_ref(E *e, TypeId id, const char *indent)
 {
     Type *t = ir_at(e->ir, id);
 
@@ -250,46 +255,48 @@ static void emit_ref(E *e, TypeId id, const char *indent)
     // lowered to a scalar therefore has no name to use here: its uses get the
     // underlying type, and the doc comment carries what the name said.
     if (t->name.n) switch (t->kind) {
-    case T_ENUM:  sb_fmt(&e->b, "enum %S", t->name);   return;
+    case T_ENUM:  sb_fmt(&e->b, "enum %S", t->name);   return false;
     case T_STRUCT:
     case T_TUPLE:
     case T_MAP:
     case T_ARRAY:
-    case T_UNION: sb_fmt(&e->b, "struct %S", t->name); return;
+    case T_UNION: sb_fmt(&e->b, "struct %S", t->name); return false;
     default: break;
     }
 
     switch (t->kind) {
-    case T_BOOL:  sb_cstr(&e->b, "bool");                     return;
-    case T_NULL:  sb_cstr(&e->b, "char");                     return;
+    case T_BOOL:  sb_cstr(&e->b, "bool");                     return false;
+    case T_NULL:  sb_cstr(&e->b, "char");                     return false;
     case T_INT:
-    case T_NUM:   sb_cstr(&e->b, num_ctype(t->num.repr));     return;
-    case T_STR:   sb_fmt(&e->b, "struct %SStr", e->prefix);   return;
-    case T_BYTES: sb_fmt(&e->b, "struct %SBytes", e->prefix); return;
-    case T_RAW:   sb_fmt(&e->b, "struct %SRaw", e->prefix);   return;
+    case T_NUM:   sb_cstr(&e->b, num_ctype(t->num.repr));     return false;
+    case T_STR:   sb_cstr(&e->b, "const char *");             return true;
+    case T_BYTES: sb_fmt(&e->b, "struct %SBytes", e->prefix); return false;
+    case T_RAW:   sb_fmt(&e->b, "struct %SRaw", e->prefix);   return false;
     case T_ARRAY: {
         sb_cstr(&e->b, "struct { ");
-        emit_ref(e, t->arr.elem, indent);
-        sb_fmt(&e->b, " %s*v; uint32_t n; }", schemac_indirect(e->ir, t->arr.elem) ? "*" : "");
-        return;
+        bool ptr = emit_ref(e, t->arr.elem, indent);
+        sb_fmt(&e->b, "%s%s*v; uint32_t n; }", GAP(ptr),
+               schemac_indirect(e->ir, t->arr.elem) ? "*" : "");
+        return false;
     }
     case T_MAP: {
-        sb_fmt(&e->b, "struct { struct { struct %SStr k; ", e->prefix);
-        emit_ref(e, t->map.val, indent);
-        sb_fmt(&e->b, " %sv; } *v; uint32_t n; }",
+        sb_cstr(&e->b, "struct { struct { const char *k; ");
+        bool ptr = emit_ref(e, t->map.val, indent);
+        sb_fmt(&e->b, "%s%sv; } *v; uint32_t n; }", GAP(ptr),
                schemac_indirect(e->ir, t->map.val) ? "*" : "");
-        return;
+        return false;
     }
     case T_STRUCT: {
         sb_cstr(&e->b, "struct {\n");
         for (int32_t i = 0; i < t->st.n; i++) {
             sb_fmt(&e->b, "%s    ", indent);
-            emit_ref(e, t->st.fields[i].type, indent);
-            sb_fmt(&e->b, " %s%S;\n", schemac_indirect(e->ir, t->st.fields[i].type) ? "*" : "",
+            bool ptr = emit_ref(e, t->st.fields[i].type, indent);
+            sb_fmt(&e->b, "%s%s%S;\n", GAP(ptr),
+                   schemac_indirect(e->ir, t->st.fields[i].type) ? "*" : "",
                    t->st.fields[i].cname);
         }
         sb_fmt(&e->b, "%s}", indent);
-        return;
+        return false;
     }
     case T_TUPLE:
     case T_ENUM:
@@ -298,6 +305,7 @@ static void emit_ref(E *e, TypeId id, const char *indent)
             t->kind == T_ENUM ? "enum" : t->kind == T_TUPLE ? "tuple" : "union",
             (int)t->path.n, t->path.p);
     }
+    return false;
 }
 
 // --- definitions -------------------------------------------------------------
@@ -355,8 +363,9 @@ static void emit_struct(E *e, TypeId id)
         Field *f = &t->st.fields[i];
         if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
         sb_cstr(&e->b, "    ");
-        emit_ref(e, f->type, "    ");
-        sb_fmt(&e->b, " %s%S;", schemac_indirect(e->ir, f->type) ? "*" : "", f->cname);
+        bool ptr = emit_ref(e, f->type, "    ");
+        sb_fmt(&e->b, "%s%s%S;", GAP(ptr),
+               schemac_indirect(e->ir, f->type) ? "*" : "", f->cname);
         if (f->deprecated)       sb_cstr(&e->b, " // deprecated");
         if (f->read_only)        sb_cstr(&e->b, " // readOnly: never send this");
         if (f->write_only)       sb_cstr(&e->b, " // writeOnly: never returned");
@@ -368,9 +377,9 @@ static void emit_struct(E *e, TypeId id)
     }
     if (t->st.extra != NO_TYPE) {
         // Members the schema did not name, typed by additionalProperties.
-        sb_fmt(&e->b, "\n    struct { struct { struct %SStr k; ", e->prefix);
-        emit_ref(e, t->st.extra, "    ");
-        sb_fmt(&e->b, " %sv; } *v; uint32_t n; } extra;\n",
+        sb_cstr(&e->b, "\n    struct { struct { const char *k; ");
+        bool ptr = emit_ref(e, t->st.extra, "    ");
+        sb_fmt(&e->b, "%s%sv; } *v; uint32_t n; } extra;\n", GAP(ptr),
                schemac_indirect(e->ir, t->st.extra) ? "*" : "");
     }
     if (t->st.keep_raw)
@@ -409,8 +418,9 @@ static void emit_union(E *e, TypeId id)
         // A null branch has no payload, so the tag is the whole of it.
         if (ir_at(e->ir, v->type)->kind == T_NULL) continue;
         sb_cstr(&e->b, "        ");
-        emit_ref(e, v->type, "        ");
-        sb_fmt(&e->b, " %s%S;\n", schemac_indirect(e->ir, v->type) ? "*" : "",
+        bool ptr = emit_ref(e, v->type, "        ");
+        sb_fmt(&e->b, "%s%s%S;\n", GAP(ptr),
+               schemac_indirect(e->ir, v->type) ? "*" : "",
                schemac_snake(e->a, v->cname));
     }
     if (t->un.disc == DISC_NONE) {
@@ -456,13 +466,14 @@ static void emit_tuple(E *e, TypeId id)
             emit_doc(e, f->doc, "    ");
         }
         sb_cstr(&e->b, "    ");
-        emit_ref(e, f->type, "    ");
-        sb_fmt(&e->b, " %s%S;\n", schemac_indirect(e->ir, f->type) ? "*" : "", f->cname);
+        bool ptr = emit_ref(e, f->type, "    ");
+        sb_fmt(&e->b, "%s%s%S;\n", GAP(ptr),
+               schemac_indirect(e->ir, f->type) ? "*" : "", f->cname);
     }
     if (t->tup.rest != NO_TYPE) {
         sb_cstr(&e->b, "\n    // members beyond the fixed positions\n    struct { ");
-        emit_ref(e, t->tup.rest, "    ");
-        sb_fmt(&e->b, " %s*v; uint32_t n; } rest;\n",
+        bool ptr = emit_ref(e, t->tup.rest, "    ");
+        sb_fmt(&e->b, "%s%s*v; uint32_t n; } rest;\n", GAP(ptr),
                schemac_indirect(e->ir, t->tup.rest) ? "*" : "");
     }
     sb_cstr(&e->b, "};\n\n");
@@ -475,13 +486,15 @@ static void emit_slice(E *e, TypeId id)
     emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
     if (t->kind == T_MAP) {
-        sb_fmt(&e->b, "    struct { struct %SStr k; ", e->prefix);
-        emit_ref(e, t->map.val, "    ");
-        sb_fmt(&e->b, " %sv; } *v;\n", schemac_indirect(e->ir, t->map.val) ? "*" : "");
+        sb_cstr(&e->b, "    struct { const char *k; ");
+        bool ptr = emit_ref(e, t->map.val, "    ");
+        sb_fmt(&e->b, "%s%sv; } *v;\n", GAP(ptr),
+               schemac_indirect(e->ir, t->map.val) ? "*" : "");
     } else {
         sb_cstr(&e->b, "    ");
-        emit_ref(e, t->arr.elem, "    ");
-        sb_fmt(&e->b, " %s*v;\n", schemac_indirect(e->ir, t->arr.elem) ? "*" : "");
+        bool ptr = emit_ref(e, t->arr.elem, "    ");
+        sb_fmt(&e->b, "%s%s*v;\n", GAP(ptr),
+               schemac_indirect(e->ir, t->arr.elem) ? "*" : "");
     }
     sb_cstr(&e->b, "    uint32_t n;\n};\n\n");
 }

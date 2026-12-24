@@ -35,7 +35,7 @@ int main(void)
     Str   s = {0};
     scan_ws();
 
-    if (!tool.title.p && c.x == 1 && a.x == 0 && s.x == 0 &&
+    if (!tool.title && c.x == 1 && a.x == 0 && s.x == 0 &&
         skip_string() == 0) {
         printf("1 checks passed\n");
         return 0;

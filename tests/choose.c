@@ -50,7 +50,8 @@ int main(void)
                                    "[{\"type\":\"text\",\"text\":\"hi\"}]}");
         CHECK(r.kind == MCP_SERVER_RESULT_CALL_TOOL_RESULT);
         CHECK(r.call_tool_result.content.n == 1);
-        CHECK(strcmp(r.call_tool_result.content.v[0].text_content.text.p, "hi") == 0);
+        CHECK(strcmp(r.call_tool_result.content.v[0].text_content.text,
+                     "hi") == 0);
     }
 
     // The same bytes, a different pending request, a different branch.

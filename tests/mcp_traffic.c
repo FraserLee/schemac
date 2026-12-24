@@ -34,11 +34,6 @@ static char buf[1 << 16];
     size_t   len     = strlen(text);                                           \
     memcpy(buf, (text), len + 1)
 
-static int streq(struct McpStr s, const char *want)
-{
-    return s.n == strlen(want) && memcmp(s.p, want, s.n) == 0;
-}
-
 static int raweq(struct McpRaw r, const char *want)
 {
     return r.n == strlen(want) && memcmp(r.p, want, r.n) == 0;
@@ -61,7 +56,7 @@ static void test_initialize_request(void)
     // A request carries an id; a notification declares none. That is the whole
     // discriminator.
     CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_REQUEST);
-    CHECK(streq(m.jsonrpc_request.method, "initialize"));
+    CHECK(strcmp(m.jsonrpc_request.method, "initialize") == 0);
     CHECK(m.jsonrpc_request.id.kind == MCP_REQUEST_ID_INTEGER);
     CHECK(m.jsonrpc_request.id.integer == 1);
 }
@@ -75,7 +70,7 @@ static void test_notification_has_no_id(void)
     struct McpJSONRPCMessage m;
     mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
     CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION);
-    CHECK(streq(m.jsonrpc_notification.method, "notifications/initialized"));
+    CHECK(strcmp(m.jsonrpc_notification.method, "notifications/initialized") == 0);
 }
 
 static void test_error_response(void)
@@ -89,7 +84,7 @@ static void test_error_response(void)
     mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
     CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_ERROR_RESPONSE);
     CHECK(m.jsonrpc_error_response.error.code == -32601);
-    CHECK(streq(m.jsonrpc_error_response.error.message, "Method not found"));
+    CHECK(strcmp(m.jsonrpc_error_response.error.message, "Method not found") == 0);
 }
 
 static void test_tool_with_optionals(void)
@@ -103,10 +98,10 @@ static void test_tool_with_optionals(void)
     struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
 
-    CHECK(streq(tool.name, "get_weather"));
-    CHECK(tool.title.p);
-    CHECK(tool.description.p);
-    CHECK(streq(tool.title, "Weather"));
+    CHECK(strcmp(tool.name, "get_weather") == 0);
+    CHECK(tool.title);
+    CHECK(tool.description);
+    CHECK(strcmp(tool.title, "Weather") == 0);
     // Absent optionals are reported absent rather than zero-looking.
     CHECK(!tool.icons.v);
     CHECK(!tool.has.outputSchema);
@@ -122,7 +117,7 @@ static void test_content_block_tag_last(void)
     struct McpContentBlock c;
     mcp_decode_content_block(buf, len, &perm, &scratch, &c);
     CHECK(c.kind == MCP_CONTENT_BLOCK_TEXT_CONTENT);
-    CHECK(streq(c.text_content.text, "hello"));
+    CHECK(strcmp(c.text_content.text, "hello") == 0);
 }
 
 static void test_call_tool_result_with_content(void)
@@ -138,8 +133,8 @@ static void test_call_tool_result_with_content(void)
 
     CHECK(r.content.n == 2);
     CHECK(r.content.v[0].kind == MCP_CONTENT_BLOCK_TEXT_CONTENT);
-    CHECK(streq(r.content.v[0].text_content.text, "first"));
-    CHECK(streq(r.content.v[1].text_content.text, "second"));
+    CHECK(strcmp(r.content.v[0].text_content.text, "first") == 0);
+    CHECK(strcmp(r.content.v[1].text_content.text, "second") == 0);
 }
 
 static void test_escapes_and_unicode(void)
@@ -150,10 +145,10 @@ static void test_escapes_and_unicode(void)
 
     struct McpContentBlock c;
     mcp_decode_content_block(buf, len, &perm, &scratch, &c);
-    CHECK(streq(c.text_content.text,
-                "tab\there \xe2\x82\xac \xf0\x9f\x98\x80 \"q\""));
+    CHECK(strcmp(c.text_content.text,
+                "tab\there \xe2\x82\xac \xf0\x9f\x98\x80 \"q\"") == 0);
     // Decoded in place, inside the buffer it arrived in.
-    CHECK(c.text_content.text.p >= buf && c.text_content.text.p < buf + len);
+    CHECK(c.text_content.text >= buf && c.text_content.text < buf + len);
 }
 
 static void test_meta_passes_through_verbatim(void)
@@ -197,7 +192,7 @@ static void test_unknown_keys_are_skipped(void)
 
     struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
-    CHECK(streq(tool.name, "t"));
+    CHECK(strcmp(tool.name, "t") == 0);
 }
 
 // Trusted mode dispatches on the least that separates the keys this schema
@@ -286,7 +281,7 @@ static void test_escaped_key(void)
 
     struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
-    CHECK(streq(tool.name, "t"));
+    CHECK(strcmp(tool.name, "t") == 0);
 }
 
 static void test_rejects_malformed(void)
@@ -367,10 +362,10 @@ static void test_roundtrip_tool(void)
     struct McpTool back = {0};
     mcp_decode_tool(again, need, &p2, &s2, &back);
 
-    CHECK(streq(back.name, "get_weather"));
-    CHECK(back.title.p);
-    CHECK(streq(back.title, "Weather"));
-    CHECK(!back.description.p);
+    CHECK(strcmp(back.name, "get_weather") == 0);
+    CHECK(back.title);
+    CHECK(strcmp(back.title, "Weather") == 0);
+    CHECK(!back.description);
     // The opaque bag survived the round trip intact.
     CHECK(back._meta.p);
     CHECK(raweq(back._meta, "{\"trace\":\"a\\nb\"}"));
@@ -411,7 +406,7 @@ static void test_open_object_survives_a_round_trip(void)
     memcpy(again, out, need + 1);
     struct McpTool back = {0};
     mcp_decode_tool(again, need, &p2, &s2, &back);
-    CHECK(streq(back.name, "t"));
+    CHECK(strcmp(back.name, "t") == 0);
     CHECK(strstr(back.inputSchema.raw.p, "properties") != NULL);
 }
 
@@ -437,7 +432,7 @@ static void test_roundtrip_union_and_array(void)
 
     CHECK(back.content.n == 2);
     CHECK(back.content.v[0].kind == MCP_CONTENT_BLOCK_TEXT_CONTENT);
-    CHECK(streq(back.content.v[0].text_content.text, "one"));
+    CHECK(strcmp(back.content.v[0].text_content.text, "one") == 0);
     CHECK(back.content.v[1].kind == MCP_CONTENT_BLOCK_IMAGE_CONTENT);
     CHECK(back.content.v[1].image_content.data.n == 2);
     CHECK(memcmp(back.content.v[1].image_content.data.p, "hi", 2) == 0);
