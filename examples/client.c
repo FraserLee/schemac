@@ -1,6 +1,7 @@
 // A minimal MCP client: discovers a server, lists its tools, calls one.
 //
-//   cc -std=c23 -Wall -Wextra -Wpedantic -Ibuild -o build/ex_client examples/client.c
+//   cc -std=c23 -Wall -Wextra -Wpedantic -Ibuild \
+//       -o build/ex_client examples/client.c
 //
 // Requests go to stdout, replies come back on stdin, so pair it with
 // examples/server.c over a pipe and a fifo for the way back:
@@ -39,11 +40,7 @@ static size_t receive(void)
 // --- requests ----------------------------------------------------------------
 
 // This version of the protocol negotiates per request rather than once at
-// initialization, so every request repeats the version and who is asking. The
-// encoder says so by name if it is left out:
-//
-//   mcp: cannot encode RequestMetaObject.io.modelcontextprotocol/protocolVersion
-//
+// initialization, so every request repeats the version and who is asking.
 static const struct McpRequestMetaObject meta = {
     .io_modelcontextprotocol_protocolVersion = "2025-11-25",
     .has.io_modelcontextprotocol_clientInfo  = true,
@@ -75,8 +72,8 @@ static void ask_tools(void)
 
 static void ask_add(int64_t a, int64_t b)
 {
-    // The tool's arguments are a free-form object in the schema, so there is no
-    // struct to fill: the only way in is to write the JSON.
+    // The tool's arguments are a free-form object in the schema, so there is
+    // no struct to fill: the only way in is to write the JSON.
     char args[64];
     int  args_n = snprintf(args, sizeof args, "{\"a\":%lld,\"b\":%lld}",
                            (long long)a, (long long)b);
@@ -101,8 +98,6 @@ int main(void)
     struct McpArena perm    = mcp_heap(&heap);
     struct McpArena scratch = mcp_heap(&heap);
 
-    // All three go out before the first reply is read: the server answers in
-    // order, and nothing here depends on an earlier answer.
     ask_discover();
     ask_tools();
     ask_add(2, 40);
@@ -112,9 +107,7 @@ int main(void)
     struct McpDiscoverResultResponse discover = {0};
     mcp_decode_discover_result_response(line, n, &perm, &scratch, &discover);
 
-    // stdout is the transport, so what a human reads goes to stderr. A string
-    // is an ordinary C string, so %s takes it; a raw span is not a string and
-    // needs its length.
+    // stdout is the transport, so what a human reads goes to stderr.
     fprintf(stderr, "server speaks %s, offers tools: %s\n",
             discover.result.supportedVersions.v[0],
             discover.result.capabilities.has.tools ? "yes" : "no");

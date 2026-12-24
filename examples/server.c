@@ -1,6 +1,7 @@
 // A minimal MCP server: JSON-RPC 2.0 over stdio, one message per line.
 //
-//   cc -std=c23 -Wall -Wextra -Wpedantic -Ibuild -o build/ex_server examples/server.c
+//   cc -std=c23 -Wall -Wextra -Wpedantic -Ibuild \
+//       -o build/ex_server examples/server.c
 //
 // Talks to examples/client.c over a pipe and a fifo for the way back:
 //
@@ -17,8 +18,7 @@
 static char line[1 << 16];
 static char out[1 << 16];
 
-// The encoders are snprintf-style: they report what the message needed, so a
-// message that did not fit is a bug here, not a condition to recover from.
+// The encoders are snprintf-style: they report what the message needed.
 static void emit(size_t n)
 {
     assert(n < sizeof out);
@@ -36,9 +36,8 @@ static void reply_discover(struct McpRequestId id)
     struct McpDiscoverResultResponse res = {
         .id      = id,
         .jsonrpc = MCP_JSONRPC_N2_0,
-        // cacheScope is required and has to be said, not defaulted into: zero
-        // is "nothing set" in every generated enum, so leaving it out is
-        // refused rather than quietly going out as the first value declared.
+        // Zero is "nothing set" in every generated enum, so a required enum
+        // has to be named rather than left to default.
         .result  = {.resultType        = "complete",
                     .cacheScope        = MCP_CACHE_SCOPE_PRIVATE,
                     .supportedVersions = {versions, 1},
@@ -80,10 +79,9 @@ static void reply_call(const struct McpCallToolRequest *req,
 {
     assert(strcmp(req->params.name, "add") == 0);
 
-    // `arguments` is any JSON object as far as the schema knows, so the tool's
-    // own two integers arrive as a generic member list over a span the decoder
-    // kept verbatim -- and the span is const, while a decoder wants writable
-    // bytes.
+    // `arguments` is any JSON object as far as the schema knows, so the two
+    // integers arrive as a generic member list over a span kept verbatim --
+    // and the span is const, while a decoder wants writable bytes.
     struct McpJSONObject args = {0};
     mcp_decode_json_object((char *)req->params.arguments.p,
                            req->params.arguments.n, perm, scratch, &args);
@@ -99,8 +97,7 @@ static void reply_call(const struct McpCallToolRequest *req,
     snprintf(text, sizeof text, "%lld", (long long)(a + b));
 
     // Two tags, and both have to be set: `kind` picks the C union's branch,
-    // `type` is the schema's own const, which the peer discriminates on. A
-    // const with one legal value is still a value, and zero is not it.
+    // `type` is the schema's own const, which the peer discriminates on.
     struct McpContentBlock content = {
         .kind         = MCP_CONTENT_BLOCK_TEXT_CONTENT,
         .text_content = {.type = MCP_TEXT_CONTENT_TYPE_TEXT, .text = text},
@@ -109,8 +106,6 @@ static void reply_call(const struct McpCallToolRequest *req,
         .id      = req->id,
         .jsonrpc = MCP_JSONRPC_N2_0,
     };
-    // Nothing in the value says which branch of the result this is, so the tag
-    // is set by hand -- and the tag's name does not fit beside a field.
     res.result.kind = MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT;
     res.result.call_tool_result = (struct McpCallToolResult){
         .resultType = "complete",
@@ -131,10 +126,9 @@ int main(void)
         if (!n) continue;
         line[n] = 0;
 
-        // One decode does the dispatch: the union's branches differ by their
-        // `method` const, so it comes back already in the right branch with
-        // that method's params typed. Anything else on the line -- a
-        // notification, a response -- matches no branch and fails the decode.
+        // One decode does the dispatch: the branches differ by their `method`
+        // const, so the request comes back in the right branch with its
+        // params typed. Anything else on the line matches no branch.
         struct McpArena         perm    = mcp_heap(&heap);
         struct McpArena         scratch = mcp_heap(&heap);
         struct McpClientRequest req     = {0};
