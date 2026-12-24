@@ -503,17 +503,30 @@ void ir_assign_names(Ir *ir)
 
     // Two definitions that sanitise to the same C identifier are genuinely
     // ambiguous; picking one silently would be worse than refusing.
+    //
+    // Every name a definition answers to counts, its own and any dropped on it
+    // by a definition that lowered to the same type. Comparing names alone let
+    // an alias land on another definition's type: the header then said the name
+    // meant one type while a type of that name sat beside it, and a reader who
+    // believed it got the wrong one and compiled.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || t->name.n == 0) continue;
-        for (TypeId j = id + 1; j < (TypeId)ir->n; j++)
-            if (ir->types[j].is_def && same_ident(ir->types[j].name, t->name))
-                die("definitions %.*s and %.*s both become %.*s, give or take "
-                    "case and underscores, and so share one pair of decode and "
-                    "encode functions",
-                    (int)t->path.n, t->path.p,
-                    (int)ir->types[j].path.n, ir->types[j].path.p,
-                    (int)t->name.n, t->name.p);
+        for (TypeId j = id + 1; j < (TypeId)ir->n; j++) {
+            Type *u = &ir->types[j];
+            if (!u->is_def || u->name.n == 0) continue;
+            for (int32_t x = 0; x <= t->n_aliases; x++)
+                for (int32_t y = 0; y <= u->n_aliases; y++) {
+                    Str nx = x ? t->aliases[x - 1] : t->name;
+                    if (!same_ident(nx, y ? u->aliases[y - 1] : u->name)) continue;
+                    die("definitions %.*s and %.*s both answer to %.*s, give or "
+                        "take case and underscores, and one C name reaches one "
+                        "type",
+                        (int)t->path.n, t->path.p,
+                        (int)u->path.n, u->path.p,
+                        (int)nx.n, nx.p);
+                }
+        }
     }
 
     // A union spells <name>Kind too, and a definition never yields its name,
