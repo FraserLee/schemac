@@ -635,11 +635,11 @@ Str emit_header(Ir *ir, Arena *a)
         "\n"
         "  %S_VALIDATE 0|1    check the peer's bytes on decode; follows NDEBUG\n"
         "  %S_PRETTY          lay encoded output out Elm style, not one line\n"
-        "  %S_DEFAULTS        arena and failure hook; define in exactly one unit\n"
+        "  %S_DEFAULTS        arena and failure hooks; define in exactly one unit\n"
         "  %S_MAX_DEPTH 512   how deep a document may nest before refusal\n"
         "\n"
         "  An encode checks your own values in every build.\n"
-        "  Without %S_DEFAULTS you define %S_fail yourself.\n"
+        "  Without %S_DEFAULTS you define %S_fail and %S_enc_fail.\n"
         "\n"
         "LICENCE\n"
         "\n"
@@ -670,7 +670,7 @@ Str emit_header(Ir *ir, Arena *a)
         lower, SCHEMAC_VERSION, command,
         e.screaming, lower,
         e.screaming, e.screaming, e.screaming, e.screaming,
-        e.screaming, lower);
+        e.screaming, lower, lower);
 
     // Two prefixes differing only in case share one guard, so the second
     // header would be skipped in silence. The spelling marker makes that a
