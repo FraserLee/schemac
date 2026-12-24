@@ -11,6 +11,9 @@ set -u
 gen=${1:?usage: tests/cases.sh <schemac> <cases-dir>}
 dir=${2:?usage: tests/cases.sh <schemac> <cases-dir>}
 driver=$(dirname "$0")/case_rt.c
+# Otherwise an unreadable table is twenty-eight checks that pass by not running.
+[ -r "$dir/EXPECT" ] || { echo "tests/cases.sh: cannot read $dir/EXPECT" >&2
+                          exit 1; }
 
 CC=${CC:-cc}
 STD=${STD:--std=c23 -Wall -Wextra -Wpedantic}
@@ -144,6 +147,10 @@ while read -r want name detail; do
             bad "the header now declares a public decoder"
         ;;
     rt)
+        case $detail in
+        *' -> '*) ;;
+        *) bad "the row needs <instance> -> <output>"; continue;;
+        esac
         inst=${detail%% -> *}
         expect=${detail##* -> }
         roundtrip "$inst" || continue
