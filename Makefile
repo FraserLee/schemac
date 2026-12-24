@@ -66,9 +66,12 @@ GALLERY := $(patsubst schemas/examples/%.json,build/examples/%.h,\
 gallery: $(GALLERY)
 	@for h in $(GALLERY); do \
 	    p=$$(basename $$h .h | tr 'a-z' 'A-Z'); \
-	    printf '#define %s_IMPLEMENTATION\n#define %s_DEFAULTS\n#include "%s"\nint main(void){return 0;}\n' \
-	        $$p $$p $$(basename $$h) > build/examples/tu.c; \
-	    $(CC) $(STD) $(CFLAGS) -Ibuild/examples -o build/examples/tu build/examples/tu.c || exit 1; \
+	    printf '#define %s_IMPLEMENTATION\n#define %s_DEFAULTS\n' \
+	        $$p $$p > build/examples/tu.c; \
+	    printf '#include "%s"\nint main(void){return 0;}\n' \
+	        $$(basename $$h) >> build/examples/tu.c; \
+	    $(CC) $(STD) $(CFLAGS) -Ibuild/examples \
+	        -o build/examples/tu build/examples/tu.c || exit 1; \
 	done
 	@rm -f build/examples/tu build/examples/tu.c
 	@echo "gallery: $(words $(GALLERY)) headers, all compile clean"
@@ -82,7 +85,8 @@ types: $(H)
 
 build/examples/%.h: schemas/examples/%.json build/schemac
 	@mkdir -p build/examples
-	./build/schemac -p $(shell echo $* | awk '{print toupper(substr($$0,1,1)) substr($$0,2)}') \
+	./build/schemac \
+		-p $(shell echo $* | awk '{print toupper(substr($$0,1,1)) substr($$0,2)}') \
 		-o build/examples $<
 
 # die() exits 1, so the sanitizers must exit with something else -- otherwise a
