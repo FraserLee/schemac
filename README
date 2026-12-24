@@ -25,7 +25,7 @@ Using the output
 
     McpTool tool = {0};
     mcp_decode_tool(json, len, &perm, &scratch, &tool);
-    if (tool.present & MCP_TOOL_HAS_TITLE) use(tool.title);
+    if (MCP_TOOL_HAS_TITLE(tool)) use(tool.title);
 
     size_t n = mcp_encode_tool(&tool, out, sizeof out);   // snprintf-style
 
@@ -49,11 +49,31 @@ make check.
 Performance
 -----------
 
-Apple M4 Pro, clang 17 -O2, against libraries filling comparable fields: a
-225-byte message decodes in 257 ns, a 64 KB one in 63 us. That is 2.7x slower
-than yyjson, 3x slower than simdjson On-Demand, and 2x faster than cJSON. The
-input is read twice -- a structural scan, then the parse -- which is what
-sizes arrays exactly and makes skipping a lookup.
+Apple M4 Pro, clang 17, CPU time, minimum over interleaved rounds.
+
+Against JSON Schema libraries, which read a schema at runtime. Time per
+document, and the one-off cost of ingesting the schema:
+
+                        load      222 B    60 KB   produces
+    schemac                 0    0.27 us    49 us   typed structs
+    Ajv (Node)           58 ms   0.66 us   108 us   JS objects
+    jsonschema (Rust)    1.5 ms  0.67 us   126 us   serde DOM
+    valijson             0.7 ms  2.4 us    274 us   RapidJSON DOM
+    fastjsonschema       20 ms   3.4 us    277 us   Python dicts
+    RapidJSON SAX            -   2.2 us    487 us   yes/no only
+    jsonschema (Python)  0.7 ms  48 us    2747 us   Python dicts
+
+2.1-2.6x faster than the best of them, and no schema to load at run time. But
+the lead is mostly in not building a generic DOM: given already-parsed data,
+Ajv and the Rust crate validate that 60 KB response in 3-5 us. We also check
+less -- no `pattern`, and a union is dispatched to one branch rather than
+evaluated against every one.
+
+Against raw JSON parsers, which only parse: a 225-byte message takes 257 ns and
+a 64 KB one 63 us, so 2.7x slower than yyjson and 3x slower than simdjson
+On-Demand filling comparable fields, and 2x faster than cJSON. The input is
+read twice -- a structural scan, then the parse -- which is what sizes arrays
+exactly and makes skipping a container a lookup.
 
 Layout
 ------
