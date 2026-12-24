@@ -464,7 +464,7 @@ struct Js__Dec {
 
     // Nesting of the kept regions the cursor is inside. Non-zero means the
     // input must survive exactly as it arrived, so the decoders that would
-    // otherwise rewrite it write somewhere else instead. See js_keep.
+    // otherwise rewrite it write somewhere else instead.
     uint32_t               keep_depth;
 };
 
@@ -505,16 +505,12 @@ static inline void js_byte(struct Js__Dec *d, char c)
 // quote. Every escape shrinks, so the writer never overtakes the reader.
 JS__API struct JsStr   js_str  (struct Js__Dec *d);
 JS__API int64_t             js_i64  (struct Js__Dec *d);
-JS__API uint64_t            js_u64  (struct Js__Dec *d);
 // Bit-exact when the mantissa fits in 2^53 -- any 15 digits -- and the
 // exponent is within +/-22. Outside that it is within a few ulp: above 2^53
 // the mantissa rounds once on the way to a double and again when scaled.
 // Correct rounding everywhere would mean a 128-bit power table.
 JS__API double              js_f64  (struct Js__Dec *d);
 JS__API int                 js_bool (struct Js__Dec *d);
-JS__API void                js_null (struct Js__Dec *d);
-// base64, decoded in place: four characters become three bytes, so it fits.
-JS__API struct JsBytes js_bytes(struct Js__Dec *d);
 // The next value's bytes, verbatim and unparsed. Nothing inside is rewritten,
 // so the span stays re-encodable.
 JS__API struct JsRaw   js_raw  (struct Js__Dec *d);
@@ -526,12 +522,6 @@ JS__API void                js_skip (struct Js__Dec *d);
 // scratch instead, so comparisons stay correct either way.
 JS__API struct JsStr   js_key  (struct Js__Dec *d);
 
-// Walks the keys of the object at the cursor without writing anything and
-// without moving it, so a union can decide which branch it is holding before
-// decoding into that branch directly.
-//
-// js_peek_tag leaves the cursor alone and returns the string value found at
-// `key`; js_peek_keys returns a bit per key in `keys` that is present.
 // A saved position. Restoring one makes everything in between invisible to the
 // walk that follows, which is how a value can be looked at twice.
 struct Js__Mark { char *p; uint32_t count_at; };
@@ -548,17 +538,6 @@ static inline void js_release(struct Js__Dec *d,
     d->count_at = m.count_at;
 }
 
-// The bytes of the object at the cursor, for an open object to echo back the
-// members the schema did not declare. The cursor does not move: the object is
-// decoded as usual afterwards, and the span is the input itself rather than a
-// copy of it.
-//
-// Until js_keep_end, strings and byte arrays decode into perm instead of
-// over the input, because the span has to stay the bytes that arrived. Only
-// the object's *declared* members are decoded at all -- an undeclared one is
-// skipped, and skipping writes nothing -- so what that copies is a handful of
-// member values rather than the object.
-JS__API struct JsRaw js_keep(struct Js__Dec *d);
 
 static inline void js_keep_end(struct Js__Dec *d)
 {
@@ -582,12 +561,6 @@ static inline const char *js_key_cstr(struct Js__Dec *d,
     return copy;
 }
 
-JS__API struct JsStr js_peek_tag(struct Js__Dec *d,
-                                                const char *key,
-                                                uint32_t key_n);
-JS__API uint64_t js_peek_keys(struct Js__Dec *d,
-                                        const char *const *keys,
-                                        const uint32_t *lens, uint32_t n);
 
 // True when the next value is literally `null`, having consumed it if so.
 static inline int js_is_null(struct Js__Dec *d)
@@ -653,8 +626,6 @@ JS__API void js_enc_chars(struct Js__Enc *e, const char *s,
 JS__API void js_enc_i64(struct Js__Enc *e, int64_t v);
 JS__API void js_enc_u64(struct Js__Enc *e, uint64_t v);
 JS__API void js_enc_f64(struct Js__Enc *e, double v);
-JS__API void js_enc_bytes(struct Js__Enc *e,
-                                    struct JsBytes b);
 // Splices an undecoded span. Insignificant whitespace is dropped on the way so
 // that a span carrying newlines cannot break a line-delimited transport.
 //
@@ -1390,30 +1361,6 @@ JS__API int64_t js_i64(struct Js__Dec *d)
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
-JS__API uint64_t js_u64(struct Js__Dec *d)
-{
-    js_ws(d);
-    js__number_head(d);
-    uint64_t u = 0;
-    int      over = 0;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-        uint64_t digit = (uint64_t)(*d->p++ - '0');
-        if (u > (UINT64_MAX - digit) / 10) {
-            over = 1;
-            continue;
-        }
-        u = u * 10 + digit;
-    }
-#if JS_VALIDATE
-    if (over) {
-        JS__FAIL(d->p, JS_ERR_RANGE);
-        return 0;
-    }
-#else
-    if (over) u = UINT64_MAX;
-#endif
-    return u;
-}
 
 // Powers of ten that a double holds exactly. Within this range a single
 // multiply or divide is correctly rounded, so the result is bit-exact.
@@ -1545,15 +1492,6 @@ JS__API int js_bool(struct Js__Dec *d)
     return 0;
 }
 
-JS__API void js_null(struct Js__Dec *d)
-{
-    js_ws(d);
-#if JS_VALIDATE
-    if (d->end - d->p < 4 || memcmp(d->p, "null", 4) != 0)
-        JS__FAIL(d->p, JS_ERR_TYPE);
-#endif
-    d->p += 4;
-}
 
 // --- spans -------------------------------------------------------------------
 
@@ -1625,71 +1563,7 @@ JS__API struct JsStr js_key(struct Js__Dec *d)
     return js_str(&tmp);
 }
 
-JS__API struct JsStr js_peek_tag(struct Js__Dec *d,
-                                                const char *key, uint32_t key_n)
-{
-    struct Js__Mark m = js_mark(d);
-    struct JsStr  found = {};
 
-    js_ws(d);
-    if (d->p >= d->end || *d->p != '{') { js_release(d, m); return found;
-    }
-    uint32_t n = js_count(d);
-    d->p++;
-    for (uint32_t i = 0; i < n; i++) {
-        js_ws(d);
-        struct JsStr k = js_key(d);
-        js_ws(d);
-        js_byte(d, ':');
-        js_ws(d);
-        if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
-            d->p < d->end && *d->p == '"') {
-            char *vs = d->p + 1;
-            (void)js__skip_string(d);
-            found = (struct JsStr){vs, (uint32_t)(d->p - vs - 1)};
-            break;
-        }
-        js_skip(d);
-        js_ws(d);
-        if (i + 1 < n) js_byte(d, ',');
-    }
-    js_release(d, m);
-    return found;
-}
-
-JS__API uint64_t js_peek_keys(struct Js__Dec *d,
-                                        const char *const *keys,
-                                        const uint32_t *lens, uint32_t n_keys)
-{
-    struct Js__Mark m = js_mark(d);
-    uint64_t seen = 0;
-
-    js_ws(d);
-    if (d->p >= d->end || *d->p != '{') { js_release(d, m); return 0;
-    }
-    uint32_t n = js_count(d);
-    d->p++;
-    for (uint32_t i = 0; i < n; i++) {
-        js_ws(d);
-        struct JsStr k = js_key(d);
-        js_ws(d);
-        js_byte(d, ':');
-        for (uint32_t j = 0; j < n_keys; j++)
-            if (k.n == lens[j] && memcmp(k.p, keys[j], k.n) == 0)
-                seen |= UINT64_C(1) << j;
-        js_skip(d);
-        js_ws(d);
-
-        // Every key is accounted for; the rest cannot change the answer, and
-        // the cursor is restored either way.
-        uint64_t all = n_keys == 64 ? ~UINT64_C(0)
-                                    : (UINT64_C(1) << n_keys) - 1;
-        if (seen == all) break;
-        if (i + 1 < n) js_byte(d, ',');
-    }
-    js_release(d, m);
-    return seen;
-}
 
 JS__API struct JsRaw js_raw(struct Js__Dec *d)
 {
@@ -1699,63 +1573,7 @@ JS__API struct JsRaw js_raw(struct Js__Dec *d)
     return (struct JsRaw){start, (uint32_t)(d->p - start)};
 }
 
-JS__API struct JsRaw js_keep(struct Js__Dec *d)
-{
-    struct Js__Mark here = js_mark(d);
-    struct JsRaw    r    = js_raw(d);
-    js_release(d, here);
-    d->keep_depth++;
-    return r;
-}
 
-// --- base64 ------------------------------------------------------------------
-
-JS__API struct JsBytes js_bytes(struct Js__Dec *d)
-{
-    js_ws(d);
-    js_byte(d, '"');
-
-    // RFC 4648: four characters become three bytes, so the decode fits inside
-    // the text it came from -- except inside a kept region, where those bytes
-    // have to survive as they arrived and the decode goes to perm instead.
-    unsigned char *w = (unsigned char *)d->p;
-    const char    *r = d->p;
-    uint32_t       acc = 0;
-    int            bits = 0;
-
-    if (d->keep_depth) {
-        const char *q = r;
-        while (q < d->end && *q != '"') q++;
-        w = JS__NEW(d->perm, unsigned char, ((size_t)(q - r) + 3) / 4 * 3);
-    }
-    unsigned char *start = w;
-
-    while (r < d->end && *r != '"') {
-        char c = *r++;
-        int  v;
-        if      (c >= 'A' && c <= 'Z') v = c - 'A';
-        else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
-        else if (c >= '0' && c <= '9') v = c - '0' + 52;
-        else if (c == '+') v = 62;
-        else if (c == '/') v = 63;
-        else if (c == '=') continue;
-        else {
-#if JS_VALIDATE
-            JS__FAIL(r - 1, JS_ERR_TYPE);
-#endif
-            continue;
-        }
-        acc = (acc << 6) | (uint32_t)v;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            *w++ = (unsigned char)(acc >> bits);
-        }
-    }
-    d->p = (char *)r;
-    js_byte(d, '"');
-    return (struct JsBytes){start, (uint32_t)(w - start)};
-}
 
 // --- encoding ----------------------------------------------------------------
 
@@ -1983,29 +1801,6 @@ JS__API void js_enc_f64(struct Js__Enc *e, double v)
     js_enc_i64(e, exp);
 }
 
-JS__API void js_enc_bytes(struct Js__Enc *e, struct JsBytes b)
-{
-    static const char b64[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    js_putc(e, '"');
-    uint32_t i = 0;
-    for (; i + 3 <= b.n; i += 3) {
-        uint32_t v = ((uint32_t)b.p[i] << 16) | ((uint32_t)b.p[i + 1] << 8) |
-                     b.p[i + 2];
-        char q[4] = {b64[v >> 18], b64[(v >> 12) & 63], b64[(v >> 6) & 63],
-                     b64[v & 63]};
-        js_put(e, q, 4);
-    }
-    if (i < b.n) {
-        uint32_t rem = b.n - i;
-        uint32_t v   = (uint32_t)b.p[i] << 16;
-        if (rem == 2) v |= (uint32_t)b.p[i + 1] << 8;
-        char q[4] = {b64[v >> 18], b64[(v >> 12) & 63],
-                     rem == 2 ? b64[(v >> 6) & 63] : '=', '='};
-        js_put(e, q, 4);
-    }
-    js_putc(e, '"');
-}
 
 #if JS_VALIDATE
 // Structural check for a span nobody decoded. It needs no counts and has no

@@ -36,10 +36,137 @@ typedef struct {
     bool *done;
 } E;
 
+// --- runtime -----------------------------------------------------------------
+//
+// A schema that never reads a float needs neither the float reader, nor the
+// pow10 table only it uses, nor the 17-digit formatter -- and a header is read
+// far more often than it is written. So the runtime brackets its optional parts
+// in its own source:
+//
+//     //#opt schemac_f64
+//     ... the reader, and whatever only the reader uses ...
+//     //#end
+//
+// and a block is emitted only if text already going into this header names the
+// symbol its marker names. The generated decoders and encoders are the seed,
+// and a block's body may name another block's symbol, so this closes
+// transitively instead of from a dependency list kept by hand. There is no such
+// list to fall out of step with the emitters, and none to forget to update.
+//
+// It errs toward emitting too much: a symbol named in a comment pulls its block
+// in. That is the harmless direction, but it is not what makes this safe --
+// under-inclusion is a missing symbol, so it is a compile error rather than a
+// silent miscompile, and the corpus compiles ten thousand real schemas.
+#define MAX_OPT 64
+
+typedef struct {
+    const char *mark;  // the //#opt line
+    const char *beg;   // body, past that line
+    const char *end;   // the //#end line
+    const char *after; // past that line
+    Str         sym;   // as the runtime spells it, e.g. schemac_f64
+    bool        want;
+} Opt;
+
+static bool ident_char(char c)
+{
+    return c == '_' || (c >= '0' && c <= '9') ||
+           (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+// A whole identifier, not a substring of one: schemac_keep_end must not count
+// as a mention of schemac_keep, or the keep block is never pruned.
+static const char *find(const char *beg, const char *end, Str needle)
+{
+    for (const char *p = beg; end - p >= needle.n; p++) {
+        if (memcmp(p, needle.p, (size_t)needle.n) != 0) continue;
+        if (p > beg && ident_char(p[-1])) continue;
+        if (end - p > needle.n && ident_char(p[needle.n])) continue;
+        return p;
+    }
+    return NULL;
+}
+
+// Past the newline, or at the NUL if the line is the last.
+static const char *line_end(const char *p)
+{
+    while (*p && *p != '\n') p++;
+    return *p ? p + 1 : p;
+}
+
+// A marker is a line of its own, so that prose about the markers -- the note at
+// the head of runtime/schemac.h, for one -- is not mistaken for one.
+static const char *at_line_start(const char *src, const char *p, const char *lit)
+{
+    for (; (p = strstr(p, lit)); p++)
+        if (p == src || p[-1] == '\n') return p;
+    return NULL;
+}
+
+// Collects one source's optional blocks, appending to opts.
+static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
+{
+    static const char open[] = "//#opt ";
+    enum { OPEN = sizeof open - 1 };
+
+    for (const char *p = src; (p = at_line_start(src, p, open)); ) {
+        if (n == MAX_OPT) die("runtime: more than %d optional blocks", MAX_OPT);
+        const char *name = p + OPEN;
+        const char *nl   = line_end(name);
+        Opt *o = &opts[n++];
+        o->mark = p;
+        o->sym  = (Str){(char *)name, (nl > name && nl[-1] == '\n' ? nl - 1 : nl) - name};
+        o->beg  = nl;
+        o->end  = at_line_start(src, nl, "//#end");
+        // die() is plain printf, so a Str goes out the long way.
+        if (!o->end)
+            die("runtime: //#opt %.*s has no //#end", (int)o->sym.n, o->sym.p);
+        o->after = line_end(o->end);
+        o->want  = false;
+        p = o->after;
+    }
+    return n;
+}
+
+// Which blocks this schema reaches, from the generated code outwards.
+static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code, Str lower,
+                         const char *const *srcs, int32_t n_src)
+{
+    // The seed is the generated code and every part of the runtime that is not
+    // itself optional: enc_i64 is always emitted and calls enc_u64, so that
+    // call counts even though no generated line names it.
+    Sb fixed = sb_new(a);
+    for (int32_t k = 0; k < n_src; k++)
+        for (const char *p = srcs[k]; *p;) {
+            const Opt *o = NULL;
+            for (int32_t i = 0; i < n; i++) if (opts[i].mark == p) o = &opts[i];
+            if (o) { p = o->after; continue; }
+            sb_ch(&fixed, *p++);
+        }
+    Str always = sb_done(&fixed, a);
+
+    for (int32_t i = 0; i < n; i++) {
+        // schemac_f64 is mcp_f64 by the time the generated code calls it; the
+        // runtime still spells it its own way.
+        Str want = str_cat(a, lower, str_cut(opts[i].sym, S("schemac").n));
+        opts[i].want = find(code.p, code.p + code.n, want) ||
+                       find(always.p, always.p + always.n, opts[i].sym);
+    }
+    for (bool again = true; again; ) {
+        again = false;
+        for (int32_t i = 0; i < n; i++) {
+            if (!opts[i].want) continue;
+            for (int32_t j = 0; j < n; j++)
+                if (!opts[j].want && find(opts[i].beg, opts[i].end, opts[j].sym))
+                    opts[j].want = again = true;
+        }
+    }
+}
+
 // Rewrites the runtime's own prefix to this schema's. Doing it by token keeps
 // one copy of the runtime rather than a generated one that nothing can test.
 static void emit_runtime(Sb *b, const char *src, Str prefix, Str lower,
-                         Str screaming)
+                         Str screaming, const Opt *opts, int32_t n_opt)
 {
     static const char own[] = "schemac";
     enum { OWN = sizeof own - 1 };
@@ -48,7 +175,18 @@ static void emit_runtime(Sb *b, const char *src, Str prefix, Str lower,
     enum { INCLUDE = sizeof include - 1 };
 
     for (const char *p = src; *p;) {
-        if (strncmp(p, include, INCLUDE) == 0)      { while (*p && *p != '\n') p++; }
+        // The marker lines never reach the header: a kept block arrives as
+        // ordinary text, and a dropped one leaves no hole where it was.
+        const char *jump = NULL;
+        for (int32_t i = 0; i < n_opt; i++) {
+            if (opts[i].mark == p) jump = opts[i].want ? opts[i].beg : opts[i].after;
+            if (opts[i].end  == p) jump = opts[i].after;
+        }
+        if (jump) { p = jump; continue; }
+        // A `//#` line is a note to whoever maintains the runtime, the markers
+        // among them, and is no business of the header's reader.
+        if (strncmp(p, "//#", 3) == 0)              { p = line_end(p); }
+        else if (strncmp(p, include, INCLUDE) == 0) { while (*p && *p != '\n') p++; }
         else if (strncmp(p, "SCHEMAC", OWN) == 0)   { sb_str(b, screaming); p += OWN; }
         else if (strncmp(p, "Schemac", OWN) == 0)   { sb_str(b, prefix);    p += OWN; }
         else if (strncmp(p, own, OWN) == 0)         { sb_str(b, lower);     p += OWN; }
@@ -702,6 +840,20 @@ Str emit_header(Ir *ir, Arena *a)
     };
     Str lower = schemac_snake(a, ir->prefix);
 
+    // The decoders and encoders are built first, though they go last: which of
+    // the runtime this schema reaches is read off their text, below.
+    Sb gen = sb_new(a);
+    emit_decoders(ir, a, &gen, lower, e.screaming);
+    emit_encoders(ir, a, &gen, lower, e.screaming);
+    Str code = sb_done(&gen, a);
+
+    // Then which of the runtime's optional parts that code reaches.
+    Opt     opts[MAX_OPT];
+    int32_t n_opt = runtime_opts(runtime_h, opts, 0);
+    n_opt = runtime_opts(runtime_c, opts, n_opt);
+    const char *srcs[] = {runtime_h, runtime_c};
+    runtime_keep(a, opts, n_opt, code, lower, srcs, 2);
+
     // argv reaches the block comment below, and a path can hold anything.
     Sb cmd = sb_new(a);
     schemac_comment(&cmd, ir->command);
@@ -762,7 +914,7 @@ Str emit_header(Ir *ir, Arena *a)
     // Only the spans and the arena's name, which the schema's own types and
     // entry points are spelled in terms of. The rest of the runtime is declared
     // below them: a reader opens this for the types.
-    emit_runtime(&e.b, values_h, e.prefix, lower, e.screaming);
+    emit_runtime(&e.b, values_h, e.prefix, lower, e.screaming, opts, 0);
     sb_ch(&e.b, '\n');
 
     emit_banner(&e, "types");
@@ -814,7 +966,7 @@ Str emit_header(Ir *ir, Arena *a)
     // the decoder and encoder state, and the primitives the implementation
     // calls. None of it is needed to read the types or to call an entry point.
     sb_ch(&e.b, '\n');
-    emit_runtime(&e.b, runtime_h, e.prefix, lower, e.screaming);
+    emit_runtime(&e.b, runtime_h, e.prefix, lower, e.screaming, opts, n_opt);
 
     // The encoders' own hook, separate from the decoders'. The two report
     // different things: a decode failure is about bytes a peer sent and points
@@ -840,7 +992,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n#ifndef %S_DEFAULTS_DECLARED\n"
                  "#define %S_DEFAULTS_DECLARED\n",
            e.screaming, e.screaming, e.screaming);
-    emit_runtime(&e.b, defaults_h, e.prefix, lower, e.screaming);
+    emit_runtime(&e.b, defaults_h, e.prefix, lower, e.screaming, opts, 0);
     sb_cstr(&e.b, "#endif\n#endif\n\n");
 
     // STB style: one header, with the implementation behind a macro that
@@ -848,14 +1000,13 @@ Str emit_header(Ir *ir, Arena *a)
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n#ifndef %S_IMPLEMENTED\n"
                  "#define %S_IMPLEMENTED\n\n",
            e.screaming, e.screaming, e.screaming);
-    emit_runtime(&e.b, runtime_c, e.prefix, lower, e.screaming);
+    emit_runtime(&e.b, runtime_c, e.prefix, lower, e.screaming, opts, n_opt);
     sb_ch(&e.b, '\n');
     sb_fmt(&e.b, "#ifdef %S_DEFAULTS\n", e.screaming);
-    emit_runtime(&e.b, defaults_c, e.prefix, lower, e.screaming);
+    emit_runtime(&e.b, defaults_c, e.prefix, lower, e.screaming, opts, 0);
     sb_cstr(&e.b, "#endif\n\n");
 
-    emit_decoders(ir, a, &e.b, lower, e.screaming);
-    emit_encoders(ir, a, &e.b, lower, e.screaming);
+    sb_str(&e.b, code);
     // Nothing below needs these, and a caller should not inherit them.
     sb_fmt(&e.b, "\n#undef %S__API\n#undef %S__NEW\n#undef %S__ONES\n"
                  "#undef %S__HIGHS\n#undef %S__POW10_EXACT_MAX\n"

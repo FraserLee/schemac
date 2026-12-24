@@ -4,6 +4,14 @@
 //
 // Nothing here allocates: the caller owns the input buffer, which is rewritten
 // in place, and two bump arenas.
+//#
+//# A region between an opt marker and an end marker below reaches a generated
+//# header only if that header names the symbol the marker names -- see the
+//# runtime section of src/emit.c. Put whatever only that function uses inside
+//# its block, and keep mentions of a block's symbol out of unconditional text,
+//# comments included, or the block is never pruned. Getting it wrong is loud: a
+//# missing symbol does not compile, and the gallery and the corpus compile
+//# thousands of headers. Lines like this one stay here and are not emitted.
 #ifndef SCHEMAC_RUNTIME_H
 #define SCHEMAC_RUNTIME_H
 
@@ -145,7 +153,7 @@ struct Schemac__Dec {
 
     // Nesting of the kept regions the cursor is inside. Non-zero means the
     // input must survive exactly as it arrived, so the decoders that would
-    // otherwise rewrite it write somewhere else instead. See schemac_keep.
+    // otherwise rewrite it write somewhere else instead.
     uint32_t               keep_depth;
 };
 
@@ -186,19 +194,31 @@ static inline void schemac_byte(struct Schemac__Dec *d, char c)
 // quote. Every escape shrinks, so the writer never overtakes the reader.
 SCHEMAC__API struct SchemacStr   schemac_str  (struct Schemac__Dec *d);
 SCHEMAC__API int64_t             schemac_i64  (struct Schemac__Dec *d);
+//#opt schemac_u64
 SCHEMAC__API uint64_t            schemac_u64  (struct Schemac__Dec *d);
+//#end
+//#opt schemac_f64
 // Bit-exact when the mantissa fits in 2^53 -- any 15 digits -- and the
 // exponent is within +/-22. Outside that it is within a few ulp: above 2^53
 // the mantissa rounds once on the way to a double and again when scaled.
 // Correct rounding everywhere would mean a 128-bit power table.
 SCHEMAC__API double              schemac_f64  (struct Schemac__Dec *d);
+//#end
+//#opt schemac_bool
 SCHEMAC__API int                 schemac_bool (struct Schemac__Dec *d);
+//#end
+//#opt schemac_null
 SCHEMAC__API void                schemac_null (struct Schemac__Dec *d);
+//#end
+//#opt schemac_bytes
 // base64, decoded in place: four characters become three bytes, so it fits.
 SCHEMAC__API struct SchemacBytes schemac_bytes(struct Schemac__Dec *d);
+//#end
+//#opt schemac_raw
 // The next value's bytes, verbatim and unparsed. Nothing inside is rewritten,
 // so the span stays re-encodable.
 SCHEMAC__API struct SchemacRaw   schemac_raw  (struct Schemac__Dec *d);
+//#end
 SCHEMAC__API void                schemac_skip (struct Schemac__Dec *d);
 
 // An object key. Not NUL-terminated and not rewritten in place: a key inside a
@@ -207,12 +227,6 @@ SCHEMAC__API void                schemac_skip (struct Schemac__Dec *d);
 // scratch instead, so comparisons stay correct either way.
 SCHEMAC__API struct SchemacStr   schemac_key  (struct Schemac__Dec *d);
 
-// Walks the keys of the object at the cursor without writing anything and
-// without moving it, so a union can decide which branch it is holding before
-// decoding into that branch directly.
-//
-// schemac_peek_tag leaves the cursor alone and returns the string value found at
-// `key`; schemac_peek_keys returns a bit per key in `keys` that is present.
 // A saved position. Restoring one makes everything in between invisible to the
 // walk that follows, which is how a value can be looked at twice.
 struct Schemac__Mark { char *p; uint32_t count_at; };
@@ -229,6 +243,7 @@ static inline void schemac_release(struct Schemac__Dec *d,
     d->count_at = m.count_at;
 }
 
+//#opt schemac_keep
 // The bytes of the object at the cursor, for an open object to echo back the
 // members the schema did not declare. The cursor does not move: the object is
 // decoded as usual afterwards, and the span is the input itself rather than a
@@ -240,6 +255,7 @@ static inline void schemac_release(struct Schemac__Dec *d,
 // skipped, and skipping writes nothing -- so what that copies is a handful of
 // member values rather than the object.
 SCHEMAC__API struct SchemacRaw schemac_keep(struct Schemac__Dec *d);
+//#end
 
 static inline void schemac_keep_end(struct Schemac__Dec *d)
 {
@@ -263,12 +279,21 @@ static inline const char *schemac_key_cstr(struct Schemac__Dec *d,
     return copy;
 }
 
+//#opt schemac_peek_tag
+// Reads the string at `key` in the object at the cursor without writing
+// anything and without moving it, so a union can decide which branch it is
+// holding before decoding into that branch directly.
 SCHEMAC__API struct SchemacStr schemac_peek_tag(struct Schemac__Dec *d,
                                                 const char *key,
                                                 uint32_t key_n);
+//#end
+//#opt schemac_peek_keys
+// The same walk, for a union told apart by which keys are present rather than
+// by a tag's value: a bit per key in `keys`.
 SCHEMAC__API uint64_t schemac_peek_keys(struct Schemac__Dec *d,
                                         const char *const *keys,
                                         const uint32_t *lens, uint32_t n);
+//#end
 
 // True when the next value is literally `null`, having consumed it if so.
 static inline int schemac_is_null(struct Schemac__Dec *d)
@@ -332,10 +357,16 @@ SCHEMAC__API void schemac_enc_cstr(struct Schemac__Enc *e, const char *s);
 SCHEMAC__API void schemac_enc_chars(struct Schemac__Enc *e, const char *s,
                                     size_t n);
 SCHEMAC__API void schemac_enc_i64(struct Schemac__Enc *e, int64_t v);
+//#opt schemac_enc_u64
 SCHEMAC__API void schemac_enc_u64(struct Schemac__Enc *e, uint64_t v);
+//#end
+//#opt schemac_enc_f64
 SCHEMAC__API void schemac_enc_f64(struct Schemac__Enc *e, double v);
+//#end
+//#opt schemac_enc_bytes
 SCHEMAC__API void schemac_enc_bytes(struct Schemac__Enc *e,
                                     struct SchemacBytes b);
+//#end
 // Splices an undecoded span. Insignificant whitespace is dropped on the way so
 // that a span carrying newlines cannot break a line-delimited transport.
 //

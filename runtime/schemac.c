@@ -674,6 +674,7 @@ SCHEMAC__API int64_t schemac_i64(struct Schemac__Dec *d)
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
+//#opt schemac_u64
 SCHEMAC__API uint64_t schemac_u64(struct Schemac__Dec *d)
 {
     schemac_ws(d);
@@ -698,7 +699,9 @@ SCHEMAC__API uint64_t schemac_u64(struct Schemac__Dec *d)
 #endif
     return u;
 }
+//#end
 
+//#opt schemac_f64
 // Powers of ten that a double holds exactly. Within this range a single
 // multiply or divide is correctly rounded, so the result is bit-exact.
 static const double schemac__pow10_exact[] = {
@@ -813,7 +816,9 @@ SCHEMAC__API double schemac_f64(struct Schemac__Dec *d)
     }
     return neg ? -v : v;
 }
+//#end
 
+//#opt schemac_bool
 SCHEMAC__API int schemac_bool(struct Schemac__Dec *d)
 {
     schemac_ws(d);
@@ -828,7 +833,9 @@ SCHEMAC__API int schemac_bool(struct Schemac__Dec *d)
     d->p += 5;
     return 0;
 }
+//#end
 
+//#opt schemac_null
 SCHEMAC__API void schemac_null(struct Schemac__Dec *d)
 {
     schemac_ws(d);
@@ -838,6 +845,7 @@ SCHEMAC__API void schemac_null(struct Schemac__Dec *d)
 #endif
     d->p += 4;
 }
+//#end
 
 // --- spans -------------------------------------------------------------------
 
@@ -909,6 +917,7 @@ SCHEMAC__API struct SchemacStr schemac_key(struct Schemac__Dec *d)
     return schemac_str(&tmp);
 }
 
+//#opt schemac_peek_tag
 SCHEMAC__API struct SchemacStr schemac_peek_tag(struct Schemac__Dec *d,
                                                 const char *key, uint32_t key_n)
 {
@@ -940,7 +949,9 @@ SCHEMAC__API struct SchemacStr schemac_peek_tag(struct Schemac__Dec *d,
     schemac_release(d, m);
     return found;
 }
+//#end
 
+//#opt schemac_peek_keys
 SCHEMAC__API uint64_t schemac_peek_keys(struct Schemac__Dec *d,
                                         const char *const *keys,
                                         const uint32_t *lens, uint32_t n_keys)
@@ -974,7 +985,9 @@ SCHEMAC__API uint64_t schemac_peek_keys(struct Schemac__Dec *d,
     schemac_release(d, m);
     return seen;
 }
+//#end
 
+//#opt schemac_raw
 SCHEMAC__API struct SchemacRaw schemac_raw(struct Schemac__Dec *d)
 {
     schemac_ws(d);
@@ -982,7 +995,9 @@ SCHEMAC__API struct SchemacRaw schemac_raw(struct Schemac__Dec *d)
     schemac_skip(d);
     return (struct SchemacRaw){start, (uint32_t)(d->p - start)};
 }
+//#end
 
+//#opt schemac_keep
 SCHEMAC__API struct SchemacRaw schemac_keep(struct Schemac__Dec *d)
 {
     struct Schemac__Mark here = schemac_mark(d);
@@ -991,7 +1006,9 @@ SCHEMAC__API struct SchemacRaw schemac_keep(struct Schemac__Dec *d)
     d->keep_depth++;
     return r;
 }
+//#end
 
+//#opt schemac_bytes
 // --- base64 ------------------------------------------------------------------
 
 SCHEMAC__API struct SchemacBytes schemac_bytes(struct Schemac__Dec *d)
@@ -1040,6 +1057,7 @@ SCHEMAC__API struct SchemacBytes schemac_bytes(struct Schemac__Dec *d)
     schemac_byte(d, '"');
     return (struct SchemacBytes){start, (uint32_t)(w - start)};
 }
+//#end
 
 // --- encoding ----------------------------------------------------------------
 
@@ -1204,6 +1222,7 @@ SCHEMAC__API void schemac_enc_cstr(struct Schemac__Enc *e, const char *s)
     schemac_putc(e, '"');
 }
 
+//#opt schemac_enc_u64
 SCHEMAC__API void schemac_enc_u64(struct Schemac__Enc *e, uint64_t v)
 {
     char  tmp[20];
@@ -1214,6 +1233,7 @@ SCHEMAC__API void schemac_enc_u64(struct Schemac__Enc *e, uint64_t v)
     } while (v);
     schemac_put(e, p, (size_t)(end - p));
 }
+//#end
 
 SCHEMAC__API void schemac_enc_i64(struct Schemac__Enc *e, int64_t v)
 {
@@ -1224,6 +1244,7 @@ SCHEMAC__API void schemac_enc_i64(struct Schemac__Enc *e, int64_t v)
     else       { schemac_enc_u64(e, (uint64_t)v); }
 }
 
+//#opt schemac_enc_f64
 SCHEMAC__API void schemac_enc_f64(struct Schemac__Enc *e, double v)
 {
     // JSON has no infinity or NaN, and decoding can produce one: 1e400 is
@@ -1266,7 +1287,9 @@ SCHEMAC__API void schemac_enc_f64(struct Schemac__Enc *e, double v)
     schemac_putc(e, 'e');
     schemac_enc_i64(e, exp);
 }
+//#end
 
+//#opt schemac_enc_bytes
 SCHEMAC__API void schemac_enc_bytes(struct Schemac__Enc *e, struct SchemacBytes b)
 {
     static const char b64[] =
@@ -1290,6 +1313,7 @@ SCHEMAC__API void schemac_enc_bytes(struct Schemac__Enc *e, struct SchemacBytes 
     }
     schemac_putc(e, '"');
 }
+//#end
 
 #if SCHEMAC_VALIDATE
 // Structural check for a span nobody decoded. It needs no counts and has no
