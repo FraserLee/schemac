@@ -22,7 +22,7 @@ What it generates
 -----------------
 
 schemas/examples/shape.json, beside what it generates verbatim; `make gallery`
-builds all ten in schemas/examples/, one per feature:
+builds every schema there, one per feature:
 
     "geometry": {
         "anyOf": [
