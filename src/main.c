@@ -67,6 +67,7 @@ static void survey(const Json *v, Stats *st, int depth)
 int main(int argc, char **argv)
 {
     const char *path    = nullptr;
+    const char *outdir  = ".";
     const char *prefix  = "Jshg";
     bool        stats   = false;
     bool        dump_ir = false;
@@ -78,6 +79,7 @@ int main(int argc, char **argv)
         else if (str_eq(arg, S("--dump-ir")))          dump_ir = true;
         else if (str_eq(arg, S("--null-as-absent")))   opts.null_as_absent = true;
         else if (str_eq(arg, S("-p")) && i + 1 < argc) prefix = argv[++i];
+        else if (str_eq(arg, S("-o")) && i + 1 < argc) outdir = argv[++i];
         else if (str_eq(arg, S("-h")) || str_eq(arg, S("--help"))) usage();
         else if (arg.n && arg.p[0] == '-') die("unknown option %s", argv[i]);
         else if (path) die("more than one schema given");
@@ -116,7 +118,18 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    Str header = emit_header(&ir, &a);
-    fwrite(header.p, 1, (size_t)header.n, stdout);
+    // <prefix>.h and <prefix>.c, in the output directory.
+    Str lower = jshg_snake(&a, ir.prefix);
+    for (int part = 0; part < 2; part++) {
+        Str  text = part ? emit_source(&ir, &a) : emit_header(&ir, &a);
+        char name[256];
+        snprintf(name, sizeof name, "%s/%.*s.%c", outdir, (int)lower.n, lower.p,
+                 part ? 'c' : 'h');
+        FILE *f = fopen(name, "wb");
+        if (!f) die("cannot write %s", name);
+        fwrite(text.p, 1, (size_t)text.n, f);
+        fclose(f);
+        fprintf(stderr, "wrote %s (%td bytes)\n", name, text.n);
+    }
     return 0;
 }

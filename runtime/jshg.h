@@ -141,6 +141,22 @@ JshgBytes jshg_bytes (JshgDec *d);
 JshgRaw   jshg_raw   (JshgDec *d);
 void      jshg_skip  (JshgDec *d);
 
+// An object key. Not NUL-terminated and not rewritten in place: a key inside a
+// region that may be handed back raw must survive untouched. A key containing
+// an escape -- legal, and essentially unseen in practice -- is unescaped into
+// scratch instead, so comparisons stay correct either way.
+JshgStr   jshg_key   (JshgDec *d);
+
+// Walks the keys of the object at the cursor without writing anything and
+// without moving it, so a union can decide which branch it is holding before
+// decoding into that branch directly.
+//
+// jshg_peek_tag leaves the cursor alone and returns the string value found at
+// `key`; jshg_peek_keys returns a bit per key in `keys` that is present.
+JshgStr   jshg_peek_tag  (JshgDec *d, const char *key, uint32_t key_n);
+uint64_t  jshg_peek_keys (JshgDec *d, const char *const *keys,
+                          const uint32_t *lens, uint32_t n);
+
 // True when the next value is literally `null`, having consumed it if so.
 static inline int jshg_is_null(JshgDec *d)
 {

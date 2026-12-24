@@ -214,6 +214,10 @@ static bool wants_name(const Type *t)
     // is named too and its members are qualified by that name.
     if (t->kind == T_UNION || t->kind == T_ENUM) return true;
     if (t->kind != T_STRUCT) return false;
+    // Optional fields need a presence mask, and its bits need names, which an
+    // anonymous struct has no way to qualify.
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (!t->st.fields[i].required) return true;
     if (t->uses >= HOIST_USES_ALWAYS) return true;
     return t->uses >= 2 && t->st.n >= HOIST_MIN_FIELDS;
 }

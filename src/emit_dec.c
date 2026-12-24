@@ -1,0 +1,477 @@
+// Emits the decoders. One function per named type; unnamed types are decoded
+// inline at their single use site, since an anonymous struct cannot be a
+// parameter.
+#include "emit.h"
+
+#include <string.h>
+
+typedef struct {
+    Ir    *ir;
+    Arena *a;
+    Sb    *b;
+    Str    prefix, lower, screaming;
+} D;
+
+static void decode_into(D *d, TypeId id, Str lv, const char *ind);
+
+// --- helpers -----------------------------------------------------------------
+
+static Str fmt(D *d, const char *f, Str x, Str y)
+{
+    Sb b = sb_new(d->a);
+    for (const char *p = f; *p; p++) {
+        if (*p == '$')      sb_str(&b, x);
+        else if (*p == '@') sb_str(&b, y);
+        else                sb_ch(&b, *p);
+    }
+    return sb_done(&b, d->a);
+}
+
+static Str dec_fn(D *d, TypeId id)
+{
+    Type *t = ir_at(d->ir, id);
+    return fmt(d, "$_dec_@", d->lower, jshg_bare(d->ir, t->name));
+}
+
+// --- scalars -----------------------------------------------------------------
+
+static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
+{
+    Type *t = ir_at(d->ir, id);
+    switch (t->kind) {
+    case T_BOOL:
+        sb_fmt(d->b, "%s%S = %S_bool(d);\n", ind, lv, d->lower);
+        return;
+    case T_INT:
+        sb_fmt(d->b, "%s%S = (", ind, lv);
+        jshg_emit_ref(d->ir, d->b, id, d->prefix, ind);
+        sb_fmt(d->b, ")%S_%s(d);\n", d->lower,
+               (t->num.repr == NUM_U32 || t->num.repr == NUM_U64) ? "u64" : "i64");
+        return;
+    case T_NUM:
+        sb_fmt(d->b, "%s%S = (", ind, lv);
+        jshg_emit_ref(d->ir, d->b, id, d->prefix, ind);
+        sb_fmt(d->b, ")%S_f64(d);\n", d->lower);
+        return;
+    case T_STR:
+        sb_fmt(d->b, "%s%S = %S_str(d);\n", ind, lv, d->lower);
+        return;
+    case T_BYTES:
+        sb_fmt(d->b, "%s%S = %S_bytes(d);\n", ind, lv, d->lower);
+        return;
+    case T_RAW:
+        sb_fmt(d->b, "%s%S = %S_raw(d);\n", ind, lv, d->lower);
+        return;
+    default:
+        die("not a scalar");
+    }
+}
+
+static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
+{
+    Type *t  = ir_at(d->ir, id);
+    Str   up = jshg_screaming(d->a, jshg_bare(d->ir, t->name));
+
+    sb_fmt(d->b, "%s{\n%s    %SStr s = %S_str(d);\n", ind, ind, d->prefix, d->lower);
+    // Enum members are schema constants, so the same length-then-byte dispatch
+    // that matches object keys matches these.
+    for (int32_t i = 0; i < t->en.n; i++) {
+        Str v = t->en.values[i];
+        sb_fmt(d->b, "%s    %sif (s.n == %d && memcmp(s.p, \"%S\", %d) == 0)"
+                     " %S = %S_%S_%S;\n",
+               ind, i ? "else " : "", (int)v.n, v, (int)v.n, lv,
+               d->screaming, up, t->en.names[i]);
+    }
+    sb_fmt(d->b, "%s    else %S_FAIL(s.p, %S_ERR_ENUM);\n%s}\n",
+           ind, d->screaming, d->screaming, ind);
+}
+
+// --- containers --------------------------------------------------------------
+
+static void decode_array(D *d, TypeId id, Str lv, const char *ind)
+{
+    Type *t    = ir_at(d->ir, id);
+    Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
+
+    sb_fmt(d->b, "%s{\n%s    uint32_t n = %S_count(d);\n", ind, ind, d->lower);
+    sb_fmt(d->b, "%s    %S.n = n;\n", ind, lv);
+    sb_fmt(d->b, "%s    %S.v = n ? %S_NEW(d->perm, ", ind, lv, d->screaming);
+    if (jshg_indirect(d->ir, t->arr.elem)) {
+        Type *e = ir_at(d->ir, t->arr.elem);
+        sb_fmt(d->b, "%S *", e->name);
+    } else {
+        jshg_emit_ref(d->ir, d->b, t->arr.elem, d->prefix, deep.p);
+    }
+    sb_cstr(d->b, ", n) : NULL;\n");
+    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '[');\n", ind, d->lower, d->lower);
+    sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
+
+    decode_into(d, t->arr.elem, fmt(d, "$.v[i]", lv, (Str){0}), fmt(d, "$        ", str_from(ind), (Str){0}).p);
+
+    sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s        if (i + 1 < n) %S_byte(d, ',');\n", ind, d->lower);
+    sb_fmt(d->b, "%s    }\n", ind);
+    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, ']');\n%s}\n",
+           ind, d->lower, d->lower, ind);
+}
+
+static void decode_map(D *d, TypeId id, Str lv, const char *ind)
+{
+    Type *t = ir_at(d->ir, id);
+
+    sb_fmt(d->b, "%s{\n%s    uint32_t n = %S_count(d);\n", ind, ind, d->lower);
+    sb_fmt(d->b, "%s    %S.n = n;\n", ind, lv);
+    sb_fmt(d->b, "%s    %S.v = n ? %S_NEW(d->perm, typeof(*%S.v), n) : NULL;\n",
+           ind, lv, d->screaming, lv);
+    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '{');\n", ind, d->lower, d->lower);
+    sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
+    sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s        %S.v[i].k = %S_str(d);\n", ind, lv, d->lower);
+    sb_fmt(d->b, "%s        %S_ws(d); %S_byte(d, ':');\n", ind, d->lower, d->lower);
+
+    decode_into(d, t->map.val, fmt(d, "$.v[i].v", lv, (Str){0}), fmt(d, "$        ", str_from(ind), (Str){0}).p);
+
+    sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s        if (i + 1 < n) %S_byte(d, ',');\n", ind, d->lower);
+    sb_fmt(d->b, "%s    }\n", ind);
+    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '}');\n%s}\n",
+           ind, d->lower, d->lower, ind);
+}
+
+// --- objects -----------------------------------------------------------------
+
+// Dispatches on key length, then on the one byte that settles the ties -- which
+// across the MCP draft is every object, with no comparison of the key itself
+// needed when validation is off.
+static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
+{
+    Type *t  = ir_at(d->ir, id);
+    Str   up = t->name.n ? jshg_screaming(d->a, jshg_bare(d->ir, t->name)) : (Str){0};
+    Str   deeper = fmt(d, "$            ", str_from(ind), (Str){0});
+
+    sb_fmt(d->b, "%s{\n%s    uint32_t n = %S_count(d);\n", ind, ind, d->lower);
+    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '{');\n", ind, d->lower, d->lower);
+    sb_fmt(d->b, "%s    for (uint32_t i = 0; i < n; i++) {\n", ind);
+    sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s        %SStr k = %S_key(d);\n", ind, d->prefix, d->lower);
+    sb_fmt(d->b, "%s        %S_ws(d); %S_byte(d, ':');\n", ind, d->lower, d->lower);
+
+    // Group the fields by key length so the switch has one arm per length.
+    sb_fmt(d->b, "%s        switch (k.n) {\n", ind);
+    bool *emitted = New(d->a, bool, t->st.n ? t->st.n : 1);
+    for (int32_t i = 0; i < t->st.n; i++) {
+        if (emitted[i]) continue;
+        ptrdiff_t len = t->st.fields[i].json.n;
+        sb_fmt(d->b, "%s        case %d:\n", ind, (int)len);
+
+        for (int32_t j = i; j < t->st.n; j++) {
+            Field *f = &t->st.fields[j];
+            if (f->json.n != len) continue;
+            emitted[j] = true;
+
+            const char *lead = "";
+            if (t->st.key_byte >= 0) {
+                sb_fmt(d->b, "%s            if (k.p[%d] == '%c') {\n",
+                       ind, (int)t->st.key_byte, f->json.p[t->st.key_byte]);
+                lead = "    ";
+            } else if (t->st.key_byte == -2) {
+                sb_fmt(d->b, "%s            if (memcmp(k.p, \"%S\", %d) == 0) {\n",
+                       ind, f->json, (int)len);
+                lead = "    ";
+            } else {
+                sb_fmt(d->b, "%s            {\n", ind);
+                lead = "    ";
+            }
+            (void)lead;
+
+            Str   target = fmt(d, "$.@", lv, f->cname);
+            Str   field_ind = fmt(d, "$                ", str_from(ind), (Str){0});
+
+            if (f->nullable && !f->required) {
+                sb_fmt(d->b, "%s                if (%S_is_null(d)) {\n",
+                       ind, d->lower);
+                sb_fmt(d->b, "%s                    %S.present |= %S_%S_NULL_%S;\n",
+                       ind, lv, d->screaming, up, jshg_screaming(d->a, f->cname));
+                sb_fmt(d->b, "%s                } else {\n", ind);
+                decode_into(d, f->type, target,
+                            fmt(d, "$                    ", str_from(ind), (Str){0}).p);
+                sb_fmt(d->b, "%s                }\n", ind);
+            } else if (f->nullable) {
+                sb_fmt(d->b, "%s                if (!%S_is_null(d))\n", ind, d->lower);
+                decode_into(d, f->type, target, deeper.p);
+            } else {
+                decode_into(d, f->type, target, field_ind.p);
+            }
+
+            if (!f->required)
+                sb_fmt(d->b, "%s                %S.present |= %S_%S_HAS_%S;\n",
+                       ind, lv, d->screaming, up, jshg_screaming(d->a, f->cname));
+            sb_fmt(d->b, "%s                break;\n", ind);
+            sb_fmt(d->b, "%s            }\n", ind);
+        }
+        // A key of the right length that matched no field.
+        sb_fmt(d->b, "%s            goto unknown_%d;\n", ind, (int)id);
+    }
+    sb_fmt(d->b, "%s        default: goto unknown_%d;\n", ind, (int)id);
+    sb_fmt(d->b, "%s        unknown_%d:\n", ind, (int)id);
+
+    // An unknown key is skipped, not rejected: omitting additionalProperties is
+    // the norm rather than a statement about what may appear.
+    if (t->st.extra != NO_TYPE) {
+        sb_fmt(d->b, "%s            /* additionalProperties are collected"
+                     " separately */\n", ind);
+        sb_fmt(d->b, "%s            %S_skip(d);\n", ind, d->lower);
+    } else if (t->st.closed) {
+        sb_fmt(d->b, "%s#if %S_VALIDATE\n"
+                     "%s            %S_FAIL(k.p, %S_ERR_UNKNOWN);\n"
+                     "%s#endif\n",
+               ind, d->screaming, ind, d->screaming, d->screaming, ind);
+        sb_fmt(d->b, "%s            %S_skip(d);\n", ind, d->lower);
+    } else {
+        sb_fmt(d->b, "%s            %S_skip(d);\n", ind, d->lower);
+    }
+    sb_fmt(d->b, "%s            break;\n%s        }\n", ind, ind);
+
+    sb_fmt(d->b, "%s        %S_ws(d);\n", ind, d->lower);
+    sb_fmt(d->b, "%s        if (i + 1 < n) %S_byte(d, ',');\n", ind, d->lower);
+    sb_fmt(d->b, "%s    }\n", ind);
+    sb_fmt(d->b, "%s    %S_ws(d); %S_byte(d, '}');\n", ind, d->lower, d->lower);
+
+    // Required members are checked once, at the close, from the same mask the
+    // optional ones set.
+    int32_t required = 0;
+    for (int32_t i = 0; i < t->st.n; i++) required += t->st.fields[i].required;
+    if (required && up.n) {
+        sb_fmt(d->b, "%s#if %S_VALIDATE\n", ind, d->screaming);
+        sb_fmt(d->b, "%s    /* required: ", ind);
+        for (int32_t i = 0; i < t->st.n; i++)
+            if (t->st.fields[i].required) sb_fmt(d->b, "%S ", t->st.fields[i].json);
+        sb_cstr(d->b, "*/\n");
+        sb_fmt(d->b, "%s#endif\n", ind);
+    }
+    sb_fmt(d->b, "%s}\n", ind);
+}
+
+// --- unions ------------------------------------------------------------------
+
+// Emits the case labels for the tokens a branch can open with.
+static void token_cases(D *d, unsigned tk, const char *ind)
+{
+    if (tk & (1u << 0)) sb_fmt(d->b, "%scase '{':\n", ind);
+    if (tk & (1u << 1)) sb_fmt(d->b, "%scase '[':\n", ind);
+    if (tk & (1u << 2)) sb_fmt(d->b, "%scase '\"':\n", ind);
+    if (tk & (1u << 3)) {
+        sb_fmt(d->b, "%scase '-':\n", ind);
+        for (char c = '0'; c <= '9'; c++) sb_fmt(d->b, "%scase '%c':\n", ind, c);
+    }
+    if (tk & (1u << 4)) {
+        sb_fmt(d->b, "%scase 't':\n", ind);
+        sb_fmt(d->b, "%scase 'f':\n", ind);
+    }
+}
+
+static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind)
+{
+    Type    *t  = ir_at(d->ir, id);
+    Variant *v  = &t->un.variants[i];
+    Str      up = jshg_screaming(d->a, jshg_bare(d->ir, t->name));
+
+    sb_fmt(d->b, "%s%S.kind = %S_%S_%S;\n", ind, lv, d->screaming, up,
+           jshg_screaming(d->a, v->cname));
+    decode_into(d, v->type, fmt(d, "$.@", lv, jshg_snake(d->a, v->cname)), ind);
+}
+
+// The object branches, once the opening token has ruled out the others.
+static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
+{
+    Type *t    = ir_at(d->ir, id);
+    Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
+
+    // One object branch needs no evidence: the opening token already chose it.
+    int32_t only = -1, n_objs = 0;
+    for (int32_t i = 0; i < t->un.n; i++)
+        if (t->un.variants[i].tokens == (1u << 0)) { only = i; n_objs++; }
+    if (n_objs == 1) { decode_branch(d, id, only, lv, ind); return; }
+
+    if (t->un.disc == DISC_TAG) {
+        sb_fmt(d->b, "%s%SStr tag = %S_peek_tag(d, \"%S\", %d);\n", ind,
+               d->prefix, d->lower, t->un.disc_prop, (int)t->un.disc_prop.n);
+        bool first = true;
+        for (int32_t i = 0; i < t->un.n; i++) {
+            Variant *v = &t->un.variants[i];
+            if (v->tokens != (1u << 0) || v->disc_value.n == 0) continue;
+            sb_fmt(d->b, "%s%sif (tag.n == %d && memcmp(tag.p, \"%S\", %d) == 0) {\n",
+                   ind, first ? "" : "else ", (int)v->disc_value.n, v->disc_value,
+                   (int)v->disc_value.n);
+            decode_branch(d, id, i, lv, deep.p);
+            sb_fmt(d->b, "%s}\n", ind);
+            first = false;
+        }
+        sb_fmt(d->b, "%selse %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind,
+               d->screaming, d->screaming);
+        return;
+    }
+
+    // DISC_KEYS: which keys are present decides the branch.
+    sb_fmt(d->b, "%sstatic const char *const keys[] = {", ind);
+    for (int32_t k = 0; k < t->un.n_keys; k++)
+        sb_fmt(d->b, "%s\"%S\"", k ? ", " : "", t->un.keys[k]);
+    sb_cstr(d->b, "};\n");
+    sb_fmt(d->b, "%sstatic const uint32_t lens[] = {", ind);
+    for (int32_t k = 0; k < t->un.n_keys; k++)
+        sb_fmt(d->b, "%s%d", k ? ", " : "", (int)t->un.keys[k].n);
+    sb_cstr(d->b, "};\n");
+    sb_fmt(d->b, "%suint64_t have = %S_peek_keys(d, keys, lens, %d);\n", ind,
+           d->lower, (int)t->un.n_keys);
+
+    bool first = true;
+    for (int32_t i = 0; i < t->un.n; i++) {
+        Variant *v = &t->un.variants[i];
+        if (v->tokens != (1u << 0)) continue;
+        sb_fmt(d->b, "%s%sif ((have & UINT64_C(%l)) == UINT64_C(%l) &&"
+                     " (have & UINT64_C(%l)) == 0) {\n",
+               ind, first ? "" : "else ", (int64_t)v->need, (int64_t)v->need,
+               (int64_t)v->deny);
+        decode_branch(d, id, i, lv, deep.p);
+        sb_fmt(d->b, "%s}\n", ind);
+        first = false;
+    }
+    sb_fmt(d->b, "%selse %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind,
+           d->screaming, d->screaming);
+}
+
+static void decode_union(D *d, TypeId id, Str lv, const char *ind)
+{
+    Type *t    = ir_at(d->ir, id);
+    Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
+
+    if (t->un.disc == DISC_NONE) {
+        // Nothing separates these branches. The bytes are kept so the caller
+        // can decode them with the per-branch entry point its own context
+        // names, rather than this guessing.
+        sb_fmt(d->b, "%s%S.kind = (%SKind)0;\n", ind, lv, t->name);
+        sb_fmt(d->b, "%s%S.undecided = %S_raw(d);\n", ind, lv, d->lower);
+        return;
+    }
+
+    sb_fmt(d->b, "%s%S_ws(d);\n", ind, d->lower);
+
+    // Branches with a token of their own are picked by it; what remains are the
+    // objects, which need the tag or the key masks to tell them apart.
+    int32_t objs = 0, others = 0;
+    for (int32_t i = 0; i < t->un.n; i++) {
+        if (t->un.variants[i].tokens == (1u << 0)) objs++;
+        else                                       others++;
+    }
+
+    if (others == 0) {
+        sb_fmt(d->b, "%s{\n", ind);
+        decode_object_branches(d, id, lv, deep.p);
+        sb_fmt(d->b, "%s}\n", ind);
+        return;
+    }
+
+    sb_fmt(d->b, "%sswitch (d->p < d->end ? *d->p : 0) {\n", ind);
+    for (int32_t i = 0; i < t->un.n; i++) {
+        Variant *v = &t->un.variants[i];
+        if (v->tokens == (1u << 0)) continue;
+        token_cases(d, v->tokens & ~(unsigned)(1u << 0), ind);
+        sb_fmt(d->b, "%s    {\n", ind);
+        decode_branch(d, id, i, lv, fmt(d, "$        ", str_from(ind), (Str){0}).p);
+        sb_fmt(d->b, "%s    }\n%s    break;\n", ind, ind);
+    }
+    if (objs) {
+        sb_fmt(d->b, "%sdefault: {\n", ind);
+        decode_object_branches(d, id, lv, fmt(d, "$    ", str_from(ind), (Str){0}).p);
+        sb_fmt(d->b, "%s}\n%s    break;\n", ind, ind);
+    } else {
+        sb_fmt(d->b, "%sdefault: %S_FAIL(d->p, %S_ERR_TYPE);\n", ind,
+               d->screaming, d->screaming);
+    }
+    sb_fmt(d->b, "%s}\n", ind);
+}
+
+// --- dispatch ----------------------------------------------------------------
+
+// The statements that decode one value of this type, whatever its name.
+static void decode_body(D *d, TypeId id, Str lv, const char *ind)
+{
+    switch (ir_at(d->ir, id)->kind) {
+    case T_ENUM:   decode_enum(d, id, lv, ind);        return;
+    case T_ARRAY:  decode_array(d, id, lv, ind);       return;
+    case T_MAP:    decode_map(d, id, lv, ind);         return;
+    case T_STRUCT: decode_struct_body(d, id, lv, ind); return;
+    case T_UNION:  decode_union(d, id, lv, ind);       return;
+    default:       decode_scalar(d, id, lv, ind);      return;
+    }
+}
+
+// A named composite has a function of its own; everything else is written out
+// where it is used, since an anonymous struct cannot be a parameter.
+static void decode_into(D *d, TypeId id, Str lv, const char *ind)
+{
+    Type *t = ir_at(d->ir, id);
+
+    // A member whose type closes a cycle is a pointer, so it is allocated here
+    // and decoded through.
+    if (jshg_indirect(d->ir, id)) {
+        sb_fmt(d->b, "%s%S = %S_NEW(d->perm, %S, 1);\n", ind, lv, d->screaming,
+               t->name);
+        lv = fmt(d, "(*$)", lv, (Str){0});
+    }
+
+    if (t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
+                      t->kind == T_MAP || t->kind == T_ARRAY)) {
+        sb_fmt(d->b, "%s%S(d, &%S);\n", ind, dec_fn(d, id), lv);
+        return;
+    }
+    decode_body(d, id, lv, ind);
+}
+
+void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
+{
+    Arena *arena = a;
+    D d = {
+        .ir = ir, .a = a, .b = b,
+        .prefix = ir->prefix, .lower = lower, .screaming = screaming,
+    };
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!t->name.n) continue;
+        if (t->kind != T_STRUCT && t->kind != T_UNION &&
+            t->kind != T_MAP && t->kind != T_ARRAY) continue;
+        sb_fmt(b, "static void %S(%SDec *d, %S *out);\n", dec_fn(&d, id),
+               ir->prefix, t->name);
+    }
+    sb_ch(b, '\n');
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!t->name.n) continue;
+        if (t->kind != T_STRUCT && t->kind != T_UNION &&
+            t->kind != T_MAP && t->kind != T_ARRAY) continue;
+
+        sb_fmt(b, "static void %S(%SDec *d, %S *out)\n{\n", dec_fn(&d, id),
+               ir->prefix, t->name);
+        decode_body(&d, id, S("(*out)"), "    ");
+        sb_cstr(b, "}\n\n");
+    }
+
+    // One public entry per definition. Failure goes through the hook, so there
+    // is no return value to forget to check.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!t->is_def || !t->name.n) continue;
+        if (t->kind != T_STRUCT && t->kind != T_UNION &&
+            t->kind != T_MAP && t->kind != T_ARRAY) continue;
+
+        sb_fmt(b, "void %S_decode_%S(char *buf, size_t n,\n"
+                  "        %SArena *perm, %SArena *scratch, %S *out)\n{\n",
+               lower, jshg_snake(arena, jshg_bare(ir, t->name)),
+               ir->prefix, ir->prefix, t->name);
+        sb_fmt(b, "    %SDec d;\n    %S_dec_init(&d, buf, n, perm, scratch);\n",
+               ir->prefix, lower);
+        sb_fmt(b, "    %S(&d, out);\n}\n\n", dec_fn(&d, id));
+    }
+}

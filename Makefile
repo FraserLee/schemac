@@ -31,14 +31,16 @@ build/test_runtime: tests/test_runtime.c runtime/jshg.c | build
 # real memory bug inside a rejection test reads as a correct rejection.
 check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
 check: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
-check: $(TESTBIN) build/mcp_compiles
-	@for t in $(TESTBIN); do printf '%-28s' "$$t"; ./$$t || exit 1; done
+check: $(TESTBIN) build/mcp_traffic
+	@for t in $(TESTBIN) build/mcp_traffic; do printf '%-28s' "$$t"; ./$$t || exit 1; done
 
-# The generated header has to be valid, warning-free C23 on a real schema.
-build/mcp_compiles: build/jshg schemas/mcp/schema.json
-	./build/jshg -p Mcp schemas/mcp/schema.json > build/mcp.h
-	printf '#include "mcp.h"\nint main(void) { return 0; }\n' > build/mcp_main.c
-	$(CC) $(STD) -Ibuild -o $@ build/mcp_main.c
+# The generated code has to be valid, warning-free C23 on a real schema, and it
+# has to decode real protocol messages.
+build/mcp.c build/mcp.h: build/jshg schemas/mcp/schema.json
+	./build/jshg -p Mcp -o build schemas/mcp/schema.json
+
+build/mcp_traffic: tests/mcp_traffic.c build/mcp.c build/mcp.h
+	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/mcp_traffic.c build/mcp.c
 
 clean:
 	rm -rf build

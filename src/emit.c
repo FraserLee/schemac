@@ -3,6 +3,18 @@
 
 #include <string.h>
 
+// The runtime is kept as ordinary source under runtime/, so that it compiles
+// and is tested standalone, and is pulled in here at compile time rather than
+// being generated.
+static const char runtime_h[] = {
+#embed "../runtime/jshg.h"
+    , 0
+};
+static const char runtime_c[] = {
+#embed "../runtime/jshg.c"
+    , 0
+};
+
 typedef struct {
     Ir   *ir;
     Arena *a;
@@ -12,11 +24,26 @@ typedef struct {
     bool *done;
 } E;
 
+// Rewrites the runtime's own prefix to the schema's: JSHG -> MCP, Jshg -> Mcp,
+// jshg -> mcp. Doing it by token keeps one copy of the runtime rather than a
+// generated one that nothing can test.
+static void emit_runtime(Sb *b, const char *src, Str prefix, Str lower,
+                         Str screaming)
+{
+    for (const char *p = src; *p;) {
+        if (strncmp(p, "JSHG", 4) == 0)      { sb_str(b, screaming); p += 4; }
+        else if (strncmp(p, "Jshg", 4) == 0) { sb_str(b, prefix);    p += 4; }
+        else if (strncmp(p, "jshg", 4) == 0) { sb_str(b, lower);     p += 4; }
+        else if (strncmp(p, "#include \"jshg.h\"", 17) == 0) p += 17;
+        else sb_ch(b, *p++);
+    }
+}
+
 // --- names -------------------------------------------------------------------
 
 // McpTextContent -> MCP_TEXT_CONTENT, breaking on case transitions and on runs
 // of capitals so that JSONRPCRequest comes out as JSONRPC_REQUEST.
-static Str screaming_of(Arena *a, Str s)
+Str jshg_screaming(Arena *a, Str s)
 {
     Sb   b    = sb_new(a);
     bool gap  = false; // an underscore is owed before the next character
@@ -42,20 +69,19 @@ static Str screaming_of(Arena *a, Str s)
     return sb_done(&b, a);
 }
 
-static Str lower_snake_of(Arena *a, Str s)
+Str jshg_snake(Arena *a, Str s)
 {
-    Str up = screaming_of(a, s);
+    Str up = jshg_screaming(a, s);
     for (ptrdiff_t i = 0; i < up.n; i++)
         if (up.p[i] >= 'A' && up.p[i] <= 'Z') up.p[i] = (char)(up.p[i] - 'A' + 'a');
     return up;
 }
 
 // Name without the prefix, for building member and tag names.
-static Str bare(E *e, Str name)
+Str jshg_bare(Ir *ir, Str name)
 {
-    if (name.n > e->prefix.n &&
-        str_eq((Str){name.p, e->prefix.n}, e->prefix))
-        return str_cut(name, e->prefix.n);
+    if (name.n > ir->prefix.n && str_eq((Str){name.p, ir->prefix.n}, ir->prefix))
+        return str_cut(name, ir->prefix.n);
     return name;
 }
 
@@ -98,7 +124,7 @@ static void emit_def(E *e, TypeId id);
 
 // A member whose type closes a cycle is stored as a pointer; otherwise the two
 // definitions would each need the other complete.
-static bool indirect(Ir *ir, TypeId id)
+bool jshg_indirect(Ir *ir, TypeId id)
 {
     Type *t = ir_at(ir, id);
     return t->in_cycle && t->name.n > 0;
@@ -106,6 +132,15 @@ static bool indirect(Ir *ir, TypeId id)
 
 
 // Writes the type of one member, up to but not including its name.
+static void emit_ref(E *e, TypeId id, const char *indent);
+
+void jshg_emit_ref(Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent)
+{
+    E e = {.ir = ir, .b = *b, .prefix = prefix};
+    emit_ref(&e, id, indent ? indent : "");
+    *b = e.b;
+}
+
 static void emit_ref(E *e, TypeId id, const char *indent)
 {
     Type *t = ir_at(e->ir, id);
@@ -121,14 +156,14 @@ static void emit_ref(E *e, TypeId id, const char *indent)
     case T_ARRAY: {
         sb_cstr(&e->b, "struct { ");
         emit_ref(e, t->arr.elem, indent);
-        sb_fmt(&e->b, " %s*v; uint32_t n; }", indirect(e->ir, t->arr.elem) ? "*" : "");
+        sb_fmt(&e->b, " %s*v; uint32_t n; }", jshg_indirect(e->ir, t->arr.elem) ? "*" : "");
         return;
     }
     case T_MAP: {
         sb_fmt(&e->b, "struct { struct { %SStr k; ", e->prefix);
         emit_ref(e, t->map.val, indent);
         sb_fmt(&e->b, " %sv; } *v; uint32_t n; }",
-               indirect(e->ir, t->map.val) ? "*" : "");
+               jshg_indirect(e->ir, t->map.val) ? "*" : "");
         return;
     }
     case T_STRUCT: {
@@ -136,7 +171,7 @@ static void emit_ref(E *e, TypeId id, const char *indent)
         for (int32_t i = 0; i < t->st.n; i++) {
             sb_fmt(&e->b, "%s    ", indent);
             emit_ref(e, t->st.fields[i].type, indent);
-            sb_fmt(&e->b, " %s%S;\n", indirect(e->ir, t->st.fields[i].type) ? "*" : "",
+            sb_fmt(&e->b, " %s%S;\n", jshg_indirect(e->ir, t->st.fields[i].type) ? "*" : "",
                    t->st.fields[i].cname);
         }
         sb_fmt(&e->b, "%s}", indent);
@@ -188,7 +223,7 @@ static int presence_width(const Type *t)
 static void emit_struct(E *e, TypeId id)
 {
     Type *t    = ir_at(e->ir, id);
-    Str   up   = screaming_of(e->a, bare(e, t->name));
+    Str   up   = jshg_screaming(e->a, jshg_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
     sb_fmt(&e->b, "struct %S {\n", t->name);
@@ -200,7 +235,7 @@ static void emit_struct(E *e, TypeId id)
         if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
         sb_cstr(&e->b, "    ");
         emit_ref(e, f->type, "    ");
-        sb_fmt(&e->b, " %s%S;", indirect(e->ir, f->type) ? "*" : "", f->cname);
+        sb_fmt(&e->b, " %s%S;", jshg_indirect(e->ir, f->type) ? "*" : "", f->cname);
         if (f->deprecated) sb_cstr(&e->b, " // deprecated by the schema");
         sb_ch(&e->b, '\n');
     }
@@ -220,7 +255,7 @@ static void emit_struct(E *e, TypeId id)
         for (int32_t i = 0; i < t->st.n; i++) {
             if (t->st.fields[i].required) continue;
             sb_fmt(&e->b, "#define %S_%S_HAS_%S (%s << %d)\n", e->screaming, up,
-                   screaming_of(e->a, t->st.fields[i].cname),
+                   jshg_screaming(e->a, t->st.fields[i].cname),
                    presence_width(t) == 64 ? "UINT64_C(1)" : "1u", bit++);
         }
         if (nullable_fields(t)) {
@@ -230,7 +265,7 @@ static void emit_struct(E *e, TypeId id)
                 if (t->st.fields[i].nullable)
                     sb_fmt(&e->b, "#define %S_%S_NULL_%S (UINT64_C(1) << %d)\n",
                            e->screaming, up,
-                           screaming_of(e->a, t->st.fields[i].cname), 32 + bit);
+                           jshg_screaming(e->a, t->st.fields[i].cname), 32 + bit);
                 bit++;
             }
         }
@@ -241,13 +276,13 @@ static void emit_struct(E *e, TypeId id)
 static void emit_union(E *e, TypeId id)
 {
     Type *t  = ir_at(e->ir, id);
-    Str   up = screaming_of(e->a, bare(e, t->name));
+    Str   up = jshg_screaming(e->a, jshg_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
     sb_fmt(&e->b, "typedef enum : uint8_t {\n");
     for (int32_t i = 0; i < t->un.n; i++)
         sb_fmt(&e->b, "    %S_%S_%S,\n", e->screaming, up,
-               screaming_of(e->a, t->un.variants[i].cname));
+               jshg_screaming(e->a, t->un.variants[i].cname));
     sb_fmt(&e->b, "} %SKind;\n\n", t->name);
 
     sb_fmt(&e->b, "struct %S {\n    %SKind kind;\n    union {\n", t->name, t->name);
@@ -255,16 +290,21 @@ static void emit_union(E *e, TypeId id)
         Variant *v = &t->un.variants[i];
         sb_cstr(&e->b, "        ");
         emit_ref(e, v->type, "        ");
-        sb_fmt(&e->b, " %s%S;\n", indirect(e->ir, v->type) ? "*" : "",
-               lower_snake_of(e->a, v->cname));
+        sb_fmt(&e->b, " %s%S;\n", jshg_indirect(e->ir, v->type) ? "*" : "",
+               jshg_snake(e->a, v->cname));
     }
+    if (t->un.disc == DISC_NONE)
+        sb_fmt(&e->b, "\n        // The branches cannot be told apart from the\n"
+                      "        // document alone. These are the bytes; decode them\n"
+                      "        // with the branch decoder your context names.\n"
+                      "        %SRaw undecided;\n", e->prefix);
     sb_cstr(&e->b, "    };\n};\n\n");
 }
 
 static void emit_enum(E *e, TypeId id)
 {
     Type *t  = ir_at(e->ir, id);
-    Str   up = screaming_of(e->a, bare(e, t->name));
+    Str   up = jshg_screaming(e->a, jshg_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
     sb_cstr(&e->b, "typedef enum : uint8_t {\n");
@@ -282,11 +322,11 @@ static void emit_slice(E *e, TypeId id)
     if (t->kind == T_MAP) {
         sb_fmt(&e->b, "    struct { %SStr k; ", e->prefix);
         emit_ref(e, t->map.val, "    ");
-        sb_fmt(&e->b, " %sv; } *v;\n", indirect(e->ir, t->map.val) ? "*" : "");
+        sb_fmt(&e->b, " %sv; } *v;\n", jshg_indirect(e->ir, t->map.val) ? "*" : "");
     } else {
         sb_cstr(&e->b, "    ");
         emit_ref(e, t->arr.elem, "    ");
-        sb_fmt(&e->b, " %s*v;\n", indirect(e->ir, t->arr.elem) ? "*" : "");
+        sb_fmt(&e->b, " %s*v;\n", jshg_indirect(e->ir, t->arr.elem) ? "*" : "");
     }
     sb_cstr(&e->b, "    uint32_t n;\n};\n\n");
 }
@@ -295,7 +335,7 @@ static void emit_deps(E *e, TypeId id)
 {
     if (id == NO_TYPE) return;
     Type *t = ir_at(e->ir, id);
-    if (indirect(e->ir, id)) return;
+    if (jshg_indirect(e->ir, id)) return;
     if (t->name.n) { emit_def(e, id); return; }
 
     switch (t->kind) {
@@ -354,7 +394,7 @@ Str emit_header(Ir *ir, Arena *a)
         .a         = a,
         .b         = sb_new(a),
         .prefix    = ir->prefix,
-        .screaming = screaming_of(a, ir->prefix),
+        .screaming = jshg_screaming(a, ir->prefix),
         .done      = New(a, bool, ir->n),
     };
 
@@ -363,14 +403,8 @@ Str emit_header(Ir *ir, Arena *a)
                  "#include <stdint.h>\n#include <stddef.h>\n\n",
            e.screaming, e.screaming);
 
-    sb_fmt(&e.b,
-        "// Points into the buffer the decoder was given, which it rewrites in\n"
-        "// place; p[n] is always '\\0'.\n"
-        "typedef struct { char *p; uint32_t n; } %SStr;\n"
-        "typedef struct { unsigned char *p; uint32_t n; } %SBytes;\n"
-        "// Undecoded JSON, verbatim, for pass-through and deferred decoding.\n"
-        "typedef struct { const char *p; uint32_t n; } %SRaw;\n\n",
-        e.prefix, e.prefix, e.prefix);
+    emit_runtime(&e.b, runtime_h, e.prefix, jshg_snake(a, ir->prefix), e.screaming);
+    sb_ch(&e.b, '\n');
 
     // Enums and opaque spans first: they have no dependencies, and every
     // other definition may need them complete.
@@ -406,6 +440,36 @@ Str emit_header(Ir *ir, Arena *a)
             sb_fmt(&e.b, "typedef %S %S;\n", t->name, t->aliases[k]);
     }
 
+    // One decoder per definition. `buf` is rewritten in place and must outlive
+    // every value read from it; failure goes through the hook, so there is no
+    // return value to forget to check.
+    sb_ch(&e.b, '\n');
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!t->is_def || !t->name.n) continue;
+        if (t->kind != T_STRUCT && t->kind != T_UNION &&
+            t->kind != T_MAP && t->kind != T_ARRAY) continue;
+        sb_fmt(&e.b, "void %S_decode_%S(char *buf, size_t n,\n"
+                     "        %SArena *perm, %SArena *scratch, %S *out);\n",
+               jshg_snake(a, ir->prefix), jshg_snake(a, jshg_bare(ir, t->name)),
+               e.prefix, e.prefix, t->name);
+    }
+
     sb_fmt(&e.b, "\n#endif\n");
     return sb_done(&e.b, a);
+}
+
+Str emit_source(Ir *ir, Arena *a)
+{
+    Arena *arena = a;
+    Str    lower = jshg_snake(arena, ir->prefix);
+    Str    up    = jshg_screaming(arena, ir->prefix);
+    Sb     b     = sb_new(arena);
+
+    sb_fmt(&b, "// Generated by jshg. Do not edit.\n\n#include \"%S.h\"\n\n",
+           lower);
+    emit_runtime(&b, runtime_c, ir->prefix, lower, up);
+    sb_cstr(&b, "\n");
+    emit_decoders(ir, arena, &b, lower, up);
+    return sb_done(&b, arena);
 }

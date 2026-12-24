@@ -1,0 +1,249 @@
+// End to end: generated MCP decoders against real protocol messages.
+#include "mcp.h"
+
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int checks = 0, failures = 0;
+
+#define CHECK(cond)                                                            \
+    do {                                                                       \
+        checks++;                                                              \
+        if (!(cond)) {                                                         \
+            failures++;                                                        \
+            fprintf(stderr, "\n  %s:%d: CHECK(%s)", __FILE__, __LINE__, #cond);\
+        }                                                                      \
+    } while (0)
+
+static jmp_buf trap;
+static int     trapped;
+static McpErr  last_err;
+
+void mcp_fail(const char *at, McpErr err)
+{
+    (void)at;
+    last_err = err;
+    if (trapped) longjmp(trap, 1);
+    fprintf(stderr, "\n  unexpected decode failure, err=%d", (int)err);
+    abort();
+}
+
+static char perm_mem[1 << 22], scratch_mem[1 << 22];
+static char buf[1 << 16];
+
+#define LOAD(text)                                                             \
+    McpArena perm    = {perm_mem, perm_mem + sizeof perm_mem};                  \
+    McpArena scratch = {scratch_mem, scratch_mem + sizeof scratch_mem};         \
+    size_t   len     = strlen(text);                                           \
+    memcpy(buf, (text), len + 1)
+
+static int streq(McpStr s, const char *want)
+{
+    return s.n == strlen(want) && memcmp(s.p, want, s.n) == 0;
+}
+
+// --- cases -------------------------------------------------------------------
+
+static void test_initialize_request(void)
+{
+    const char *msg =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{"
+        "\"protocolVersion\":\"2025-06-18\","
+        "\"capabilities\":{\"roots\":{\"listChanged\":true},\"sampling\":{}},"
+        "\"clientInfo\":{\"name\":\"test-client\",\"version\":\"1.0.0\"}}}";
+    LOAD(msg);
+
+    McpJSONRPCMessage m;
+    mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
+
+    // A request carries an id; a notification declares none. That is the whole
+    // discriminator.
+    CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_REQUEST);
+    CHECK(streq(m.jsonrpc_request.method, "initialize"));
+    CHECK(m.jsonrpc_request.id.kind == MCP_REQUEST_ID_INTEGER);
+    CHECK(m.jsonrpc_request.id.integer == 1);
+}
+
+static void test_notification_has_no_id(void)
+{
+    const char *msg =
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+    LOAD(msg);
+
+    McpJSONRPCMessage m;
+    mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
+    CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION);
+    CHECK(streq(m.jsonrpc_notification.method, "notifications/initialized"));
+}
+
+static void test_error_response(void)
+{
+    const char *msg =
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32601,"
+        "\"message\":\"Method not found\"}}";
+    LOAD(msg);
+
+    McpJSONRPCMessage m;
+    mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
+    CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_ERROR_RESPONSE);
+    CHECK(m.jsonrpc_error_response.error.code == -32601);
+    CHECK(streq(m.jsonrpc_error_response.error.message, "Method not found"));
+}
+
+static void test_tool_with_optionals(void)
+{
+    const char *msg =
+        "{\"name\":\"get_weather\",\"title\":\"Weather\","
+        "\"description\":\"Current weather\","
+        "\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"required\":[]}}";
+    LOAD(msg);
+
+    McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+
+    CHECK(streq(tool.name, "get_weather"));
+    CHECK(tool.present & MCP_TOOL_HAS_TITLE);
+    CHECK(tool.present & MCP_TOOL_HAS_DESCRIPTION);
+    CHECK(streq(tool.title, "Weather"));
+    // Absent optionals are reported absent rather than zero-looking.
+    CHECK(!(tool.present & MCP_TOOL_HAS_ICONS));
+    CHECK(!(tool.present & MCP_TOOL_HAS_OUTPUT_SCHEMA));
+}
+
+static void test_content_block_tag_last(void)
+{
+    // The discriminating tag is the final key, which is legal and which a
+    // decoder that assumed tag-first would get wrong.
+    const char *msg = "{\"text\":\"hello\",\"type\":\"text\"}";
+    LOAD(msg);
+
+    McpContentBlock c;
+    mcp_decode_content_block(buf, len, &perm, &scratch, &c);
+    CHECK(c.kind == MCP_CONTENT_BLOCK_TEXT_CONTENT);
+    CHECK(streq(c.text_content.text, "hello"));
+}
+
+static void test_call_tool_result_with_content(void)
+{
+    const char *msg =
+        "{\"resultType\":\"complete\",\"content\":["
+        "{\"type\":\"text\",\"text\":\"first\"},"
+        "{\"type\":\"text\",\"text\":\"second\"}],\"isError\":false}";
+    LOAD(msg);
+
+    McpCallToolResult r = {0};
+    mcp_decode_call_tool_result(buf, len, &perm, &scratch, &r);
+
+    CHECK(r.content.n == 2);
+    CHECK(r.content.v[0].kind == MCP_CONTENT_BLOCK_TEXT_CONTENT);
+    CHECK(streq(r.content.v[0].text_content.text, "first"));
+    CHECK(streq(r.content.v[1].text_content.text, "second"));
+}
+
+static void test_escapes_and_unicode(void)
+{
+    const char *msg =
+        "{\"type\":\"text\",\"text\":\"tab\\there \\u20ac \\ud83d\\ude00 \\\"q\\\"\"}";
+    LOAD(msg);
+
+    McpContentBlock c;
+    mcp_decode_content_block(buf, len, &perm, &scratch, &c);
+    CHECK(streq(c.text_content.text,
+                "tab\there \xe2\x82\xac \xf0\x9f\x98\x80 \"q\""));
+    // Decoded in place, inside the buffer it arrived in.
+    CHECK(c.text_content.text.p >= buf && c.text_content.text.p < buf + len);
+}
+
+static void test_meta_passes_through_verbatim(void)
+{
+    // _meta is an opaque bag: kept as the bytes that arrived, so a proxy can
+    // echo it untouched.
+    const char *msg =
+        "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"},"
+        "\"_meta\":{\"trace\":\"a\\nb\",\"depth\":3}}";
+    LOAD(msg);
+
+    McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    CHECK(tool.present & MCP_TOOL_HAS_META);
+    CHECK(tool._meta.n == 26);
+    CHECK(memcmp(tool._meta.p, "{\"trace\":\"a\\nb\",\"depth\":3}", 26) == 0);
+    // Still an escape, not a newline: the span was never rewritten.
+    CHECK(memchr(tool._meta.p, '\n', tool._meta.n) == NULL);
+}
+
+static void test_base64_blob(void)
+{
+    const char *msg =
+        "{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"aGVsbG8=\"}";
+    LOAD(msg);
+
+    McpContentBlock c;
+    mcp_decode_content_block(buf, len, &perm, &scratch, &c);
+    CHECK(c.kind == MCP_CONTENT_BLOCK_IMAGE_CONTENT);
+    CHECK(c.image_content.data.n == 5);
+    CHECK(memcmp(c.image_content.data.p, "hello", 5) == 0);
+}
+
+static void test_unknown_keys_are_skipped(void)
+{
+    // Omitting additionalProperties is not a statement that nothing else may
+    // appear, so an unknown member is skipped rather than rejected.
+    const char *msg =
+        "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"},"
+        "\"futureField\":{\"nested\":[1,2,3]},\"another\":\"x\"}";
+    LOAD(msg);
+
+    McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    CHECK(streq(tool.name, "t"));
+}
+
+static void test_rejects_malformed(void)
+{
+    const char *bad[] = {
+        "{\"name\":\"t\",}",
+        "{\"name\":\"t\"",
+        "{\"name\":\"\\q\"}",
+        "{\"name\":01}",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        checks++;
+        trapped = 1;
+        if (setjmp(trap) == 0) {
+            McpArena perm    = {perm_mem, perm_mem + sizeof perm_mem};
+            McpArena scratch = {scratch_mem, scratch_mem + sizeof scratch_mem};
+            size_t   n       = strlen(bad[i]);
+            memcpy(buf, bad[i], n + 1);
+            McpTool tool = {0};
+            mcp_decode_tool(buf, n, &perm, &scratch, &tool);
+            failures++;
+            fprintf(stderr, "\n  accepted malformed message: %s", bad[i]);
+        }
+        trapped = 0;
+    }
+}
+
+int main(void)
+{
+    test_initialize_request();
+    test_notification_has_no_id();
+    test_error_response();
+    test_tool_with_optionals();
+    test_content_block_tag_last();
+    test_call_tool_result_with_content();
+    test_escapes_and_unicode();
+    test_meta_passes_through_verbatim();
+    test_base64_blob();
+    test_unknown_keys_are_skipped();
+    test_rejects_malformed();
+
+    if (failures) {
+        fprintf(stderr, "\n%d/%d checks failed\n", failures, checks);
+        return 1;
+    }
+    printf("%d checks passed\n", checks);
+    return 0;
+}

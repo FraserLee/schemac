@@ -490,6 +490,93 @@ void jshg_skip(JshgDec *d)
     }
 }
 
+JshgStr jshg_key(JshgDec *d)
+{
+    jshg_ws(d);
+    char *start = d->p;
+    skip_string(d);
+    char    *body = start + 1;
+    uint32_t n    = (uint32_t)(d->p - start - 2);
+
+    if (memchr(body, '\\', n) == NULL) return (JshgStr){body, n};
+
+    // Rare path: unescape a scratch copy, so the escape rules stay in one
+    // place and the input is still untouched.
+    char *copy = JSHG_NEW(d->scratch, char, n + 2);
+    memcpy(copy, start, n + 2);
+    JshgDec tmp = *d;
+    tmp.p   = copy;
+    tmp.end = copy + n + 2;
+    return jshg_str(&tmp);
+}
+
+// Saves and restores both the cursor and the count position, so a peek is
+// invisible to the walk that follows it.
+typedef struct { char *p; uint32_t count_at; } JshgMark;
+
+static JshgMark mark(JshgDec *d)   { return (JshgMark){d->p, d->count_at}; }
+static void release(JshgDec *d, JshgMark m)
+{
+    d->p = m.p;
+    d->count_at = m.count_at;
+}
+
+JshgStr jshg_peek_tag(JshgDec *d, const char *key, uint32_t key_n)
+{
+    JshgMark m = mark(d);
+    JshgStr  found = {0};
+
+    jshg_ws(d);
+    if (d->p >= d->end || *d->p != '{') { release(d, m); return found; }
+    uint32_t n = jshg_count(d);
+    d->p++;
+    for (uint32_t i = 0; i < n; i++) {
+        jshg_ws(d);
+        JshgStr k = jshg_key(d);
+        jshg_ws(d);
+        jshg_byte(d, ':');
+        jshg_ws(d);
+        if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
+            d->p < d->end && *d->p == '"') {
+            char *vs = d->p + 1;
+            skip_string(d);
+            found = (JshgStr){vs, (uint32_t)(d->p - vs - 1)};
+            break;
+        }
+        jshg_skip(d);
+        jshg_ws(d);
+        if (i + 1 < n) jshg_byte(d, ',');
+    }
+    release(d, m);
+    return found;
+}
+
+uint64_t jshg_peek_keys(JshgDec *d, const char *const *keys,
+                        const uint32_t *lens, uint32_t n_keys)
+{
+    JshgMark m = mark(d);
+    uint64_t seen = 0;
+
+    jshg_ws(d);
+    if (d->p >= d->end || *d->p != '{') { release(d, m); return 0; }
+    uint32_t n = jshg_count(d);
+    d->p++;
+    for (uint32_t i = 0; i < n; i++) {
+        jshg_ws(d);
+        JshgStr k = jshg_key(d);
+        jshg_ws(d);
+        jshg_byte(d, ':');
+        for (uint32_t j = 0; j < n_keys; j++)
+            if (k.n == lens[j] && memcmp(k.p, keys[j], k.n) == 0)
+                seen |= UINT64_C(1) << j;
+        jshg_skip(d);
+        jshg_ws(d);
+        if (i + 1 < n) jshg_byte(d, ',');
+    }
+    release(d, m);
+    return seen;
+}
+
 JshgRaw jshg_raw(JshgDec *d)
 {
     jshg_ws(d);
