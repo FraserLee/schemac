@@ -82,6 +82,12 @@ Failure goes through a hook, one per direction:
 normally: log, longjmp or abort. An encode checks your construction in every
 build; MCP_VALIDATE is a question about the peer, not about you.
 
+Zero is nothing set, in every generated enum and every union tag alike, so
+`= {0}` means the same thing wherever you write it. A value you mean has to be
+named -- including a schema `const` with only one legal value, because the
+alternative is an enum whose zero is a real value in one struct and a trap in
+the next, with nothing at the declaration to say which.
+
 Unions the document itself cannot separate are not guessed at. Name the branch
 as it is read, from context the document does not carry:
 

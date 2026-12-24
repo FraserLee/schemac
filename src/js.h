@@ -453,6 +453,7 @@ JS__API void js_enc_raw_except(struct Js__Enc *e,
 #endif
 
 enum JsSimpleTypes : uint8_t {
+    JS_SIMPLE_TYPES_NONE, // unset
     JS_SIMPLE_TYPES_ARRAY, // "array"
     JS_SIMPLE_TYPES_BOOLEAN, // "boolean"
     JS_SIMPLE_TYPES_INTEGER, // "integer"
@@ -3719,6 +3720,7 @@ void js_decode_schema(char *buf, size_t n,
             case JS_SIMPLE_TYPES_NUMBER: js_put(e, "\"number\"", 8); break;
             case JS_SIMPLE_TYPES_OBJECT: js_put(e, "\"object\"", 8); break;
             case JS_SIMPLE_TYPES_STRING: js_put(e, "\"string\"", 8); break;
+            default: JS__ENC_FAIL("SimpleTypes", JS_ERR_MISSING); break;
             }
         break;
     case JS_OBJECT_TYPE_ARRAY:
@@ -3733,6 +3735,7 @@ void js_decode_schema(char *buf, size_t n,
                     case JS_SIMPLE_TYPES_NUMBER: js_put(e, "\"number\"", 8); break;
                     case JS_SIMPLE_TYPES_OBJECT: js_put(e, "\"object\"", 8); break;
                     case JS_SIMPLE_TYPES_STRING: js_put(e, "\"string\"", 8); break;
+                    default: JS__ENC_FAIL("SimpleTypes", JS_ERR_MISSING); break;
                     }
             }
             js_enc_close(e, ']');

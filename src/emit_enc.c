@@ -50,6 +50,11 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
                ind, n->screaming, up, t->en.names[i], n->lower,
                json, (int)json.n + 2);
     }
+    // NONE, or a value from outside the enum. Writing nothing would leave the
+    // key with no value after its colon -- the same malformed output an unset
+    // union tag used to produce, reached a different way.
+    sb_fmt(n->b, "%sdefault: %S__ENC_FAIL(\"%Q\", %S_ERR_MISSING); break;\n",
+           ind, n->screaming, schemac_bare(n->ir, t->name), n->screaming);
     sb_fmt(n->b, "%s}\n", ind);
 }
 

@@ -256,9 +256,16 @@ static bool type_is(const struct JsObject *o, enum JsSimpleTypes want)
 // array turns into. In declaration order, which is the order js.h assigns.
 static Str type_name(enum JsSimpleTypes t)
 {
+    // Designated, not positional: the generated enum reserves 0 for unset, and
+    // a table keyed by order silently shifts the next time one is renumbered.
     static const Str names[] = {
-        S("array"),  S("boolean"), S("integer"), S("null"),
-        S("number"), S("object"),  S("string"),
+        [JS_SIMPLE_TYPES_ARRAY]   = S("array"),
+        [JS_SIMPLE_TYPES_BOOLEAN] = S("boolean"),
+        [JS_SIMPLE_TYPES_INTEGER] = S("integer"),
+        [JS_SIMPLE_TYPES_NULL]    = S("null"),
+        [JS_SIMPLE_TYPES_NUMBER]  = S("number"),
+        [JS_SIMPLE_TYPES_OBJECT]  = S("object"),
+        [JS_SIMPLE_TYPES_STRING]  = S("string"),
     };
     return names[t];
 }
@@ -500,6 +507,15 @@ static bool all_strings(const struct JsObject *o)
     return true;
 }
 
+// Whether names[i] collides with an earlier one or with the reserved zero.
+static bool enum_name_taken(const Type *t, int32_t i)
+{
+    if (same_ident(t->en.names[i], S("NONE"))) return true;
+    for (int32_t j = 0; j < i; j++)
+        if (same_ident(t->en.names[j], t->en.names[i])) return true;
+    return false;
+}
+
 static void lower_enum(L *l, Type *t, const struct JsObject *o)
 {
     t->kind     = T_ENUM;
@@ -508,27 +524,17 @@ static void lower_enum(L *l, Type *t, const struct JsObject *o)
     t->en.values= New(l->a, Str, t->en.n);
     for (int32_t i = 0; i < t->en.n; i++) {
         t->en.values[i] = unquote(l->a, o->enum_.v[i]);
-        t->en.names[i]  = enum_member_name(l->a, t->en.values[i]);
+        Str bare = enum_member_name(l->a, t->en.values[i]);
 
-        // Distinct values can reduce to the same identifier, so later ones
-        // are numbered.
-        for (int32_t j = 0; j < i; j++) {
-            if (!same_ident(t->en.names[j], t->en.names[i])) continue;
-            for (int32_t suffix = 2;; suffix++) {
-                Sb b = sb_new(l->a);
-                sb_str(&b, t->en.names[i]);
-                sb_ch(&b, '_');
-                sb_i64(&b, suffix);
-                Str candidate = sb_done(&b, l->a);
-                bool taken = false;
-                for (int32_t k = 0; k < i; k++)
-                    if (same_ident(t->en.names[k], candidate)) taken = true;
-                if (!taken) {
-                    t->en.names[i] = candidate;
-                    break;
-                }
-            }
-            break;
+        // Distinct values can reduce to the same identifier, and NONE is spoken
+        // for by the reserved zero, so a name already taken is numbered.
+        t->en.names[i] = bare;
+        for (int32_t suffix = 2; enum_name_taken(t, i); suffix++) {
+            Sb b = sb_new(l->a);
+            sb_str(&b, bare);
+            sb_ch(&b, '_');
+            sb_i64(&b, suffix);
+            t->en.names[i] = sb_done(&b, l->a);
         }
     }
 }
@@ -816,6 +822,8 @@ static void lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, S
             ir_at(l->ir, bt)->num.repr = num_repr_of(o, is_int);
             break;
         }
+        case JS_SIMPLE_TYPES_NONE:
+            die("a decoded `type` holds no unset members");
         }
         vs[n++] = (Variant){.type = bt, .cname = ty};
     }

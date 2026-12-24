@@ -36,7 +36,11 @@ static void reply_discover(struct McpRequestId id)
     struct McpDiscoverResultResponse res = {
         .id      = id,
         .jsonrpc = MCP_JSONRPC_N2_0,
+        // cacheScope is required and has to be said, not defaulted into: zero
+        // is "nothing set" in every generated enum, so leaving it out is
+        // refused rather than quietly going out as the first value declared.
         .result  = {.resultType        = "complete",
+                    .cacheScope        = MCP_CACHE_SCOPE_PRIVATE,
                     .supportedVersions = {versions, 1},
                     .capabilities      = {.has.tools = true}},
     };
@@ -63,7 +67,9 @@ static void reply_tools(struct McpRequestId id)
     struct McpListToolsResultResponse res = {
         .id      = id,
         .jsonrpc = MCP_JSONRPC_N2_0,
-        .result  = {.resultType = "complete", .tools = {&add, 1}},
+        .result  = {.resultType = "complete",
+                    .cacheScope = MCP_CACHE_SCOPE_PRIVATE,
+                    .tools      = {&add, 1}},
     };
 
     emit(mcp_encode_list_tools_result_response(&res, out, sizeof out));
@@ -92,9 +98,12 @@ static void reply_call(const struct McpCallToolRequest *req,
     char text[32];
     snprintf(text, sizeof text, "%lld", (long long)(a + b));
 
+    // Two tags, and both have to be set: `kind` picks the C union's branch,
+    // `type` is the schema's own const, which the peer discriminates on. A
+    // const with one legal value is still a value, and zero is not it.
     struct McpContentBlock content = {
         .kind         = MCP_CONTENT_BLOCK_TEXT_CONTENT,
-        .text_content = {.text = text},
+        .text_content = {.type = MCP_TEXT_CONTENT_TYPE_TEXT, .text = text},
     };
     struct McpCallToolResultResponse res = {
         .id      = req->id,

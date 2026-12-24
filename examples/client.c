@@ -38,12 +38,26 @@ static size_t receive(void)
 
 // --- requests ----------------------------------------------------------------
 
+// This version of the protocol negotiates per request rather than once at
+// initialization, so every request repeats the version and who is asking. The
+// encoder says so by name if it is left out:
+//
+//   mcp: cannot encode RequestMetaObject.io.modelcontextprotocol/protocolVersion
+//
+static const struct McpRequestMetaObject meta = {
+    .io_modelcontextprotocol_protocolVersion = "2025-11-25",
+    .has.io_modelcontextprotocol_clientInfo  = true,
+    .io_modelcontextprotocol_clientInfo      = {.name    = "ex_client",
+                                                .version = "1.0.0"},
+};
+
 static void ask_discover(void)
 {
     struct McpDiscoverRequest req = {
         .id      = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 1},
         .jsonrpc = MCP_JSONRPC_N2_0,
         .method  = MCP_DISCOVER_REQUEST_METHOD_SERVER_DISCOVER,
+        .params  = {._meta = meta},
     };
     send(mcp_encode_discover_request(&req, out, sizeof out));
 }
@@ -54,6 +68,7 @@ static void ask_tools(void)
         .id      = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 2},
         .jsonrpc = MCP_JSONRPC_N2_0,
         .method  = MCP_LIST_TOOLS_REQUEST_METHOD_TOOLS_LIST,
+        .params  = {._meta = meta},
     };
     send(mcp_encode_list_tools_request(&req, out, sizeof out));
 }
@@ -70,7 +85,8 @@ static void ask_add(int64_t a, int64_t b)
         .id      = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 3},
         .jsonrpc = MCP_JSONRPC_N2_0,
         .method  = MCP_CALL_TOOL_REQUEST_METHOD_TOOLS_CALL,
-        .params  = {.name      = "add",
+        .params  = {._meta     = meta,
+                    .name      = "add",
                     .arguments = {args, (uint32_t)args_n}},
     };
 

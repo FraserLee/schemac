@@ -326,11 +326,40 @@ static void test_hostile_enum_encodes_escaped(void)
                       "\"quoted\":\"nul \\u0000a\"}") == 0);
 }
 
+// Zero is nothing in every generated enum, as it always was in every union tag.
+// It used to be whichever value the schema declared first, so `= {0}` left a
+// plausible wrong value in one member and a trap in the next, with nothing at
+// the declaration to say which.
+static void test_enum_zero_is_unset(void)
+{
+    CHECK(EX_HOSTILE_QUOTED_NONE == 0);
+    CHECK(EX_HOSTILE_TIED_NONE == 0);
+
+    struct ExHostile v = {
+        .a_b                   = "x",
+        .a___int_injected____b = "y",
+        .has.quoted            = true, // present, and never chosen
+    };
+
+    checks++;
+    trapped = 1;
+    if (setjmp(trap) == 0) {
+        size_t n = ex_encode_hostile(&v, out, sizeof out);
+        failures++;
+        fprintf(stderr, "\n  encoded an unset enum as %.*s", (int)n, out);
+    } else {
+        CHECK(last_err == EX_ERR_MISSING);
+        CHECK(strcmp(last_what, "Hostile_Quoted") == 0);
+    }
+    trapped = 0;
+}
+
 int main(void)
 {
     test_null_everywhere();
     test_hostile_schema_text();
     test_hostile_enum_encodes_escaped();
+    test_enum_zero_is_unset();
     test_narrow_integer_does_not_wrap();
     test_null_is_a_branch();
     test_tuple();

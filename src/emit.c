@@ -479,7 +479,10 @@ static void emit_enum(E *e, TypeId id)
     emit_aliases(e, t);
     // Wide enough for the members: a uint8_t tag wraps silently past 256.
     sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name,
-           t->en.n <= 256 ? 8 : t->en.n <= 65536 ? 16 : 32);
+           t->en.n + 1 <= 256 ? 8 : t->en.n + 1 <= 65536 ? 16 : 32);
+    // Zero is nothing, here as in every union tag, so `= {0}` means the same
+    // thing throughout and an encode can tell unset from chosen.
+    sb_fmt(&e->b, "    %S_%S_NONE, // unset\n", e->screaming, up);
     for (int32_t i = 0; i < t->en.n; i++) {
         sb_fmt(&e->b, "    %S_%S_%S, // \"", e->screaming, up, t->en.names[i]);
         schemac_comment(&e->b, t->en.values[i]);
