@@ -4,7 +4,8 @@ schemac -- JSON Schema to a zero-dependency C23 header
     ./build/schemac -p Mcp -o out schemas/mcp/schema.json
 
 writes out/mcp.h: structs, decoders and encoders over <stdint.h>, <stddef.h>
-and <string.h> and nothing else. It documents its own compile-time options.
+and <string.h> and nothing else, with runtime/ embedded into it under the
+prefix and tested both ways. It documents its own compile-time options.
 
     -p <prefix>   symbol and file prefix
     -o <dir>      where to write
@@ -14,13 +15,13 @@ and <string.h> and nothing else. It documents its own compile-time options.
 JSON Schema 2020-12, including $id, $anchor, $dynamicRef, and $ref across
 documents given with -r. Keywords that constrain a value without changing its
 type are checked where that is cheap; `pattern` is not, for want of a regex
-engine. Generating for the 2020-12 meta-schema and decoding it is part of
-make check.
+engine. Generating for the 2020-12 meta-schema and decoding it is part of make
+check.
 
 What it generates
 -----------------
 
-From schemas/examples/shape.json:
+schemas/examples/shape.json, beside what it generates verbatim:
 
     "geometry": {
         "anyOf": [
@@ -30,11 +31,8 @@ From schemas/examples/shape.json:
         ]
     }
 
-verbatim from build/examples/shape.h:
-
     enum ShapeGeometryKind : uint8_t {
-        SHAPE_GEOMETRY_NONE = 0,
-        SHAPE_GEOMETRY_CIRCLE,
+        SHAPE_GEOMETRY_CIRCLE = 1,
         SHAPE_GEOMETRY_RECT,
         SHAPE_GEOMETRY_STRING,
     };
@@ -48,8 +46,7 @@ verbatim from build/examples/shape.h:
         };
     };
 
-Nine more schemas in schemas/examples/ cover the rest of the type system;
-`make gallery` regenerates and compiles all ten.
+`make gallery` compiles all ten in schemas/examples/, one per feature.
 
 Using the output
 ----------------
@@ -71,23 +68,16 @@ Using the output
 
 Decoding rewrites the buffer in place and allocates only from the arenas you
 pass, so the buffer must outlive every value read from it. Strings and base64
-are decoded where they sit; open objects kept for pass-through are copied.
+decode where they sit, except inside an object kept for pass-through: there
+the span is the input unchanged, and only the declared members it decodes go
+to the arena.
 
-Failure goes through a hook, one per direction:
-
-    void mcp_fail(const char *at, enum McpErr err);       // the peer's bytes
-    void mcp_enc_fail(const char *what, enum McpErr err); // your own value
-
-`at` points into the input; `what` names the value that could not be written --
-"Tool.name", or the key that would have gone out twice. Neither may return
-normally: log, longjmp or abort. An encode checks your construction in every
-build; MCP_VALIDATE is a question about the peer, not about you.
-
-Zero is nothing set, in every generated enum and every union tag alike, so
-`= {0}` means the same thing wherever you write it. A value you mean has to be
-named -- including a schema `const` with only one legal value, because the
-alternative is an enum whose zero is a real value in one struct and a trap in
-the next, with nothing at the declaration to say which.
+Failure goes through a hook per direction -- mcp_fail for the peer's bytes,
+mcp_enc_fail for a value of your own that cannot be written -- and neither may
+return normally. An encode checks your construction in every build;
+MCP_VALIDATE is a question about the peer. Zero is reserved for nothing-set in
+every generated enum and union tag, so `= {0}` means the same thing throughout
+and a switch over the named values is exhaustive.
 
 Unions the document itself cannot separate are not guessed at. Name the branch
 as it is read, from context the document does not carry:
@@ -95,39 +85,41 @@ as it is read, from context the document does not carry:
     int which(const char *span, unsigned n);   // declared before the header
     #define MCP_CHOOSE_SERVER_RESULT(s) which((s).p, (s).n)
 
-or leave the macro -- the header names one per such union -- undefined, and
-the bytes stay in an `undecided` span for a branch decoder later.
+Undefined, the bytes stay in an `undecided` span for a branch decoder later;
+the header names one macro per such union.
 
 Performance
 -----------
 
 Every row checks a document against the schema and leaves it readable: which
 field a caller wants is not known ahead of time, so validating and discarding
-is not the job.
-
-Apple M4 Pro, minimum over interleaved rounds. Apple clang 17.0.0
+is not the job. Apple M4 Pro, minimum over interleaved rounds. clang 17.0.0
 (clang-1700.6.3.2, LLVM 19) built the C and C++ rows; the rest ran on Node
 26.5.0, rustc 1.97.1, CPython 3.14.6 and Go 1.26.4. Per-document figures are
-CPU time; cold is the wall time of a process that execs, ingests the schema,
-decodes the 60 KB document and exits, with nothing subtracted:
+CPU time; cold is wall time for exec, schema ingest, one 60 KB decode and
+exit.
 
                          cold     222 B    60 KB     kept   produces
     schemac             2.4 ms   0.17 us    38 us   104 KB   typed structs
     Ajv (Node)           70 ms   0.66 us   108 us    75 KB   JS objects
     jsonschema (Rust)   4.7 ms   0.67 us   126 us   403 KB   serde DOM
+    datamodel-codegen   156 ms    1.8 us   175 us   316 KB   pydantic models
+    quicktype           2.7 ms    2.1 us   182 us    19 KB   C over cJSON
     valijson            4.0 ms    2.4 us   274 us   131 KB   RapidJSON DOM
     fastjsonschema       36 ms    3.4 us   277 us   170 KB   Python dicts
+    go-jsonschema       6.6 ms    8.2 us  2369 us   198 KB   Go structs
     jsonschema (Python)  72 ms     48 us  2747 us   180 KB   Python dicts
 
     RapidJSON SAX       8.1 ms    2.4 us   580 us        0   nothing to read
 
-Kept is what has to stay live to read the document back: for schemac 44 KB of
-structs plus the 60 KB input buffer its strings point into, for the others the
-parsed value with the input freed. RapidJSON SAX reads nothing, so it is the
-floor for validating and throwing away, not a row in the same race. Handed
-already-parsed data, Ajv and the Rust crate validate that 60 KB in 3-5 us.
-
-Where the difference comes from:
+quicktype 26.1.0, datamodel-code-generator 0.116 and go-jsonschema 0.24.1
+compile ahead of time as schemac does. Every row accepts and rejects the same
+ten test documents. Kept must stay live to read the document back: for schemac
+44 KB of structs plus the 60 KB input its strings point into, for the others
+the parsed value with the input freed; Ajv and the Rust crate validate
+already-parsed data in 3-5 us. quicktype's 19 KB is data gone, not stored
+better: its C drops properties and required, 53% of the response. Where the
+difference comes from:
 
   - They interpret the schema at runtime; schemac compiles it into C. The
     cold column is largely that work, moved into the generator.
@@ -141,43 +133,24 @@ Where the difference comes from:
     in place, the arena bumps, and a key dispatches on its length and one byte
     rather than a hash.
 
-Against other generators, which like schemac turn the schema into code ahead
-of time: quicktype 26.1.0 to C over cJSON, datamodel-code-generator 0.116 to
-pydantic 2.14, and go-jsonschema 0.24.1 to Go structs.
-
-                         cold     222 B    60 KB     kept
-    schemac             2.4 ms   0.17 us    38 us   104 KB
-    datamodel-codegen   156 ms    1.8 us   175 us   316 KB
-    quicktype           2.7 ms    2.1 us   182 us    19 KB
-    go-jsonschema       6.6 ms    8.2 us  2369 us   198 KB
-
-Every row here and above accepts and rejects the same ten test documents, the
-only evidence that they all check the same things. quicktype's 19 KB is data
-gone, not data stored better: its C models only the two declared members of a
-tool's inputSchema, dropping properties and required, 53% of the response.
-go-jsonschema needed two hand-written types for anyOf branches its output
-refers to but never emits.
-
 Against protobuf
 ----------------
 
-protobuf-c 1.5.2 on bufbuild/mcp-proto, buf's own Protobuf rendering of this
-schema, rewritten to proto2 because protobuf-c refuses proto3 `optional`.
-protobuf-c reads the wire format, so a JSON input -- which is what MCP has,
-being JSON-RPC -- costs a JSON parse, a message build and a serialize before
-protobuf-c sees a byte. On the result object of the 60 KB response above, the
-part buf's conversion models:
+protobuf-c 1.5.2 on bufbuild/mcp-proto, buf's Protobuf rendering of this
+schema, rewritten to proto2 because protobuf-c refuses proto3 `optional`. It
+reads the wire format, so JSON -- which is what MCP has, being JSON-RPC --
+costs a parse, a message build and a serialize first. On the result object of
+the 60 KB response -- the part buf's conversion models, which carries 8% less
+than schemac's:
 
     schemac, from JSON                     38 us
     protobuf-c, from wire bytes            98 us
     protobuf-c, from JSON via a message   756 us
 
 The last row is the middle one plus protobuf's own JSON parser, 500 us of it,
-and a serialize. buf's conversion models neither resultType, ttlMs,
-cacheScope, a tool's icons or _meta, nor the $schema and type inside a tool's
-schemas, so it carries 8% less of the response than schemac does.
-
-For a decoder that reads one tools/list response and a field of it:
+and a serialize. Sizes for a decoder that reads one tools/list response and a
+field of it -- protobuf-c checks nothing where schemac checks const, enum,
+bounds and required, so some of the difference is work it does not do:
 
                       schemac     protobuf-c
     types                 155             86
@@ -186,18 +159,5 @@ For a decoder that reads one tools/list response and a field of it:
     object, -O2        679 KB         300 KB
     decoder             50 KB          35 KB
     links against     nothing  libprotobuf-c
-
-schemac's decoder checks const, enum, bounds and required; protobuf-c checks
-nothing, so some of that difference is work it does not do.
-
-Layout
-------
-
-    src/        the generator
-    runtime/    decode and encode runtime, tested standalone and embedded
-                into the header with its prefix rewritten
-    tests/      make check
-    examples/   a client and a server over stdio, built by make check
-    schemas/    the MCP spec and the JSON Schema meta-schema, as test cases
 
 MIT licensed; see LICENSE, and schemac.1 for the manual.
