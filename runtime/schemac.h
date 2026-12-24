@@ -308,9 +308,11 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c)
 }
 
 SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s);
-SCHEMAC__API void schemac__enc_i64(struct Schemac__Enc *e, int64_t v);
 //#opt schemac__enc_u64
 SCHEMAC__API void schemac__enc_u64(struct Schemac__Enc *e, uint64_t v);
+//#end
+//#opt schemac__enc_i64
+SCHEMAC__API void schemac__enc_i64(struct Schemac__Enc *e, int64_t v);
 //#end
 //#opt schemac__enc_f64
 SCHEMAC__API void schemac__enc_f64(struct Schemac__Enc *e, double v);

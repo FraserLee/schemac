@@ -1041,24 +1041,19 @@ SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s)
 //#opt schemac__enc_u64
 SCHEMAC__API void schemac__enc_u64(struct Schemac__Enc *e, uint64_t v)
 {
-    char  tmp[20];
-    char *end = tmp + sizeof tmp, *p = end;
-    do {
-        *--p = (char)('0' + v % 10);
-        v /= 10;
-    } while (v);
-    schemac__put(e, p, (size_t)(end - p));
+    char buf[20], *p = buf + sizeof buf;
+    do *--p = (char)('0' + v % 10); while (v /= 10);
+    schemac__put(e, p, (size_t)(buf + sizeof buf - p));
 }
 //#end
 
+//#opt schemac__enc_i64
 SCHEMAC__API void schemac__enc_i64(struct Schemac__Enc *e, int64_t v)
 {
-    if (v < 0) {
-        schemac__putc(e, '-');
-        schemac__enc_u64(e, -(uint64_t)v);
-    }
-    else       { schemac__enc_u64(e, (uint64_t)v); }
+    if (v < 0) schemac__putc(e, '-');
+    schemac__enc_u64(e, v < 0 ? -(uint64_t)v : (uint64_t)v);
 }
+//#end
 
 //#opt schemac__enc_f64
 SCHEMAC__API void schemac__enc_f64(struct Schemac__Enc *e, double v)
