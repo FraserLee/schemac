@@ -329,11 +329,15 @@ static void test_hostile_enum_encodes_escaped(void)
 // Zero is nothing in every generated enum, as it always was in every union tag.
 // It used to be whichever value the schema declared first, so `= {0}` left a
 // plausible wrong value in one member and a trap in the next, with nothing at
-// the declaration to say which.
+// the declaration to say which. The encoder tells the two apart by refusing
+// zero, so nothing plausible goes out in place of a value never chosen.
 static void test_enum_zero_is_unset(void)
 {
-    CHECK(EX_HOSTILE_QUOTED_NONE == 0);
-    CHECK(EX_HOSTILE_TIED_NONE == 0);
+    // Reserved and unnamed: the first value is 1, so nothing in the enum's
+    // named domain stands for "unset" and a caller's switch over it is
+    // exhaustive over exactly the schema's values.
+    CHECK(EX_HOSTILE_QUOTED_DQ_ == 1);
+    CHECK(EX_HOSTILE_TIED_Q_X == 1);
 
     struct ExHostile v = {
         .a_b                   = "x",

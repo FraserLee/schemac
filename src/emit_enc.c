@@ -206,9 +206,9 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         //
         // The one encoder check that is gated, and the only one that is not a
         // compare the value already answers: it is a strcmp against every
-        // declared key for every extra the caller supplied. A duplicated key
-        // is still JSON, unlike the malformed output the ungated checks
-        // prevent, so this one is worth its switch.
+        // declared key for every extra the caller supplied. Duplicated keys are
+        // still JSON, unlike the malformed output the ungated checks prevent,
+        // so this one is worth its switch.
         if (t->st.n) sb_fmt(n->b, "#if %S_VALIDATE\n", n->screaming);
         for (int32_t f = 0; f < t->st.n; f++)
             sb_fmt(n->b, "%s    if (strcmp(%S.extra.v[i].k, \"%Q\") == 0)\n"
@@ -253,37 +253,42 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t  = ir_at(n->ir, id);
     Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
-    Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
-    sb_fmt(n->b, "%sswitch (%S.kind) {\n", ind, v);
+    // Tag 0 is no branch at all. Where the document cannot separate the
+    // branches that is the undecided state, and the bytes it kept are the
+    // answer. Tested with `if` rather than a `case 0:`: zero is reserved and
+    // unnamed, and a case label outside an enum's named values is a -Wswitch
+    // warning in every translation unit that includes the header.
+    Str body = str_from(ind);
+    if (t->un.disc == DISC_NONE) {
+        sb_fmt(n->b, "%sif (!%S.kind) {\n", ind, v);
+        sb_fmt(n->b, "%s    %S_enc_raw(e, %S.undecided);\n", ind, n->lower, v);
+        sb_fmt(n->b, "%s} else {\n", ind);
+        body = join(n, "$    ", str_from(ind), (Str){0});
+    }
+    Str deep = join(n, "$        ", body, (Str){0});
+
+    sb_fmt(n->b, "%Sswitch (%S.kind) {\n", body, v);
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *var = &t->un.variants[i];
-        sb_fmt(n->b, "%scase %S_%S_%S:\n", ind, n->screaming, up,
+        sb_fmt(n->b, "%Scase %S_%S_%S:\n", body, n->screaming, up,
                schemac_screaming(n->a, var->cname));
         encode_value(n, var->type,
                      join(n, "$.@", v, schemac_snake(n->a, var->cname)), deep.p);
-        sb_fmt(n->b, "%s    break;\n", ind);
+        sb_fmt(n->b, "%S    break;\n", body);
     }
-    // Tag 0 means no branch was ever chosen. Writing one anyway would read a
-    // member that holds nothing, so an undecided union either gives back the
-    // bytes it kept or says it cannot be written.
-    if (t->un.disc == DISC_NONE) {
-        sb_fmt(n->b, "%scase %S_%S_NONE:\n", ind, n->screaming, up);
-        sb_fmt(n->b, "%s    %S_enc_raw(e, %S.undecided);\n", ind, n->lower, v);
-        sb_fmt(n->b, "%s    break;\n", ind);
-    } else {
-        // The union's own name is the diagnostic, and the generator is holding
-        // it: for an inline union it is already parent-plus-member, so
-        // CallToolResultResponse_Result is CallToolResultResponse.result. The
-        // path from the root is not available for a shared named union -- one
-        // mcp_enc_ContentBlock serves every user of it -- and the type name
-        // alone covers the distance that matters.
-        sb_fmt(n->b, "%sdefault:\n", ind);
-        sb_fmt(n->b, "%s    %S__ENC_FAIL(\"%Q\", %S_ERR_MISSING);\n",
-               ind, n->screaming, schemac_bare(n->ir, t->name), n->screaming);
-        sb_fmt(n->b, "%s    break;\n", ind);
-    }
-    sb_fmt(n->b, "%s}\n", ind);
+    // The union's own name is the diagnostic, and the generator is holding it:
+    // for an inline union it is already parent-plus-member, so
+    // CallToolResultResponse_Result is CallToolResultResponse.result. The path
+    // from the root is not available for a shared named union -- one
+    // mcp_enc_ContentBlock serves every user of it -- and the type name alone
+    // covers the distance that matters.
+    sb_fmt(n->b, "%Sdefault:\n", body);
+    sb_fmt(n->b, "%S    %S__ENC_FAIL(\"%Q\", %S_ERR_MISSING);\n",
+           body, n->screaming, schemac_bare(n->ir, t->name), n->screaming);
+    sb_fmt(n->b, "%S    break;\n", body);
+    sb_fmt(n->b, "%S}\n", body);
+    if (t->un.disc == DISC_NONE) sb_fmt(n->b, "%s}\n", ind);
 }
 
 // --- dispatch ----------------------------------------------------------------

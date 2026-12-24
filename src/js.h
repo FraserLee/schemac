@@ -18,7 +18,7 @@ COMPILE-TIME OPTIONS, all in the implementation unit
 
   A release build trusts its input: set JS_VALIDATE to 1 to read
   untrusted traffic. An encode checks your own values in every build,
-  bar the one that costs a scan: a key you add twice needs JS_VALIDATE.
+  bar the one that costs a scan: a key you add twice needs VALIDATE.
   Without JS_DEFAULTS you define js_fail and js_enc_fail.
 
 LICENCE

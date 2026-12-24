@@ -436,13 +436,15 @@ static void emit_union(E *e, TypeId id)
 
     // Tag 0 is no branch at all, so a zeroed value reads as undecided rather
     // than as the first branch -- which the encoder would then write out by
-    // reading a member that was never filled in.
+    // reading a member that was never filled in. Reserved, not named: a decode
+    // that succeeds always sets a real branch, so a name for zero would put a
+    // case in every caller's switch that cannot occur.
     sb_fmt(&e->b, "enum %SKind : uint%d_t {\n", t->name,
            t->un.n + 1 <= 256 ? 8 : t->un.n + 1 <= 65536 ? 16 : 32);
-    sb_fmt(&e->b, "    %S_%S_NONE = 0,\n", e->screaming, up);
     for (int32_t i = 0; i < t->un.n; i++)
-        sb_fmt(&e->b, "    %S_%S_%S,\n", e->screaming, up,
-               schemac_screaming(e->a, t->un.variants[i].cname));
+        sb_fmt(&e->b, "    %S_%S_%S%s,\n", e->screaming, up,
+               schemac_screaming(e->a, t->un.variants[i].cname),
+               i ? "" : " = 1");
     sb_cstr(&e->b, "};\n\n");
 
     // The description is of the value, not of its tag.
@@ -479,13 +481,14 @@ static void emit_enum(E *e, TypeId id)
     emit_doc(e, t->doc, "");
     emit_aliases(e, t);
     // Wide enough for the members: a uint8_t tag wraps silently past 256.
+    // Values start at 1, leaving zero reserved and unnamed exactly as a union
+    // tag does, so `= {0}` means nothing set wherever it is written and the
+    // enum's named domain stays the schema's: these values and no others.
     sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name,
            t->en.n + 1 <= 256 ? 8 : t->en.n + 1 <= 65536 ? 16 : 32);
-    // Zero is nothing, here as in every union tag, so `= {0}` means the same
-    // thing throughout and an encode can tell unset from chosen.
-    sb_fmt(&e->b, "    %S_%S_NONE, // unset\n", e->screaming, up);
     for (int32_t i = 0; i < t->en.n; i++) {
-        sb_fmt(&e->b, "    %S_%S_%S, // \"", e->screaming, up, t->en.names[i]);
+        sb_fmt(&e->b, "    %S_%S_%S%s, // \"", e->screaming, up, t->en.names[i],
+               i ? "" : " = 1");
         schemac_comment(&e->b, t->en.values[i]);
         sb_cstr(&e->b, "\"\n");
     }

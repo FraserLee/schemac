@@ -507,10 +507,9 @@ static bool all_strings(const struct JsObject *o)
     return true;
 }
 
-// Whether names[i] collides with an earlier one or with the reserved zero.
+// Whether names[i] collides with an earlier one.
 static bool enum_name_taken(const Type *t, int32_t i)
 {
-    if (same_ident(t->en.names[i], S("NONE"))) return true;
     for (int32_t j = 0; j < i; j++)
         if (same_ident(t->en.names[j], t->en.names[i])) return true;
     return false;
@@ -822,8 +821,6 @@ static void lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, S
             ir_at(l->ir, bt)->num.repr = num_repr_of(o, is_int);
             break;
         }
-        case JS_SIMPLE_TYPES_NONE:
-            die("a decoded `type` holds no unset members");
         }
         vs[n++] = (Variant){.type = bt, .cname = ty};
     }
@@ -1095,8 +1092,9 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
     }
 
     // A root schema that is itself a type, named from the last segment of its
-    // $id: .../2020-12/schema becomes <prefix>Schema.
-    if (o->type.kind != JS_OBJECT_TYPE_NONE || o->properties || o->anyOf ||
+    // $id: .../2020-12/schema becomes <prefix>Schema. A union tag of zero is no
+    // branch at all, so `type` is present exactly when the tag is set.
+    if (o->type.kind || o->properties || o->anyOf ||
         o->allOf) {
         TypeId id = lower(&l, root, S("#"), base);
         Type  *t  = ir_at(ir, id);
