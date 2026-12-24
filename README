@@ -67,14 +67,7 @@ document, and the one-off cost of ingesting the schema:
     jsonschema (Python) 0.7 ms     48 us  2747 us   Python dicts
 
 Handed already-parsed data, Ajv and the Rust crate validate that 60 KB
-response in 3-5 us. Against parsers that only parse, on a 225 B request and a
-64 KB response:
-
-    schemac                        0.17 us    50 us   typed structs
-    yyjson + fill struct           0.08 us    26 us   same fields
-    simdjson On-Demand + fill      0.09 us    21 us   same fields
-    cJSON + fill struct            0.57 us   164 us   same fields
-    jsmn                           0.14 us    38 us   tokens only
+response in 3-5 us.
 
 The input is read twice: a structural scan, then the parse. That is what sizes
 arrays exactly and makes skipping a container a lookup instead of a walk.
