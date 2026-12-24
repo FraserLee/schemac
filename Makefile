@@ -17,19 +17,19 @@ GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/extras build/meta
 
 .PHONY: all check clean
-all: build/jshg
+all: build/schemac
 
 build:
 	@mkdir -p build
 
-build/jshg: $(SRC) $(RUNTIME) | build
+build/schemac: $(SRC) $(RUNTIME) | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
 
 build/test_%: tests/test_%.c $(LIB) | build
 	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ $< $(LIB)
 
 # The runtime is standalone: it links against nothing in src.
-build/test_runtime: tests/test_runtime.c runtime/jshg.c | build
+build/test_runtime: tests/test_runtime.c runtime/schemac.c | build
 	$(CC) $(STD) -g -O1 $(SAN) -Iruntime -o $@ $^
 
 # die() exits 1, so the sanitizers must exit with something else -- otherwise a
@@ -41,25 +41,24 @@ check: $(TESTBIN) $(GENBIN)
 
 # Generated output has to be valid, warning-free C23 on real schemas, and has
 # to decode real messages. Each test defines <PREFIX>_IMPLEMENTATION itself.
-build/mcp.h: build/jshg schemas/mcp/schema.json
-	./build/jshg -p Mcp -o build schemas/mcp/schema.json
+build/mcp.h: build/schemac schemas/mcp/schema.json
+	./build/schemac -p Mcp -o build schemas/mcp/schema.json
 
 build/mcp_traffic: tests/mcp_traffic.c build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -DMCP_COMPACT -Ibuild -o $@ tests/mcp_traffic.c
+	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/mcp_traffic.c
 
 # The same messages decoded by the build that assumes they match the schema.
 build/mcp_trusted: tests/mcp_traffic.c build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -DMCP_VALIDATE=0 -DMCP_COMPACT -Ibuild -o $@ \
-		tests/mcp_traffic.c
+	$(CC) $(STD) -g -O1 $(SAN) -DMCP_VALIDATE=0 -Ibuild -o $@ tests/mcp_traffic.c
 
-# The default layout, which the other two switch off.
+# The Elm layout, which is opt-in.
 build/mcp_layout: tests/layout.c build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/layout.c
+	$(CC) $(STD) -g -O1 $(SAN) -DMCP_PRETTY -Ibuild -o $@ tests/layout.c
 
 # Paths the MCP spec has no example of: typed extras, bounds, integer widths,
 # tuples, patternProperties, and absent-vs-null-vs-value.
-build/ex.h: build/jshg tests/extras.json
-	./build/jshg -p Ex -o build tests/extras.json
+build/ex.h: build/schemac tests/extras.json
+	./build/schemac -p Ex -o build tests/extras.json
 
 build/extras: tests/extras.c build/ex.h
 	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/extras.c
@@ -68,8 +67,8 @@ build/extras: tests/extras.c build/ex.h
 # $dynamicRef, recursion, and a type array naming object.
 META := $(wildcard schemas/json-schema-2020-12/meta-*.json)
 
-build/js.h: build/jshg schemas/json-schema-2020-12/schema.json $(META)
-	./build/jshg -p Js -o build $(addprefix -r ,$(META)) \
+build/js.h: build/schemac schemas/json-schema-2020-12/schema.json $(META)
+	./build/schemac -p Js -o build $(addprefix -r ,$(META)) \
 		schemas/json-schema-2020-12/schema.json
 
 build/meta: tests/meta.c build/js.h

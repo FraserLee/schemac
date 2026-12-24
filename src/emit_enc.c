@@ -26,7 +26,7 @@ static Str join(N *n, const char *f, Str x, Str y)
 
 static Str enc_fn(N *n, TypeId id)
 {
-    return join(n, "$_enc_@", n->lower, jshg_bare(n->ir, ir_at(n->ir, id)->name));
+    return join(n, "$_enc_@", n->lower, schemac_bare(n->ir, ir_at(n->ir, id)->name));
 }
 
 // --- leaves ------------------------------------------------------------------
@@ -34,7 +34,7 @@ static Str enc_fn(N *n, TypeId id)
 static void encode_enum(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t  = ir_at(n->ir, id);
-    Str   up = jshg_screaming(n->a, jshg_bare(n->ir, t->name));
+    Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
 
     sb_fmt(n->b, "%sswitch (%S) {\n", ind, v);
     for (int32_t i = 0; i < t->en.n; i++)
@@ -117,7 +117,7 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
 static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t  = ir_at(n->ir, id);
-    Str   up = jshg_screaming(n->a, jshg_bare(n->ir, t->name));
+    Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%s%S_enc_open(e, '{');\n", ind, n->lower);
@@ -136,7 +136,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
         if (!f->required)
             sb_fmt(n->b, "%sif (%S.present & %S_%S_HAS_%S) {\n", ind, v,
-                   n->screaming, up, jshg_screaming(n->a, f->cname));
+                   n->screaming, up, schemac_screaming(n->a, f->cname));
 
         if (track_first) {
             sb_fmt(n->b, "%S%S_enc_next(e, first);\n", inner, n->lower);
@@ -151,7 +151,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         Str member = join(n, "$.@", v, f->cname);
         if (f->nullable && !f->required) {
             sb_fmt(n->b, "%Sif (%S.present & %S_%S_NULL_%S) %S_put(e, \"null\", 4);\n",
-                   inner, v, n->screaming, up, jshg_screaming(n->a, f->cname),
+                   inner, v, n->screaming, up, schemac_screaming(n->a, f->cname),
                    n->lower);
             sb_fmt(n->b, "%Selse\n", inner);
             encode_value(n, f->type, member, deep.p);
@@ -213,16 +213,16 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 static void encode_union(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t  = ir_at(n->ir, id);
-    Str   up = jshg_screaming(n->a, jshg_bare(n->ir, t->name));
+    Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
     Str   deep = join(n, "$        ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%sswitch (%S.kind) {\n", ind, v);
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *var = &t->un.variants[i];
         sb_fmt(n->b, "%scase %S_%S_%S:\n", ind, n->screaming, up,
-               jshg_screaming(n->a, var->cname));
+               schemac_screaming(n->a, var->cname));
         encode_value(n, var->type,
-                     join(n, "$.@", v, jshg_snake(n->a, var->cname)), deep.p);
+                     join(n, "$.@", v, schemac_snake(n->a, var->cname)), deep.p);
         sb_fmt(n->b, "%s    break;\n", ind);
     }
     if (t->un.disc == DISC_NONE)
@@ -251,7 +251,7 @@ static void encode_value(N *n, TypeId id, Str v, const char *ind)
     Type *t = ir_at(n->ir, id);
 
     // A member whose type closes a cycle is a pointer, so it is read through.
-    if (jshg_indirect(n->ir, id)) v = join(n, "(*$)", v, (Str){0});
+    if (schemac_indirect(n->ir, id)) v = join(n, "(*$)", v, (Str){0});
 
     if (t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
                       t->kind == T_TUPLE || t->kind == T_MAP ||
@@ -295,8 +295,8 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
         Type *t = &ir->types[id];
         if (!t->is_def || !has_fn(t)) continue;
         sb_fmt(b, "size_t %S_encode_%S(const %S *v, char *out, size_t cap)\n{\n",
-               lower, jshg_snake(a, jshg_bare(ir, t->name)), t->name);
-        sb_fmt(b, "    %SEnc e = {out, cap, 0};\n", ir->prefix);
+               lower, schemac_snake(a, schemac_bare(ir, t->name)), t->name);
+        sb_fmt(b, "    %SEnc e = %S_enc(out, cap);\n", ir->prefix, lower);
         sb_fmt(b, "    %S(&e, v);\n    return e.len;\n}\n\n", enc_fn(&n, id));
     }
 }

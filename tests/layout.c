@@ -1,5 +1,5 @@
-// The default output layout: Elm style, separators leading the line, members
-// lined up under the container that opened them.
+// The opt-in Elm layout: separators leading the line, members lined up under
+// the container that opened them.
 #define MCP_IMPLEMENTATION
 #include "mcp.h"
 

@@ -5,8 +5,8 @@
 // cycles need no special representation and no back-patching; structural dedup
 // is a hash lookup returning an existing index; and the whole table dumps as
 // text for inspection without a graph walk.
-#ifndef JSHG_IR_H
-#define JSHG_IR_H
+#ifndef SCHEMAC_IR_H
+#define SCHEMAC_IR_H
 
 #include "base.h"
 

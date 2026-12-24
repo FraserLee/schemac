@@ -1,7 +1,7 @@
 // Arena allocation, string slices, string building. Generator-side only;
 // none of this appears in generated output.
-#ifndef JSHG_BASE_H
-#define JSHG_BASE_H
+#ifndef SCHEMAC_BASE_H
+#define SCHEMAC_BASE_H
 
 #include <stddef.h>
 #include <stdint.h>

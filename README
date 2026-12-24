@@ -1,12 +1,12 @@
-jshg -- JSON Schema to zero-dependency C23
+schemac -- JSON Schema to zero-dependency C23
 
     make
-    ./build/jshg -p Mcp -o out schemas/mcp/schema.json
+    ./build/schemac -p Mcp -o out schemas/mcp/schema.json
 
 writes out/mcp.h and out/mcp.c, which depend on nothing but <stdint.h>,
 <stddef.h> and <string.h>.
 
-    -p <prefix>   symbol and file prefix (default Jshg)
+    -p <prefix>   symbol and file prefix (default Schemac)
     -o <dir>      where to write (default .)
     -r <file>     load another schema document, for its $id
     --dump-ir     print the lowered type table and generate nothing

@@ -1,4 +1,4 @@
-// jshg -- JSON Schema to zero-dependency C23 structs, decoders and encoders.
+// schemac -- JSON Schema to zero-dependency C23 structs, decoders and encoders.
 #include "base.h"
 #include "refs.h"
 #include "emit.h"
@@ -11,7 +11,7 @@
 
 static void usage(void)
 {
-    fputs("usage: jshg [options] <schema.json>\n"
+    fputs("usage: schemac [options] <schema.json>\n"
           "\n"
           "  -o <dir>       write <prefix>.h and <prefix>.c here (default .)\n"
           "  -p <prefix>    symbol and file prefix (default from schema name)\n"
@@ -81,7 +81,7 @@ int main(int argc, char **argv)
     const char *outdir  = ".";
     const char *also[64];
     int         n_also  = 0;
-    const char *prefix  = "Jshg";
+    const char *prefix  = "Schemac";
     bool        stats   = false;
     bool        dump_ir = false;
     LowerOpts   opts    = {0};
@@ -152,7 +152,7 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    Str  lower  = jshg_snake(&a, ir.prefix);
+    Str  lower  = schemac_snake(&a, ir.prefix);
     Str  module = emit_header(&ir, &a);
     char name[256];
     snprintf(name, sizeof name, "%s/%.*s.h", outdir, (int)lower.n, lower.p);

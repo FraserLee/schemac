@@ -2,8 +2,8 @@
 // Strict RFC 8259. Unescapes strings in place in the caller's buffer, which is
 // the same trick the generated decoders use -- so the generator exercises it on
 // every run.
-#ifndef JSHG_JSON_H
-#define JSHG_JSON_H
+#ifndef SCHEMAC_JSON_H
+#define SCHEMAC_JSON_H
 
 #include "base.h"
 

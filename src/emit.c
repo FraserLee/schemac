@@ -7,11 +7,11 @@
 // and is tested standalone, and is pulled in here at compile time rather than
 // being generated.
 static const char runtime_h[] = {
-#embed "../runtime/jshg.h"
+#embed "../runtime/schemac.h"
     , 0
 };
 static const char runtime_c[] = {
-#embed "../runtime/jshg.c"
+#embed "../runtime/schemac.c"
     , 0
 };
 
@@ -24,17 +24,22 @@ typedef struct {
     bool *done;
 } E;
 
-// Rewrites the runtime's own prefix to the schema's: JSHG -> MCP, Jshg -> Mcp,
-// jshg -> mcp. Doing it by token keeps one copy of the runtime rather than a
+// Rewrites the runtime's own prefix to the schema's: SCHEMAC -> MCP, Schemac -> Mcp,
+// schemac -> mcp. Doing it by token keeps one copy of the runtime rather than a
 // generated one that nothing can test.
 static void emit_runtime(Sb *b, const char *src, Str prefix, Str lower,
                          Str screaming)
 {
+    static const char own[] = "schemac";
+    enum { OWN = sizeof own - 1 };
+    static const char include[] = "#include \"schemac.h\"";
+    enum { INCLUDE = sizeof include - 1 };
+
     for (const char *p = src; *p;) {
-        if (strncmp(p, "JSHG", 4) == 0)      { sb_str(b, screaming); p += 4; }
-        else if (strncmp(p, "Jshg", 4) == 0) { sb_str(b, prefix);    p += 4; }
-        else if (strncmp(p, "jshg", 4) == 0) { sb_str(b, lower);     p += 4; }
-        else if (strncmp(p, "#include \"jshg.h\"", 17) == 0) p += 17;
+        if (strncmp(p, include, INCLUDE) == 0)      { p += INCLUDE; }
+        else if (strncmp(p, "SCHEMAC", OWN) == 0)   { sb_str(b, screaming); p += OWN; }
+        else if (strncmp(p, "Schemac", OWN) == 0)   { sb_str(b, prefix);    p += OWN; }
+        else if (strncmp(p, own, OWN) == 0)         { sb_str(b, lower);     p += OWN; }
         else sb_ch(b, *p++);
     }
 }
@@ -43,7 +48,7 @@ static void emit_runtime(Sb *b, const char *src, Str prefix, Str lower,
 
 // McpTextContent -> MCP_TEXT_CONTENT, breaking on case transitions and on runs
 // of capitals so that JSONRPCRequest comes out as JSONRPC_REQUEST.
-Str jshg_screaming(Arena *a, Str s)
+Str schemac_screaming(Arena *a, Str s)
 {
     Sb   b    = sb_new(a);
     bool gap  = false; // an underscore is owed before the next character
@@ -69,16 +74,16 @@ Str jshg_screaming(Arena *a, Str s)
     return sb_done(&b, a);
 }
 
-Str jshg_snake(Arena *a, Str s)
+Str schemac_snake(Arena *a, Str s)
 {
-    Str up = jshg_screaming(a, s);
+    Str up = schemac_screaming(a, s);
     for (ptrdiff_t i = 0; i < up.n; i++)
         if (up.p[i] >= 'A' && up.p[i] <= 'Z') up.p[i] = (char)(up.p[i] - 'A' + 'a');
     return up;
 }
 
 // Name without the prefix, for building member and tag names.
-Str jshg_bare(Ir *ir, Str name)
+Str schemac_bare(Ir *ir, Str name)
 {
     if (name.n > ir->prefix.n && str_eq((Str){name.p, ir->prefix.n}, ir->prefix))
         return str_cut(name, ir->prefix.n);
@@ -124,7 +129,7 @@ static void emit_def(E *e, TypeId id);
 
 // A member whose type closes a cycle is stored as a pointer; otherwise the two
 // definitions would each need the other complete.
-bool jshg_indirect(Ir *ir, TypeId id)
+bool schemac_indirect(Ir *ir, TypeId id)
 {
     Type *t = ir_at(ir, id);
     return t->in_cycle && t->name.n > 0;
@@ -134,7 +139,7 @@ bool jshg_indirect(Ir *ir, TypeId id)
 // Writes the type of one member, up to but not including its name.
 static void emit_ref(E *e, TypeId id, const char *indent);
 
-void jshg_emit_ref(Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent)
+void schemac_emit_ref(Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent)
 {
     E e = {.ir = ir, .b = *b, .prefix = prefix};
     emit_ref(&e, id, indent ? indent : "");
@@ -156,14 +161,14 @@ static void emit_ref(E *e, TypeId id, const char *indent)
     case T_ARRAY: {
         sb_cstr(&e->b, "struct { ");
         emit_ref(e, t->arr.elem, indent);
-        sb_fmt(&e->b, " %s*v; uint32_t n; }", jshg_indirect(e->ir, t->arr.elem) ? "*" : "");
+        sb_fmt(&e->b, " %s*v; uint32_t n; }", schemac_indirect(e->ir, t->arr.elem) ? "*" : "");
         return;
     }
     case T_MAP: {
         sb_fmt(&e->b, "struct { struct { %SStr k; ", e->prefix);
         emit_ref(e, t->map.val, indent);
         sb_fmt(&e->b, " %sv; } *v; uint32_t n; }",
-               jshg_indirect(e->ir, t->map.val) ? "*" : "");
+               schemac_indirect(e->ir, t->map.val) ? "*" : "");
         return;
     }
     case T_STRUCT: {
@@ -171,7 +176,7 @@ static void emit_ref(E *e, TypeId id, const char *indent)
         for (int32_t i = 0; i < t->st.n; i++) {
             sb_fmt(&e->b, "%s    ", indent);
             emit_ref(e, t->st.fields[i].type, indent);
-            sb_fmt(&e->b, " %s%S;\n", jshg_indirect(e->ir, t->st.fields[i].type) ? "*" : "",
+            sb_fmt(&e->b, " %s%S;\n", schemac_indirect(e->ir, t->st.fields[i].type) ? "*" : "",
                    t->st.fields[i].cname);
         }
         sb_fmt(&e->b, "%s}", indent);
@@ -225,7 +230,7 @@ static int presence_width(const Type *t)
 static void emit_struct(E *e, TypeId id)
 {
     Type *t    = ir_at(e->ir, id);
-    Str   up   = jshg_screaming(e->a, jshg_bare(e->ir, t->name));
+    Str   up   = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
     sb_fmt(&e->b, "struct %S {\n", t->name);
@@ -237,7 +242,7 @@ static void emit_struct(E *e, TypeId id)
         if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
         sb_cstr(&e->b, "    ");
         emit_ref(e, f->type, "    ");
-        sb_fmt(&e->b, " %s%S;", jshg_indirect(e->ir, f->type) ? "*" : "", f->cname);
+        sb_fmt(&e->b, " %s%S;", schemac_indirect(e->ir, f->type) ? "*" : "", f->cname);
         if (f->deprecated)       sb_cstr(&e->b, " // deprecated");
         if (f->read_only)        sb_cstr(&e->b, " // readOnly: never send this");
         if (f->write_only)       sb_cstr(&e->b, " // writeOnly: never returned");
@@ -249,7 +254,7 @@ static void emit_struct(E *e, TypeId id)
         sb_fmt(&e->b, "\n    struct { struct { %SStr k; ", e->prefix);
         emit_ref(e, t->st.extra, "    ");
         sb_fmt(&e->b, " %sv; } *v; uint32_t n; } extra;\n",
-               jshg_indirect(e->ir, t->st.extra) ? "*" : "");
+               schemac_indirect(e->ir, t->st.extra) ? "*" : "");
     }
     if (t->st.keep_raw)
         sb_fmt(&e->b, "\n    // the whole object, for lossless echo\n"
@@ -262,7 +267,7 @@ static void emit_struct(E *e, TypeId id)
         for (int32_t i = 0; i < t->st.n; i++) {
             if (t->st.fields[i].required) continue;
             sb_fmt(&e->b, "#define %S_%S_HAS_%S (%s << %d)\n", e->screaming, up,
-                   jshg_screaming(e->a, t->st.fields[i].cname),
+                   schemac_screaming(e->a, t->st.fields[i].cname),
                    presence_width(t) == 64 ? "UINT64_C(1)" : "1u", bit++);
         }
         if (nullable_fields(t)) {
@@ -272,7 +277,7 @@ static void emit_struct(E *e, TypeId id)
                 if (t->st.fields[i].nullable)
                     sb_fmt(&e->b, "#define %S_%S_NULL_%S (UINT64_C(1) << %d)\n",
                            e->screaming, up,
-                           jshg_screaming(e->a, t->st.fields[i].cname), 32 + bit);
+                           schemac_screaming(e->a, t->st.fields[i].cname), 32 + bit);
                 bit++;
             }
         }
@@ -283,13 +288,13 @@ static void emit_struct(E *e, TypeId id)
 static void emit_union(E *e, TypeId id)
 {
     Type *t  = ir_at(e->ir, id);
-    Str   up = jshg_screaming(e->a, jshg_bare(e->ir, t->name));
+    Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
     sb_fmt(&e->b, "typedef enum : uint8_t {\n");
     for (int32_t i = 0; i < t->un.n; i++)
         sb_fmt(&e->b, "    %S_%S_%S,\n", e->screaming, up,
-               jshg_screaming(e->a, t->un.variants[i].cname));
+               schemac_screaming(e->a, t->un.variants[i].cname));
     sb_fmt(&e->b, "} %SKind;\n\n", t->name);
 
     sb_fmt(&e->b, "struct %S {\n    %SKind kind;\n    union {\n", t->name, t->name);
@@ -297,8 +302,8 @@ static void emit_union(E *e, TypeId id)
         Variant *v = &t->un.variants[i];
         sb_cstr(&e->b, "        ");
         emit_ref(e, v->type, "        ");
-        sb_fmt(&e->b, " %s%S;\n", jshg_indirect(e->ir, v->type) ? "*" : "",
-               jshg_snake(e->a, v->cname));
+        sb_fmt(&e->b, " %s%S;\n", schemac_indirect(e->ir, v->type) ? "*" : "",
+               schemac_snake(e->a, v->cname));
     }
     if (t->un.disc == DISC_NONE)
         sb_fmt(&e->b, "\n        // The branches cannot be told apart from the\n"
@@ -311,7 +316,7 @@ static void emit_union(E *e, TypeId id)
 static void emit_enum(E *e, TypeId id)
 {
     Type *t  = ir_at(e->ir, id);
-    Str   up = jshg_screaming(e->a, jshg_bare(e->ir, t->name));
+    Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
     sb_cstr(&e->b, "typedef enum : uint8_t {\n");
@@ -335,13 +340,13 @@ static void emit_tuple(E *e, TypeId id)
         }
         sb_cstr(&e->b, "    ");
         emit_ref(e, f->type, "    ");
-        sb_fmt(&e->b, " %s%S;\n", jshg_indirect(e->ir, f->type) ? "*" : "", f->cname);
+        sb_fmt(&e->b, " %s%S;\n", schemac_indirect(e->ir, f->type) ? "*" : "", f->cname);
     }
     if (t->tup.rest != NO_TYPE) {
         sb_cstr(&e->b, "\n    // members beyond the fixed positions\n    struct { ");
         emit_ref(e, t->tup.rest, "    ");
         sb_fmt(&e->b, " %s*v; uint32_t n; } rest;\n",
-               jshg_indirect(e->ir, t->tup.rest) ? "*" : "");
+               schemac_indirect(e->ir, t->tup.rest) ? "*" : "");
     }
     sb_cstr(&e->b, "};\n\n");
 }
@@ -354,11 +359,11 @@ static void emit_slice(E *e, TypeId id)
     if (t->kind == T_MAP) {
         sb_fmt(&e->b, "    struct { %SStr k; ", e->prefix);
         emit_ref(e, t->map.val, "    ");
-        sb_fmt(&e->b, " %sv; } *v;\n", jshg_indirect(e->ir, t->map.val) ? "*" : "");
+        sb_fmt(&e->b, " %sv; } *v;\n", schemac_indirect(e->ir, t->map.val) ? "*" : "");
     } else {
         sb_cstr(&e->b, "    ");
         emit_ref(e, t->arr.elem, "    ");
-        sb_fmt(&e->b, " %s*v;\n", jshg_indirect(e->ir, t->arr.elem) ? "*" : "");
+        sb_fmt(&e->b, " %s*v;\n", schemac_indirect(e->ir, t->arr.elem) ? "*" : "");
     }
     sb_cstr(&e->b, "    uint32_t n;\n};\n\n");
 }
@@ -367,7 +372,7 @@ static void emit_deps(E *e, TypeId id)
 {
     if (id == NO_TYPE) return;
     Type *t = ir_at(e->ir, id);
-    if (jshg_indirect(e->ir, id)) return;
+    if (schemac_indirect(e->ir, id)) return;
     if (t->name.n) { emit_def(e, id); return; }
 
     switch (t->kind) {
@@ -435,32 +440,58 @@ Str emit_header(Ir *ir, Arena *a)
         .a         = a,
         .b         = sb_new(a),
         .prefix    = ir->prefix,
-        .screaming = jshg_screaming(a, ir->prefix),
+        .screaming = schemac_screaming(a, ir->prefix),
         .done      = New(a, bool, ir->n),
     };
 
-    sb_fmt(&e.b, "// Generated by jshg. Do not edit.\n"
-                 "//\n"
-                 "// One header. Define %S_IMPLEMENTATION in exactly one\n"
-                 "// translation unit before including it:\n"
-                 "//\n"
-                 "//     #define %S_IMPLEMENTATION\n"
-                 "//     #include \"%S.h\"\n"
-                 "//\n"
-                 "#ifndef %S_H\n#define %S_H\n\n"
-                 "#include <stdint.h>\n#include <stddef.h>\n\n"
-                 "// The runtime is internal to whichever translation unit\n"
-                 "// implements this, so the compiler sees every decoder and\n"
-                 "// the runtime it calls as one unit: it inlines across the\n"
-                 "// boundary, keeps the cursor in a register through it, and\n"
-                 "// drops whatever this schema never reaches.\n"
-                 "// maybe_unused because a schema that never needs part of the\n"
-                 "// runtime should drop it without complaint.\n"
-                 "#define %S_API [[maybe_unused]] static\n\n",
-           e.screaming, e.screaming, jshg_snake(a, ir->prefix),
-           e.screaming, e.screaming, e.screaming);
+    // stb style: the knobs are documented here rather than being flags on the
+    // generator, so a decision can be changed without regenerating.
+    sb_fmt(&e.b,
+        "/* %S.h - generated by schemac. Do not edit.\n"
+        "\n"
+        "   Structs, decoders and encoders for this schema. Depends on nothing\n"
+        "   but <stdint.h>, <stddef.h> and <string.h>.\n"
+        "\n"
+        "   To use, do this in *one* C file:\n"
+        "      #define %S_IMPLEMENTATION\n"
+        "      #include \"%S.h\"\n"
+        "\n"
+        "COMPILE-TIME OPTIONS\n"
+        "\n"
+        "  #define %S_VALIDATE 0 | 1\n"
+        "\n"
+        "     Whether a decode checks what it is given. Follows NDEBUG when\n"
+        "     unset, so a release build trusts its input. Set it to 1 for a\n"
+        "     server reading untrusted traffic. Must agree everywhere.\n"
+        "\n"
+        "  #define %S_PRETTY\n"
+        "\n"
+        "     Lay encoded output out Elm style instead of on one line. Only\n"
+        "     needed where %S_IMPLEMENTATION is.\n"
+        "\n"
+        "  #define %S_DEFAULTS\n"
+        "\n"
+        "     Supply a heap-backed arena and a failure hook that aborts, so\n"
+        "     this works without you writing either. Define it in exactly one\n"
+        "     translation unit. Without it you define %S_fail yourself.\n"
+        "\n"
+        "  #define %S_MAX_DEPTH 512\n"
+        "\n"
+        "     How deeply a document may nest before it is refused.\n"
+        "*/\n"
+        "#ifndef %S_H\n#define %S_H\n\n"
+        "#include <stdint.h>\n#include <stddef.h>\n\n"
+        "/* The runtime is internal to whichever translation unit implements\n"
+        "   this, so the compiler sees every decoder and the runtime it calls\n"
+        "   as one unit: it inlines across the boundary and drops whatever this\n"
+        "   schema never reaches. */\n"
+        "#define %S_API [[maybe_unused]] static\n\n",
+        schemac_snake(a, ir->prefix), e.screaming, schemac_snake(a, ir->prefix),
+        e.screaming, e.screaming, e.screaming, e.screaming,
+        schemac_snake(a, ir->prefix), e.screaming, e.screaming, e.screaming,
+        e.screaming);
 
-    emit_runtime(&e.b, runtime_h, e.prefix, jshg_snake(a, ir->prefix), e.screaming);
+    emit_runtime(&e.b, runtime_h, e.prefix, schemac_snake(a, ir->prefix), e.screaming);
     sb_ch(&e.b, '\n');
 
     // Everything needed to decode something without first deciding how memory
@@ -525,21 +556,21 @@ Str emit_header(Ir *ir, Arena *a)
         "    abort();\n"
         "}\n"
         "#endif\n\n",
-        e.screaming, e.screaming, jshg_snake(a, ir->prefix),
-        e.prefix, e.prefix, jshg_snake(a, ir->prefix), jshg_snake(a, ir->prefix),
-        jshg_snake(a, ir->prefix), jshg_snake(a, ir->prefix),
+        e.screaming, e.screaming, schemac_snake(a, ir->prefix),
+        e.prefix, e.prefix, schemac_snake(a, ir->prefix), schemac_snake(a, ir->prefix),
+        schemac_snake(a, ir->prefix), schemac_snake(a, ir->prefix),
         e.screaming,
         e.prefix, e.prefix, e.prefix, e.prefix, e.prefix, e.prefix,
-        jshg_snake(a, ir->prefix), e.prefix,
+        schemac_snake(a, ir->prefix), e.prefix,
         e.prefix, e.prefix,
         e.prefix,
         e.prefix, e.prefix,
-        e.prefix, jshg_snake(a, ir->prefix), e.prefix,
-        e.prefix, jshg_snake(a, ir->prefix),
-        jshg_snake(a, ir->prefix), e.prefix,
+        e.prefix, schemac_snake(a, ir->prefix), e.prefix,
+        e.prefix, schemac_snake(a, ir->prefix),
+        schemac_snake(a, ir->prefix), e.prefix,
         e.prefix, e.prefix,
-        jshg_snake(a, ir->prefix), e.prefix,
-        jshg_snake(a, ir->prefix));
+        schemac_snake(a, ir->prefix), e.prefix,
+        schemac_snake(a, ir->prefix));
 
     // Enums and opaque spans first: they have no dependencies, and every
     // other definition may need them complete.
@@ -586,7 +617,7 @@ Str emit_header(Ir *ir, Arena *a)
             t->kind != T_MAP && t->kind != T_ARRAY) continue;
         sb_fmt(&e.b, "void %S_decode_%S(char *buf, size_t n,\n"
                      "        %SArena *perm, %SArena *scratch, %S *out);\n",
-               jshg_snake(a, ir->prefix), jshg_snake(a, jshg_bare(ir, t->name)),
+               schemac_snake(a, ir->prefix), schemac_snake(a, schemac_bare(ir, t->name)),
                e.prefix, e.prefix, t->name);
     }
 
@@ -599,7 +630,7 @@ Str emit_header(Ir *ir, Arena *a)
         if (t->kind != T_STRUCT && t->kind != T_UNION && t->kind != T_TUPLE &&
             t->kind != T_MAP && t->kind != T_ARRAY) continue;
         sb_fmt(&e.b, "size_t %S_encode_%S(const %S *v, char *out, size_t cap);\n",
-               jshg_snake(a, ir->prefix), jshg_snake(a, jshg_bare(ir, t->name)),
+               schemac_snake(a, ir->prefix), schemac_snake(a, schemac_bare(ir, t->name)),
                t->name);
     }
 
@@ -610,10 +641,10 @@ Str emit_header(Ir *ir, Arena *a)
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n#ifndef %S_IMPLEMENTED\n"
                  "#define %S_IMPLEMENTED\n\n",
            e.screaming, e.screaming, e.screaming);
-    emit_runtime(&e.b, runtime_c, e.prefix, jshg_snake(a, ir->prefix), e.screaming);
+    emit_runtime(&e.b, runtime_c, e.prefix, schemac_snake(a, ir->prefix), e.screaming);
     sb_ch(&e.b, '\n');
-    emit_decoders(ir, a, &e.b, jshg_snake(a, ir->prefix), e.screaming);
-    emit_encoders(ir, a, &e.b, jshg_snake(a, ir->prefix), e.screaming);
+    emit_decoders(ir, a, &e.b, schemac_snake(a, ir->prefix), e.screaming);
+    emit_encoders(ir, a, &e.b, schemac_snake(a, ir->prefix), e.screaming);
     sb_fmt(&e.b, "#endif // %S_IMPLEMENTED\n#endif // %S_IMPLEMENTATION\n",
            e.screaming, e.screaming);
 

@@ -30,7 +30,7 @@ static Str fmt(D *d, const char *f, Str x, Str y)
 static Str dec_fn(D *d, TypeId id)
 {
     Type *t = ir_at(d->ir, id);
-    return fmt(d, "$_dec_@", d->lower, jshg_bare(d->ir, t->name));
+    return fmt(d, "$_dec_@", d->lower, schemac_bare(d->ir, t->name));
 }
 
 // --- scalars -----------------------------------------------------------------
@@ -45,7 +45,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     case T_INT:
     case T_NUM:
         sb_fmt(d->b, "%s%S = (", ind, lv);
-        jshg_emit_ref(d->ir, d->b, id, d->prefix, ind);
+        schemac_emit_ref(d->ir, d->b, id, d->prefix, ind);
         sb_fmt(d->b, ")%S_%s(d);\n", d->lower,
                t->kind == T_NUM ? "f64"
                : (t->num.repr == NUM_U32 || t->num.repr == NUM_U64) ? "u64" : "i64");
@@ -77,7 +77,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
 static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t  = ir_at(d->ir, id);
-    Str   up = jshg_screaming(d->a, jshg_bare(d->ir, t->name));
+    Str   up = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
 
     sb_fmt(d->b, "%s{\n%s    %SStr s = %S_str(d);\n", ind, ind, d->prefix, d->lower);
 
@@ -118,11 +118,11 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     }
     sb_fmt(d->b, "%s    %S.n = n;\n", ind, lv);
     sb_fmt(d->b, "%s    %S.v = n ? %S_NEW(d->perm, ", ind, lv, d->screaming);
-    if (jshg_indirect(d->ir, t->arr.elem)) {
+    if (schemac_indirect(d->ir, t->arr.elem)) {
         Type *e = ir_at(d->ir, t->arr.elem);
         sb_fmt(d->b, "%S *", e->name);
     } else {
-        jshg_emit_ref(d->ir, d->b, t->arr.elem, d->prefix, deep.p);
+        schemac_emit_ref(d->ir, d->b, t->arr.elem, d->prefix, deep.p);
     }
     sb_cstr(d->b, ", n) : NULL;\n");
     sb_fmt(d->b, "%s    %S_ws(d);\n", ind, d->lower);
@@ -215,7 +215,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t  = ir_at(d->ir, id);
-    Str   up = t->name.n ? jshg_screaming(d->a, jshg_bare(d->ir, t->name)) : (Str){0};
+    Str   up = t->name.n ? schemac_screaming(d->a, schemac_bare(d->ir, t->name)) : (Str){0};
     Str   deeper = fmt(d, "$            ", str_from(ind), (Str){0});
 
     int32_t n_required = 0;
@@ -305,7 +305,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                 sb_fmt(d->b, "%s                if (%S_is_null(d)) {\n",
                        ind, d->lower);
                 sb_fmt(d->b, "%s                    %S.present |= %S_%S_NULL_%S;\n",
-                       ind, lv, d->screaming, up, jshg_screaming(d->a, f->cname));
+                       ind, lv, d->screaming, up, schemac_screaming(d->a, f->cname));
                 sb_fmt(d->b, "%s                } else {\n", ind);
                 decode_into(d, f->type, target,
                             fmt(d, "$                    ", str_from(ind), (Str){0}).p);
@@ -319,7 +319,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 
             if (!f->required) {
                 sb_fmt(d->b, "%s                %S.present |= %S_%S_HAS_%S;\n",
-                       ind, lv, d->screaming, up, jshg_screaming(d->a, f->cname));
+                       ind, lv, d->screaming, up, schemac_screaming(d->a, f->cname));
             } else {
                 int32_t bit = 0;
                 for (int32_t k = 0; k < j; k++) bit += t->st.fields[k].required;
@@ -340,7 +340,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // An unknown key is skipped, not rejected: omitting additionalProperties is
     // the norm rather than a statement about what may appear.
     if (t->st.extra != NO_TYPE) {
-        // jshg_key does not terminate its result, because peeking at a union's
+        // schemac_key does not terminate its result, because peeking at a union's
         // keys must not write to the buffer. Here the member is being kept, so
         // the closing quote becomes its terminator.
         sb_fmt(d->b, "%s            k.p[k.n] = '\\0';\n", ind);
@@ -405,11 +405,11 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind)
 {
     Type    *t  = ir_at(d->ir, id);
     Variant *v  = &t->un.variants[i];
-    Str      up = jshg_screaming(d->a, jshg_bare(d->ir, t->name));
+    Str      up = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
 
     sb_fmt(d->b, "%s%S.kind = %S_%S_%S;\n", ind, lv, d->screaming, up,
-           jshg_screaming(d->a, v->cname));
-    decode_into(d, v->type, fmt(d, "$.@", lv, jshg_snake(d->a, v->cname)), ind);
+           schemac_screaming(d->a, v->cname));
+    decode_into(d, v->type, fmt(d, "$.@", lv, schemac_snake(d->a, v->cname)), ind);
 }
 
 // The object branches, once the opening token has ruled out the others.
@@ -580,7 +580,7 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind)
 
     // A member whose type closes a cycle is a pointer, so it is allocated here
     // and decoded through.
-    if (jshg_indirect(d->ir, id)) {
+    if (schemac_indirect(d->ir, id)) {
         sb_fmt(d->b, "%s%S = %S_NEW(d->perm, %S, 1);\n", ind, lv, d->screaming,
                t->name);
         lv = fmt(d, "(*$)", lv, (Str){0});
@@ -635,7 +635,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Str lower, Str screaming)
 
         sb_fmt(b, "void %S_decode_%S(char *buf, size_t n,\n"
                   "        %SArena *perm, %SArena *scratch, %S *out)\n{\n",
-               lower, jshg_snake(arena, jshg_bare(ir, t->name)),
+               lower, schemac_snake(arena, schemac_bare(ir, t->name)),
                ir->prefix, ir->prefix, t->name);
         sb_fmt(b, "    %SDec d;\n    %S_dec_init(&d, buf, n, perm, scratch);\n",
                ir->prefix, lower);

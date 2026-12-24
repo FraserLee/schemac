@@ -1,7 +1,7 @@
 // Reference resolution: $id, $anchor, $dynamicAnchor, $ref, $dynamicRef,
 // across however many documents were loaded.
-#ifndef JSHG_REFS_H
-#define JSHG_REFS_H
+#ifndef SCHEMAC_REFS_H
+#define SCHEMAC_REFS_H
 
 #include "json.h"
 
