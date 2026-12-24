@@ -328,22 +328,26 @@ static void test_open_object_keeps_its_bytes(void)
 {
     // Tool.inputSchema declares members and also accepts anything else, so it
     // keeps the bytes it arrived as -- unknown members and all -- for a proxy
-    // to echo. The copy is taken before decoding, so the escape is still an
-    // escape.
+    // to echo. $schema is one of the declared ones and carries an escape here,
+    // which is exactly what would ruin the span: unescaping shrinks the value
+    // and drops a terminator on its closing quote.
     const char *msg =
         "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\","
-        "\"vendorThing\":\"a\\nb\"}}";
+        "\"$schema\":\"a\\nb\",\"vendorThing\":\"c\\nd\"}}";
     LOAD(msg);
 
     struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
 
     CHECK(raweq(tool.inputSchema.raw,
-                "{\"type\":\"object\",\"vendorThing\":\"a\\nb\"}"));
+                "{\"type\":\"object\",\"$schema\":\"a\\nb\","
+                "\"vendorThing\":\"c\\nd\"}"));
     CHECK(memchr(tool.inputSchema.raw.p, '\n', tool.inputSchema.raw.n) == NULL);
-    // And it is a copy, not a view: decoding the rest of the message has not
-    // written over it.
-    CHECK(tool.inputSchema.raw.p < buf || tool.inputSchema.raw.p >= buf + sizeof buf);
+    // The declared member decoded all the same, into a real newline.
+    CHECK(strcmp(tool.inputSchema._schema, "a\nb") == 0);
+    // And the span is the input, not a second copy of it: keeping these bytes
+    // costs the escaped value, not the length of the object.
+    CHECK(tool.inputSchema.raw.p >= buf && tool.inputSchema.raw.p < buf + sizeof buf);
 }
 
 // --- round trips -------------------------------------------------------------

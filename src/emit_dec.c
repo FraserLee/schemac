@@ -267,24 +267,12 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // as whatever the arena last held.
     sb_fmt(d->b, "%s    memset(&%S, 0, sizeof %S);\n", ind, lv, lv);
 
-    // An object that declares members *and* accepts anything else keeps a copy
-    // of the bytes it arrived as, so a proxy can echo what it did not
-    // understand. The copy has to be taken before decoding, because decoding
-    // unescapes the strings inside it.
-    if (t->st.keep_raw) {
-        sb_fmt(d->b, "%s    {\n", ind);
-        sb_fmt(d->b, "%s        struct %S__Mark here = %S_mark(d);\n", ind, d->prefix,
-               d->lower);
-        sb_fmt(d->b, "%s        struct %SRaw span = %S_raw(d);\n", ind, d->prefix,
-               d->lower);
-        sb_fmt(d->b, "%s        char *copy = %S__NEW(d->perm, char, span.n);\n",
-               ind, d->screaming);
-        sb_fmt(d->b, "%s        memcpy(copy, span.p, span.n);\n", ind);
-        sb_fmt(d->b, "%s        %S.raw = (struct %SRaw){copy, span.n};\n", ind, lv,
-               d->prefix);
-        sb_fmt(d->b, "%s        %S_release(d, here);\n", ind, d->lower);
-        sb_fmt(d->b, "%s    }\n", ind);
-    }
+    // An object that declares members *and* accepts anything else keeps the
+    // bytes it arrived as, so a proxy can echo what it did not understand. The
+    // span is the input, which decoding must therefore leave alone until the
+    // object closes -- what schemac_keep arranges.
+    if (t->st.keep_raw)
+        sb_fmt(d->b, "%s    %S.raw = %S_keep(d);\n", ind, lv, d->lower);
 
     if (t->st.extra != NO_TYPE) {
         // Sized by the object's own member count: an upper bound on the ones
@@ -382,11 +370,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // An unknown key is skipped, not rejected: omitting additionalProperties is
     // the norm rather than a statement about what may appear.
     if (t->st.extra != NO_TYPE) {
-        // schemac_key does not terminate its result, because peeking at a union's
-        // keys must not write to the buffer. Here the member is being kept, so
-        // the closing quote becomes its terminator.
-        sb_fmt(d->b, "%s            k.p[k.n] = '\\0';\n", ind);
-        sb_fmt(d->b, "%s            %S.extra.v[%S.extra.n].k = k.p;\n", ind, lv, lv);
+        // schemac_key does not terminate its result, because peeking at a
+        // union's keys must not write to the buffer. Here the member is being
+        // kept, so it needs a terminator from somewhere.
+        sb_fmt(d->b, "%s            %S.extra.v[%S.extra.n].k = %S_key_cstr(d, k);\n",
+               ind, lv, lv, d->lower);
         decode_into(d, t->st.extra,
                     fmt(d, "$.extra.v[@.extra.n].v", lv, lv),
                     fmt(d, "$            ", str_from(ind), (Str){0}).p);
@@ -428,6 +416,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         }
         sb_cstr(d->b, "#endif\n");
     }
+    if (t->st.keep_raw) sb_fmt(d->b, "%s    %S_keep_end(d);\n", ind, d->lower);
     sb_fmt(d->b, "%s}\n", ind);
 }
 

@@ -13,11 +13,11 @@ COMPILE-TIME OPTIONS, all in the implementation unit
 
   JS_VALIDATE 0|1    check the peer's bytes on decode; follows NDEBUG
   JS_PRETTY          lay encoded output out Elm style, not one line
-  JS_DEFAULTS        arena and failure hooks; define in exactly one unit
+  JS_DEFAULTS        arena and failure hook; define in exactly one unit
   JS_MAX_DEPTH 512   how deep a document may nest before refusal
 
   An encode checks your own values in every build.
-  Without JS_DEFAULTS you define js_fail and js_enc_fail.
+  Without JS_DEFAULTS you define js_fail yourself.
 
 LICENCE
 
@@ -184,7 +184,9 @@ static inline void *js_alloc(struct JsArena *a, size_t size,
 //
 // A JSON string member is a plain `const char *`. The decoder unescapes in
 // place and writes the terminator over the closing quote, so `"add"` goes in as
-// a literal and comes back out as one, with no length to carry.
+// a literal and comes back out as one, with no length to carry. Inside a region
+// kept for a lossless echo it goes to perm instead, because there the input has
+// to survive as it arrived -- see js_keep.
 //
 // That leaves one escape undecoded: \u0000 stays as its six characters. A NUL
 // in the middle of the bytes would end the string early for every reader, so
@@ -230,6 +232,11 @@ struct Js__Dec {
     uint8_t               *open_obj;
     int                    scan_depth;
     uint8_t                scan_done, root_done;
+
+    // Nesting of the kept regions the cursor is inside. Non-zero means the
+    // input must survive exactly as it arrived, so the decoders that would
+    // otherwise rewrite it write somewhere else instead. See js_keep.
+    uint32_t               keep_depth;
 };
 
 // `buf` is mutated by decoding and must outlive every value decoded from it.
@@ -311,6 +318,40 @@ static inline void js_release(struct Js__Dec *d,
 {
     d->p = m.p;
     d->count_at = m.count_at;
+}
+
+// The bytes of the object at the cursor, for an open object to echo back the
+// members the schema did not declare. The cursor does not move: the object is
+// decoded as usual afterwards, and the span is the input itself rather than a
+// copy of it.
+//
+// Until js_keep_end, strings and byte arrays decode into perm instead of
+// over the input, because the span has to stay the bytes that arrived. Only
+// the object's *declared* members are decoded at all -- an undeclared one is
+// skipped, and skipping writes nothing -- so what that copies is a handful of
+// member values rather than the object.
+JS__API struct JsRaw js_keep(struct Js__Dec *d);
+
+static inline void js_keep_end(struct Js__Dec *d)
+{
+    d->keep_depth--;
+}
+
+// An undeclared member being kept needs its key terminated. js_key leaves
+// the key alone so that peeking at one cannot write, and inside a kept region
+// the closing quote it would be terminated over has to survive, so there the
+// key is copied instead.
+static inline const char *js_key_cstr(struct Js__Dec *d,
+                                           struct JsStr k)
+{
+    if (!d->keep_depth) {
+        k.p[k.n] = '\0';
+        return k.p;
+    }
+    char *copy = JS__NEW(d->perm, char, k.n + 1);
+    memcpy(copy, k.p, k.n);
+    copy[k.n] = '\0';
+    return copy;
 }
 
 JS__API struct JsStr js_peek_tag(struct Js__Dec *d,
@@ -1122,10 +1163,37 @@ static char *js__utf8_put(char *w, uint32_t cp)
     return w;
 }
 
+static bool js__skip_string(struct Js__Dec *d);
+
+// A string inside a kept region, where unescaping over the input would destroy
+// bytes the caller still means to echo. The quoted text is copied to perm --
+// the value outlives the decode -- and unescaped there by js_str itself,
+// so the escape rules stay in one place. js_key does the same for the one
+// key in a thousand that carries an escape.
+static struct JsStr js__str_kept(struct Js__Dec *d)
+{
+    char *start = d->p;
+    (void)js__skip_string(d);
+    uint32_t n = (uint32_t)(d->p - start); // both quotes included
+
+    char *copy = JS__NEW(d->perm, char, n);
+    memcpy(copy, start, n);
+
+    struct Js__Dec tmp = *d;
+    tmp.p   = copy;
+    tmp.end = copy + n;
+    // The copy is not the input, so the scanner must not be driven across it:
+    // park it at the end so js_str finds nothing to wait for.
+    tmp.scan_p     = tmp.end;
+    tmp.keep_depth = 0;
+    return js_str(&tmp);
+}
+
 JS__API struct JsStr js_str(struct Js__Dec *d)
 {
     js_ws(d);
     js__scan_past_cursor(d);
+    if (d->keep_depth) return js__str_kept(d);
     js_byte(d, '"');
 
     char *start = d->p, *w = d->p, *r = d->p;
@@ -1602,6 +1670,15 @@ JS__API struct JsRaw js_raw(struct Js__Dec *d)
     return (struct JsRaw){start, (uint32_t)(d->p - start)};
 }
 
+JS__API struct JsRaw js_keep(struct Js__Dec *d)
+{
+    struct Js__Mark here = js_mark(d);
+    struct JsRaw    r    = js_raw(d);
+    js_release(d, here);
+    d->keep_depth++;
+    return r;
+}
+
 // --- base64 ------------------------------------------------------------------
 
 JS__API struct JsBytes js_bytes(struct Js__Dec *d)
@@ -1611,11 +1688,19 @@ JS__API struct JsBytes js_bytes(struct Js__Dec *d)
     js_byte(d, '"');
 
     // RFC 4648: four characters become three bytes, so the decode fits inside
-    // the text it came from.
+    // the text it came from -- except inside a kept region, where those bytes
+    // have to survive as they arrived and the decode goes to perm instead.
     unsigned char *w = (unsigned char *)d->p;
     const char    *r = d->p;
     uint32_t       acc = 0;
     int            bits = 0;
+
+    if (d->keep_depth) {
+        const char *q = r;
+        while (q < d->end && *q != '"') q++;
+        w = JS__NEW(d->perm, unsigned char, ((size_t)(q - r) + 3) / 4 * 3);
+    }
+    unsigned char *start = w;
 
     while (r < d->end && *r != '"') {
         char c = *r++;
@@ -1639,7 +1724,6 @@ JS__API struct JsBytes js_bytes(struct Js__Dec *d)
             *w++ = (unsigned char)(acc >> bits);
         }
     }
-    unsigned char *start = (unsigned char *)d->p;
     d->p = (char *)r;
     js_byte(d, '"');
     return (struct JsBytes){start, (uint32_t)(w - start)};

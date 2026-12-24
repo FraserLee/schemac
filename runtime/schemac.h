@@ -118,7 +118,9 @@ static inline void *schemac_alloc(struct SchemacArena *a, size_t size,
 //
 // A JSON string member is a plain `const char *`. The decoder unescapes in
 // place and writes the terminator over the closing quote, so `"add"` goes in as
-// a literal and comes back out as one, with no length to carry.
+// a literal and comes back out as one, with no length to carry. Inside a region
+// kept for a lossless echo it goes to perm instead, because there the input has
+// to survive as it arrived -- see schemac_keep.
 //
 // That leaves one escape undecoded: \u0000 stays as its six characters. A NUL
 // in the middle of the bytes would end the string early for every reader, so
@@ -164,6 +166,11 @@ struct Schemac__Dec {
     uint8_t               *open_obj;
     int                    scan_depth;
     uint8_t                scan_done, root_done;
+
+    // Nesting of the kept regions the cursor is inside. Non-zero means the
+    // input must survive exactly as it arrived, so the decoders that would
+    // otherwise rewrite it write somewhere else instead. See schemac_keep.
+    uint32_t               keep_depth;
 };
 
 // `buf` is mutated by decoding and must outlive every value decoded from it.
@@ -245,6 +252,40 @@ static inline void schemac_release(struct Schemac__Dec *d,
 {
     d->p = m.p;
     d->count_at = m.count_at;
+}
+
+// The bytes of the object at the cursor, for an open object to echo back the
+// members the schema did not declare. The cursor does not move: the object is
+// decoded as usual afterwards, and the span is the input itself rather than a
+// copy of it.
+//
+// Until schemac_keep_end, strings and byte arrays decode into perm instead of
+// over the input, because the span has to stay the bytes that arrived. Only
+// the object's *declared* members are decoded at all -- an undeclared one is
+// skipped, and skipping writes nothing -- so what that copies is a handful of
+// member values rather than the object.
+SCHEMAC__API struct SchemacRaw schemac_keep(struct Schemac__Dec *d);
+
+static inline void schemac_keep_end(struct Schemac__Dec *d)
+{
+    d->keep_depth--;
+}
+
+// An undeclared member being kept needs its key terminated. schemac_key leaves
+// the key alone so that peeking at one cannot write, and inside a kept region
+// the closing quote it would be terminated over has to survive, so there the
+// key is copied instead.
+static inline const char *schemac_key_cstr(struct Schemac__Dec *d,
+                                           struct SchemacStr k)
+{
+    if (!d->keep_depth) {
+        k.p[k.n] = '\0';
+        return k.p;
+    }
+    char *copy = SCHEMAC__NEW(d->perm, char, k.n + 1);
+    memcpy(copy, k.p, k.n);
+    copy[k.n] = '\0';
+    return copy;
 }
 
 SCHEMAC__API struct SchemacStr schemac_peek_tag(struct Schemac__Dec *d,

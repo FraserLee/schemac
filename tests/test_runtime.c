@@ -399,6 +399,50 @@ static void test_bytes_roundtrip(void)
 
 // The limit is where it says it is: test_rejects takes it from above, this
 // from below, so neither an off-by-one nor a silently lowered cap passes.
+static void test_keep_decodes_without_rewriting(void)
+{
+    // An open object hands back its own bytes rather than a copy of them, so
+    // decoding its declared members must not write over them. The escape is
+    // the proof: unescaping in place shrinks the value and drops a terminator
+    // on its closing quote, which would leave the span unparseable.
+    const char *text = "{\"s\":\"a\\nb\"}";
+    WITH(text, d);
+
+    struct SchemacRaw raw = schemac_keep(&d);
+    CHECK(raw.p == d.base && raw.n == strlen(text)); // the input, not a copy
+
+    schemac_byte(&d, '{');
+    struct SchemacStr k = schemac_key(&d);
+    CHECK(k.n == 1 && k.p[0] == 's');
+    schemac_byte(&d, ':');
+    struct SchemacStr v = schemac_str(&d);
+    schemac_byte(&d, '}');
+    schemac_keep_end(&d);
+
+    CHECK(v.n == 3 && memcmp(v.p, "a\nb", 4) == 0);
+    CHECK(v.p < input || v.p >= input + sizeof input); // decoded beside it
+    CHECK(memcmp(raw.p, text, raw.n) == 0); // every byte that arrived
+}
+
+static void test_keep_covers_base64(void)
+{
+    // Base64 decodes over its own text, which is the same hazard.
+    const char *text = "{\"b\":\"aGk=\"}";
+    WITH(text, d);
+
+    struct SchemacRaw raw = schemac_keep(&d);
+    schemac_byte(&d, '{');
+    schemac_key(&d);
+    schemac_byte(&d, ':');
+    struct SchemacBytes b = schemac_bytes(&d);
+    schemac_byte(&d, '}');
+    schemac_keep_end(&d);
+
+    CHECK(b.n == 2 && memcmp(b.p, "hi", 2) == 0);
+    CHECK((char *)b.p < input || (char *)b.p >= input + sizeof input);
+    CHECK(memcmp(raw.p, text, raw.n) == 0);
+}
+
 static size_t scan_scratch(const char *text)
 {
     WITH(text, d);
@@ -513,6 +557,8 @@ int main(void)
     test_raw_splices_compacted();
     test_raw_validation();
     test_bytes_roundtrip();
+    test_keep_decodes_without_rewriting();
+    test_keep_covers_base64();
     test_scratch_is_sized_by_containers();
     test_accepts_just_under_the_depth_limit();
     test_rejects();

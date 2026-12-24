@@ -467,10 +467,37 @@ static char *schemac__utf8_put(char *w, uint32_t cp)
     return w;
 }
 
+static bool schemac__skip_string(struct Schemac__Dec *d);
+
+// A string inside a kept region, where unescaping over the input would destroy
+// bytes the caller still means to echo. The quoted text is copied to perm --
+// the value outlives the decode -- and unescaped there by schemac_str itself,
+// so the escape rules stay in one place. schemac_key does the same for the one
+// key in a thousand that carries an escape.
+static struct SchemacStr schemac__str_kept(struct Schemac__Dec *d)
+{
+    char *start = d->p;
+    (void)schemac__skip_string(d);
+    uint32_t n = (uint32_t)(d->p - start); // both quotes included
+
+    char *copy = SCHEMAC__NEW(d->perm, char, n);
+    memcpy(copy, start, n);
+
+    struct Schemac__Dec tmp = *d;
+    tmp.p   = copy;
+    tmp.end = copy + n;
+    // The copy is not the input, so the scanner must not be driven across it:
+    // park it at the end so schemac_str finds nothing to wait for.
+    tmp.scan_p     = tmp.end;
+    tmp.keep_depth = 0;
+    return schemac_str(&tmp);
+}
+
 SCHEMAC__API struct SchemacStr schemac_str(struct Schemac__Dec *d)
 {
     schemac_ws(d);
     schemac__scan_past_cursor(d);
+    if (d->keep_depth) return schemac__str_kept(d);
     schemac_byte(d, '"');
 
     char *start = d->p, *w = d->p, *r = d->p;
@@ -947,6 +974,15 @@ SCHEMAC__API struct SchemacRaw schemac_raw(struct Schemac__Dec *d)
     return (struct SchemacRaw){start, (uint32_t)(d->p - start)};
 }
 
+SCHEMAC__API struct SchemacRaw schemac_keep(struct Schemac__Dec *d)
+{
+    struct Schemac__Mark here = schemac_mark(d);
+    struct SchemacRaw    r    = schemac_raw(d);
+    schemac_release(d, here);
+    d->keep_depth++;
+    return r;
+}
+
 // --- base64 ------------------------------------------------------------------
 
 SCHEMAC__API struct SchemacBytes schemac_bytes(struct Schemac__Dec *d)
@@ -956,11 +992,19 @@ SCHEMAC__API struct SchemacBytes schemac_bytes(struct Schemac__Dec *d)
     schemac_byte(d, '"');
 
     // RFC 4648: four characters become three bytes, so the decode fits inside
-    // the text it came from.
+    // the text it came from -- except inside a kept region, where those bytes
+    // have to survive as they arrived and the decode goes to perm instead.
     unsigned char *w = (unsigned char *)d->p;
     const char    *r = d->p;
     uint32_t       acc = 0;
     int            bits = 0;
+
+    if (d->keep_depth) {
+        const char *q = r;
+        while (q < d->end && *q != '"') q++;
+        w = SCHEMAC__NEW(d->perm, unsigned char, ((size_t)(q - r) + 3) / 4 * 3);
+    }
+    unsigned char *start = w;
 
     while (r < d->end && *r != '"') {
         char c = *r++;
@@ -984,7 +1028,6 @@ SCHEMAC__API struct SchemacBytes schemac_bytes(struct Schemac__Dec *d)
             *w++ = (unsigned char)(acc >> bits);
         }
     }
-    unsigned char *start = (unsigned char *)d->p;
     d->p = (char *)r;
     schemac_byte(d, '"');
     return (struct SchemacBytes){start, (uint32_t)(w - start)};
