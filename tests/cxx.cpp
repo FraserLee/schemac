@@ -25,9 +25,8 @@ int main()
     size_t len = strlen(msg);
     memcpy(buf, msg, len + 1);
 
-    McpHeap  perm_heap = {}, scratch_heap = {};
-    McpArena perm      = mcp_heap(&perm_heap);
-    McpArena scratch   = mcp_heap(&scratch_heap);
+    McpArena perm    = mcp_heap();
+    McpArena scratch = mcp_heap();
 
     McpTool tool = {};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
@@ -58,7 +57,7 @@ int main()
     McpRequestIdKind kind = rid.kind;
     CHECK(kind == rid.kind);
 
-    mcp_heap_free(&perm_heap);
-    mcp_heap_free(&scratch_heap);
+    mcp_heap_free(&perm);
+    mcp_heap_free(&scratch);
     return check_report();
 }

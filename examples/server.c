@@ -118,8 +118,6 @@ static void reply_call(const struct McpCallToolRequest *req,
 
 int main(void)
 {
-    struct McpHeap heap = {0};
-
     while (fgets(line, sizeof line, stdin)) {
         size_t n = strcspn(line, "\r\n");
         if (!n) continue;
@@ -128,8 +126,8 @@ int main(void)
         // One decode does the dispatch: the branches differ by their `method`
         // const, so the request comes back in the right branch with its
         // params typed. Anything else on the line matches no branch.
-        struct McpArena         perm    = mcp_heap(&heap);
-        struct McpArena         scratch = mcp_heap(&heap);
+        struct McpArena         perm    = mcp_heap();
+        struct McpArena         scratch = mcp_heap();
         struct McpClientRequest req     = {0};
         mcp_decode_client_request(line, n, &perm, &scratch, &req);
 
@@ -145,6 +143,7 @@ int main(void)
                     (int)req.kind);
         }
 
-        mcp_heap_free(&heap);
+        mcp_heap_free(&perm);
+        mcp_heap_free(&scratch);
     }
 }

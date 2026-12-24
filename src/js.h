@@ -683,10 +683,13 @@ void js_enc_fail(const char *what, enum JsErr err);
 // works without the caller writing either. Emitted into the header behind
 // JS_DEFAULTS; outside the declaration guard, so defining that macro
 // after a first include still brings these in.
-struct Js__Block;
-struct JsHeap { struct Js__Block *last; };
-struct JsArena js_heap(struct JsHeap *h);
-void js_heap_free(struct JsHeap *h);
+//
+// The chain of blocks hangs off the arena's own grow_ctx, so an arena from
+// js_heap() is complete where it is declared: there is no separate heap to
+// declare beside it, and so nothing a caller can leave uninitialised. Freeing
+// takes the arena back to the state js_heap() returns, ready to use again.
+struct JsArena js_heap(void);
+void js_heap_free(struct JsArena *a);
 #endif
 #endif
 
@@ -2021,38 +2024,41 @@ JS__API void js_enc_raw(struct Js__Enc *e, struct JsRaw r)
 #include <stdio.h>
 #include <stdlib.h>
 
-// Blocks are chained, never moved: decoded values point into them.
+// Blocks are chained, never moved: decoded values point into them. The head of
+// the chain is the arena's grow_ctx, which is what lets an arena be the whole
+// of the heap: a null one is an empty chain, so the zero this returns is also
+// the initialised state.
 struct Js__Block { struct Js__Block *prev; size_t size; };
 
 static int js__heap_grow(struct JsArena *a, size_t need)
 {
-    struct JsHeap *h = (struct JsHeap *)a->grow_ctx;
-    size_t size = (h->last ? h->last->size : (size_t)1 << 16) * 2;
+    struct Js__Block *last = (struct Js__Block *)a->grow_ctx;
+    size_t size = (last ? last->size : (size_t)1 << 16) * 2;
     while (size < need + sizeof(struct Js__Block)) size *= 2;
 
     struct Js__Block *b = (struct Js__Block *)malloc(size);
     if (!b) return 0;
-    b->prev = h->last;
-    b->size = size;
-    h->last = b;
-    a->beg = (char *)(b + 1);
-    a->end = (char *)b + size;
+    b->prev     = last;
+    b->size     = size;
+    a->grow_ctx = b;
+    a->beg      = (char *)(b + 1);
+    a->end      = (char *)b + size;
     return 1;
 }
 
-struct JsArena js_heap(struct JsHeap *h)
+struct JsArena js_heap(void)
 {
-    return (struct JsArena){.grow = js__heap_grow, .grow_ctx = h};
+    return (struct JsArena){.grow = js__heap_grow};
 }
 
-void js_heap_free(struct JsHeap *h)
+void js_heap_free(struct JsArena *a)
 {
-    for (struct Js__Block *b = h->last; b;) {
+    for (struct Js__Block *b = (struct Js__Block *)a->grow_ctx; b;) {
         struct Js__Block *prev = b->prev;
         free(b);
         b = prev;
     }
-    h->last = NULL;
+    *a = js_heap();
 }
 
 void js_fail(const char *at, enum JsErr err)

@@ -54,8 +54,7 @@ Using the output
     #define MCP_DEFAULTS          // or write the two hooks yourself
     #include "mcp.h"
 
-    struct McpHeap heap = {0};      // the block chain has to start empty
-    struct McpArena perm = mcp_heap(&heap), scratch = mcp_heap(&heap);
+    struct McpArena perm = mcp_heap(), scratch = mcp_heap();
 
     struct McpTool tool;                          // the decode clears it
     mcp_decode_tool(json, len, &perm, &scratch, &tool);

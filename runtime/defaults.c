@@ -4,38 +4,41 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-// Blocks are chained, never moved: decoded values point into them.
+// Blocks are chained, never moved: decoded values point into them. The head of
+// the chain is the arena's grow_ctx, which is what lets an arena be the whole
+// of the heap: a null one is an empty chain, so the zero this returns is also
+// the initialised state.
 struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
 
 static int schemac__heap_grow(struct SchemacArena *a, size_t need)
 {
-    struct SchemacHeap *h = (struct SchemacHeap *)a->grow_ctx;
-    size_t size = (h->last ? h->last->size : (size_t)1 << 16) * 2;
+    struct Schemac__Block *last = (struct Schemac__Block *)a->grow_ctx;
+    size_t size = (last ? last->size : (size_t)1 << 16) * 2;
     while (size < need + sizeof(struct Schemac__Block)) size *= 2;
 
     struct Schemac__Block *b = (struct Schemac__Block *)malloc(size);
     if (!b) return 0;
-    b->prev = h->last;
-    b->size = size;
-    h->last = b;
-    a->beg = (char *)(b + 1);
-    a->end = (char *)b + size;
+    b->prev     = last;
+    b->size     = size;
+    a->grow_ctx = b;
+    a->beg      = (char *)(b + 1);
+    a->end      = (char *)b + size;
     return 1;
 }
 
-struct SchemacArena schemac_heap(struct SchemacHeap *h)
+struct SchemacArena schemac_heap(void)
 {
-    return (struct SchemacArena){.grow = schemac__heap_grow, .grow_ctx = h};
+    return (struct SchemacArena){.grow = schemac__heap_grow};
 }
 
-void schemac_heap_free(struct SchemacHeap *h)
+void schemac_heap_free(struct SchemacArena *a)
 {
-    for (struct Schemac__Block *b = h->last; b;) {
+    for (struct Schemac__Block *b = (struct Schemac__Block *)a->grow_ctx; b;) {
         struct Schemac__Block *prev = b->prev;
         free(b);
         b = prev;
     }
-    h->last = NULL;
+    *a = schemac_heap();
 }
 
 void schemac_fail(const char *at, enum SchemacErr err)

@@ -20,9 +20,8 @@ static char buf[1 << 14];
 
 int main(void)
 {
-    struct Mcp6Heap  heap = {0};
-    struct Mcp6Arena perm    = mcp6_heap(&heap);
-    struct Mcp6Arena scratch = mcp6_heap(&heap);
+    struct Mcp6Arena perm    = mcp6_heap();
+    struct Mcp6Arena scratch = mcp6_heap();
 
     static const char init[] =
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":"
@@ -38,9 +37,8 @@ int main(void)
 
     // The current draft is still linked in and still works; the point of the
     // pair is that neither header's symbols or macros reach the other.
-    struct McpHeap  heap2 = {0};
-    struct McpArena perm2    = mcp_heap(&heap2);
-    struct McpArena scratch2 = mcp_heap(&heap2);
+    struct McpArena perm2    = mcp_heap();
+    struct McpArena scratch2 = mcp_heap();
 
     static const char tool[] =
         "{\"name\":\"add\",\"inputSchema\":{\"type\":\"object\"}}";
@@ -50,7 +48,9 @@ int main(void)
     mcp_decode_tool(buf, sizeof tool - 1, &perm2, &scratch2, &t);
     CHECK(strcmp(t.name, "add") == 0);
 
-    mcp6_heap_free(&heap);
-    mcp_heap_free(&heap2);
+    mcp6_heap_free(&perm);
+    mcp6_heap_free(&scratch);
+    mcp_heap_free(&perm2);
+    mcp_heap_free(&scratch2);
     return check_report();
 }
