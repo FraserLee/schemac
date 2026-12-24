@@ -485,21 +485,16 @@ static const double schemac__pow10_exact[] = {
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
-// Macros allow generated headers to #undef these names.
-#define SCHEMAC__POW10_EXACT_MAX       22
-#define SCHEMAC__MANTISSA_EXACT_DIGITS 19
-
 SCHEMAC__API double schemac__f64(struct Schemac__Dec *d)
 {
+    enum { SCHEMAC__POW10_EXACT_MAX = 22, SCHEMAC__MANTISSA_EXACT_DIGITS = 19 };
+
     schemac__ws(d);
     const char *start = d->p;
     (void)start; // only the validating build reports on it
 
-    int neg = 0;
-    if (d->p < d->end && *d->p == '-') {
-        neg = 1;
-        d->p++;
-    }
+    bool neg = d->p < d->end && *d->p == '-';
+    d->p += neg;
 
     // Accumulate the mantissa in uint64; excess digits adjust the exponent.
     schemac__number_head(d);
