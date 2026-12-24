@@ -61,22 +61,30 @@ Against JSON Schema libraries, which read a schema at runtime. Time per
 document, and the one-off cost of ingesting the schema:
 
                         load      222 B    60 KB   produces
-    schemac                 0    0.27 us    49 us   typed structs
+    schemac                 0    0.17 us    38 us   typed structs
     Ajv (Node)           58 ms   0.66 us   108 us   JS objects
     jsonschema (Rust)    1.5 ms  0.67 us   126 us   serde DOM
     valijson             0.7 ms  2.4 us    274 us   RapidJSON DOM
     fastjsonschema       20 ms   3.4 us    277 us   Python dicts
-    RapidJSON SAX            -   2.2 us    487 us   yes/no only
+    RapidJSON SAX *          -   2.2 us    487 us   yes/no only
     jsonschema (Python)  0.7 ms  48 us    2747 us   Python dicts
 
-2.1-2.6x faster than the best of them, and no schema to load at run time. But
+2.8-3.9x faster than the best of them, and no schema to load at run time. But
 the lead is mostly in not building a generic DOM: given already-parsed data,
-Ajv and the Rust crate validate that 60 KB response in 3-5 us. We also check
-less -- no `pattern`, and a union is dispatched to one branch rather than
-evaluated against every one.
+Ajv and the Rust crate validate that 60 KB response in 3-5 us. The MCP schema
+uses no `pattern`, which we do not check, so skipped keywords do not explain
+the lead here. Unions do differ: we dispatch to one branch instead of
+evaluating every one.
 
-Against raw JSON parsers, which only parse: a 225-byte message takes 170 ns and
-a 64 KB one 50 us, so 1.9-2.2x slower than yyjson and 1.9-2.4x slower than
+* RapidJSON supports only draft-04/05. On the MCP schema as published it
+records compile errors, and unless the caller checks for them it then accepts
+every document. Timed on an equivalent rewrite: `$defs` renamed to
+`definitions`, `const` written as a one-value `enum`, `$schema` removed.
+
+Against raw JSON parsers, which only parse. These are different documents from
+the table above -- a 225-byte request and a 64 KB response, where that table
+used a 222-byte one and a 60 KB one -- so the figures are not comparable across
+the two sections. A 225-byte message takes 170 ns and a 64 KB one 50 us, so 1.9-2.2x slower than yyjson and 1.9-2.4x slower than
 simdjson On-Demand filling comparable fields, and 3.3x faster than cJSON. The
 input is read twice -- a structural scan, then the parse -- which is what sizes
 arrays exactly and makes skipping a container a lookup. The scan is where the
