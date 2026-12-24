@@ -59,12 +59,13 @@ Str  schemac_json      (Arena *a, Str text);
 // The pointer p of a "(*p)" lvalue, or an empty Str for any other lvalue.
 Str  schemac_deref (Str lv);
 
-// The named composites in callee-first order; proto marks those called before
-// their definition, which only mutual recursion needs.
+// The codecs the entry points reach, callees first. proto marks those called
+// before their definition, which only mutual recursion needs; chosen, the
+// decoders only an undecided union calls, and then only through its chooser.
 typedef struct {
     TypeId *ids;
     int32_t n;
-    bool   *proto;
+    bool   *proto, *chosen;
 } CodecOrder;
 
 CodecOrder schemac_codec_order (Ir *ir, Arena *a);

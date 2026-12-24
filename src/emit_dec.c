@@ -865,64 +865,86 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind, bool fresh)
 
 enum { UNSEEN, OPEN, DONE };
 
-static void order_visit(Ir *ir, TypeId id, uint8_t *st, CodecOrder *o);
+typedef struct {
+    CodecOrder o;
+    uint8_t   *st;
+    bool      *called; // by a codec other than an undecided union's
+} Walk;
+
+static void order_visit(Ir *ir, TypeId id, Walk *w);
 
 // Follows a call from the codec for `from` to the one for `to`, or through an
 // inlined type to the calls it makes.
-static void order_kids(Ir *ir, TypeId from, TypeId id, uint8_t *st, CodecOrder *o);
+static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w);
 
-static void order_edge(Ir *ir, TypeId from, TypeId to, uint8_t *st, CodecOrder *o)
+static void order_edge(Ir *ir, TypeId from, TypeId to, Walk *w)
 {
-    if (!schemac_has_fn(ir_at(ir, to))) order_kids(ir, from, to, st, o);
-    else if (st[to] == UNSEEN)          order_visit(ir, to, st, o);
-    else if (st[to] == OPEN && to != from) o->proto[to] = true;
+    Type *f = ir_at(ir, from);
+    if (!schemac_has_fn(ir_at(ir, to))) {
+        order_kids(ir, from, to, w);
+        return;
+    }
+    if (f->kind != T_UNION || f->un.disc != DISC_NONE) w->called[to] = true;
+    if (w->st[to] == UNSEEN)                  order_visit(ir, to, w);
+    else if (w->st[to] == OPEN && to != from) w->o.proto[to] = true;
 }
 
-static void order_kids(Ir *ir, TypeId from, TypeId id, uint8_t *st, CodecOrder *o)
+static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w)
 {
     Type *t = ir_at(ir, id);
     switch (t->kind) {
     case T_ARRAY:
-        order_edge(ir, from, t->arr.elem, st, o);
+        order_edge(ir, from, t->arr.elem, w);
         return;
     case T_MAP:
-        order_edge(ir, from, t->map.val, st, o);
+        order_edge(ir, from, t->map.val, w);
         return;
     case T_TUPLE:
         for (int32_t i = 0; i < t->tup.n; i++)
-            order_edge(ir, from, t->tup.fields[i].type, st, o);
-        if (t->tup.rest != NO_TYPE) order_edge(ir, from, t->tup.rest, st, o);
+            order_edge(ir, from, t->tup.fields[i].type, w);
+        if (t->tup.rest != NO_TYPE) order_edge(ir, from, t->tup.rest, w);
         return;
     case T_STRUCT:
         for (int32_t i = 0; i < t->st.n; i++)
-            order_edge(ir, from, t->st.fields[i].type, st, o);
-        if (t->st.extra != NO_TYPE) order_edge(ir, from, t->st.extra, st, o);
+            order_edge(ir, from, t->st.fields[i].type, w);
+        if (t->st.extra != NO_TYPE) order_edge(ir, from, t->st.extra, w);
         return;
     case T_UNION:
         for (int32_t i = 0; i < t->un.n; i++)
-            order_edge(ir, from, t->un.variants[i].type, st, o);
+            order_edge(ir, from, t->un.variants[i].type, w);
         return;
     default:
         return;
     }
 }
 
-static void order_visit(Ir *ir, TypeId id, uint8_t *st, CodecOrder *o)
+static void order_visit(Ir *ir, TypeId id, Walk *w)
 {
-    st[id] = OPEN;
-    order_kids(ir, id, id, st, o);
-    st[id] = DONE;
-    o->ids[o->n++] = id;
+    w->st[id] = OPEN;
+    order_kids(ir, id, id, w);
+    w->st[id] = DONE;
+    w->o.ids[w->o.n++] = id;
 }
 
 CodecOrder schemac_codec_order(Ir *ir, Arena *a)
 {
-    CodecOrder o  = {.ids = New(a, TypeId, ir->n), .proto = New(a, bool, ir->n)};
-    uint8_t   *st = New(a, uint8_t, ir->n);
-    for (TypeId id = 1; id < (TypeId)ir->n; id++)
-        if (schemac_has_fn(&ir->types[id]) && st[id] == UNSEEN)
-            order_visit(ir, id, st, &o);
-    return o;
+    Walk w = {
+        .o      = {.ids    = New(a, TypeId, ir->n),
+                   .proto  = New(a, bool, ir->n),
+                   .chosen = New(a, bool, ir->n)},
+        .st     = New(a, uint8_t, ir->n),
+        .called = New(a, bool, ir->n),
+    };
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->is_def && schemac_has_fn(t) && w.st[id] == UNSEEN)
+            order_visit(ir, id, &w);
+    }
+    for (int32_t i = 0; i < w.o.n; i++) {
+        TypeId id = w.o.ids[i];
+        w.o.chosen[id] = !ir->types[id].is_def && !w.called[id];
+    }
+    return w.o;
 }
 
 // --- entry -------------------------------------------------------------------
@@ -946,10 +968,12 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b)
     CodecOrder o = schemac_codec_order(ir, a);
     for (int32_t i = 0; i < o.n; i++) {
         TypeId id = o.ids[i];
+        Type  *t  = &ir->types[id];
         if (!o.proto[id]) continue;
-        sb_fmt(b, "[[maybe_unused]] static void %S(struct %SDec *d, "
-                  "struct %S *out);\n", dec_fn(&d, id),
-               d.ty, ir->types[id].name);
+        sb_fmt(b, "%sstatic void %S(struct %SDec *d, "
+                  "struct %S *out);\n",
+               o.chosen[id] ? "[[maybe_unused]] " : "",
+               dec_fn(&d, id), d.ty, t->name);
     }
     sb_ch(b, '\n');
 
@@ -957,9 +981,10 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b)
         TypeId id = o.ids[i];
         Type  *t  = &ir->types[id];
         d.label = 0;
-        sb_fmt(b, "[[maybe_unused]] static void %S(struct %SDec *d, "
-                  "struct %S *out)\n{\n", dec_fn(&d, id),
-               d.ty, t->name);
+        sb_fmt(b, "%sstatic void %S(struct %SDec *d, "
+                  "struct %S *out)\n{\n",
+               o.chosen[id] ? "[[maybe_unused]] " : "",
+               dec_fn(&d, id), d.ty, t->name);
         decode_body(&d, id, S("(*out)"), "    ");
         sb_cstr(b, "}\n\n");
     }
