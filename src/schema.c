@@ -252,24 +252,6 @@ static Str encode(Arena *a, const struct JsSchema *node)
 
 // --- identifiers -------------------------------------------------------------
 
-// Names differing only in case or underscores collide once they become enum
-// members or macro names.
-static bool same_ident(Str a, Str b)
-{
-    ptrdiff_t i = 0, j = 0;
-    for (;;) {
-        while (i < a.n && a.p[i] == '_') i++;
-        while (j < b.n && b.p[j] == '_') j++;
-        if (i == a.n || j == b.n) return i == a.n && j == b.n;
-        char x = a.p[i], y = b.p[j];
-        if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
-        if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
-        if (x != y) return false;
-        i++;
-        j++;
-    }
-}
-
 // MCP carries keys like "io.modelcontextprotocol/serverInfo", and "enum" is
 // both a property name in its elicitation schemas and a C keyword.
 static Str cname_of(Arena *a, Str json)
@@ -331,7 +313,7 @@ static TypeId *cache_slot(L *l, const struct JsSchema *node)
 {
     uint64_t h = (uint64_t)(uintptr_t)node * 0x9E3779B97F4A7C15u;
     int32_t  i = (int32_t)((h >> 32) & (CACHE_SLOTS - 1));
-    for (;;) {
+    while (1) {
         if (!l->cache[i].node || l->cache[i].node == node) {
             l->cache[i].node = node;
             return &l->cache[i].id;
@@ -923,21 +905,11 @@ static void lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, S
         // 2020-12 meta-schema says ["object","boolean"]: a schema is either an
         // object with schema members or a bare true/false.
         switch (o->type.array.v[i]) {
-        case JS_SIMPLE_TYPES_OBJECT:
-            lower_object(l, bt, node, bpath, base);
-            break;
-        case JS_SIMPLE_TYPES_ARRAY:
-            lower_array(l, bt, o, bpath, base);
-            break;
-        case JS_SIMPLE_TYPES_NULL:
-            ir_at(l->ir, bt)->kind = T_NULL;
-            break;
-        case JS_SIMPLE_TYPES_STRING:
-            ir_at(l->ir, bt)->kind = T_STR;
-            break;
-        case JS_SIMPLE_TYPES_BOOLEAN:
-            ir_at(l->ir, bt)->kind = T_BOOL;
-            break;
+        case JS_SIMPLE_TYPES_OBJECT:  lower_object(l, bt, node, bpath, base); break;
+        case JS_SIMPLE_TYPES_ARRAY:   lower_array(l, bt, o, bpath, base);     break;
+        case JS_SIMPLE_TYPES_NULL:    ir_at(l->ir, bt)->kind = T_NULL;        break;
+        case JS_SIMPLE_TYPES_STRING:  ir_at(l->ir, bt)->kind = T_STR;         break;
+        case JS_SIMPLE_TYPES_BOOLEAN: ir_at(l->ir, bt)->kind = T_BOOL;        break;
         case JS_SIMPLE_TYPES_INTEGER:
         case JS_SIMPLE_TYPES_NUMBER: {
             bool is_int = o->type.array.v[i] == JS_SIMPLE_TYPES_INTEGER;

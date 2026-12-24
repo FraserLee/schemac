@@ -95,6 +95,22 @@ bool is_c_keyword(Str s)
     return false;
 }
 
+bool same_ident(Str a, Str b)
+{
+    ptrdiff_t i = 0, j = 0;
+    while (1) {
+        while (i < a.n && a.p[i] == '_') i++;
+        while (j < b.n && b.p[j] == '_') j++;
+        if (i == a.n || j == b.n) return i == a.n && j == b.n;
+        char x = a.p[i], y = b.p[j];
+        if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+        if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+        if (x != y) return false;
+        i++;
+        j++;
+    }
+}
+
 // --- builder -----------------------------------------------------------------
 
 enum { BLK_CAP = 4080 };

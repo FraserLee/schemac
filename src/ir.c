@@ -56,7 +56,7 @@ static int32_t slot_of(Ir *ir, Str canonical, uint64_t h)
 {
     int32_t mask = IR_SLOTS - 1;
     int32_t i    = (int32_t)(h & (uint64_t)mask);
-    for (;;) {
+    while (1) {
         DedupSlot *s = &ir->slots[i];
         if (s->id == NO_TYPE) return i; // empty
         if (s->hash == h && str_eq(s->canonical, canonical)) return i;
@@ -339,22 +339,6 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
     return sb_done(&b, ir->a);
 }
 
-static bool same_ident(Str a, Str b)
-{
-    ptrdiff_t i = 0, j = 0;
-    for (;;) {
-        while (i < a.n && a.p[i] == '_') i++;
-        while (j < b.n && b.p[j] == '_') j++;
-        if (i == a.n || j == b.n) return i == a.n && j == b.n;
-        char x = a.p[i], y = b.p[j];
-        if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
-        if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
-        if (x != y) return false;
-        i++;
-        j++;
-    }
-}
-
 // Type names the runtime already defines under this prefix. A generated type
 // that lands on one of them produces a header that will not compile.
 static bool runtime_name(const Ir *ir, Str name)
@@ -396,9 +380,7 @@ static bool name_taken(const Ir *ir, Str name, TypeId except)
 // A union branch that is an inline anonymous object derives no name of its own,
 // and its kind is no help: every object branch is "struct", so a union of them
 // reads SHAPE_STRUCT, SHAPE_STRUCT_1 and tells nobody anything. What does tell
-// them apart is the content, which is right here. Restructuring a schema into
-// $defs to get a readable header is not a thing to ask of its author -- real
-// schemas write their branches inline.
+// them apart is the content, which is right here.
 static Str struct_cname(Ir *ir, const Type *t)
 {
     // A `const` property lowers to a one-value enum, and a union written to be

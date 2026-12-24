@@ -775,9 +775,7 @@ static void emit_def(E *e, TypeId id)
     e->done[id] = true;
 
     switch (t->kind) {
-    case T_ENUM:
-        emit_enum(e, id);
-        return;
+    case T_ENUM: emit_enum(e, id); return;
     case T_STRUCT:
         for (int32_t i = 0; i < t->st.n; i++) emit_deps(e, t->st.fields[i].type);
         emit_deps(e, t->st.extra);

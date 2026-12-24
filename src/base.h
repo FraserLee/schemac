@@ -53,6 +53,10 @@ uint64_t  str_hash       (Str s);
 // a name before asking.
 bool is_c_keyword (Str s);
 
+// Names differing only in case or underscores are distinct identifiers to C and
+// collide anyway, because they scream to the same enum member or macro name.
+bool same_ident (Str a, Str b);
+
 // --- builder -----------------------------------------------------------------
 //
 // Append-only text buffer. Grows by chaining arena blocks, so a builder and an
