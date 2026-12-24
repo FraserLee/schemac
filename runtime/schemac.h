@@ -104,7 +104,7 @@ struct Schemac__Open {
 
 struct Schemac__Dec {
     char                  *p, *end;
-    char                  *base; // for reporting offsets
+    char                  *base; // counts are offsets from here
     struct SchemacArena   *perm, *scratch;
 
     // Container counts and extents, scanned on demand, and the scan's stack.
@@ -120,7 +120,6 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-// Scanning starts on demand.
 SCHEMAC__API void schemac__dec_init(struct Schemac__Dec *d, char *buf, size_t n,
                                    struct SchemacArena *perm,
                                    struct SchemacArena *scratch);
@@ -155,8 +154,8 @@ static inline void schemac__byte(struct Schemac__Dec *d, char c)
     d->p++;
 }
 
-// Decode and NUL-terminate a string in place, or in perm inside kept regions.
-// The writer never overtakes the reader.
+// Decode and NUL-terminate a string in place: the writer never overtakes the
+// reader.
 SCHEMAC__API struct SchemacStr   schemac__str  (struct Schemac__Dec *d);
 //#opt schemac__i64
 SCHEMAC__API int64_t             schemac__i64  (struct Schemac__Dec *d);
