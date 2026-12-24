@@ -1,4 +1,4 @@
-// schemac -- JSON Schema to zero-dependency C23 structs, decoders and encoders.
+// schemac -- JSON Schema to zero-dependency C23 structs and codecs.
 #include "base.h"
 #include "refs.h"
 #include "emit.h"
@@ -20,11 +20,12 @@ static void usage(void)
     exit(2);
 }
 
-// A document's own $id is its base; without one it is identified by the path it
-// was read from, so that relative references between local files still work.
+// A document's own $id is its base; without one it answers to the path it was
+// read from, so relative references between local files still resolve.
 static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
 {
-    Str id = doc->kind == JS_SCHEMA_OBJECT ? str_of(doc->object->_id) : (Str){0};
+    Str id = doc->kind == JS_SCHEMA_OBJECT ? str_of(doc->object->_id)
+                                           : (Str){0};
     if (id.n) return id;
     return str_cat(a, S("file:"), str_from(path));
 }
@@ -73,8 +74,7 @@ int main(int argc, char **argv)
     Ir   ir   = ir_new(&a, str_from(prefix));
     Refs refs = refs_new(&a, 1 << 12);
 
-    // The command is recorded in the header, so whoever finds it can regenerate
-    // it without guessing.
+    // Recorded in the header, so whoever finds it can regenerate it.
     Sb cmd = sb_new(&a);
     for (int i = 0; i < argc; i++) {
         if (i) sb_ch(&cmd, ' ');
@@ -88,9 +88,8 @@ int main(int argc, char **argv)
     Str base = doc_base(&a, root, path);
     refs_index(&refs, root, base);
 
-    // Documents named with -r are loaded for their $id alone, so that a $ref
-    // reaching outside this schema resolves against something local rather
-    // than over the network.
+    // -r documents are loaded for their $id alone, so a $ref reaching outside
+    // this schema resolves locally rather than over the network.
     for (int i = 0; i < n_also; i++) {
         Str              text = read_file(&a, also[i]);
         struct JsSchema *doc  = schema_read(&a, text, also[i]);

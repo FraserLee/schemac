@@ -10,18 +10,20 @@
 // <PREFIX>_IMPLEMENTATION.
 Str emit_header (Ir *ir, Arena *a);
 
-// Shared between the header and body emitters so the names they generate agree.
-Str  schemac_screaming (Arena *a, Str s); // TextContent -> TEXT_CONTENT
-Str  schemac_snake     (Arena *a, Str s); // TextContent -> text_content
-Str  schemac_bare      (Ir *ir, Str name); // strips the prefix
-bool schemac_indirect  (Ir *ir, TypeId id); // stored as a pointer to close a cycle
-bool schemac_has_fn    (const Type *t); // named composite: gets a definition and a pair of functions
-void schemac_emit_ref  (Ir *ir, Sb *b, TypeId id, Str prefix, const char *indent);
+// Shared by the header and the body emitters, so their names agree.
+Str  schemac_screaming (Arena *a, Str s);   // TextContent -> TEXT_CONTENT
+Str  schemac_snake     (Arena *a, Str s);   // TextContent -> text_content
+Str  schemac_bare      (Ir *ir, Str name);  // strips the prefix
+bool schemac_indirect  (Ir *ir, TypeId id); // a pointer, to close a cycle
+bool schemac_has_fn    (const Type *t);     // a named composite: gets a
+                                            // definition and two functions
+void schemac_emit_ref  (Ir *ir, Sb *b, TypeId id, Str prefix,
+                        const char *indent);
 
-// A member whose own value can say it was absent: a span, whose pointer is null
-// exactly when the document carried nothing there. Returns what to append to
-// the member's lvalue to reach that pointer -- "", ".p" or ".v" -- or null for
-// a member that needs a presence bit of its own.
+// A member whose own value can say it was absent: a span, whose pointer is
+// null exactly when the document carried nothing there. Returns what to append
+// to the member's lvalue to reach that pointer -- "", ".p" or ".v" -- or null
+// for a member that needs a presence bit of its own.
 const char *schemac_absent_at (Ir *ir, TypeId id);
 
 // Schema text on one comment line, with nothing left in it that ends a comment
