@@ -151,6 +151,33 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     }
 }
 
+// The condition, through its closing parenthesis, that the Str `s` spells one
+// of vs. Validation compares every byte. Trusted input needs only the length
+// and the byte that tells a value from the others of that length, or every
+// byte when no single one does.
+static void spells(D *d, const char *s, const Str *vs, int32_t n, int8_t byte,
+                   const char *ind)
+{
+    const char *open = n > 1 ? "(" : "";
+    bool        line = false; // the last test ended its line
+    for (int32_t i = 0; i < n; i++) {
+        Str v = vs[i];
+        if (i) sb_cstr(d->b, " || ");
+        sb_fmt(d->b, "%s%s.n == %d", open, s, (int)v.n);
+        line = byte != -2;
+        if (!line) {
+            sb_fmt(d->b, " && memcmp(%s.p, \"%Q\", %d) == 0%s", s, v, (int)v.n,
+                   n > 1 ? ")" : "");
+            continue;
+        }
+        if (byte >= 0) sb_fmt(d->b, " && %s.p[%d] == '%Q'", s, (int)byte, (Str){&v.p[byte], 1});
+        sb_fmt(d->b, "\n#if SCHEMAC_VALIDATE\n%s    %s&& memcmp(%s.p, \"%Q\", %d) == 0\n"
+                     "#endif\n", ind, n > 1 ? " " : "", s, v, (int)v.n);
+        if (n > 1) sb_fmt(d->b, "%s    )", ind);
+    }
+    sb_fmt(d->b, line && n == 1 ? "%s   )" : "%s)", line && n == 1 ? ind : "");
+}
+
 static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t  = ir_at(d->ir, id);
@@ -163,13 +190,8 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
     for (int32_t i = 0; i < t->en.n; i++) {
         Str v = t->en.values[i];
         sb_fmt(d->b, "%s%sif (", ind, i ? "else " : "");
-        sb_fmt(d->b, "s.n == %d", (int)v.n);
-        if (byte >= 0)
-            sb_fmt(d->b, " && s.p[%d] == '%Q'", (int)byte, (Str){&v.p[byte], 1});
-        sb_fmt(d->b, "\n#if SCHEMAC_VALIDATE\n%s    && memcmp(s.p, \"%Q\", %d) == 0\n"
-                     "#endif\n%s   ) %S = %S%S_%S;\n",
-               ind, v, (int)v.n, ind, lv,
-               d->tag, up, t->en.names[i]);
+        spells(d, "s", &v, 1, byte, ind);
+        sb_fmt(d->b, " %S = %S%S_%S;\n", lv, d->tag, up, t->en.names[i]);
     }
     sb_fmt(d->b, "%selse %S_FAIL(s.p, %S_ERR_ENUM);\n", ind, d->mac, d->screaming);
 }
@@ -499,21 +521,6 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind,
                 fresh);
 }
 
-// One test against the peeked tag: its length, the byte that separates it from
-// the others where one exists, and the whole value when validating.
-static void emit_tag_test(D *d, Str val, int8_t tbyte, bool paren,
-                          const char *ind)
-{
-    sb_fmt(d->b, "%stag.n == %d", paren ? "(" : "", (int)val.n);
-    if (tbyte >= 0)
-        sb_fmt(d->b, " && tag.p[%d] == '%Q'", (int)tbyte,
-               (Str){&val.p[tbyte], 1});
-    sb_fmt(d->b, "\n#if SCHEMAC_VALIDATE\n"
-                 "%s         && memcmp(tag.p, \"%Q\", %d) == 0\n"
-                 "#endif\n%s        %s",
-           ind, val, (int)val.n, ind, paren ? ")" : "");
-}
-
 // Rank the branches by how much of the object each one accounts for: those
 // whose required keys are all present, scored by the keys they declare. The
 // winner must be alone, or the evidence has not decided anything.
@@ -616,11 +623,8 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
             Variant *v = &t->un.variants[i];
             if (v->tokens != (1u << 0) || v->n_disc == 0) continue;
             sb_fmt(d->b, "%sif (", ind);
-            for (int32_t k = 0; k < v->n_disc; k++) {
-                if (k) sb_fmt(d->b, "\n%s    || ", ind);
-                emit_tag_test(d, v->disc_values[k], tbyte, v->n_disc > 1, ind);
-            }
-            sb_cstr(d->b, ") {\n");
+            spells(d, "tag", v->disc_values, v->n_disc, tbyte, ind);
+            sb_cstr(d->b, " {\n");
             decode_branch(d, id, i, lv, deep.p, true);
             sb_fmt(d->b, "%s    return;\n%s}\n", ind, ind);
         }
