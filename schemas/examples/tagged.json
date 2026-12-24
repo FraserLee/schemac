@@ -1,0 +1,48 @@
+{
+    "$id": "https://example.com/tagged",
+    "title": "Frame",
+    "description": "A const tag on every branch, so the decoder picks one on a length and a byte rather than trying each in turn.",
+    "type": "object",
+    "properties": {
+        "id": {"type": "integer"},
+        "request": {
+            "oneOf": [
+                {"$ref": "#/$defs/Initialize"},
+                {"$ref": "#/$defs/CallTool"},
+                {"$ref": "#/$defs/Cancel"}
+            ]
+        }
+    },
+    "required": ["request"],
+    "additionalProperties": false,
+
+    "$defs": {
+        "Initialize": {
+            "type": "object",
+            "properties": {
+                "method":  {"const": "initialize"},
+                "version": {"type": "string"}
+            },
+            "required": ["method", "version"],
+            "additionalProperties": false
+        },
+        "CallTool": {
+            "type": "object",
+            "properties": {
+                "method": {"const": "tools/call"},
+                "name":   {"type": "string"}
+            },
+            "required": ["method", "name"],
+            "additionalProperties": false
+        },
+        "Cancel": {
+            "type": "object",
+            "properties": {
+                "method": {"const": "notifications/cancelled"},
+                "reason": {"type": "string"}
+            },
+            "required": ["method"],
+            "additionalProperties": false
+        }
+    }
+}
