@@ -63,7 +63,7 @@ roundtrip() { # <instance> -> $rtout, status in $rtrc
         return 1
     fi
     type=$(sed -n "/^void $dec(/,/);/p" "$out/sc.h" |
-           sed -n 's/.*struct \(Sc[A-Za-z0-9_]*\) \*out);/\1/p')
+           sed -n 's/.*struct \(Sc[A-Za-z0-9_]*\) \*out[);]*$/\1/p')
 
     printf '%s' "$1" > "$out/instance.json"
     sed -n '/^enum ScErr {/,/^};/s/^ *SC_ERR_\([A-Z0-9]*\).*/[SC_ERR_\1] = "\1",/p' \
