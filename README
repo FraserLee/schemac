@@ -54,9 +54,10 @@ make check.
 Performance
 -----------
 
-Apple M4 Pro, clang 17, CPU time, minimum over interleaved rounds. Time per
-document, memory for the 60 KB one, and the one-off cost of ingesting the
-schema:
+Apple M4 Pro, CPU time, minimum over interleaved rounds. Apple clang 17.0.0
+(clang-1700.6.3.2, LLVM 19) built the C and C++ rows; the rest ran on Node
+26.5.0, rustc 1.97.1, CPython 3.14.6 and Go 1.26.4. Time per document, memory
+for the 60 KB one, and the one-off cost of ingesting the schema:
 
                          load     222 B    60 KB     kept   produces
     schemac                 0    0.17 us    38 us   105 KB   typed structs
