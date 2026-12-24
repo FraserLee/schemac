@@ -258,6 +258,13 @@ SCHEMAC__API struct SchemacRaw schemac__extent(struct Schemac__Dec *d);
 SCHEMAC__API struct SchemacRaw schemac_member(struct Schemac__Dec *d,
                                              const char *key, uint32_t key_n);
 //#end
+//#opt schemac__undecided
+// A union whose branches account for the same keys reached decoding with no
+// CHOOSE macro defined for it. Nothing in the document can decide it, so this
+// is a gap in the program rather than bad input: it traps instead of reporting
+// through the failure hook, which a caller could catch and carry on from.
+[[noreturn]] SCHEMAC__API void schemac__undecided(void);
+//#end
 //#opt schemac__bits
 // How many of these bits are set, for ranking branches by the keys they
 // declare. No builtin: the generated header stays portable C.

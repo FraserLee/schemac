@@ -273,20 +273,7 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
     Type *t  = ir_at(n->ir, id);
     Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
 
-    // Tag zero selects retained undecided bytes. Use if, since an unnamed enum case
-    // triggers -Wswitch.
     Str body = str_from(ind);
-    if (t->un.disc == DISC_NONE) {
-        sb_fmt(n->b, "%sif (!%S.kind) {\n", ind, v);
-        // Reject unions with neither a selected branch nor retained bytes.
-        sb_fmt(n->b, "%s    if (!%S.undecided.p)\n"
-                     "%s        %S_ENC_FAIL(\"%Q\", %S_ERR_MISSING);\n",
-               ind, v, ind, n->mac, schemac_bare(n->ir, t->name),
-               n->screaming);
-        sb_fmt(n->b, "%s    %S_enc_raw(e, %S.undecided);\n", ind, n->fn, v);
-        sb_fmt(n->b, "%s} else {\n", ind);
-        body = join(n, "$    ", str_from(ind), (Str){0});
-    }
     Str deep = join(n, "$        ", body, (Str){0});
 
     sb_fmt(n->b, "%Sswitch (%S.kind) {\n", body, v);
@@ -305,7 +292,6 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
            body, n->mac, schemac_bare(n->ir, t->name), n->screaming);
     sb_fmt(n->b, "%S    break;\n", body);
     sb_fmt(n->b, "%S}\n", body);
-    if (t->un.disc == DISC_NONE) sb_fmt(n->b, "%s}\n", ind);
 }
 
 // --- dispatch ----------------------------------------------------------------

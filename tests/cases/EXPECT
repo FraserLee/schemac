@@ -17,7 +17,7 @@
 #
 # A `bug:` prefix means the row pins behaviour that is wrong. The row exists so
 # that fixing the bug fails the suite loudly: flip the row, do not delete it.
-# Eighteen of the forty-nine rows carry it, which is the point of a corpus run.
+# Eighteen of the fifty-one rows carry it, which is the point of a corpus run.
 #
 # <evidence> is a substring and never a whole message, so that the position,
 # the source line and the note around it can be reworded without touching the
@@ -101,6 +101,10 @@ bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x"
 rt          anyof-discriminable-by-required   {"bar":2} -> {"bar":2}
 rt          anyof-ranked-by-declared-keys     {"kind":"a","extra":"b"} -> {"kind":"a","extra":"b"}
 rt          anyof-ranked-by-declared-keys     {"kind":"a"} -> !AMBIGUOUS
+# Branches declaring the same keys rank alike on every input: no evidence to
+# weigh, so no span is kept to come back to and the decoder traps.
+clean       anyof-alike-branches
+noident     anyof-alike-branches              undecided
 bug:rt      patternprops-overlap              {"fxo":[1,2]} -> !TYPE
 bug:rt      recursive-ref-nonobject           {"foo":false} -> !SYNTAX
 

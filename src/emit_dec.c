@@ -702,34 +702,15 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
     Type *t = ir_at(d->ir, id);
 
     if (t->un.disc == DISC_NONE) {
-        // For inseparable branches, use caller dispatch or retain bytes for later
-        // decoding.
+        // Every branch accounts for the same keys, so nothing in the document
+        // can tell them apart and only the caller knows. Without a chooser the
+        // program is incomplete, and says so where it would have guessed.
         Str chooser = chooser_name(d, t);
-        Str deep = fmt(d, "$        ", str_from(ind), (Str){0});
-
         sb_fmt(d->b, "#ifdef %S\n", chooser);
-        sb_fmt(d->b, "%s{\n", ind);
-        sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind,
-               d->ty, d->fn);
-        sb_fmt(d->b, "%s    struct %SRaw span = %S_raw(d);\n", ind, d->prefix, d->fn);
-    // A chooser deciding from a sibling has no use for the span itself.
-    sb_fmt(d->b, "%s    (void)span;\n", ind);
-        sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
-        sb_fmt(d->b, "%s    switch (%S(span, d)) {\n", ind, chooser);
-        for (int32_t i = 0; i < t->un.n; i++) {
-            sb_fmt(d->b, "%s    case %S%S_%S:\n", ind, d->tag,
-                   schemac_screaming(d->a, schemac_bare(d->ir, t->name)),
-                   schemac_screaming(d->a, t->un.variants[i].cname));
-            decode_branch(d, id, i, lv, deep.p);
-            sb_fmt(d->b, "%s        break;\n", ind);
-        }
-        sb_fmt(d->b, "%s    default:\n", ind);
-        sb_fmt(d->b, "%s        %S.kind = (__typeof__(%S.kind))0;\n", ind, lv, lv);
-        sb_fmt(d->b, "%s        %S.undecided = %S_raw(d);\n", ind, lv, d->fn);
-        sb_fmt(d->b, "%s        break;\n%s    }\n%s}\n", ind, ind, ind);
+        emit_chooser(d, id, lv, ind, chooser);
         sb_cstr(d->b, "#else\n");
-        sb_fmt(d->b, "%s%S.kind = (__typeof__(%S.kind))0;\n", ind, lv, lv);
-        sb_fmt(d->b, "%s%S.undecided = %S_raw(d);\n", ind, lv, d->fn);
+        sb_fmt(d->b, "%s(void)d; (void)%S;\n", ind, lv);
+        sb_fmt(d->b, "%s%S_undecided();\n", ind, d->fn);
         sb_cstr(d->b, "#endif\n");
         return;
     }

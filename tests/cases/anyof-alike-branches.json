@@ -1,0 +1,1 @@
+{"anyOf":[{"properties":{"k":{"type":"string"}},"required":["k"]},{"properties":{"k":{"type":"integer"}},"required":["k"]}]}

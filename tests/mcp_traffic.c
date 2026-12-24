@@ -570,8 +570,9 @@ static void test_encode_refuses_an_unset_union(void)
     trapped = 0;
 }
 
-// An unset ambiguous union has no raw span; report it through the encode hook.
-static void test_encode_refuses_an_undecided_union_with_no_bytes(void)
+// A union with no branch selected cannot be written; report it through the
+// encode hook rather than emitting something arbitrary.
+static void test_encode_refuses_a_union_with_no_branch(void)
 {
     static char out[64];
     struct McpPrimitiveSchemaDefinition v = {0};
@@ -641,8 +642,8 @@ int main(void)
     test_encoder_reports_length_without_writing();
     current_test = "test_encode_refuses_an_unset_union";
     test_encode_refuses_an_unset_union();
-    current_test = "test_encode_refuses_an_undecided_union_with_no_bytes";
-    test_encode_refuses_an_undecided_union_with_no_bytes();
+    current_test = "test_encode_refuses_a_union_with_no_branch";
+    test_encode_refuses_a_union_with_no_branch();
 
     return check_report();
 }

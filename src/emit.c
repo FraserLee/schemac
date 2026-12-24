@@ -646,14 +646,6 @@ static void emit_union(E *e, TypeId id)
                schemac_indirect(e->ir, v->type) ? "*" : "",
                schemac_snake(e->a, v->cname));
     }
-    if (t->un.disc == DISC_NONE) {
-        sb_fmt(&e->b,
-            "\n        // Ambiguous union: define\n"
-            "        // %S_CHOOSE_%S(span) to select a branch, or\n"
-            "        // retain the span and decode it later\n"
-            "        // with a branch decoder.\n"
-            "        struct %SRaw undecided;\n", e->screaming, up, e->prefix);
-    }
     sb_cstr(&e->b, "    };\n};\n\n");
 }
 

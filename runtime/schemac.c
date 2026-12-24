@@ -769,6 +769,17 @@ SCHEMAC__API struct SchemacRaw schemac_member(struct Schemac__Dec *d,
 }
 //#end
 
+//#opt schemac__undecided
+[[noreturn]] SCHEMAC__API void schemac__undecided(void)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    __builtin_trap();
+#else
+    *(volatile int *)0 = 0; // no builtin to hand: fault on purpose
+#endif
+}
+//#end
+
 //#opt schemac__bits
 SCHEMAC__API uint32_t schemac__bits(uint64_t v)
 {

@@ -123,13 +123,28 @@ writing at most the supplied capacity.
 They do not append a NUL terminator.
 Pass a null output pointer and zero capacity to measure the output.
 .Pp
-A union that cannot be distinguished from its JSON representation exposes a
+Union branches are told apart by the token the value opens with, a property
+holding a constant, which keys are present, those rules one level down through
+a member every branch requires, or, for branches that are open and so deny
+nothing, by which declares most of the keys that arrived.
+That last rule weighs evidence rather than proving a branch, so a union
+decided by it exposes a
 .Dv <MODULE>_CHOOSE_<UNION>
 macro.
-Define it to select a branch from the supplied span.
-Otherwise the bytes remain in an
-.Va undecided
-span for later decoding.
+Define it as
+.Fn CHOOSE span d
+to decide instead: it is given the value's bytes and the decoder, and returns
+a branch tag.
+.Fn <module>_member d key len
+reads a member of the object the union sits in, in whatever order it arrives,
+for deciding from a correlator such as a JSON-RPC
+.Va id .
+.Pp
+Branches declaring the same keys rank equally on every input and nothing in
+the document separates them.
+Such a union traps when decoded with no macro defined: it is a gap in the
+program rather than bad input, and so is not reported through the failure
+hook.
 .Sh EXIT STATUS
 .Ex -std
 .Sh EXAMPLES

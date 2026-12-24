@@ -133,9 +133,16 @@ input. Encoding always checks values; duplicate-key checks require validation.
 SCHEMAC_PRETTY enables multiline output. SCHEMAC_MAX_DEPTH defaults to 512.
 These options apply to every generated header in the unit.
 
-For ambiguous unions, supply a branch selector or decode the retained
-`undecided` span later. In schemas/examples/undecided.json, omitting
-metadata, `{"text": "ok"}` matches both branches:
+Unions are told apart by whatever the schema offers: the token the value
+opens with, a property holding a constant, which keys are present, those same
+rules one level down through a member every branch requires, or, where the
+branches are open and so deny nothing, by which of them declares most of the
+keys that arrived. Only that last rule weighs evidence instead of proving a
+branch, so only it can be overruled.
+
+In schemas/examples/override.json the branches differ by one optional member,
+so `{"text": "ok", "note": "n"}` is a Detailed, while `{"text": "ok"}`
+accounts for both equally:
 
 ```json
 {
@@ -160,33 +167,43 @@ metadata, `{"text": "ok"}` matches both branches:
 }
 ```
 
-A selector is declared before the header, in the implementation unit, and
-receives the branch's raw JSON. Returning 0 keeps the span undecided:
+A caller that knows the answer declares a selector before the header, in the
+implementation unit. It is handed the value's own bytes and the decoder, and
+names a branch:
 
 ```c
-int which(const char *span, unsigned n);
-#define UNDECIDED_CHOOSE_RESULT(s) which((s).p, (s).n)
-#define UNDECIDED_IMPLEMENTATION
-#include "undecided.h"
+int which(struct Schemac__OverrideDec *d);
+#define OVERRIDE_CHOOSE_RESULT(span, d) which(d)
+#define OVERRIDE_IMPLEMENTATION
+#include "override.h"
 
-int which(const char *, unsigned)
+int which(struct Schemac__OverrideDec *d)
 {
-    return asked_for_detail ? RESULT_DETAILED : RESULT_PLAIN;
+    struct Raw id = override_member(d, "id", 2);
+    return awaiting_detail(id) ? RESULT_DETAILED : RESULT_PLAIN;
 }
 ```
 
-Without a selector, kind is 0 and a branch decoder reads the span later:
+override_member reads a member of the object the union sits in, found whatever
+order it arrives in. That is how a JSON-RPC client reaches the `id` beside
+`result`, which no amount of looking inside `result` would find.
+
+To decide from the value's own contents, copy the span and run a branch decoder
+over the copy. Decoding unescapes in place, so it must not be given the live
+buffer:
 
 ```c
-struct Undecided reply;
-decode_Undecided(json, strlen(json), &data, &scratch, &reply);
-
-if (!reply.result.kind) {
-    struct Raw r = reply.result.undecided;
-    struct Detailed detailed;
-    decode_Detailed((char *)r.p, r.n, &data, &scratch, &detailed);
-}
+char tmp[256];
+memcpy(tmp, span.p, span.n);
+struct Detailed detailed;
+decode_Detailed(tmp, span.n, &perm, &scratch, &detailed);
 ```
+
+Branches declaring exactly the same keys rank equally whatever arrives, and
+nothing in the document separates them. Reaching a decoder with no selector
+defined for such a union traps: that is a gap in the program rather than bad
+input, so it is not reported through the failure hook, which a caller could
+catch and carry on from.
 
 Schema support
 --------------
