@@ -205,10 +205,12 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         // the output twice; RFC 8259 leaves the result up to whoever reads it.
         //
         // The one encoder check that is gated, and the only one that is not a
-        // compare the value already answers: it is a strcmp against every
-        // declared key for every extra the caller supplied. Duplicated keys are
-        // still JSON, unlike the malformed output the ungated checks prevent,
-        // so this one is worth its switch.
+        // compare the value already answers: a strcmp against every declared
+        // key for every extra, n*m calls, paid only by a caller who uses
+        // `extra` at all. It does not ride on enc_raw_except's skip walk --
+        // that serves keep_raw, and skips declared keys rather than failing on
+        // them. Duplicated keys are also still JSON, where what the ungated
+        // checks prevent is output that is not, so this one is worth a switch.
         if (t->st.n) sb_fmt(n->b, "#if %S_VALIDATE\n", n->screaming);
         for (int32_t f = 0; f < t->st.n; f++)
             sb_fmt(n->b, "%s    if (strcmp(%S.extra.v[i].k, \"%Q\") == 0)\n"
