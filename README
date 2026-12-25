@@ -5,23 +5,20 @@ code requires <stdint.h>, <stddef.h> and <string.h>.
 
 ```sh
 make
-./build/schemac -p Mcp -o out schemas/mcp/schema.json
+./build/schemac schemas/mcp/schema.json
 ```
 
 Options:
 
 ```text
--p <prefix>   prefix generated names and name the header
--o <dir>      output directory (default: current directory)
--r <file>     load a referenced schema; repeat for multiple documents
---dump-ir     print the lowered type table without generating a header
+-p <prefix>   prefix for all generated names. Use distinct prefixes when
+              including multiple generated headers in one TU.
+
+-r <file>     load a referenced schema from another file; can be repeated
+-o <dir>      output (default: current directory)
+--dump-ir     print the lowered type table without generating a C header
 ```
 
-Without -p, shape.json produces shape.h and types retain their schema names.
-Use distinct prefixes when including multiple generated headers together.
-They share what no schema changes: struct Arena, Str, Bytes and Raw, and
-arena(), heap() and heap_free(), which -p leaves unprefixed.
-References resolve locally; the generator does not fetch documents.
 
 Schema to types
 ---------------
