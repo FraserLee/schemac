@@ -403,24 +403,50 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s%S_byte(d, ']');\n", ind, d->fn);
 }
 
+// A keyed map holds only members its pattern matches. Closed, every key must
+// match; open, the others are skipped, so the map counts its own.
 static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 {
-    Type *t    = ir_at(d->ir, id);
-    Str   m    = dot(d, lv);
-    Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
+    Type *t     = ir_at(d->ir, id);
+    Str   m     = dot(d, lv);
+    Str   deep  = fmt(d, "$    ", str_from(ind), (Str){0});
+    bool  sieve = t->map.key.n && !t->map.closed;
+    Str   at    = fmt(d, sieve ? "$v[@n]" : "$v[i]", m, m);
 
     sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
-    sb_fmt(d->b, "%s%Sn = n;\n", ind, m);
+    sb_fmt(d->b, "%s%Sn = %s;\n", ind, m, sieve ? "0" : "n");
     sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, __typeof__(*%Sv), n);\n",
            ind, m, d->mac, m);
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s%S_byte(d, '{');\n", ind, d->fn);
     sb_fmt(d->b, "%sfor (uint32_t i = 0; i < n; i++) {\n", ind);
     sb_fmt(d->b, "%s    if (i) %S_byte(d, ',');\n", ind, d->fn);
-    sb_fmt(d->b, "%s    %Sv[i].k = %S_str(d).p;\n", ind, m, d->fn);
-    sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
-    decode_into(d, t->map.val, fmt(d, "$v[i].v", m, (Str){0}), deep.p, true);
+    if (!t->map.key.n) {
+        sb_fmt(d->b, "%s    %S.k = %S_str(d).p;\n", ind, at, d->fn);
+    } else {
+        Str re = schemac_matcher(d->rx, t->map.key);
+        sb_fmt(d->b, "%s    struct Str k = %S_str(d);\n", ind, d->fn);
+        if (sieve) {
+            sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
+            sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
+            sb_fmt(d->b, "%s    if (!%S(k.p, k.n)) {\n", ind, re);
+            sb_fmt(d->b, "%s        %S_skip(d);\n", ind, d->fn);
+            sb_fmt(d->b, "%s        schemac__ws(d);\n", ind);
+            sb_fmt(d->b, "%s        continue;\n%s    }\n", ind, ind);
+        } else {
+            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
+                         "%s    if (!%S(k.p, k.n)) %S_FAIL(k.p, %S_ERR_UNKNOWN);\n"
+                         "#endif\n",
+                   ind, re, d->mac, d->screaming);
+        }
+        sb_fmt(d->b, "%s    %S.k = k.p;\n", ind, at);
+    }
+    if (!sieve) {
+        sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
+        sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
+    }
+    decode_into(d, t->map.val, fmt(d, "$.v", at, (Str){0}), deep.p, true);
+    if (sieve) sb_fmt(d->b, "%s    %Sn++;\n", ind, m);
     sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s}\n", ind);
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);

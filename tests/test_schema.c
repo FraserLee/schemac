@@ -375,6 +375,8 @@ static void test_discriminator(Arena *a)
 }
 
 // Each pattern gets a bag of its own, and additionalProperties keeps `extra`.
+// A lone pattern holding every member the object keeps is a map, as a typed
+// additionalProperties alone is.
 static void test_pattern_routes(Arena *a)
 {
     Ir ir = lower_text(a,
@@ -387,6 +389,9 @@ static void test_pattern_routes(Arena *a)
         "\"Twice\":{\"allOf\":["
         "{\"properties\":{\"a\":{}},\"patternProperties\":{\"^x-\":{\"type\":\"string\"}}},"
         "{\"patternProperties\":{\"^x-\":{\"type\":\"integer\"},\"^z\":{}}}]},"
+        "\"Only\":{\"type\":\"object\",\"patternProperties\":{\"^x-\":{\"type\":\"string\"}},"
+        "\"additionalProperties\":false},"
+        "\"Sieve\":{\"type\":\"object\",\"patternProperties\":{\"^x-\":{\"type\":\"string\"}}},"
         "\"Kept\":{\"type\":\"object\",\"patternProperties\":{\"^x-\":{\"type\":\"string\"}},"
         "\"additionalProperties\":true},"
         "\"Named\":{\"type\":\"object\",\"patternProperties\":{"
@@ -410,6 +415,12 @@ static void test_pattern_routes(Arena *a)
     CHECK(twice->st.n_routes == 2);
     CHECK(str_eq(twice->st.routes[1].pattern, S("^z")));
     CHECK(ir_at(&ir, twice->st.routes[0].type)->kind == T_INT);
+
+    Type *only = ir_at(&ir, by_name(&ir, "TOnly"));
+    CHECK(only->kind == T_MAP && only->map.closed);
+    CHECK(str_eq(only->map.key, S("^x-")));
+    Type *sieve = ir_at(&ir, by_name(&ir, "TSieve"));
+    CHECK(sieve->kind == T_MAP && !sieve->map.closed);
 
     // A value is named for its bag, as a branch is for its place, and not for
     // the regex.

@@ -269,6 +269,29 @@ static void test_pattern_properties(void)
         encode_into(ex_encode_echoed(&v, out, sizeof out));
         CHECK(strcmp(out, "{\"a\":\"1\",\"xy\":\"9\",\"xz\":\"3\",\"q\":[1]}") == 0);
     }
+
+    // A lone pattern is a map: closed, its keys must match; open, the rest are
+    // skipped.
+    {
+        LOAD("{\"ab\":1,\"cd\":2}");
+        struct ExWords v = {0};
+        ex_decode_words(buf, len, &perm, &scratch, &v);
+        CHECK(v.n == 2 && strcmp(v.v[1].k, "cd") == 0 && v.v[1].v == 2);
+    }
+    {
+        LOAD("{\"ab\":1,\"AB\":2}");
+        struct ExWords v = {0};
+        REJECTS(ex_decode_words(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_UNKNOWN);
+    }
+    {
+        LOAD("{\"ab\":1,\"CD\":\"x\",\"ef\":3}");
+        struct ExSifted v = {0};
+        ex_decode_sifted(buf, len, &perm, &scratch, &v);
+        CHECK(v.n == 2 && strcmp(v.v[1].k, "ef") == 0);
+        encode_into(ex_encode_sifted(&v, out, sizeof out));
+        CHECK(strcmp(out, "{\"ab\":1,\"ef\":3}") == 0);
+    }
 }
 
 static void decode_cond(const char *text)

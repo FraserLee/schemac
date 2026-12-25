@@ -423,12 +423,23 @@ static void emit_map(V *v, TypeId id)
     sb_cstr(v->b, "    if (depth >= SCHEMAC_MAX_DEPTH) return NULL;\n");
     sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);
     sb_cstr(v->b, "    while (p < end && *p != '}') {\n");
-    sb_fmt(v->b, "        const char *k = %S_val_str_end(p, end);\n", v->fn);
-    sb_cstr(v->b, "        if (!k) return NULL;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(k, end);\n", v->fn);
+    sb_fmt(v->b, "        const char *%s = %S_val_str_end(p, end);\n",
+           t->map.key.n ? "k = p, *ke" : "ke", v->fn);
+    sb_cstr(v->b, "        if (!ke) return NULL;\n");
+    sb_fmt(v->b, "        p = %S_val_ws(ke, end);\n", v->fn);
     sb_cstr(v->b, "        if (p == end || *p != ':') return NULL;\n");
-    sb_fmt(v->b, "        p = %S(%S_val_ws(p + 1, end), end, depth + 1, s);\n",
-           fn_of(v, t->map.val), v->fn);
+    sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
+    if (!t->map.key.n)
+        sb_fmt(v->b, "        p = %S(p, end, depth + 1, s);\n", fn_of(v, t->map.val));
+    else if (t->map.closed)
+        sb_fmt(v->b, "        p = %S_val_match(k, ke, %S, s) ? %S(p, end, depth + 1, s)"
+                     " : NULL;\n",
+               v->fn, schemac_matcher(v->rx, t->map.key), fn_of(v, t->map.val));
+    else
+        sb_fmt(v->b, "        p = %S_val_match(k, ke, %S, s) ? %S(p, end, depth + 1, s)\n"
+                     "              : %S_val_end(p, end, depth + 1);\n",
+               v->fn, schemac_matcher(v->rx, t->map.key), fn_of(v, t->map.val),
+               v->fn);
     sb_cstr(v->b, "        if (!p) return NULL;\n");
     sb_fmt(v->b, "        p = %S_val_ws(p, end);\n", v->fn);
     sb_cstr(v->b, "        if (p == end || *p != ',') break;\n");

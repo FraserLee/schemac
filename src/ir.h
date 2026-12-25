@@ -188,6 +188,10 @@ typedef struct {
 
         struct { // T_MAP
             TypeId   val;
+            // A lone patternProperties: only keys it matches are members, and
+            // the rest are rejected if closed, else skipped. Empty for every key.
+            Str      key;
+            bool     closed;
         } map;
 
         struct { // T_ENUM

@@ -742,6 +742,8 @@ void ir_dump(Ir *ir, Sb *b)
         case T_MAP:
             sb_cstr(b, "      val: ");
             dump_ref(ir, b, t->map.val);
+            if (t->map.key.n) sb_fmt(b, "  keys /%S/", t->map.key);
+            if (t->map.closed) sb_cstr(b, " only");
             sb_ch(b, '\n');
             break;
         case T_ENUM:

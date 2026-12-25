@@ -1337,7 +1337,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
 
     // Values typed but no declared properties: a real dictionary, unless it
     // asks more of its members than a map can say. So is a lone pattern whose
-    // keys are all the object keeps, though nothing checks them.
+    // keys are all the object keeps.
     if (acc.nprops == 0 && acc.npats == 0 && extra != NO_TYPE && !constrained(&acc)) {
         Type *t    = ir_at(l->ir, id);
         t->kind    = T_MAP;
@@ -1347,10 +1347,12 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     }
     if (acc.nprops == 0 && acc.npats == 1 && extra == NO_TYPE && !keep_raw &&
         !constrained(&acc)) {
-        Type *t    = ir_at(l->ir, id);
-        t->kind    = T_MAP;
-        t->map.val = routes[0].type;
-        l->scratch = saved;
+        Type *t       = ir_at(l->ir, id);
+        t->kind       = T_MAP;
+        t->map.val    = routes[0].type;
+        t->map.key    = routes[0].pattern;
+        t->map.closed = closed;
+        l->scratch    = saved;
         return;
     }
 

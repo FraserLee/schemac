@@ -104,6 +104,15 @@
       "patternProperties": { "^x": { "type": "string" } },
       "additionalProperties": true
     },
+    "Words": {
+      "type": "object",
+      "patternProperties": { "^[a-z]+$": { "type": "integer" } },
+      "additionalProperties": false
+    },
+    "Sifted": {
+      "type": "object",
+      "patternProperties": { "^[a-z]+$": { "type": "integer" } }
+    },
     "Negated": {
       "type": "object",
       "properties": {

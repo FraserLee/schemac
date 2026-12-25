@@ -824,6 +824,11 @@ static void emit_slice(E *e, TypeId id)
     emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
     if (t->kind == T_MAP) {
+        if (t->map.key.n) {
+            sb_cstr(&e->b, "    // ");
+            schemac_comment(&e->b, t->map.key);
+            sb_ch(&e->b, '\n');
+        }
         sb_cstr(&e->b, "    struct { const char *k; ");
         bool ptr = emit_ref(e, t->map.val, "    ");
         sb_fmt(&e->b, "%s%sv; } *v;\n", GAP(ptr),
@@ -942,6 +947,8 @@ Patterns schemac_patterns(Ir *ir, Arena *a)
         Type *t = &ir->types[id];
         if ((t->kind == T_STR || t->kind == T_BYTES) && t->str.pattern.n)
             add_pattern(&ps, a, fn, t->str.pattern);
+        if (t->kind == T_MAP && t->map.key.n)
+            add_pattern(&ps, a, fn, t->map.key);
         if (t->kind == T_STRUCT)
             for (int32_t i = 0; i < t->st.n_routes; i++)
                 add_pattern(&ps, a, fn, t->st.routes[i].pattern);

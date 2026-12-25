@@ -260,6 +260,17 @@
       "patternProperties": { "^x-": { "type": "integer" } },
       "additionalProperties": true
     },
+    "Lexicon": {
+      "description": "A lone pattern, closed: a map whose keys it must match.",
+      "type": "object",
+      "patternProperties": { "^[a-z]+$": { "type": "integer" } },
+      "additionalProperties": false
+    },
+    "Sieved": {
+      "description": "A lone pattern, open: a map of the keys it matches, the rest skipped.",
+      "type": "object",
+      "patternProperties": { "^[a-z]+$": { "type": "integer" } }
+    },
     "Chosen": {
       "description": "const and enum over numbers and booleans, which keep their C types.",
       "type": "object",
