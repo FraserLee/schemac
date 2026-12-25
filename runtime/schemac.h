@@ -248,13 +248,19 @@ SCHEMAC__API void schemac__enc_raw(struct Schemac__Enc *e, struct Raw r);
 //#end
 
 //#opt schemac__enc_raw_except
-// Write raw object members except keys in skip. Declared fields have already
-// been written from the struct. Update first to track comma insertion.
+// Write raw object members except keys in skip, and keys `routed` takes, given
+// self, the key quoted as written and the byte past it; null takes none.
+// Declared fields and bags have already been written from the struct. Update
+// first to track comma insertion.
 SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                           struct Raw r,
                                           const char *const *skip,
                                           const uint32_t *lens,
                                           uint32_t n_skip,
+                                          bool (*routed)(const void *,
+                                                         const char *,
+                                                         const char *),
+                                          const void *self,
                                           int *first);
 //#end
 
@@ -262,7 +268,8 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
 //# Generated validators answer whether a span satisfies a type: where the
 //# decoder fails, they report. These helpers never fail, never allocate and
 //# never write to the span. Each takes the byte a value starts at and the end
-//# of the span holding it. Nothing here is emitted unless a validator is.
+//# of the span holding it. Nothing here is emitted unless a validator, or an
+//# encoder merging kept members past patternProperties, calls it.
 
 //#opt schemac__val_ws
 static inline const char *schemac__val_ws(const char *p, const char *end) {

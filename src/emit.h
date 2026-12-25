@@ -88,7 +88,7 @@ Patterns schemac_patterns (Ir *ir, Arena *a);
 Str      schemac_matcher  (Patterns ps, Str pattern);
 
 void emit_decoders  (Ir *ir, Arena *a, Sb *b, Patterns rx);
-void emit_encoders  (Ir *ir, Arena *a, Sb *b);
+void emit_encoders  (Ir *ir, Arena *a, Sb *b, Patterns rx);
 
 // Emit, for every type `want` marks by TypeId, a validator named by
 // schemac_validator: `static bool v(const char *p, uint32_t n, struct Arena *s)`,

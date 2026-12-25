@@ -98,7 +98,7 @@ rt          ref-empty-pointer-segment         {"a":"x"} -> {"a":"x"}
 rt          empty-struct                      {"a":{}} -> {"a":{}}
 rt          empty-struct                      {"a":{"b":1}} -> !UNKNOWN
 rt          addlprops-array-uninitialised     {"a":[1]} -> {"a":[1]}
-bug:rt      patternprops-duplicated-by-raw    {"a":"1","xy":"2"} -> {"a":"1","xy":"2","xy":"2"}
+rt          patternprops-duplicated-by-raw    {"a":"1","xy":"2"} -> {"a":"1","xy":"2"}
 bug:rt      open-object-drops-unknown         {"foo":1,"quux":true} -> {"foo":1}
 bug:rt      dependent-schemas-unknown         {"baz":1} -> {}
 bug:rt      int32-format-vs-maximum           {"n":3000000000} -> !RANGE

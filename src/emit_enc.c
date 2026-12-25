@@ -5,10 +5,11 @@
 #include <string.h>
 
 typedef struct {
-    Ir    *ir;
-    Arena *a;
-    Sb    *b;
-    Str    tag, screaming, fn, mac, ty;
+    Ir      *ir;
+    Arena   *a;
+    Sb      *b;
+    Patterns rx; // the matchers the decoders emit
+    Str      tag, screaming, fn, mac, ty;
 } N;
 
 static void encode_value(N *n, TypeId id, Str v, const char *ind);
@@ -209,6 +210,39 @@ static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type, bool la
     sb_fmt(n->b, "%s}\n", ind);
 }
 
+// Whether a raw member's key, quoted as written, is one a bag holds. A key
+// written plainly is matched where it stands, as the decoder matched it. An
+// escaped one has nowhere to be decoded without an arena, so it is looked for
+// among the keys the bags hold, which allocates nothing.
+static Str routed_fn(N *n, TypeId id)
+{
+    return join(n, "$_routed", enc_fn(n, id), (Str){0});
+}
+
+static void emit_routed(N *n, TypeId id)
+{
+    Type *t = ir_at(n->ir, id);
+    sb_fmt(n->b, "static bool %S(const void *self, const char *k, const char *end)\n"
+                 "{\n", routed_fn(n, id));
+    sb_cstr(n->b, "    uint32_t n = (uint32_t)(end - k - 2);\n");
+    sb_cstr(n->b, "    if (!memchr(k + 1, '\\\\', n))\n        return ");
+    for (int32_t i = 0; i < t->st.n_routes; i++)
+        sb_fmt(n->b, "%s%S(k + 1, n)", i ? " ||\n               " : "",
+               schemac_matcher(n->rx, t->st.routes[i].pattern));
+    sb_cstr(n->b, ";\n");
+    sb_fmt(n->b, "    const struct %S *v = (const struct %S *)self;\n", t->name,
+           t->name);
+    for (int32_t i = 0; i < t->st.n_routes; i++) {
+        Str bag = t->st.routes[i].cname;
+        sb_fmt(n->b, "    for (uint32_t i = 0; i < v->%S.n; i++)\n"
+                     "        if (%S_val_is(k, end, v->%S.v[i].k,"
+                     " (uint32_t)strlen(v->%S.v[i].k)))\n"
+                     "            return true;\n",
+               bag, n->fn, bag, bag);
+    }
+    sb_cstr(n->b, "    return false;\n}\n\n");
+}
+
 static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t = ir_at(n->ir, id);
@@ -305,9 +339,12 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%s};\n", t->st.n ? "" : "0");
         if (!tracked)
             sb_fmt(n->b, "%sint first = %d;\n", ind, state[t->st.n] == FIRST);
-        sb_fmt(n->b, "%s%S_enc_raw_except(e, %Sraw, declared, declared_n, %d,"
+        // The raw keys the bags hold are theirs to write.
+        sb_fmt(n->b, "%s%S_enc_raw_except(e, %Sraw, declared, declared_n, %d, %S, %S,"
                      " &first);\n",
-               ind, n->fn, m, (int)t->st.n);
+               ind, n->fn, m, (int)t->st.n,
+               t->st.n_routes ? routed_fn(n, id) : S("0"),
+               t->st.n_routes ? schemac_deref(v) : S("0"));
     }
 
     sb_fmt(n->b, "%sschemac__enc_close(e, '}');\n", ind);
@@ -393,11 +430,11 @@ static void encode_value(N *n, TypeId id, Str v, const char *ind)
     encode_body(n, id, v, ind);
 }
 
-void emit_encoders(Ir *ir, Arena *a, Sb *b)
+void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
 {
     Names nm = schemac_names(ir, a);
     N     n  = {
-        .ir = ir, .a = a, .b = b, .tag = nm.tag,
+        .ir = ir, .a = a, .b = b, .rx = rx, .tag = nm.tag,
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
     };
 
@@ -412,6 +449,8 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b)
     for (int32_t i = 0; i < o.n; i++) {
         TypeId id = o.ids[i];
         Type  *t  = &ir->types[id];
+        if (t->kind == T_STRUCT && t->st.keep_raw && t->st.n_routes)
+            emit_routed(&n, id);
         sb_fmt(b, "static void %S(struct Schemac__Enc *e, "
                   "const struct %S *v)\n{\n", enc_fn(&n, id), t->name);
         encode_body(&n, id, S("(*v)"), "    ");

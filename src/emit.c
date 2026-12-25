@@ -1073,7 +1073,7 @@ Str emit_header(Ir *ir, Arena *a)
     bool *validated = schemac_validated(ir, a);
     if (validated) emit_validators(ir, a, &gen, rx, validated);
     emit_decoders(ir, a, &gen, rx);
-    emit_encoders(ir, a, &gen);
+    emit_encoders(ir, a, &gen, rx);
     Str code = sb_done(&gen, a);
 
     // Collect span blocks first so they can be placed before public types.

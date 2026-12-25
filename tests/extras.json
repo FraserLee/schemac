@@ -98,6 +98,12 @@
       "properties": { "x-id": { "type": "string" } },
       "patternProperties": { "^x-": { "type": "integer" } }
     },
+    "Echoed": {
+      "type": "object",
+      "properties": { "a": { "type": "string" } },
+      "patternProperties": { "^x": { "type": "string" } },
+      "additionalProperties": true
+    },
     "Negated": {
       "type": "object",
       "properties": {

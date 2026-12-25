@@ -1289,24 +1289,29 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                           const char *const *skip,
                                           const uint32_t *lens,
                                           uint32_t n_skip,
+                                          bool (*routed)(const void *,
+                                                         const char *,
+                                                         const char *),
+                                          const void *self,
                                           int *first) {
     if (!r.n) return; // nothing was kept
     schemac__raw_check(r);
     const char *end = r.p + r.n, *p = schemac__raw_ws(r.p, end);
     if (p == end || *p != '{') return; // only an object has members to merge
 
-    struct Schemac__Enc sink = {}; // swallows declared members' values
+    struct Schemac__Enc sink = {}; // swallows the values of members already written
     for (p = schemac__raw_ws(p + 1, end); p < end && *p == '"';) {
         const char *key = p;
         p = schemac__raw_quote(p, end);
         p += p < end;
         uint32_t key_n = (uint32_t)(p - key); // with its quotes
 
-        bool declared = false;
-        for (uint32_t i = 0; i < n_skip && !declared; i++)
-            declared = key_n == lens[i] + 2 &&
-                       memcmp(key + 1, skip[i], lens[i]) == 0;
-        if (!declared) {
+        bool held = false;
+        for (uint32_t i = 0; i < n_skip && !held; i++)
+            held = key_n == lens[i] + 2 &&
+                   memcmp(key + 1, skip[i], lens[i]) == 0;
+        held = held || (routed && routed(self, key, p));
+        if (!held) {
             schemac__enc_next(e, *first);
             *first = 0;
             schemac__put(e, key, key_n);
@@ -1314,7 +1319,7 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
         }
         p = schemac__raw_ws(p, end);
         p = schemac__raw_ws(p + (p < end), end); // past the colon
-        p = schemac__raw_copy(declared ? &sink : e, p, end);
+        p = schemac__raw_copy(held ? &sink : e, p, end);
         p = schemac__raw_ws(p, end);
         if (p == end || *p != ',') return;
         p = schemac__raw_ws(p + 1, end);

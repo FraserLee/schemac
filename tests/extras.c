@@ -258,6 +258,17 @@ static void test_pattern_properties(void)
         CHECK(v.pattern.n == 1 && v.pattern.v[0].v == 3);
     }
 
+    // Kept raw, the members the bags hold are written once, as the bags have
+    // them, escaped keys included.
+    {
+        LOAD("{\"a\":\"1\",\"xy\":\"2\",\"\\u0078z\":\"3\",\"q\":[1]}");
+        struct ExEchoed v = {0};
+        ex_decode_echoed(buf, len, &perm, &scratch, &v);
+        CHECK(v.pattern.n == 2);
+        v.pattern.v[0].v = "9";
+        encode_into(ex_encode_echoed(&v, out, sizeof out));
+        CHECK(strcmp(out, "{\"a\":\"1\",\"xy\":\"9\",\"xz\":\"3\",\"q\":[1]}") == 0);
+    }
 }
 
 static void decode_cond(const char *text)
