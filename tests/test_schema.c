@@ -69,7 +69,10 @@ static void test_object_shapes(Arena *a)
         "  \"Closed\":  {\"type\":\"object\",\"additionalProperties\":false},"
         "  \"StrMap\":  {\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"}},"
         "  \"Mixed\":   {\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"}},"
-        "               \"additionalProperties\":true}"
+        "               \"additionalProperties\":true},"
+        "  \"Holder\":  {\"type\":\"object\",\"required\":[\"in\"],\"properties\":{\"in\":"
+        "               {\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"}},"
+        "                \"required\":[\"a\"],\"additionalProperties\":{\"type\":\"integer\"}}}}"
         "}}");
 
     CHECK(ir_at(&ir, by_name(&ir, "TPlain"))->kind == T_STRUCT);
@@ -86,6 +89,9 @@ static void test_object_shapes(Arena *a)
     // Properties plus an open bag keeps the whole object for lossless echo.
     CHECK(ir_at(&ir, by_name(&ir, "TMixed"))->st.keep_raw);
     CHECK(!ir_at(&ir, by_name(&ir, "TPlain"))->st.keep_raw);
+    // Inline, a struct would declare its fields and drop its bag.
+    Type *in = ir_at(&ir, field_of(&ir, by_name(&ir, "THolder"), "in")->type);
+    CHECK(in->name.n > 0);
 }
 
 static void test_allof_merge(Arena *a)
