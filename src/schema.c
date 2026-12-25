@@ -1132,13 +1132,17 @@ static void lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, S
         case JS_SIMPLE_TYPES_OBJECT:  lower_object(l, bt, node, bpath, base); break;
         case JS_SIMPLE_TYPES_ARRAY:   lower_array(l, bt, o, bpath, base);     break;
         case JS_SIMPLE_TYPES_NULL:    ir_at(l->ir, bt)->kind = T_NULL;        break;
-        case JS_SIMPLE_TYPES_STRING:  ir_at(l->ir, bt)->kind = T_STR;         break;
+        case JS_SIMPLE_TYPES_STRING:
+            ir_at(l->ir, bt)->kind = str_eq(str_of(o->format), S("byte")) ? T_BYTES : T_STR;
+            lower_str_bounds(ir_at(l->ir, bt), o);
+            break;
         case JS_SIMPLE_TYPES_BOOLEAN: ir_at(l->ir, bt)->kind = T_BOOL;        break;
         case JS_SIMPLE_TYPES_INTEGER:
         case JS_SIMPLE_TYPES_NUMBER: {
             bool is_int = o->type.array.v[i] == JS_SIMPLE_TYPES_INTEGER;
             ir_at(l->ir, bt)->kind     = is_int ? T_INT : T_NUM;
             ir_at(l->ir, bt)->num.repr = num_repr_of(o, is_int);
+            lower_num_bounds(ir_at(l->ir, bt), o);
             break;
         }
         }

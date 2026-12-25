@@ -101,6 +101,10 @@ bug:rt      dependent-schemas-unknown         {"baz":1} -> {}
 bug:rt      int32-format-vs-maximum           {"n":3000000000} -> !RANGE
 rt          number-round-trip                 {"x":24.9} -> {"x":24.9}
 rt          inline-bag                        {"o":{"a":1,"z":2}} -> {"o":{"a":1,"z":2}}
+# A type array's scalar branches kept their kind and dropped their keywords.
+rt          type-array-bounds                 {"n":0,"s":null} -> {"n":0,"s":null}
+rt          type-array-bounds                 {"n":-1} -> !RANGE
+rt          type-array-bounds                 {"s":"abc"} -> !RANGE
 rt          not-over-typeless                 {} -> {}
 rt          not-over-typeless                 {"a":"x"} -> !SCHEMA
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
