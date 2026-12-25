@@ -302,6 +302,14 @@
         "twice": {"type": "integer", "not": {"type": "integer", "not": {"enum": [7]}}}
       }
     },
+    "Rules": {
+      "description": "Object rules over names no property declares.",
+      "type": "object",
+      "properties": {
+        "dict": {"type": "object", "additionalProperties": {"type": "integer"}, "required": ["k"]},
+        "held": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x", "y"]}
+      }
+    },
     "Hostile": {
       "description": "Keys and values a C literal cannot hold raw.",
       "type": "object",

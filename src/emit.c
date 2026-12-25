@@ -930,6 +930,38 @@ Patterns schemac_patterns(Ir *ir, Arena *a)
     return ps;
 }
 
+int32_t schemac_field_index(const Type *t, Str name)
+{
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (str_eq(t->st.fields[i].json, name)) return i;
+    return -1;
+}
+
+// A name a struct's rules mention that no property declares, so only the keys
+// as they arrive can show it present.
+static void watch(Str *names, int32_t *n, const Type *t, Str name)
+{
+    if (schemac_field_index(t, name) >= 0) return;
+    for (int32_t k = 0; k < *n; k++)
+        if (str_eq(names[k], name)) return;
+    if (*n == 64) die("more than 64 member names that no property declares");
+    names[(*n)++] = name;
+}
+
+int32_t schemac_watched(Arena *a, const Type *t, Str **out)
+{
+    Str    *names = New(a, Str, 64);
+    int32_t n     = 0;
+    for (int32_t i = 0; i < t->st.n_deps; i++) {
+        watch(names, &n, t, t->st.deps[i].on);
+        for (int32_t j = 0; j < t->st.deps[i].n_need; j++)
+            watch(names, &n, t, t->st.deps[i].need[j]);
+    }
+    for (int32_t i = 0; i < t->st.n_need; i++) watch(names, &n, t, t->st.need[i]);
+    *out = names;
+    return n;
+}
+
 bool *schemac_validated(Ir *ir, Arena *a)
 {
     bool *want = ir->validate;

@@ -437,6 +437,14 @@
         "deep": {"type": "array", "not": {"type": "array", "items": {"type": "string"}}}
       }
     },
+    "Rules": {
+      "description": "Object rules over names no property declares.",
+      "type": "object",
+      "properties": {
+        "dict": {"type": "object", "additionalProperties": {"type": "integer"}, "required": ["k"]},
+        "held": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x", "y"]}
+      }
+    },
     "Hostile": {
       "description": "Schema text is also C.\rA carriage return ends a comment line, a trailing backslash \\\nsplices the next one in, and */ closes a block comment.",
       "type": "object",

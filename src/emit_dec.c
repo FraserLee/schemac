@@ -476,35 +476,6 @@ static void key_split(D *d, Type *t, Str m, Str unknown, const int32_t *ix,
     }
 }
 
-static int32_t field_index(const Type *t, Str name)
-{
-    for (int32_t i = 0; i < t->st.n; i++)
-        if (str_eq(t->st.fields[i].json, name)) return i;
-    return -1;
-}
-
-// dependentRequired may name members the object never declares. Those cannot use
-// the `seen` mask, so they get bits of their own, set where unknown keys arrive.
-static int32_t dep_extra_names(D *d, const Type *t, Str **out)
-{
-    Str    *names = New(d->a, Str, 64);
-    int32_t n     = 0;
-    for (int32_t i = 0; i < t->st.n_deps; i++) {
-        Dep *dep = &t->st.deps[i];
-        for (int32_t j = -1; j < dep->n_need; j++) {
-            Str name = j < 0 ? dep->on : dep->need[j];
-            if (field_index(t, name) >= 0) continue;
-            bool have = false;
-            for (int32_t k = 0; k < n; k++) have |= str_eq(names[k], name);
-            if (have) continue;
-            if (n == 64) die("more than 64 undeclared dependentRequired names");
-            names[n++] = name;
-        }
-    }
-    *out = names;
-    return n;
-}
-
 // Dispatches on key length, then on the bytes that settle the ties.
 static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
@@ -544,7 +515,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%suint64_t seen[%d] = {0};\n#endif\n",
                ind, seen_words);
     Str    *dep_names   = NULL;
-    int32_t n_dep_names = dep_extra_names(d, t, &dep_names);
+    int32_t n_dep_names = schemac_watched(d->a, t, &dep_names);
     if (n_dep_names)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%suint64_t dep_seen = 0;\n#endif\n", ind);
     if (t->st.has_min_props || t->st.has_max_props)
@@ -686,7 +657,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         uint64_t *want = New(d->a, uint64_t, seen_words ? seen_words : 1);
         uint64_t  want_extra = 0;
         for (int32_t j = 0; j < dep->n_need; j++) {
-            int32_t at = field_index(t, dep->need[j]);
+            int32_t at = schemac_field_index(t, dep->need[j]);
             if (at >= 0) {
                 want[at / 64] |= UINT64_C(1) << (at % 64);
                 continue;
@@ -696,7 +667,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                     want_extra |= UINT64_C(1) << k;
         }
 
-        int32_t on = field_index(t, dep->on);
+        int32_t on = schemac_field_index(t, dep->on);
         Sb      b  = sb_new(d->a);
         if (on >= 0) {
             sb_fmt(&b, "seen[%d] & %S", on / 64, hex64(d, UINT64_C(1) << (on % 64)));
@@ -733,6 +704,23 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         }
         sb_fmt(d->b, "%s}\n", ind);
         sb_cstr(d->b, "#endif\n");
+    }
+
+    // Required names no property declares, seen only as keys went by.
+    if (t->st.n_need) {
+        uint64_t need = 0;
+        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+        sb_fmt(d->b, "%s//", ind);
+        for (int32_t i = 0; i < t->st.n_need; i++) {
+            for (int32_t k = 0; k < n_dep_names; k++)
+                if (str_eq(dep_names[k], t->st.need[i])) need |= UINT64_C(1) << k;
+            sb_ch(d->b, ' ');
+            schemac_comment(d->b, t->st.need[i]);
+        }
+        Str mask = hex64(d, need);
+        sb_fmt(d->b, "\n%sif ((dep_seen & %S) != %S) %S_FAIL(d->p, %S_ERR_MISSING);\n"
+                     "#endif\n",
+               ind, mask, mask, d->mac, d->screaming);
     }
 
     if (t->st.keep_raw) sb_fmt(d->b, "%s%S_keep_end(d);\n", ind, d->fn);

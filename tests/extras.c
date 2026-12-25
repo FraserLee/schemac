@@ -724,6 +724,30 @@ static void test_negation(void)
     decode_negations("{\"deep\":[\"a\",1]}");
 }
 
+static void decode_rules(const char *text)
+{
+    LOAD(text);
+    struct ExRules v = {0};
+    ex_decode_rules(buf, len, &perm, &scratch, &v);
+}
+
+// A required name no property declares is still required, seen as the keys go
+// by; and a map that asks that of its keys is decoded as a struct, which can.
+static void test_rules_over_undeclared_names(void)
+{
+    {
+        LOAD("{\"dict\":{\"k\":1,\"j\":2},\"held\":{\"x\":1,\"y\":2}}");
+        struct ExRules v = {0};
+        ex_decode_rules(buf, len, &perm, &scratch, &v);
+        CHECK(v.dict.extra.n == 2 && v.dict.extra.v[0].v == 1);
+        CHECK(v.held.x == 1);
+    }
+    REJECTS(decode_rules("{\"dict\":{\"j\":2}}"));
+    CHECK(last_err == EX_ERR_MISSING);
+    REJECTS(decode_rules("{\"held\":{\"x\":1}}"));
+    CHECK(last_err == EX_ERR_MISSING);
+}
+
 int main(void)
 {
     test_pinned_members();
@@ -746,6 +770,7 @@ int main(void)
     test_compound_const_and_mixed_enum();
     test_absent_null_and_value();
     test_negation();
+    test_rules_over_undeclared_names();
 
     return check_report();
 }

@@ -398,41 +398,13 @@ static void emit_map(V *v, TypeId id)
 
 // --- objects -----------------------------------------------------------------
 
-static int32_t field_index(const Type *t, Str name)
-{
-    for (int32_t i = 0; i < t->st.n; i++)
-        if (str_eq(t->st.fields[i].json, name)) return i;
-    return -1;
-}
-
-// dependentRequired may name members the object never declares. Those get bits
-// of their own, set where an undeclared key arrives.
-static int32_t dep_extra_names(V *v, const Type *t, Str **out)
-{
-    Str    *names = New(v->a, Str, 64);
-    int32_t n     = 0;
-    for (int32_t i = 0; i < t->st.n_deps; i++) {
-        Dep *dep = &t->st.deps[i];
-        for (int32_t j = -1; j < dep->n_need; j++) {
-            Str name = j < 0 ? dep->on : dep->need[j];
-            if (field_index(t, name) >= 0) continue;
-            bool have = false;
-            for (int32_t k = 0; k < n; k++) have |= str_eq(names[k], name);
-            if (have) continue;
-            if (n == 64) die("more than 64 undeclared dependentRequired names");
-            names[n++] = name;
-        }
-    }
-    *out = names;
-    return n;
-}
 
 static void emit_struct(V *v, TypeId id)
 {
     Type   *t           = ir_at(v->ir, id);
     int32_t seen_words  = (t->st.n + 63) / 64;
     Str    *dep_names   = NULL;
-    int32_t n_dep_names = dep_extra_names(v, t, &dep_names);
+    int32_t n_dep_names = schemac_watched(v->a, t, &dep_names);
     bool    counts      = t->st.has_min_props || t->st.has_max_props;
 
     int32_t n_required = 0;
@@ -533,7 +505,7 @@ static void emit_struct(V *v, TypeId id)
         uint64_t *want = New(v->a, uint64_t, seen_words ? seen_words : 1);
         uint64_t  want_extra = 0;
         for (int32_t j = 0; j < dep->n_need; j++) {
-            int32_t at = field_index(t, dep->need[j]);
+            int32_t at = schemac_field_index(t, dep->need[j]);
             if (at >= 0) {
                 want[at / 64] |= UINT64_C(1) << (at % 64);
                 continue;
@@ -543,7 +515,7 @@ static void emit_struct(V *v, TypeId id)
                     want_extra |= UINT64_C(1) << k;
         }
 
-        int32_t on = field_index(t, dep->on);
+        int32_t on = schemac_field_index(t, dep->on);
         Str     on_bit;
         if (on >= 0) {
             Sb b = sb_new(v->a);
@@ -582,6 +554,15 @@ static void emit_struct(V *v, TypeId id)
                    mask, mask);
         }
         sb_cstr(v->b, "    }\n");
+    }
+    if (t->st.n_need) {
+        uint64_t need = 0;
+        for (int32_t i = 0; i < t->st.n_need; i++)
+            for (int32_t k = 0; k < n_dep_names; k++)
+                if (str_eq(dep_names[k], t->st.need[i])) need |= UINT64_C(1) << k;
+        Str mask = hex64(v, need);
+        sb_fmt(v->b, "    if ((dep_seen & UINT64_C(%S)) != UINT64_C(%S)) return NULL;\n",
+               mask, mask);
     }
     sb_cstr(v->b, "    return p + 1;\n");
 }
@@ -817,6 +798,9 @@ static void emit_body(V *v, TypeId id)
         break;
     case T_RAW:
         sb_cstr(v->b, "    (void)s;\n");
+        break;
+    case T_STRUCT: // a struct of rules alone reaches no helper
+        if (!t->st.n && t->st.extra == NO_TYPE) sb_cstr(v->b, "    (void)s;\n");
         break;
     default:
         break;

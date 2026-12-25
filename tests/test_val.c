@@ -628,6 +628,15 @@ static const struct { const char *type, *json; } corpus[] = {
     // not of not: only 7 survives.
     {"VtNegations", "{\"twice\":7}"},
     {"VtNegations", "{\"twice\":8}"},
+    // Required names no property declares; a map that requires a key.
+    {"VtRules", "{\"dict\":{\"k\":1}}"},
+    {"VtRules", "{\"dict\":{\"k\":1,\"j\":2}}"},
+    {"VtRules", "{\"dict\":{\"j\":2}}"},
+    {"VtRules", "{\"dict\":{\"k\":\"s\"}}"},
+    {"VtRules", "{\"held\":{\"x\":1,\"y\":2}}"},
+    {"VtRules", "{\"held\":{\"x\":1}}"},
+    {"VtRules", "{\"held\":{\"y\":2}}"},
+    {"VtRules", "{\"held\":{\"x\":1,\"y\":\"any\"}}"},
     {"MvTool", "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"}}"},
     {"MvTool", "{\"name\":\"t\",\"title\":\"T\",\"inputSchema\":"
                "{\"type\":\"object\",\"properties\":{\"a\":{}}}}"},

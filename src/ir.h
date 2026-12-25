@@ -126,6 +126,10 @@ typedef struct {
             bool     has_min_props, has_max_props;
             Dep     *deps;
             int32_t  n_deps;
+            // required names no property declares, which only the keys as they
+            // arrive can show present
+            Str     *need;
+            int32_t  n_need;
         } st;
 
         struct { // T_UNION

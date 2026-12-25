@@ -645,6 +645,39 @@ static bool is_required(const Acc *acc, Str name)
     return false;
 }
 
+static bool declares(const Acc *acc, Str name)
+{
+    for (int32_t i = 0; i < acc->nprops; i++)
+        if (str_eq(acc->prop_name[i], name)) return true;
+    return false;
+}
+
+// Whether the object asks anything of its members beyond their types.
+static bool constrained(const Acc *acc)
+{
+    return acc->nreq || acc->has_min_props || acc->has_max_props || acc->ndeps;
+}
+
+// What a struct asks of its members as a whole: how many, which depend on which,
+// and which must be present though no property declares them.
+static void set_rules(L *l, Type *t, const Acc *acc)
+{
+    t->st.min_props     = acc->min_props;
+    t->st.max_props     = acc->max_props;
+    t->st.has_min_props = acc->has_min_props;
+    t->st.has_max_props = acc->has_max_props;
+    t->st.n_deps        = acc->ndeps;
+    if (acc->ndeps) {
+        t->st.deps = New(l->a, Dep, acc->ndeps);
+        for (int32_t i = 0; i < acc->ndeps; i++) t->st.deps[i] = acc->deps[i];
+    }
+    for (int32_t i = 0; i < acc->nreq; i++) {
+        if (declares(acc, acc->required[i])) continue;
+        if (!t->st.need) t->st.need = New(l->a, Str, acc->nreq);
+        t->st.need[t->st.n_need++] = acc->required[i];
+    }
+}
+
 // --- lowering ----------------------------------------------------------------
 
 // An enum of numbers keeps its numeric type and checks membership on decode.
@@ -828,18 +861,16 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         Type *t = ir_at(l->ir, id);
         t->kind = closed ? T_STRUCT : T_RAW;
         if (closed) {
-            t->st.closed        = true;
-            t->st.min_props     = acc.min_props;
-            t->st.max_props     = acc.max_props;
-            t->st.has_min_props = acc.has_min_props;
-            t->st.has_max_props = acc.has_max_props;
+            t->st.closed = true;
+            set_rules(l, t, &acc);
         }
         l->scratch = saved;
         return;
     }
 
-    // Values typed but no declared properties: a real dictionary.
-    if (acc.nprops == 0 && extra != NO_TYPE) {
+    // Values typed but no declared properties: a real dictionary, unless it
+    // asks more of its members than a map can say.
+    if (acc.nprops == 0 && extra != NO_TYPE && !constrained(&acc)) {
         Type *t    = ir_at(l->ir, id);
         t->kind    = T_MAP;
         t->map.val = extra;
@@ -902,15 +933,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     t->st.n        = acc.nprops;
     t->st.extra    = extra;
     t->st.closed   = closed;
-    t->st.min_props     = acc.min_props;
-    t->st.max_props     = acc.max_props;
-    t->st.has_min_props = acc.has_min_props;
-    t->st.has_max_props = acc.has_max_props;
-    t->st.n_deps        = acc.ndeps;
-    if (acc.ndeps) {
-        t->st.deps = New(l->a, Dep, acc.ndeps);
-        for (int32_t i = 0; i < acc.ndeps; i++) t->st.deps[i] = acc.deps[i];
-    }
+    set_rules(l, t, &acc);
     // Retain open objects verbatim to preserve undeclared members.
     t->st.keep_raw = open_bag ||
                      keywords(schema)->x_kubernetes_preserve_unknown_fields;
