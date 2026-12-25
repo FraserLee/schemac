@@ -662,7 +662,8 @@ static void emit_struct(E *e, TypeId id)
         sb_ch(&e->b, '\n');
     }
     if (t->st.extra != NO_TYPE) {
-        sb_cstr(&e->b, "\n    struct { struct { const char *k; ");
+        sb_cstr(&e->b, t->st.n ? "\n    struct { struct { const char *k; "
+                               : "    struct { struct { const char *k; ");
         bool ptr = emit_ref(e, t->st.extra, "    ");
         sb_fmt(&e->b, "%s%sv; } *v; uint32_t n; } extra;\n", GAP(ptr),
                schemac_indirect(e->ir, t->st.extra) ? "*" : "");

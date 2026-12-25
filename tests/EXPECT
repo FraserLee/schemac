@@ -64,6 +64,9 @@ refuse      anchor-pattern                    an anchor is a letter or underscor
 
 bug:nocc    null-required-in-inline-object    no member named 'is_null'
 clean       int32-format-vs-maximum
+# An object whose properties are all required inlines, and an inline struct
+# holds its fields alone: its additionalProperties bag did not compile.
+clean       inline-bag
 clean       empty-struct
 
 # --- the header compiles and there is nothing in it to call -------------------
@@ -98,6 +101,7 @@ bug:rt      dependent-schemas-unknown         {"baz":1} -> {}
 bug:rt      not-over-typeless                 {} -> !SCHEMA
 bug:rt      int32-format-vs-maximum           {"n":3000000000} -> !RANGE
 rt          number-round-trip                 {"x":24.9} -> {"x":24.9}
+rt          inline-bag                        {"o":{"a":1,"z":2}} -> {"o":{"a":1,"z":2}}
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
 
 # not-over-typeless: `not` holds a validator against the value, and a typeless

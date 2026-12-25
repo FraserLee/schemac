@@ -235,6 +235,9 @@ static bool wants_name(const Type *t)
     // style members.
     if (t->kind == T_UNION || t->kind == T_ENUM || t->kind == T_TUPLE) return true;
     if (t->kind != T_STRUCT) return false;
+    // An inline struct holds its fields alone: a bag of undeclared members, or
+    // the raw object kept beside them, needs a definition to live in.
+    if (t->st.extra != NO_TYPE || t->st.keep_raw) return true;
     // Name structs with optional fields to qualify presence-mask constants.
     for (int32_t i = 0; i < t->st.n; i++)
         if (!t->st.fields[i].required) return true;
