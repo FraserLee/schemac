@@ -9,6 +9,7 @@
 // declaration. Each returns the byte past the value, or null.
 #include "emit.h"
 
+#include <assert.h>
 #include <string.h>
 
 typedef struct {
@@ -83,6 +84,9 @@ static void reach(V *v, TypeId id)
         return;
     case T_ARRAY: reach(v, t->arr.elem); return;
     case T_MAP:   reach(v, t->map.val);  return;
+    case T_RAW:
+        for (int32_t k = 0; k < N_KINDS; k++) reach(v, t->raw.as[k]);
+        return;
     default:      return;
     }
 }
@@ -243,9 +247,42 @@ static void emit_enum(V *v, TypeId id)
 
 // A compound const, or an enum no single C type holds: the decoder keeps the
 // bytes and tests them against each literal the schema wrote.
+// Whether the schema says anything of a raw value's kind.
+static bool kinded(const Type *t)
+{
+    bool any = t->raw.kinds;
+    for (int32_t k = 0; k < N_KINDS; k++) any |= t->raw.as[k] != NO_TYPE;
+    return any;
+}
+
 static void emit_raw(V *v, TypeId id)
 {
     Type *t = ir_at(v->ir, id);
+
+    // A kind the schema rules out fails, one it says something of is checked by
+    // what it says, and the rest pass whole once they scan.
+    if (kinded(t)) {
+        assert(!t->raw.n_allowed); // literals lower before kinds are considered
+        static const char *const opens[N_KINDS] = {
+            [K_OBJ]  = "case '{':",
+            [K_ARR]  = "case '[':",
+            [K_STR]  = "case '\"':",
+            [K_NUM]  = ("case '-': case '0': case '1': case '2': case '3': case '4':\n"
+                        "    case '5': case '6': case '7': case '8': case '9':"),
+            [K_BOOL] = "case 't': case 'f':",
+            [K_NULL] = "case 'n':",
+        };
+        sb_cstr(v->b, "    if (p == end) return NULL;\n    switch (*p) {\n");
+        for (int32_t k = 0; k < N_KINDS; k++) {
+            bool ok = !t->raw.kinds || t->raw.kinds & (1u << k);
+            sb_fmt(v->b, "    %s ", opens[k]);
+            if (!ok)                          sb_cstr(v->b, "return NULL;\n");
+            else if (t->raw.as[k] != NO_TYPE) sb_fmt(v->b, "return %S(p, end, depth, s);\n",
+                                                     fn_of(v, t->raw.as[k]));
+            else                              sb_cstr(v->b, "break;\n");
+        }
+        sb_cstr(v->b, "    }\n");
+    }
 
     if (!t->raw.n_allowed) {
         sb_fmt(v->b, "    return %S_val_end(p, end, depth);\n", v->fn);

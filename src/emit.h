@@ -101,6 +101,10 @@ Str  schemac_validator (Arena *a, Str fn, TypeId id);
 // assertion holds against a value. Null when there is none.
 bool *schemac_validated (Ir *ir, Arena *a);
 
+// Whether a raw value's kind decides something more it must satisfy, which
+// the decoder asks the type's own validator.
+bool  schemac_raw_checked (const Type *t);
+
 // The struct member named `name`, or -1. Then the names its rules mention that
 // no property declares, which a decoder and a validator watch the keys for: at
 // most 64, in a fixed order, so bit k of a mask stands for names[k].

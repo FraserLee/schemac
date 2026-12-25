@@ -489,6 +489,68 @@ static TypeId lower_any(L *l, Str path)
     return id;
 }
 
+// Keywords that say something only of one kind of value.
+static bool string_keywords(const struct JsObject *o)
+{
+    return o->has.minLength || o->has.maxLength || o->pattern;
+}
+
+static bool number_keywords(const struct JsObject *o)
+{
+    return o->has.minimum || o->has.maximum || o->has.exclusiveMinimum ||
+           o->has.exclusiveMaximum || o->has.multipleOf;
+}
+
+// With no `type`, these keywords are taken to describe that kind of value, and
+// the schema to accept no other: written without a `type`, they nearly always
+// mean one. schemac.1 says so under LIMITATIONS.
+static bool object_keywords(const struct JsObject *o)
+{
+    return o->required.n || o->has.minProperties || o->has.maxProperties ||
+           o->dependentRequired.n || o->dependentSchemas || o->propertyNames ||
+           o->patternProperties || o->unevaluatedProperties;
+}
+
+static bool array_keywords(const struct JsObject *o)
+{
+    return o->items || o->contains || o->has.minItems || o->has.maxItems ||
+           o->uniqueItems || o->unevaluatedItems;
+}
+
+// The schema as it applies to values of one kind: that kind's keywords, and a
+// `type` saying which.
+static TypeId lower_kind(L *l, const struct JsObject *o, enum JsSimpleTypes k,
+                         Str path, Str base)
+{
+    struct JsObject *v = New(l->a, struct JsObject, 1);
+    v->type     = (struct JsObject_Type){.kind = JS_OBJECT_TYPE_SIMPLE_TYPES,
+                                         .simple_types = k};
+    v->has.type = true;
+    if (k == JS_SIMPLE_TYPES_STRING) {
+        v->minLength     = o->minLength;
+        v->maxLength     = o->maxLength;
+        v->pattern       = o->pattern;
+        v->has.minLength = o->has.minLength;
+        v->has.maxLength = o->has.maxLength;
+    } else {
+        assert(k == JS_SIMPLE_TYPES_NUMBER);
+        v->minimum              = o->minimum;
+        v->maximum              = o->maximum;
+        v->exclusiveMinimum     = o->exclusiveMinimum;
+        v->exclusiveMaximum     = o->exclusiveMaximum;
+        v->multipleOf           = o->multipleOf;
+        v->has.minimum          = o->has.minimum;
+        v->has.maximum          = o->has.maximum;
+        v->has.exclusiveMinimum = o->has.exclusiveMinimum;
+        v->has.exclusiveMaximum = o->has.exclusiveMaximum;
+        v->has.multipleOf       = o->has.multipleOf;
+    }
+    struct JsSchema *n = New(l->a, struct JsSchema, 1);
+    n->kind   = JS_SCHEMA_OBJECT;
+    n->object = v;
+    return lower(l, n, path, base);
+}
+
 // What the value must satisfy beyond its shape, held against it whole. Lower
 // the subschema before touching the type: lowering grows the table.
 static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
@@ -856,13 +918,27 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         }
     }
 
-    // Retain objects without declared properties or value types as raw bytes.
+    // Retain objects without declared properties or value types as raw bytes:
+    // a struct would have no members. Whatever the object still asks of them is
+    // held against those bytes by a struct no decoder ever fills.
     if (acc.nprops == 0 && extra == NO_TYPE) {
-        Type *t = ir_at(l->ir, id);
-        t->kind = closed ? T_STRUCT : T_RAW;
         if (closed) {
+            Type *t      = ir_at(l->ir, id);
+            t->kind      = T_STRUCT;
             t->st.closed = true;
             set_rules(l, t, &acc);
+        } else {
+            TypeId rules = NO_TYPE;
+            if (constrained(&acc)) {
+                rules = ir_add(l->ir, T_STRUCT);
+                ir_at(l->ir, rules)->path = path;
+                ir_at(l->ir, rules)->uses = 1;
+                set_rules(l, ir_at(l->ir, rules), &acc);
+            }
+            Type *t             = ir_at(l->ir, id);
+            t->kind             = T_RAW;
+            t->raw.kinds        = TOK_OBJ;
+            t->raw.as[K_OBJ]    = rules;
         }
         l->scratch = saved;
         return;
@@ -1218,12 +1294,13 @@ static void lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
     }
 
     if (o->allOf || o->properties || type_is(o, JS_SIMPLE_TYPES_OBJECT) ||
-        o->additionalProperties) {
+        o->additionalProperties || (!o->type.kind && object_keywords(o))) {
         lower_object(l, id, node, path, base);
         return;
     }
 
-    if (type_is(o, JS_SIMPLE_TYPES_ARRAY) || o->prefixItems) {
+    if (type_is(o, JS_SIMPLE_TYPES_ARRAY) || o->prefixItems ||
+        (!o->type.kind && array_keywords(o))) {
         lower_array(l, id, o, path, base);
         return;
     }
@@ -1251,8 +1328,17 @@ static void lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         return;
     }
 
-    t->kind = T_RAW; // no `type`, no shape: opaque
-    return;
+    // No `type`, so no layout: the bytes are kept. A keyword for one kind still
+    // holds for values of that kind, and every other kind passes it.
+    t->kind = T_RAW;
+    if (string_keywords(o)) {
+        TypeId k = lower_kind(l, o, JS_SIMPLE_TYPES_STRING, path, base);
+        ir_at(l->ir, id)->raw.as[K_STR] = k;
+    }
+    if (number_keywords(o)) {
+        TypeId k = lower_kind(l, o, JS_SIMPLE_TYPES_NUMBER, path, base);
+        ir_at(l->ir, id)->raw.as[K_NUM] = k;
+    }
 }
 
 // --- entry -------------------------------------------------------------------

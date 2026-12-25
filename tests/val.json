@@ -310,6 +310,21 @@
         "held": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x", "y"]}
       }
     },
+    "Typeless": {
+      "description": "Keywords with no type, object rules over bytes, and not of each.",
+      "type": "object",
+      "properties": {
+        "min": {"minimum": 5},
+        "pat": {"pattern": "^a"},
+        "both": {"minimum": 0, "maxLength": 1},
+        "cfg": {"type": "object"},
+        "need": {"type": "object", "required": ["a"]},
+        "count": {"type": "object", "minProperties": 2},
+        "list": {"items": {"type": "integer"}},
+        "notmin": {"type": "integer", "not": {"minimum": 5}},
+        "notreq": {"type": "object", "not": {"required": ["a"]}}
+      }
+    },
     "Hostile": {
       "description": "Keys and values a C literal cannot hold raw.",
       "type": "object",

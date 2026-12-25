@@ -724,6 +724,57 @@ static void test_negation(void)
     decode_negations("{\"deep\":[\"a\",1]}");
 }
 
+static void decode_typeless(const char *text)
+{
+    LOAD(text);
+    struct ExTypeless v = {0};
+    ex_decode_typeless(buf, len, &perm, &scratch, &v);
+}
+
+// A keyword with no `type` beside it holds for values of its kind and lets every
+// other kind through; the bytes are kept either way. Object rules with no
+// properties to hold them are held against the bytes the same way.
+static void test_typeless(void)
+{
+    {
+        LOAD("{\"min\":5,\"pat\":\"ab\",\"len\":\"ab\",\"both\":0,\"cfg\":{},"
+             "\"need\":{\"a\":1},\"count\":{\"a\":1,\"b\":2},\"list\":[1,2]}");
+        struct ExTypeless v = {0};
+        ex_decode_typeless(buf, len, &perm, &scratch, &v);
+        CHECK(v.min.n == 1 && v.min.p[0] == '5');
+        CHECK(v.list.n == 2 && v.list.v[1] == 2);
+    }
+    // Other kinds pass a kind's keywords.
+    decode_typeless("{\"min\":\"s\",\"pat\":1,\"len\":12345,\"both\":[]}");
+
+    REJECTS(decode_typeless("{\"min\":1}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    REJECTS(decode_typeless("{\"pat\":\"bc\"}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    REJECTS(decode_typeless("{\"len\":\"abc\"}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    REJECTS(decode_typeless("{\"both\":-1}")); // each kind its own keywords
+    CHECK(last_err == EX_ERR_SCHEMA);
+    REJECTS(decode_typeless("{\"both\":\"ab\"}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+
+    // `type` alone still says something.
+    REJECTS(decode_typeless("{\"cfg\":1}"));
+    CHECK(last_err == EX_ERR_TYPE);
+    REJECTS(decode_typeless("{\"cfg\":[]}"));
+    CHECK(last_err == EX_ERR_TYPE);
+
+    // Rules over bytes: the validator answers whether, not why.
+    REJECTS(decode_typeless("{\"need\":{}}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    REJECTS(decode_typeless("{\"count\":{\"a\":1}}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+
+    // items with no type is an array, refused as a typed one is.
+    REJECTS(decode_typeless("{\"list\":7}"));
+    CHECK(last_err == EX_ERR_SYNTAX);
+}
+
 static void decode_rules(const char *text)
 {
     LOAD(text);
@@ -771,6 +822,7 @@ int main(void)
     test_absent_null_and_value();
     test_negation();
     test_rules_over_undeclared_names();
+    test_typeless();
 
     return check_report();
 }

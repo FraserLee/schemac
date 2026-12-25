@@ -223,6 +223,31 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
                    d->screaming);
             sb_cstr(d->b, "#endif\n");
         }
+        // The bytes are kept, but a kind the schema rules out is still the
+        // wrong type, and one it says something of is held to what it says.
+        if (t->raw.kinds) {
+            static const char *const is[N_KINDS] = {
+                [K_OBJ]  = "$ == '{'",
+                [K_ARR]  = "$ == '['",
+                [K_STR]  = "$ == '\"'",
+                [K_NUM]  = "$ == '-' || ($ >= '0' && $ <= '9')",
+                [K_BOOL] = "$ == 't' || $ == 'f'",
+                [K_NULL] = "$ == 'n'",
+            };
+            Str c0 = fmt(d, "$.p[0]", lv, (Str){0});
+            Sb  c  = sb_new(d->a);
+            for (int32_t k = 0; k < N_KINDS; k++)
+                if (t->raw.kinds & (1u << k))
+                    sb_fmt(&c, "%s%S", c.len ? " || " : "", fmt(d, is[k], c0, (Str){0}));
+            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (!(%S)) %S_FAIL(%S.p, %S_ERR_TYPE);\n"
+                         "#endif\n",
+                   ind, sb_done(&c, d->a), d->mac, lv, d->screaming);
+        }
+        if (schemac_raw_checked(t))
+            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (!%S(%S.p, %S.n, d->scratch))"
+                         " %S_FAIL(%S.p, %S_ERR_SCHEMA);\n#endif\n",
+                   ind, schemac_validator(d->a, d->fn, id), lv, lv, d->mac, lv,
+                   d->screaming);
         return;
     case T_NULL:
         sb_fmt(d->b, "%s%S_null(d);\n", ind, d->fn);

@@ -63,6 +63,15 @@ typedef struct {
     int32_t  n_need;
 } Dep;
 
+// The JSON kinds, as a value's first byte tells them apart. Bit k of a TOK_
+// mask stands for the kind with index k.
+enum { K_OBJ, K_ARR, K_STR, K_NUM, K_BOOL, K_NULL, N_KINDS };
+enum {
+    TOK_OBJ  = 1 << K_OBJ,  TOK_ARR  = 1 << K_ARR,  TOK_STR  = 1 << K_STR,
+    TOK_NUM  = 1 << K_NUM,  TOK_BOOL = 1 << K_BOOL, TOK_NULL = 1 << K_NULL,
+    TOK_ANY  = (1 << N_KINDS) - 1,
+};
+
 // A subschema held against a whole value by a span validator: what a keyword
 // asks of the value that no layout can say.
 typedef enum : uint8_t {
@@ -190,6 +199,11 @@ typedef struct {
             // JSON equality, so the spelling here need not match the document's.
             Str     *allowed;
             int32_t  n_allowed;
+            // The bytes are kept whatever the schema says, but it may still
+            // say something: the kinds a value may take (TOK_ bits; 0 for any),
+            // and by K_ index what a value of that kind must satisfy.
+            uint8_t  kinds;
+            TypeId   as[N_KINDS];
         } raw;
 
         struct { // T_BOOL

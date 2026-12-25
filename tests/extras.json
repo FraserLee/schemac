@@ -437,6 +437,20 @@
         "deep": {"type": "array", "not": {"type": "array", "items": {"type": "string"}}}
       }
     },
+    "Typeless": {
+      "description": "Keywords with no type beside them, and object rules over bytes.",
+      "type": "object",
+      "properties": {
+        "min": {"minimum": 5},
+        "pat": {"pattern": "^a"},
+        "len": {"maxLength": 2},
+        "both": {"minimum": 0, "maxLength": 1},
+        "cfg": {"type": "object"},
+        "need": {"type": "object", "required": ["a"]},
+        "count": {"type": "object", "minProperties": 2},
+        "list": {"items": {"type": "integer"}}
+      }
+    },
     "Rules": {
       "description": "Object rules over names no property declares.",
       "type": "object",
