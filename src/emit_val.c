@@ -38,12 +38,14 @@ static Str hex64(V *v, uint64_t x)
     return sb_done(&b, v->a);
 }
 
-static Str fn_of(V *v, TypeId id)
+Str schemac_span_fn(Arena *a, Str fn, TypeId id)
 {
-    Sb b = sb_new(v->a);
-    sb_fmt(&b, "%S_span_%d", v->fn, (int)id);
-    return sb_done(&b, v->a);
+    Sb b = sb_new(a);
+    sb_fmt(&b, "%S_span_%d", fn, (int)id);
+    return sb_done(&b, a);
 }
+
+static Str fn_of(V *v, TypeId id) { return schemac_span_fn(v->a, v->fn, id); }
 
 // The type's own checks, when assertions are wrapped around them.
 static Str shape_of(V *v, TypeId id)
@@ -69,7 +71,11 @@ static void reach(V *v, TypeId id)
     v->order[v->n++] = id;
 
     Type *t = ir_at(v->ir, id);
-    for (int32_t i = 0; i < t->n_asserts; i++) reach(v, t->asserts[i].on);
+    for (int32_t i = 0; i < t->n_asserts; i++) {
+        reach(v, t->asserts[i].on);
+        reach(v, t->asserts[i].then);
+        reach(v, t->asserts[i].else_);
+    }
     switch (t->kind) {
     case T_STRUCT:
         for (int32_t i = 0; i < t->st.n; i++) reach(v, t->st.fields[i].type);
@@ -793,6 +799,14 @@ static void emit_union(V *v, TypeId id)
 
 // --- dispatch ----------------------------------------------------------------
 
+// The bound on how many elements a contains may count, as a clause.
+static const char *fmt_max(Arena *a, int64_t max)
+{
+    Sb b = sb_new(a);
+    sb_fmt(&b, " || n > %l", max);
+    return sb_done(&b, a).p;
+}
+
 // The type's own checks, then each subschema held against the value they
 // delimit. JSON values delimit themselves, so a subschema the value satisfies
 // ends where the value does.
@@ -810,6 +824,26 @@ static void emit_asserts(V *v, TypeId id)
         case A_NOT:
             sb_fmt(v->b, "    if (%S(p, q, depth, s) == q) return NULL; // not\n",
                    fn_of(v, a->on));
+            break;
+        case A_IF: {
+            Sb c = sb_new(v->a);
+            sb_fmt(&c, "%S(p, q, depth, s) == q", fn_of(v, a->on));
+            Str cond = sb_done(&c, v->a);
+            if (a->then && a->else_)
+                sb_fmt(v->b, "    if (%S ? %S(p, q, depth, s) != q : %S(p, q, depth, s) != q)"
+                             " return NULL; // if\n",
+                       cond, fn_of(v, a->then), fn_of(v, a->else_));
+            else
+                sb_fmt(v->b, "    if (%s(%S) && %S(p, q, depth, s) != q) return NULL; // if\n",
+                       a->then ? "" : "!", cond, fn_of(v, a->then ? a->then : a->else_));
+            break;
+        }
+        case A_CONTAINS:
+            sb_fmt(v->b, "    if (*%S_val_ws(p, q) == '[') { // contains\n"
+                         "        int64_t n = %S_val_count(%S_val_ws(p, q), q, depth + 1, s, %S);\n"
+                         "        if (n < %l%s) return NULL;\n    }\n",
+                   v->fn, v->fn, v->fn, fn_of(v, a->on), a->min,
+                   a->max < 0 ? "" : fmt_max(v->a, a->max));
             break;
         }
     }

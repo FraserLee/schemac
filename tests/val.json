@@ -325,6 +325,30 @@
         "notreq": {"type": "object", "not": {"required": ["a"]}}
       }
     },
+    "Conditions": {
+      "description": "if/then/else, dependentSchemas and contains, held against the value.",
+      "type": "object",
+      "properties": {
+        "pet": {
+          "type": "object",
+          "properties": {"kind": {"type": "string"}, "bark": {"type": "string"}, "purr": {"type": "integer"}},
+          "required": ["kind"],
+          "if": {"properties": {"kind": {"const": "dog"}}},
+          "then": {"required": ["bark"]},
+          "else": {"required": ["purr"]}
+        },
+        "only": {"type": "integer", "if": {"minimum": 10}, "then": {"multipleOf": 5}},
+        "deps": {
+          "type": "object",
+          "properties": {"card": {"type": "string"}, "billing": {"type": "string"}},
+          "dependentSchemas": {"card": {"required": ["billing"]}}
+        },
+        "some": {"type": "array", "items": {"type": "integer"}, "contains": {"minimum": 5}},
+        "few": {"type": "array", "contains": {"type": "string"}, "minContains": 2, "maxContains": 3},
+        "none": {"type": "array", "contains": {"type": "string"}, "minContains": 0, "maxContains": 0},
+        "maybe": {"type": ["array", "null"], "contains": {"type": "integer"}}
+      }
+    },
     "Hostile": {
       "description": "Keys and values a C literal cannot hold raw.",
       "type": "object",

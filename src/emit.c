@@ -980,7 +980,9 @@ bool *schemac_validated(Ir *ir, Arena *a)
         }
         for (int32_t i = 0; i < t->n_asserts; i++) {
             if (!want) want = New(a, bool, ir->n);
-            want[t->asserts[i].on] = true;
+            want[t->asserts[i].on]    = true;
+            want[t->asserts[i].then]  = true;
+            want[t->asserts[i].else_] = true;
         }
     }
     return want;

@@ -96,6 +96,9 @@ void emit_encoders  (Ir *ir, Arena *a, Sb *b);
 // fails, leaves the span unmodified, and gives scratch back.
 void emit_validators   (Ir *ir, Arena *a, Sb *b, Patterns rx, const bool *want);
 Str  schemac_validator (Arena *a, Str fn, TypeId id);
+// The helper behind a validator, which callers pass where a function is wanted:
+// `const char *h(const char *p, const char *end, int depth, struct Arena *s)`.
+Str  schemac_span_fn   (Arena *a, Str fn, TypeId id);
 
 // Mark what the header must validate rather than decode: every subschema an
 // assertion holds against a value. Null when there is none.

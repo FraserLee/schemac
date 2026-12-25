@@ -376,6 +376,15 @@ SCHEMAC__API bool schemac__val_match(const char *p, const char *end,
                                      struct Arena *scratch);
 //#end
 
+//#opt schemac__val_count
+// How many elements of the array at p satisfy `is`, a span validator, for
+// contains: -1 where an element does not scan. p is the opening bracket, and
+// depth is the elements', as for schemac__val_unique.
+SCHEMAC__API int64_t schemac__val_count(
+    const char *p, const char *end, int depth, struct Arena *s,
+    const char *(*is)(const char *, const char *, int, struct Arena *));
+//#end
+
 //#opt schemac__val_unique
 // Whether every element of the array at p -- its opening bracket -- is
 // distinct under JSON equality, which is what uniqueItems asks. Pairwise over

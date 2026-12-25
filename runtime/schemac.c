@@ -1680,6 +1680,24 @@ SCHEMAC__API bool schemac__val_match(const char *p, const char *end,
 }
 //#end
 
+//#opt schemac__val_count
+SCHEMAC__API int64_t schemac__val_count(
+    const char *p, const char *end, int depth, struct Arena *s,
+    const char *(*is)(const char *, const char *, int, struct Arena *)
+) {
+    int64_t n = 0;
+    for (const char *a = schemac__val_ws(p + 1, end); a < end && *a != ']'; ) {
+        const char *ae = schemac__val_end(a, end, depth);
+        if (!ae) return -1;
+        n += is(a, ae, depth, s) == ae;
+        a = schemac__val_ws(ae, end);
+        if (a == end || *a != ',') break;
+        a = schemac__val_ws(a + 1, end);
+    }
+    return n;
+}
+//#end
+
 //#opt schemac__val_unique
 SCHEMAC__API bool schemac__val_unique(const char *p, const char *end,
                                       int depth) {

@@ -1093,6 +1093,34 @@ static void decode_asserts(D *d, TypeId id, const char *ind)
                    ind, schemac_validator(d->a, d->fn, a->on), d->mac,
                    d->screaming);
             break;
+        case A_IF: {
+            Str c = fmt(d, "$(span.p, span.n, d->scratch)",
+                        schemac_validator(d->a, d->fn, a->on), (Str){0});
+            Str t = a->then ? fmt(d, "$(span.p, span.n, d->scratch)",
+                                  schemac_validator(d->a, d->fn, a->then), (Str){0})
+                            : (Str){0};
+            Str e = a->else_ ? fmt(d, "$(span.p, span.n, d->scratch)",
+                                   schemac_validator(d->a, d->fn, a->else_), (Str){0})
+                             : (Str){0};
+            if (t.n && e.n)
+                sb_fmt(d->b, "%s    if (%S ? !%S : !%S)", ind, c, t, e);
+            else
+                sb_fmt(d->b, "%s    if (%s%S && !%S)", ind, t.n ? "" : "!", c,
+                       t.n ? t : e);
+            sb_fmt(d->b, " %S_FAIL(span.p, %S_ERR_SCHEMA); // if\n", d->mac,
+                   d->screaming);
+            break;
+        }
+        case A_CONTAINS:
+            sb_fmt(d->b, "%s    if (span.p[0] == '[') { // contains\n"
+                         "%s        int64_t n = %S_val_count(span.p, span.p + span.n, 1,"
+                         " d->scratch, %S);\n",
+                   ind, ind, d->fn, schemac_span_fn(d->a, d->fn, a->on));
+            sb_fmt(d->b, "%s        if (n < %l", ind, a->min);
+            if (a->max >= 0) sb_fmt(d->b, " || n > %l", a->max);
+            sb_fmt(d->b, ") %S_FAIL(span.p, %S_ERR_SCHEMA);\n%s    }\n", d->mac,
+                   d->screaming, ind);
+            break;
         }
     }
     sb_fmt(d->b, "%s}\n#endif\n", ind);

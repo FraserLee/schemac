@@ -469,13 +469,14 @@ static void lower_str_bounds(Type *t, const struct JsObject *o)
     t->str.pattern     = str_of(o->pattern);
 }
 
-// Hold `on` against the whole value. Lists are short, so each grows by copy.
-static void add_assert(L *l, TypeId id, AssertKind kind, TypeId on)
+// Hold an assertion against the whole value. Lists are short, so each grows by
+// copy. Lower its subschemas first: lowering grows the table.
+static void add_assert(L *l, TypeId id, Assert x)
 {
     Type   *t = ir_at(l->ir, id);
     Assert *a = New(l->a, Assert, t->n_asserts + 1);
     for (int32_t i = 0; i < t->n_asserts; i++) a[i] = t->asserts[i];
-    a[t->n_asserts] = (Assert){kind, on};
+    a[t->n_asserts] = x;
     t->asserts      = a;
     t->n_asserts++;
 }
@@ -551,14 +552,59 @@ static TypeId lower_kind(L *l, const struct JsObject *o, enum JsSimpleTypes k,
     return lower(l, n, path, base);
 }
 
-// What the value must satisfy beyond its shape, held against it whole. Lower
-// the subschema before touching the type: lowering grows the table.
+// The schema an object satisfies when it has the member `name`.
+static TypeId lower_present(L *l, const char *name, Str path, Str base)
+{
+    struct JsObject *v = New(l->a, struct JsObject, 1);
+    const char     **n = New(l->a, const char *, 1);
+    n[0]               = name;
+    v->required        = (struct JsStringArray){n, 1};
+    struct JsSchema *s = New(l->a, struct JsSchema, 1);
+    s->kind            = JS_SCHEMA_OBJECT;
+    s->object          = v;
+    return lower(l, s, path, base);
+}
+
+// What the value must satisfy beyond its shape, held against it whole.
 static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
                           Str base)
 {
     if (o->not_) {
         TypeId on = lower(l, o->not_, path_child(l, path, S("not")), base);
-        add_assert(l, id, A_NOT, on);
+        add_assert(l, id, (Assert){.kind = A_NOT, .on = on});
+    }
+
+    // `if` alone asks nothing. With a branch, whichever it picks must hold.
+    if (o->if_ && (o->then || o->else_)) {
+        Assert a = {.kind = A_IF};
+        a.on     = lower(l, o->if_, path_child(l, path, S("if")), base);
+        if (o->then)  a.then  = lower(l, o->then,  path_child(l, path, S("then")), base);
+        if (o->else_) a.else_ = lower(l, o->else_, path_child(l, path, S("else")), base);
+        add_assert(l, id, a);
+    }
+
+    // Where the member is present, the object satisfies its schema: `if` the
+    // name is required, `then` that.
+    if (o->dependentSchemas) {
+        Str dpath = path_child(l, path, S("dependentSchemas"));
+        for (uint32_t i = 0; i < o->dependentSchemas->n; i++) {
+            const char *k = o->dependentSchemas->v[i].k;
+            Str         at = path_child(l, dpath, str_from(k));
+            Assert      a  = {.kind = A_IF};
+            a.on           = lower_present(l, k, at, base);
+            a.then         = lower(l, o->dependentSchemas->v[i].v, at, base);
+            add_assert(l, id, a);
+        }
+    }
+
+    if (o->contains) {
+        Assert a = {
+            .kind = A_CONTAINS,
+            .min  = o->has.minContains ? o->minContains : 1,
+            .max  = o->has.maxContains ? o->maxContains : -1,
+        };
+        a.on = lower(l, o->contains, path_child(l, path, S("contains")), base);
+        add_assert(l, id, a);
     }
 }
 
@@ -864,6 +910,8 @@ static TypeId without_null(L *l, TypeId id)
 {
     Type *t = ir_at(l->ir, id);
     if (t->kind != T_UNION || t->un.n != 2 || t->name.n) return NO_TYPE;
+    // A field holds the branch alone, and an assertion holds against null too.
+    if (t->n_asserts) return NO_TYPE;
 
     TypeId other = NO_TYPE;
     bool   saw_null = false;
@@ -1122,7 +1170,8 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         // `true` accepts anything. `false` accepts nothing, which is `not` of
         // anything: the span is kept, and no value survives its check.
         TypeId id = lower_any(l, path);
-        if (!node->boolean) add_assert(l, id, A_NOT, lower_any(l, path));
+        if (!node->boolean)
+            add_assert(l, id, (Assert){.kind = A_NOT, .on = lower_any(l, path)});
         return id;
     }
     const struct JsObject *o = node->object;

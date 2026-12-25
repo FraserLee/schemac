@@ -75,12 +75,16 @@ enum {
 // A subschema held against a whole value by a span validator: what a keyword
 // asks of the value that no layout can say.
 typedef enum : uint8_t {
-    A_NOT = 1, // the value must not satisfy it
+    A_NOT = 1,  // the value must not satisfy `on`
+    A_IF,       // satisfying `on`, it must satisfy `then`, else `else_`
+    A_CONTAINS, // between min and max of its elements satisfy `on`
 } AssertKind;
 
 typedef struct {
     AssertKind kind;
     TypeId     on;
+    TypeId     then, else_; // A_IF: NO_TYPE where the schema has none
+    int64_t    min, max;    // A_CONTAINS: max < 0 is unbounded
 } Assert;
 
 // How a decoder tells a union's branches apart.

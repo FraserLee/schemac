@@ -191,10 +191,17 @@ static void test_pattern_properties(void)
     CHECK(strcmp(v.extra.v[0].v, "t") == 0);
 }
 
+static void decode_cond(const char *text)
+{
+    LOAD(text);
+    struct ExCond v = {0};
+    ex_decode_cond(buf, len, &perm, &scratch, &v);
+}
+
 static void test_conditional_members_are_optional(void)
 {
     // then/else cannot make a struct conditional, so their members join as
-    // optional and the condition stays a validation matter.
+    // optional, and the condition is held against the value by a validator.
     LOAD("{\"kind\":\"x\",\"xdata\":\"here\"}");
 
     struct ExCond v = {0};
@@ -203,6 +210,14 @@ static void test_conditional_members_are_optional(void)
     CHECK(v.xdata);
     CHECK(!v.has.ydata);
     CHECK(strcmp(v.xdata, "here") == 0);
+
+    decode_cond("{\"kind\":\"y\",\"ydata\":1}");
+    REJECTS(decode_cond("{\"kind\":\"x\"}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    // The `if` names no required member, so with `kind` absent it holds, and
+    // `then` asks for xdata: the spec's own trap, kept.
+    REJECTS(decode_cond("{}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
 }
 
 static void test_null_is_a_branch(void)
@@ -799,6 +814,41 @@ static void test_rules_over_undeclared_names(void)
     CHECK(last_err == EX_ERR_MISSING);
 }
 
+static void decode_conditions(const char *text)
+{
+    LOAD(text);
+    struct ExConditions v = {0};
+    ex_decode_conditions(buf, len, &perm, &scratch, &v);
+}
+
+// Whichever branch an `if` picks must hold; a present member brings its
+// dependent schema; contains counts the elements that satisfy it.
+static void test_conditions(void)
+{
+    decode_conditions("{\"pet\":{\"kind\":\"dog\",\"bark\":\"woof\"},\"only\":15,"
+                      "\"deps\":{\"card\":\"c\",\"billing\":\"b\"},\"some\":[1,7],"
+                      "\"few\":[\"a\",1,\"b\"],\"none\":[1],\"maybe\":null}");
+    decode_conditions("{\"pet\":{\"kind\":\"cat\",\"purr\":3},\"only\":3,"
+                      "\"deps\":{\"billing\":\"b\"},\"none\":[],\"maybe\":[1]}");
+
+    static const char *const bad[] = {
+        "{\"pet\":{\"kind\":\"dog\"}}",              // then
+        "{\"pet\":{\"kind\":\"cat\",\"bark\":\"x\"}}", // else
+        "{\"only\":12}",
+        "{\"deps\":{\"card\":\"c\"}}",
+        "{\"some\":[1,2]}",
+        "{\"some\":[]}",
+        "{\"few\":[\"a\",1]}",
+        "{\"few\":[\"a\",\"b\",\"c\",\"d\"]}",
+        "{\"none\":[\"s\"]}",
+        "{\"maybe\":[\"s\"]}", // a nullable type keeps its assertion
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        REJECTS(decode_conditions(bad[i]));
+        CHECK(last_err == EX_ERR_SCHEMA);
+    }
+}
+
 int main(void)
 {
     test_pinned_members();
@@ -823,6 +873,7 @@ int main(void)
     test_negation();
     test_rules_over_undeclared_names();
     test_typeless();
+    test_conditions();
 
     return check_report();
 }
