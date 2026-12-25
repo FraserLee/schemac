@@ -505,6 +505,28 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtOverlapped", "{\"q\":\"s\"}"},
     {"VtOverlapped", "{\"id\":\"ab\",\"ixd\":\"cd\",\"zd\":\"ef\",\"q\":false}"},
     {"VtOverlapped", "{\"id\":\"ab\",\"ixd\":\"c\"}"},
+    // propertyNames, over each key as written
+    {"VtNamed", "{}"},
+    {"VtNamed", "{\"id\":\"x\"}"},
+    {"VtNamed", "{\"id\":\"x\",\"abcd\":1}"},
+    {"VtNamed", "{\"abcde\":1}"},
+    {"VtNamed", "{\"Ab\":1}"},
+    {"VtNamed", "{\"\\u0061b\":[1]}"},
+    {"VtNamed", "{\"\\u0041b\":[1]}"},
+    {"VtNamed", "{\"a\\nb\":1}"},
+    {"VtNamed", "{\"\":1}"},
+    {"VtNamed", "{\"id\":1,\"ab\":1}"},
+    {"VtNamed", "{\"ab\":{\"NOT\":1}}"},
+    {"VtNamed", "[]"},
+    {"VtListed", "{\"bag\":{}}"},
+    {"VtListed", "{\"bag\":{\"a\":1,\"b\":[2]}}"},
+    {"VtListed", "{\"bag\":{\"a\":1,\"c\":2}}"},
+    {"VtListed", "{\"bag\":{\"\\u0062\":null}}"},
+    {"VtListed", "{\"bag\":{\"a\":1,}}"},
+    {"VtListed", "{\"bag\":[\"c\"]}"},
+    {"VtNameless", "{}"},
+    {"VtNameless", "{\"a\":1}"},
+    {"VtNameless", "{\"b\":1}"},
     {"VtFenced", "{}"},
     {"VtFenced", "{\"id\":\"a\"}"},
     {"VtFenced", "{\"x-a\":1}"},
@@ -945,6 +967,12 @@ int main(void)
     expect("VtOverlapped", "{\"id\":\"a\"}", false, false);
     expect("VtOverlapped", "{\"\\u0069xd\":\"ab\"}", true, true);
     expect("VtOverlapped", "{\"ixd\":\"a\"}", false, false);
+    expect("VtNamed", "{\"\\u0061b\":[1]}", true, true);
+    expect("VtNamed", "{\"abcde\":1}", false, false);
+    expect("VtNameless", "{}", true, true);
+    expect("VtNameless", "{\"a\":1}", false, false);
+    expect("VtListed", "{\"bag\":{\"\\u0062\":null}}", true, true);
+    expect("VtListed", "{\"bag\":{\"a\":1,\"c\":2}}", false, false);
 
     // `pattern` beside `format: byte` reads the base64 text, the instance the
     // schema sees, and both reject what it does not match.

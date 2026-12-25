@@ -116,6 +116,20 @@
       "type": "object",
       "patternProperties": { "^[a-z]+$": { "type": "integer" } }
     },
+    "Terse": {
+      "description": "propertyNames, beside declared members and as a map's.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tally": {
+          "type": "object",
+          "patternProperties": { "^[a-z]": { "type": "integer" } },
+          "additionalProperties": false,
+          "propertyNames": { "type": "string", "maxLength": 3 }
+        }
+      },
+      "propertyNames": { "type": "string", "maxLength": 5 }
+    },
     "Coded": {
       "type": "object",
       "properties": {

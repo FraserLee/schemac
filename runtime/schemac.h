@@ -357,6 +357,15 @@ SCHEMAC__API uint64_t schemac__val_keys(const char *p, const char *end,
                                         const uint32_t *lens, uint32_t n_keys);
 //#end
 
+//#opt schemac__val_names
+// Whether each key of the object at p, a JSON string as the document wrote
+// it, satisfies `name`, a span validator. A value that is no object has none.
+SCHEMAC__API bool schemac__val_names(
+    const char *p, const char *end, int depth,
+    const char *(*name)(const char *, const char *, int, struct Arena *),
+    struct Arena *s);
+//#end
+
 //#opt schemac__val_tag
 // The bytes of a string member, quotes excluded, or null; *n takes its length.
 // The decoder's peek compares a tag as written, so this does not decode it.

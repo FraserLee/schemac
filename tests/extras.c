@@ -328,6 +328,31 @@ static void decode_cond(const char *text)
     ex_decode_cond(buf, len, &perm, &scratch, &v);
 }
 
+// propertyNames holds each key, as the string the document wrote, against
+// its schema: escapes count for nothing, the decoded text for everything.
+static void test_property_names(void)
+{
+    {
+        LOAD("{\"id\":\"a\",\"abcde\":1,\"\\u0061bcde\":2,\"tally\":{\"ab\":3}}");
+        struct ExTerse v = {0};
+        ex_decode_terse(buf, len, &perm, &scratch, &v);
+        CHECK(strcmp(v.id, "a") == 0);
+        CHECK(v.tally.n == 1 && v.tally.v[0].v == 3);
+    }
+    {
+        LOAD("{\"abcdef\":1}");
+        struct ExTerse v = {0};
+        REJECTS(ex_decode_terse(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_SCHEMA);
+    }
+    {
+        LOAD("{\"tally\":{\"abcd\":1}}"); // the pattern takes it; the names do not
+        struct ExTerse v = {0};
+        REJECTS(ex_decode_terse(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_SCHEMA);
+    }
+}
+
 // `pattern` beside `format: byte` reads the base64 text.
 static void test_byte_pattern(void)
 {
@@ -1087,6 +1112,7 @@ int main(void)
     test_tuple();
     test_pattern_properties();
     test_byte_pattern();
+    test_property_names();
     test_unique_items();
     test_conditional_members_are_optional();
     test_typed_extras();

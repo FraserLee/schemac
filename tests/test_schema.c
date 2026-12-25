@@ -374,7 +374,8 @@ static void test_discriminator(Arena *a)
     CHECK(str_eq(ir_at(&ir, by_name(&ir, "TLegacy"))->un.disc_prop, S("type")));
 }
 
-// Each pattern gets a bag of its own, and additionalProperties keeps `extra`.
+// Each pattern gets a bag of its own, and additionalProperties keeps `extra`;
+// propertyNames is held against the keys.
 // A lone pattern holding every member the object keeps is a map, as a typed
 // additionalProperties alone is.
 static void test_pattern_routes(Arena *a)
@@ -395,7 +396,13 @@ static void test_pattern_routes(Arena *a)
         "\"Kept\":{\"type\":\"object\",\"patternProperties\":{\"^x-\":{\"type\":\"string\"}},"
         "\"additionalProperties\":true},"
         "\"Named\":{\"type\":\"object\",\"patternProperties\":{"
-        "\"^x-\":{\"properties\":{\"a\":{}}},\"^[0-9]+$\":{\"properties\":{\"b\":{}}}}}}}");
+        "\"^x-\":{\"properties\":{\"a\":{}}},\"^[0-9]+$\":{\"properties\":{\"b\":{}}}}},"
+        "\"Held\":{\"type\":\"object\",\"properties\":{\"a\":{}},"
+        "\"propertyNames\":{\"type\":\"string\",\"maxLength\":3}},"
+        "\"Free\":{\"type\":\"object\",\"properties\":{\"a\":{}},"
+        "\"propertyNames\":{\"type\":\"string\"}},"
+        "\"Any\":{\"type\":\"object\",\"properties\":{\"a\":{}},"
+        "\"propertyNames\":true}}}");
 
     Type *two = ir_at(&ir, by_name(&ir, "TTwo"));
     CHECK(two->kind == T_STRUCT && two->st.n == 0 && two->st.n_routes == 2);
@@ -427,6 +434,14 @@ static void test_pattern_routes(Arena *a)
     CHECK(ir_at(&ir, by_name(&ir, "TNamed"))->st.routes[1].type ==
           by_name(&ir, "TNamed_Pattern_2"));
     CHECK(by_name(&ir, "TNamed_Pattern") != NO_TYPE);
+
+    // propertyNames holds its schema against each key, unless every string,
+    // and so every key, satisfies it.
+    Type *held = ir_at(&ir, by_name(&ir, "THeld"));
+    CHECK(held->n_asserts == 1 && held->asserts[0].kind == A_NAMES);
+    CHECK(ir_at(&ir, held->asserts[0].on)->str.max_len == 3);
+    CHECK(ir_at(&ir, by_name(&ir, "TFree"))->n_asserts == 0);
+    CHECK(ir_at(&ir, by_name(&ir, "TAny"))->n_asserts == 0);
 
     // Members no pattern matches are kept raw, which a map has no room for.
     Type *kept = ir_at(&ir, by_name(&ir, "TKept"));

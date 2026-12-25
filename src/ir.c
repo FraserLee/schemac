@@ -756,3 +756,21 @@ void ir_dump(Ir *ir, Sb *b)
     }
     sb_fmt(b, "\n%d types\n", ir->n - 1);
 }
+
+bool ir_accepts_any(Ir *ir, TypeId id)
+{
+    const Type *t = ir_at(ir, id);
+    if (t->kind != T_RAW || t->raw.n_allowed || t->n_asserts) return false;
+    if (t->raw.kinds && t->raw.kinds != TOK_ANY) return false;
+    for (int32_t k = 0; k < N_KINDS; k++)
+        if (t->raw.as[k] != NO_TYPE) return false;
+    return true;
+}
+
+bool ir_any_string(Ir *ir, TypeId id)
+{
+    const Type *t = ir_at(ir, id);
+    return ir_accepts_any(ir, id) ||
+           (t->kind == T_STR && t->str.min_len <= 0 && !t->str.has_max_len &&
+            !t->str.pattern.n && !t->n_asserts);
+}

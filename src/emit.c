@@ -998,10 +998,7 @@ bool schemac_raw_checked(const Type *t)
 bool schemac_held(Ir *ir, Arena *a, const Type *t, int32_t route)
 {
     const Route *r = &t->st.routes[route];
-    const Type  *v = ir_at(ir, r->type);
-    if (v->kind == T_RAW && !v->raw.n_allowed && !v->n_asserts &&
-        (!v->raw.kinds || v->raw.kinds == TOK_ANY) && !schemac_raw_checked(v))
-        return false;
+    if (ir_accepts_any(ir, r->type)) return false;
     if (route) return true;
     for (int32_t i = 0; i < t->st.n; i++)
         if (rx_matches(a, r->pattern, t->st.fields[i].json)) return true;

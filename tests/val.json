@@ -256,6 +256,25 @@
       },
       "additionalProperties": { "type": "boolean" }
     },
+    "Named": {
+      "description": "propertyNames, held against each key as a string, escapes and all.",
+      "type": "object",
+      "properties": { "id": { "type": "string" } },
+      "propertyNames": { "type": "string", "pattern": "^[a-z]+$", "maxLength": 4 }
+    },
+    "Listed": {
+      "description": "propertyNames over an object the decoder keeps raw.",
+      "type": "object",
+      "properties": {
+        "bag": { "type": "object", "propertyNames": { "enum": ["a", "b"] } }
+      }
+    },
+    "Nameless": {
+      "description": "propertyNames: false, which only {} satisfies.",
+      "type": "object",
+      "properties": { "a": { "type": "integer" } },
+      "propertyNames": false
+    },
     "Fenced": {
       "description": "Patterns with nothing beyond them: additionalProperties false.",
       "type": "object",

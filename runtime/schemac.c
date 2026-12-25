@@ -1636,6 +1636,21 @@ SCHEMAC__API uint64_t schemac__val_keys(const char *p, const char *end,
 }
 //#end
 
+//#opt schemac__val_names
+SCHEMAC__API bool schemac__val_names(
+    const char *p, const char *end, int depth,
+    const char *(*name)(const char *, const char *, int, struct Arena *),
+    struct Arena *s) {
+    p = schemac__val_ws(p, end);
+    if (p == end || *p != '{') return true;
+    p++;
+
+    for (const char *k, *ke; schemac__val_walk(&p, end, &k, &ke); )
+        if (name(k, ke, depth + 1, s) != ke) return false;
+    return true;
+}
+//#end
+
 //#opt schemac__val_tag
 SCHEMAC__API const char *schemac__val_tag(const char *p, const char *end,
                                           const char *key, uint32_t key_n,

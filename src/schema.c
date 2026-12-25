@@ -814,6 +814,13 @@ static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
         a.on = lower_checked(l, o->contains, path_child(l, path, S("contains")), base);
         add_assert(l, id, a);
     }
+    // Every key is a string, so a schema every string satisfies asks nothing.
+    if (o->propertyNames) {
+        TypeId on = lower_checked(l, o->propertyNames,
+                                  path_child(l, path, S("propertyNames")), base);
+        if (!ir_any_string(l->ir, on))
+            add_assert(l, id, (Assert){.kind = A_NAMES, .on = on});
+    }
 }
 
 static Str doc_of(const struct JsSchema *schema)

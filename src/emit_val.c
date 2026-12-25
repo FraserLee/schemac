@@ -894,6 +894,11 @@ static void emit_asserts(V *v, TypeId id)
                    v->fn, v->fn, v->fn, fn_of(v, a->on), a->min,
                    a->max < 0 ? "" : fmt_max(v->a, a->max));
             break;
+        case A_NAMES:
+            sb_fmt(v->b, "    if (!%S_val_names(p, q, depth, %S, s)) return NULL;"
+                         " // propertyNames\n",
+                   v->fn, fn_of(v, a->on));
+            break;
         }
     }
     sb_cstr(v->b, "    return q;\n}\n\n");

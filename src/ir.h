@@ -79,6 +79,7 @@ typedef enum : uint8_t {
     A_ALL,      // the value must satisfy `on`: what the layout does not say
     A_IF,       // satisfying `on`, it must satisfy `then`, else `else_`
     A_CONTAINS, // between min and max of its elements satisfy `on`
+    A_NAMES,    // each key of an object, as a JSON string, must satisfy `on`
 } AssertKind;
 
 typedef struct {
@@ -291,5 +292,10 @@ int8_t  ir_min_byte (const Str *values, int32_t n);
 int32_t ir_split_byte (const Str *keys, int32_t n);
 
 void    ir_dump     (Ir *ir, Sb *out);
+
+// Whether every value satisfies the type: a raw span with nothing asked of
+// it, of any kind. Every string, for ir_any_string: that, or a string unconstrained.
+bool    ir_accepts_any (Ir *ir, TypeId id);
+bool    ir_any_string  (Ir *ir, TypeId id);
 
 #endif

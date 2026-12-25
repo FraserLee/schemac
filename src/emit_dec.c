@@ -1223,6 +1223,13 @@ static void decode_asserts(D *d, TypeId id, const char *ind)
             sb_fmt(d->b, ") %S_FAIL(span.p, %S_ERR_SCHEMA);\n%s    }\n", d->mac,
                    d->screaming, ind);
             break;
+        case A_NAMES:
+            sb_fmt(d->b, "%s    if (!%S_val_names(span.p, span.p + span.n, 0, %S,"
+                         " d->scratch))\n"
+                         "%s        %S_FAIL(span.p, %S_ERR_SCHEMA); // propertyNames\n",
+                   ind, d->fn, schemac_span_fn(d->a, d->fn, a->on), ind, d->mac,
+                   d->screaming);
+            break;
         }
     }
     sb_fmt(d->b, "%s}\n#endif\n", ind);
