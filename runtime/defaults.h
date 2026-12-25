@@ -4,7 +4,6 @@
 
 #ifndef SCHEMAC__HEAP
 #define SCHEMAC__HEAP
-#include <stdlib.h>
 
 // Heap arenas chain their blocks through grow_ctx; freeing resets for reuse.
 // Blocks never move, since decoded values point into them.

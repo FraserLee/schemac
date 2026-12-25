@@ -1,6 +1,8 @@
 #include "schemac.h"
 #include "shared.c"
 
+#include <stdio.h>
+
 //#opt DBL_MAX
 #include <float.h>
 //#end
@@ -821,9 +823,6 @@ SCHEMAC__API void schemac__enc_i64(struct Schemac__Enc *e, int64_t v) {
 //#end
 
 //#opt schemac__enc_f64
-#include <stdio.h>
-#include <stdlib.h>
-
 // The shortest of 15, 16 or 17 significant digits that reads back exactly.
 SCHEMAC__API void schemac__enc_f64(struct Schemac__Enc *e, double v) {
     if (!(v >= -DBL_MAX && v <= DBL_MAX))

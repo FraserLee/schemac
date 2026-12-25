@@ -5,6 +5,8 @@
 //# including comments, prevent pruning. //# comments are not emitted.
 //# No include guard: the generated header's covers it. Include once per unit.
 
+#include <stdlib.h>
+
 #include "shared.h"
 #include "err.h"
 #include "hooks.h"
