@@ -1,5 +1,6 @@
 #include "emit.h"
 
+#include <assert.h>
 #include <string.h>
 
 // Only external-linkage prototypes need C linkage.
@@ -195,12 +196,12 @@ static void add_shared(Spell *sp, const char *src)
 }
 
 // Spell the placeholder at p, a casing of "schemac", and set *len to the bytes
-// it replaces. Shared internals keep it as they are: schemac__ws. Shared
-// public names drop it: SchemacArena and schemac_heap become Arena and heap.
-// Options the caller defines keep it: SCHEMAC_VALIDATE. Otherwise names take
-// the module. Hooks the caller defines: schemac_mcp_fail_hook. Public names:
-// McpErr, MCP_ERR_TYPE, mcp_member. Internals: schemac__mcp_byte,
-// SCHEMAC__MCP_FAIL and Schemac__McpMark.
+// it replaces. Shared internals keep it as they are: schemac__ws. Options the
+// caller defines keep it: SCHEMAC_VALIDATE. Otherwise names take the module.
+// Hooks the caller defines: schemac_mcp_fail_hook. Public names: McpErr,
+// MCP_ERR_TYPE, mcp_member. Internals: schemac__mcp_byte, SCHEMAC__MCP_FAIL
+// and Schemac__McpMark. Shared public names, like struct Arena and heap, are
+// spelled bare in the runtime too, so it and every header define them alike.
 static Str own_name(const Spell *sp, const char *p, ptrdiff_t *len)
 {
     const Names *nm = &sp->nm;
@@ -209,9 +210,8 @@ static Str own_name(const Spell *sp, const char *p, ptrdiff_t *len)
     *len = 7;
     if (k == 'S' && is_option(p)) return (Str){(char *)p, 7};
     if (is_shared(sp, ident_at(p))) {
-        if (internal) return (Str){(char *)p, 7};
-        *len = k == 'P' ? 7 : 8;
-        return (Str){0};
+        assert(internal);
+        return (Str){(char *)p, 7};
     }
     if (k == 's' && is_hook(p)) return nm->hook;
     if (!internal)

@@ -38,13 +38,13 @@ void schemac_enc_fail_hook(const char *what, enum SchemacErr err)
 static char  heap[1 << 20], scratch_mem[1 << 20];
 static char  input[4096];
 
-static struct Schemac__Dec open(const char *text, struct SchemacArena *perm,
-                                struct SchemacArena *scratch)
+static struct Schemac__Dec open(const char *text, struct Arena *perm,
+                                struct Arena *scratch)
 {
     size_t n = strlen(text);
     memcpy(input, text, n + 1);
-    *perm    = schemac_arena(heap, sizeof heap);
-    *scratch = schemac_arena(scratch_mem, sizeof scratch_mem);
+    *perm    = arena(heap, sizeof heap);
+    *scratch = arena(scratch_mem, sizeof scratch_mem);
 
     struct Schemac__Dec d;
     schemac__dec_init(&d, input, n, perm, scratch);
@@ -52,7 +52,7 @@ static struct Schemac__Dec open(const char *text, struct SchemacArena *perm,
 }
 
 #define WITH(text, d)                                                          \
-    struct SchemacArena perm, scratch; \
+    struct Arena perm, scratch; \
     struct Schemac__Dec d = open((text), &perm, &scratch)
 
 // --- cases -------------------------------------------------------------------
@@ -64,7 +64,7 @@ static void test_the_scan_runs_only_where_it_is_asked_to(void)
     CHECK(d.count_n == 0);
 
     schemac__byte(&d, '{');
-    struct SchemacStr k = schemac__key(&d);
+    struct Str k = schemac__key(&d);
     CHECK(k.n == 1);
     CHECK(k.p[0] == 'a');
     // Walking the key drove no scan: an object is paced by its own keys.
@@ -110,7 +110,7 @@ static void test_string_is_scanned_before_it_is_rewritten(void)
     schemac__key(&d);
     schemac__ws(&d);
     schemac__byte(&d, ':');
-    struct SchemacStr s = schemac__str(&d);
+    struct Str s = schemac__str(&d);
     CHECK(s.n == 5);
     CHECK(memcmp(s.p, "hello", 5) == 0);
 
@@ -119,7 +119,7 @@ static void test_string_is_scanned_before_it_is_rewritten(void)
     schemac__key(&d);
     schemac__ws(&d);
     schemac__byte(&d, ':');
-    struct SchemacStr e = schemac__str(&d);
+    struct Str e = schemac__str(&d);
     CHECK(e.n == 3);
     CHECK(memcmp(e.p, "a\nb", 3) == 0);
 
@@ -152,7 +152,7 @@ static void test_the_scan_still_rejects_a_bad_tail(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        struct SchemacArena perm, scratch;
+        struct Arena perm, scratch;
         struct Schemac__Dec   d = open("{\"a\":1} trailing", &perm, &scratch);
         schemac__skip(&d);
         schemac__dec_finish(&d);
@@ -176,7 +176,7 @@ static void test_unescape_in_place(void)
 
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         WITH(cases[i].text, d);
-        struct SchemacStr s = schemac__str(&d);
+        struct Str s = schemac__str(&d);
         CHECK(s.n == cases[i].n);
         CHECK(memcmp(s.p, cases[i].want, s.n) == 0);
         CHECK(s.p[s.n] == '\0'); // terminated over the closing quote
@@ -192,11 +192,11 @@ static void test_raw_is_untouched(void)
 
     CHECK(schemac__count(&d) == 2);
     schemac__byte(&d, '{');
-    struct SchemacStr k1 = schemac__str(&d);
+    struct Str k1 = schemac__str(&d);
     CHECK(k1.n == 4 && memcmp(k1.p, "keep", 4) == 0);
     schemac__byte(&d, ':');
 
-    struct SchemacRaw raw  = schemac__raw(&d);
+    struct Raw raw  = schemac__raw(&d);
     const char *want = "{\"s\":\"a\\nb\",\"n\":[1,2]}";
     CHECK(raw.n == strlen(want));
     CHECK(memcmp(raw.p, want, raw.n) == 0);
@@ -205,10 +205,10 @@ static void test_raw_is_untouched(void)
 
     // Decoding continues correctly after a skipped region.
     schemac__byte(&d, ',');
-    struct SchemacStr k2 = schemac__str(&d);
+    struct Str k2 = schemac__str(&d);
     CHECK(k2.n == 4 && memcmp(k2.p, "then", 4) == 0);
     schemac__byte(&d, ':');
-    struct SchemacStr v = schemac__str(&d);
+    struct Str v = schemac__str(&d);
     CHECK(v.n == 1 && v.p[0] == 'x');
 }
 
@@ -321,7 +321,7 @@ static void test_numbers(void)
 static void test_base64_in_place(void)
 {
     WITH("\"aGVsbG8=\"", d);
-    struct SchemacBytes b = schemac__bytes(&d);
+    struct Bytes b = schemac__bytes(&d);
     CHECK(b.n == 5);
     CHECK(memcmp(b.p, "hello", 5) == 0);
     CHECK((char *)b.p >= input); // decoded over the text it came from
@@ -330,7 +330,7 @@ static void test_base64_in_place(void)
 static void test_base64_may_escape_its_slash(void)
 {
     WITH("\"\\/w==\"", d);
-    struct SchemacBytes b = schemac__bytes(&d);
+    struct Bytes b = schemac__bytes(&d);
     CHECK(b.n == 1 && b.p[0] == 0xFF);
 }
 
@@ -403,7 +403,7 @@ static void test_raw_splices_compacted(void)
     // A span carrying newlines must not break a line-delimited transport.
     char    out[64];
     struct Schemac__Enc e = schemac__enc(out, sizeof out);
-    struct SchemacRaw r = {"{\n  \"a\" : 1,\n  \"b\" : \"x y\"\n}", 28};
+    struct Raw r = {"{\n  \"a\" : 1,\n  \"b\" : \"x y\"\n}", 28};
     schemac__enc_raw(&e, r);
     out[e.len] = 0;
     CHECK(strcmp(out, "{\"a\":1,\"b\":\"x y\"}") == 0); // spaces kept in strings
@@ -415,7 +415,7 @@ static void test_raw_validation(void)
     // Reject malformed caller-supplied spans before emitting invalid JSON.
     char    sink[64];
     struct Schemac__Enc ok = schemac__enc(sink, sizeof sink);
-    schemac__enc_raw(&ok, (struct SchemacRaw){"{\"a\": [1, 2]}", 13});
+    schemac__enc_raw(&ok, (struct Raw){"{\"a\": [1, 2]}", 13});
     CHECK(ok.len == 11); // whitespace dropped on the way through
 
     // An empty span has no input position; report it through the encode hook.
@@ -423,7 +423,7 @@ static void test_raw_validation(void)
     trapped = 1;
     if (setjmp(trap) == 0) {
         struct Schemac__Enc e = schemac__enc(sink, sizeof sink);
-        schemac__enc_raw(&e, (struct SchemacRaw){0});
+        schemac__enc_raw(&e, (struct Raw){0});
         failures++;
         fprintf(stderr, "\n  spliced an unset span");
     } else {
@@ -438,7 +438,7 @@ static void test_raw_validation(void)
         trapped = 1;
         if (setjmp(trap) == 0) {
             struct Schemac__Enc e = schemac__enc(sink, sizeof sink);
-            schemac__enc_raw(&e, (struct SchemacRaw){bad[i],
+            schemac__enc_raw(&e, (struct Raw){bad[i],
                                                     (uint32_t)strlen(bad[i])});
             failures++;
             fprintf(stderr, "\n  spliced a malformed span: %s", bad[i]);
@@ -453,11 +453,11 @@ static void test_bytes_roundtrip(void)
         unsigned char src[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x7F};
         char          out[32];
         struct Schemac__Enc   e = schemac__enc(out, sizeof out);
-        schemac__enc_bytes(&e, (struct SchemacBytes){src, n});
+        schemac__enc_bytes(&e, (struct Bytes){src, n});
         out[e.len] = 0;
 
         WITH(out, d);
-        struct SchemacBytes back = schemac__bytes(&d);
+        struct Bytes back = schemac__bytes(&d);
         CHECK(back.n == n);
         CHECK(n == 0 || memcmp(back.p, src, n) == 0);
     }
@@ -471,14 +471,14 @@ static void test_keep_decodes_without_rewriting(void)
     const char *text = "{\"s\":\"a\\nb\"}";
     WITH(text, d);
 
-    struct SchemacRaw raw = schemac__keep(&d);
+    struct Raw raw = schemac__keep(&d);
     CHECK(raw.p == d.base && raw.n == strlen(text)); // the input, not a copy
 
     schemac__byte(&d, '{');
-    struct SchemacStr k = schemac__key(&d);
+    struct Str k = schemac__key(&d);
     CHECK(k.n == 1 && k.p[0] == 's');
     schemac__byte(&d, ':');
-    struct SchemacStr v = schemac__str(&d);
+    struct Str v = schemac__str(&d);
     schemac__byte(&d, '}');
     schemac__keep_end(&d);
 
@@ -493,11 +493,11 @@ static void test_keep_covers_base64(void)
     const char *text = "{\"b\":\"aGk=\"}";
     WITH(text, d);
 
-    struct SchemacRaw raw = schemac__keep(&d);
+    struct Raw raw = schemac__keep(&d);
     schemac__byte(&d, '{');
     schemac__key(&d);
     schemac__byte(&d, ':');
-    struct SchemacBytes b = schemac__bytes(&d);
+    struct Bytes b = schemac__bytes(&d);
     schemac__byte(&d, '}');
     schemac__keep_end(&d);
 
@@ -579,8 +579,8 @@ static void test_accepts_just_under_the_depth_limit(void)
     deep[levels] = '1';
     for (int i = 0; i < levels; i++) deep[levels + 1 + i] = ']';
 
-    struct SchemacArena perm    = schemac_arena(heap, sizeof heap);
-    struct SchemacArena scratch = schemac_arena(scratch_mem, sizeof scratch_mem);
+    struct Arena perm    = arena(heap, sizeof heap);
+    struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
     struct Schemac__Dec d;
     schemac__dec_init(&d, deep, strlen(deep), &perm, &scratch);
     schemac__skip(&d);
@@ -640,7 +640,7 @@ static void test_the_typed_readers_check_what_they_read(void)
     // Well-formed multi-byte text still comes through untouched.
     {
         WITH("\"\xc3\xa9\xe2\x82\xac\xf0\x9f\x92\xa9\"", d);
-        struct SchemacStr s = schemac__str(&d);
+        struct Str s = schemac__str(&d);
         CHECK(s.n == 9);
         CHECK(memcmp(s.p, "\xc3\xa9\xe2\x82\xac\xf0\x9f\x92\xa9", 9) == 0);
     }
@@ -658,7 +658,7 @@ static void test_rejects(void)
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {
-            struct SchemacArena perm, scratch;
+            struct Arena perm, scratch;
             struct Schemac__Dec   d = open(bad[i], &perm, &scratch);
             schemac__skip(&d);
             schemac__dec_finish(&d);
@@ -675,9 +675,9 @@ static void test_rejects(void)
         static char deep[2 * SCHEMAC_MAX_DEPTH + 8];
         for (int i = 0; i < SCHEMAC_MAX_DEPTH + 2; i++) deep[i] = '[';
         for (int i = 0; i < SCHEMAC_MAX_DEPTH + 2; i++) deep[SCHEMAC_MAX_DEPTH + 2 + i] = ']';
-        struct SchemacArena perm    = schemac_arena(heap, sizeof heap);
-        struct SchemacArena scratch =
-            schemac_arena(scratch_mem, sizeof scratch_mem);
+        struct Arena perm    = arena(heap, sizeof heap);
+        struct Arena scratch =
+            arena(scratch_mem, sizeof scratch_mem);
         struct Schemac__Dec   d;
         schemac__dec_init(&d, deep, strlen(deep), &perm, &scratch);
         schemac__skip(&d); // stepping over the outermost array scans it all

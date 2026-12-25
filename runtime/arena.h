@@ -3,16 +3,16 @@
 
 #ifndef SCHEMAC__ARENA
 #define SCHEMAC__ARENA
-struct SchemacArena {
+struct Arena {
     char *beg, *end;
     // Optional growth hook: install a new block in beg/end and return 1,
     // or return 0 on failure. Existing allocations must remain valid.
-    int  (*grow)(struct SchemacArena *a, size_t need);
+    int  (*grow)(struct Arena *a, size_t need);
     void  *grow_ctx;
 };
 
 // Fixed arena over caller-owned memory.
-static inline struct SchemacArena schemac_arena(void *mem, size_t n) {
-    return (struct SchemacArena){.beg = (char *)mem, .end = (char *)mem + n};
+static inline struct Arena arena(void *mem, size_t n) {
+    return (struct Arena){.beg = (char *)mem, .end = (char *)mem + n};
 }
 #endif

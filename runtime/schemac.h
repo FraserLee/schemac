@@ -19,7 +19,7 @@
 // --- memory ------------------------------------------------------------------
 
 static inline void *schemac__alloc(
-    struct SchemacArena *a, size_t size, size_t align, size_t n
+    struct Arena *a, size_t size, size_t align, size_t n
 ) {
     size_t want = size * n;
     if (n && want / n != size) SCHEMAC__FAIL(a->beg, SCHEMAC_ERR_SPACE);
@@ -73,7 +73,7 @@ static inline void schemac__byte(struct Schemac__Dec *d, char c) {
 
 // Decode and NUL-terminate a string in place: the writer never overtakes the
 // reader.
-SCHEMAC__API struct SchemacStr schemac__str(struct Schemac__Dec *d);
+SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d);
 //#opt schemac__i64
 SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d);
 //#end
@@ -93,17 +93,17 @@ SCHEMAC__API void schemac__null(struct Schemac__Dec *d);
 //#end
 //#opt schemac__bytes
 // base64, decoded over its own string: four characters become three bytes.
-SCHEMAC__API struct SchemacBytes schemac__bytes(struct Schemac__Dec *d);
+SCHEMAC__API struct Bytes schemac__bytes(struct Schemac__Dec *d);
 //#end
 //#opt schemac__raw
 // Return the next value verbatim without modifying its bytes.
-SCHEMAC__API struct SchemacRaw schemac__raw(struct Schemac__Dec *d);
+SCHEMAC__API struct Raw schemac__raw(struct Schemac__Dec *d);
 //#end
 SCHEMAC__API void schemac__skip(struct Schemac__Dec *d);
 
 // Read an object key without modifying input. Escaped keys use scratch.
 // The result is not guaranteed to be NUL-terminated.
-SCHEMAC__API struct SchemacStr schemac__key(struct Schemac__Dec *d);
+SCHEMAC__API struct Str schemac__key(struct Schemac__Dec *d);
 
 //#opt schemac__mark
 //# Keep mark and release in the same optional block.
@@ -126,7 +126,7 @@ static inline void schemac__release(
 // Preserve the current object as a raw input span without moving the cursor.
 // Until schemac__keep_end, strings and bytes decode into perm. Unknown members
 // are skipped without copying; the original object remains available to encode.
-SCHEMAC__API struct SchemacRaw schemac__keep(struct Schemac__Dec *d);
+SCHEMAC__API struct Raw schemac__keep(struct Schemac__Dec *d);
 
 static inline void schemac__keep_end(struct Schemac__Dec *d) {
     d->keep_depth--;
@@ -137,7 +137,7 @@ static inline void schemac__keep_end(struct Schemac__Dec *d) {
 // Copy a key to perm as a C string. Escaped keys live in scratch, and others
 // may lie in a preserved region.
 static inline const char *schemac__key_cstr(
-    struct Schemac__Dec *d, struct SchemacStr k
+    struct Schemac__Dec *d, struct Str k
 ) {
     char *copy = SCHEMAC__NEW(d->perm, char, k.n + 1);
     memcpy(copy, k.p, k.n);
@@ -148,7 +148,7 @@ static inline const char *schemac__key_cstr(
 
 //#opt schemac__peek_tag
 // Read an object's string tag without modifying input or advancing the cursor.
-SCHEMAC__API struct SchemacStr schemac__peek_tag(
+SCHEMAC__API struct Str schemac__peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 );
 //#end
@@ -162,15 +162,15 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
 //#opt schemac__extent
 // The bounds of the container at the cursor, opening and closing bracket
 // included. The cursor does not move.
-SCHEMAC__API struct SchemacRaw schemac__extent(struct Schemac__Dec *d);
+SCHEMAC__API struct Raw schemac__extent(struct Schemac__Dec *d);
 //#end
 //#opt schemac_member
 // The raw value of a member of the object a chooser was called from, found
 // whatever order the members arrive in, or an empty span when it is absent.
 // Reads no tables, so it cannot disturb the decode it interrupts. Keys are
 // compared as written: an escaped key will not match.
-SCHEMAC__API struct SchemacRaw schemac_member(struct Schemac__Dec *d,
-                                             const char *key, uint32_t key_n);
+SCHEMAC__API struct Raw schemac_member(struct Schemac__Dec *d,
+                                       const char *key, uint32_t key_n);
 //#end
 //#opt schemac__undecided
 // A union whose branches account for the same keys reached decoding with no
@@ -215,20 +215,20 @@ SCHEMAC__API void schemac__enc_f64(struct Schemac__Enc *e, double v);
 //#end
 //#opt schemac__enc_bytes
 SCHEMAC__API void schemac__enc_bytes(
-    struct Schemac__Enc *e, struct SchemacBytes b
+    struct Schemac__Enc *e, struct Bytes b
 );
 //#end
 //#opt schemac__enc_raw
 // Write a raw span, removing insignificant whitespace. With validation enabled,
 // reject malformed JSON through the encoding failure hook.
-SCHEMAC__API void schemac__enc_raw(struct Schemac__Enc *e, struct SchemacRaw r);
+SCHEMAC__API void schemac__enc_raw(struct Schemac__Enc *e, struct Raw r);
 //#end
 
 //#opt schemac__enc_raw_except
 // Write raw object members except keys in skip. Declared fields have already
 // been written from the struct. Update first to track comma insertion.
 SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
-                                          struct SchemacRaw r,
+                                          struct Raw r,
                                           const char *const *skip,
                                           const uint32_t *lens,
                                           uint32_t n_skip,

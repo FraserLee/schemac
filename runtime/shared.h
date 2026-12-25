@@ -9,6 +9,13 @@
 #include "values.h"
 #include "arena.h"
 
+//#opt schemac__api_fallback
+//# Standalone build. Generated headers spell it [[maybe_unused]] static.
+#ifndef SCHEMAC__API
+#  define SCHEMAC__API
+#endif
+//#end
+
 #ifndef SCHEMAC__SHARED
 #define SCHEMAC__SHARED
 
@@ -20,20 +27,13 @@
 #  endif
 #endif
 
-//#opt schemac__api_fallback
-//# Standalone build. Generated headers spell it [[maybe_unused]] static.
-#ifndef SCHEMAC__API
-#  define SCHEMAC__API
-#endif
-//#end
-
 #ifndef SCHEMAC_MAX_DEPTH
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
 // NUL-terminated decoded string. Null p means absent; nonnull p with n == 0
 // means empty. Storage belongs to the input buffer or permanent arena.
-struct SchemacStr { char *p; uint32_t n; };
+struct Str { char *p; uint32_t n; };
 
 // Container bounds and member count, indexed by input offset.
 struct Schemac__Count {
@@ -52,7 +52,7 @@ struct Schemac__Open {
 struct Schemac__Dec {
     char *p, *end;
     char *base; // counts are offsets from here
-    struct SchemacArena *perm, *scratch;
+    struct Arena *perm, *scratch;
 
     // Container counts and extents, scanned on demand, and the scan's stack.
     struct Schemac__Count *counts;
@@ -65,15 +65,15 @@ struct Schemac__Dec {
 
     // The innermost object being decoded, which a chooser reads siblings from.
     // Only headers with a union to choose keep it up to date.
-    struct SchemacRaw obj;
+    struct Raw obj;
 };
 
 // buf is modified during decoding and must outlive all decoded values.
 SCHEMAC__API void schemac__dec_init(struct Schemac__Dec *d,
                                     char *buf,
                                     size_t n,
-                                    struct SchemacArena *perm,
-                                    struct SchemacArena *scratch);
+                                    struct Arena *perm,
+                                    struct Arena *scratch);
 
 static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)

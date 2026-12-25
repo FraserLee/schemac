@@ -15,7 +15,8 @@ LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_two_versions build/cxx17 build/cxx20 \
-           build/mcp_choose build/extras build/meta build/two_headers
+           build/mcp_choose build/extras build/meta build/two_headers \
+           build/with_runtime
 
 .PHONY: all check clean bootstrap
 all: build/schemac
@@ -134,6 +135,11 @@ build/extras: tests/extras.c build/ex.h
 
 build/meta: tests/meta.c src/js.h
 	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ tests/meta.c
+
+# The standalone runtime beside a generated header, included in either order.
+build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)
+	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Iruntime $<
+	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -Iruntime -o $@ $< runtime/schemac.c
 
 # Check that only entry points and failure hooks are exported.
 build/two_headers: tests/two_headers.c build/mcp.h build/ex.h

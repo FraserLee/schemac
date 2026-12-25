@@ -401,6 +401,8 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 );
 #endif
 
+#include <stdlib.h>
+
 #define SCHEMAC__JS_FAIL(at, err) schemac_js_fail_hook((at), (err))
 #define SCHEMAC__JS_ENC_FAIL(what, err) schemac_js_enc_fail_hook((what), (err))
 
@@ -493,7 +495,6 @@ static inline void schemac__js_byte(struct Schemac__Dec *d, char c) {
 #ifdef SCHEMAC_DEFAULTS
 #ifndef SCHEMAC__HEAP
 #define SCHEMAC__HEAP
-#include <stdlib.h>
 
 // Heap arenas chain their blocks through grow_ctx; freeing resets for reuse.
 // Blocks never move, since decoded values point into them.
@@ -680,6 +681,8 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     schemac__putc(e, '"');
 }
 #endif
+
+#include <stdio.h>
 
 #include <float.h>
 
@@ -1215,9 +1218,6 @@ static const double schemac__js_pow10_exact[] = {
     schemac__js_enc_u64(e, v < 0 ? -(uint64_t)v : (uint64_t)v);
 }
 
-#include <stdio.h>
-#include <stdlib.h>
-
 // The shortest of 15, 16 or 17 significant digits that reads back exactly.
 [[maybe_unused]] static void schemac__js_enc_f64(
     struct Schemac__Enc *e, double v
@@ -1337,9 +1337,6 @@ static const char *schemac__js_raw_copy(
 }
 
 #ifdef SCHEMAC_DEFAULTS
-#include <stdio.h>
-#include <stdlib.h>
-
 void schemac_js_fail_hook(const char *at, enum JsErr err) {
     fprintf(stderr, "js: decode failed at %p, error %d\n",
             (const void *)at, (int)err);

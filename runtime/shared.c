@@ -64,8 +64,8 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
 SCHEMAC__API void schemac__dec_init(struct Schemac__Dec *d,
                                     char *buf,
                                     size_t n,
-                                    struct SchemacArena *perm,
-                                    struct SchemacArena *scratch) {
+                                    struct Arena *perm,
+                                    struct Arena *scratch) {
     *d = (struct Schemac__Dec){
         .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
     };
