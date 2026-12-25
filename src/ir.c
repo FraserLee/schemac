@@ -525,22 +525,28 @@ void ir_assign_names(Ir *ir)
     }
 
     // Resolve collisions with full paths, then numeric suffixes. Preserve explicit
-    // definition names.
+    // definition names. Number in schema order, so the first of a name keeps it.
+    Str *full = New(ir->a, Str, ir->n);
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (t->name.n == 0 || t->is_def) continue;
         if (!name_taken(ir, t->name, id)) continue;
 
-        Str full = name_from_path(ir, t->path, false);
-        if (!name_taken(ir, full, id)) { t->name = full; continue; }
-
-        for (int32_t suffix = 2;; suffix++) {
+        t->name = name_from_path(ir, t->path, false);
+        if (name_taken(ir, t->name, id)) full[id] = t->name;
+    }
+    for (TypeId id = 1; id < (TypeId)ir->n; id++)
+        if (full[id].n) ir->types[id].name = (Str){0};
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        if (!full[id].n) continue;
+        Type *t = &ir->types[id];
+        t->name = full[id];
+        for (int32_t suffix = 2; name_taken(ir, t->name, id); suffix++) {
             Sb b = sb_new(ir->a);
-            sb_str(&b, full);
+            sb_str(&b, full[id]);
             sb_ch(&b, '_');
             sb_i64(&b, suffix);
-            Str candidate = sb_done(&b, ir->a);
-            if (!name_taken(ir, candidate, id)) { t->name = candidate; break; }
+            t->name = sb_done(&b, ir->a);
         }
     }
 

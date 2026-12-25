@@ -245,6 +245,14 @@ static void test_names_are_unique(Arena *a)
     // A definition keeps its own name no matter what an inline shape wants.
     CHECK(by_name(&ir, "TV") != NO_TYPE);
     CHECK(ir_at(&ir, by_name(&ir, "TV"))->is_def);
+
+    // Branches that want one name are numbered in schema order.
+    ir = lower_at(a, "{\"anyOf\":[{\"enum\":[\"a\"]},{\"enum\":[\"b\"]},"
+                     "{\"enum\":[\"c\"]}]}", S("file:top.json"));
+    Type *u = ir_at(&ir, by_name(&ir, "TTop"));
+    CHECK(str_eq(u->un.variants[0].cname, S("_Alt")));
+    CHECK(str_eq(u->un.variants[1].cname, S("_Alt_2")));
+    CHECK(str_eq(u->un.variants[2].cname, S("_Alt_3")));
 }
 
 static void test_conventions(Arena *a)

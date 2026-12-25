@@ -144,10 +144,10 @@ struct JsObject {
     const char *contentEncoding;
     const char *contentMediaType;
     struct JsSchema *contentSchema;
-    struct JsObject_Definitions *definitions;     // deprecated // default {}
-    struct JsObject_Dependencies_2 *dependencies; // deprecated // default {}
-    const char *_recursiveAnchor;                 // deprecated
-    const char *_recursiveRef;                    // deprecated
+    struct JsObject_Definitions *definitions;   // deprecated // default {}
+    struct JsObject_Dependencies *dependencies; // deprecated // default {}
+    const char *_recursiveAnchor;               // deprecated
+    const char *_recursiveRef;                  // deprecated
     bool nullable;                   // default false
     struct JsObject_Discriminator discriminator;
     bool x_kubernetes_int_or_string; // default false
@@ -190,15 +190,15 @@ struct JsObject_Definitions {
     uint32_t n;
 };
 
-struct JsObject_Dependencies_2 {
-    struct { const char *k; struct JsObject_Dependencies *v; } *v;
+struct JsObject_Dependencies {
+    struct { const char *k; struct JsObject_Dependencies_2 *v; } *v;
     uint32_t n;
 };
 
-struct JsObject_Dependencies {
-    enum JsObject_DependenciesKind : uint8_t {
-        JS_OBJECT_DEPENDENCIES_SCHEMA = 1,
-        JS_OBJECT_DEPENDENCIES_STRING_ARRAY,
+struct JsObject_Dependencies_2 {
+    enum JsObject_Dependencies_2Kind : uint8_t {
+        JS_OBJECT_DEPENDENCIES_2_SCHEMA = 1,
+        JS_OBJECT_DEPENDENCIES_2_STRING_ARRAY,
     } kind;
 
     union {
@@ -212,7 +212,7 @@ struct JsObject_Dependencies {
 #  if __cplusplus >= 202002L
 using enum JsSchema::JsSchemaKind;
 using enum JsObject_Type::JsObject_TypeKind;
-using enum JsObject_Dependencies::JsObject_DependenciesKind;
+using enum JsObject_Dependencies_2::JsObject_Dependencies_2Kind;
 using enum JsObject_Discriminator::JsObject_DiscriminatorKind;
 #  else
 static constexpr JsSchema::JsSchemaKind
@@ -221,16 +221,16 @@ static constexpr JsSchema::JsSchemaKind
 static constexpr JsObject_Type::JsObject_TypeKind
     JS_OBJECT_TYPE_SIMPLE_TYPES = JsObject_Type::JS_OBJECT_TYPE_SIMPLE_TYPES,
     JS_OBJECT_TYPE_ARRAY = JsObject_Type::JS_OBJECT_TYPE_ARRAY;
-static constexpr JsObject_Dependencies::JsObject_DependenciesKind
-    JS_OBJECT_DEPENDENCIES_SCHEMA = JsObject_Dependencies::JS_OBJECT_DEPENDENCIES_SCHEMA,
-    JS_OBJECT_DEPENDENCIES_STRING_ARRAY = JsObject_Dependencies::JS_OBJECT_DEPENDENCIES_STRING_ARRAY;
+static constexpr JsObject_Dependencies_2::JsObject_Dependencies_2Kind
+    JS_OBJECT_DEPENDENCIES_2_SCHEMA = JsObject_Dependencies_2::JS_OBJECT_DEPENDENCIES_2_SCHEMA,
+    JS_OBJECT_DEPENDENCIES_2_STRING_ARRAY = JsObject_Dependencies_2::JS_OBJECT_DEPENDENCIES_2_STRING_ARRAY;
 static constexpr JsObject_Discriminator::JsObject_DiscriminatorKind
     JS_OBJECT_DISCRIMINATOR_STRING = JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_STRING,
     JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT = JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT;
 #  endif
 using JsSchemaKind = JsSchema::JsSchemaKind;
 using JsObject_TypeKind = JsObject_Type::JsObject_TypeKind;
-using JsObject_DependenciesKind = JsObject_Dependencies::JsObject_DependenciesKind;
+using JsObject_Dependencies_2Kind = JsObject_Dependencies_2::JsObject_Dependencies_2Kind;
 using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_DiscriminatorKind;
 #endif
 
@@ -1589,26 +1589,26 @@ static void schemac__js_dec_Object_Definitions(
     schemac__js_byte(d, '}');
 }
 
-static void schemac__js_dec_Object_Dependencies(
-    struct Schemac__Dec *d, struct JsObject_Dependencies *out
+static void schemac__js_dec_Object_Dependencies_2(
+    struct Schemac__Dec *d, struct JsObject_Dependencies_2 *out
 ) {
     schemac__ws(d);
     switch (d->p < d->end ? *d->p : 0) {
     case 't': case 'f':
-        out->kind = JS_OBJECT_DEPENDENCIES_SCHEMA;
+        out->kind = JS_OBJECT_DEPENDENCIES_2_SCHEMA;
         out->schema = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
         schemac__js_dec_Schema(d, out->schema);
         break;
     case '[':
-        out->kind = JS_OBJECT_DEPENDENCIES_STRING_ARRAY;
+        out->kind = JS_OBJECT_DEPENDENCIES_2_STRING_ARRAY;
         schemac__js_dec_StringArray(d, &out->string_array);
         break;
     default: SCHEMAC__JS_FAIL(d->p, JS_ERR_TYPE);
     }
 }
 
-static void schemac__js_dec_Object_Dependencies_2(
-    struct Schemac__Dec *d, struct JsObject_Dependencies_2 *out
+static void schemac__js_dec_Object_Dependencies(
+    struct Schemac__Dec *d, struct JsObject_Dependencies *out
 ) {
     uint32_t n = schemac__js_count(d);
     out->n = n;
@@ -1620,8 +1620,8 @@ static void schemac__js_dec_Object_Dependencies_2(
         out->v[i].k = schemac__js_str(d).p;
         schemac__ws(d);
         schemac__js_byte(d, ':');
-        out->v[i].v = SCHEMAC__JS_NEW(d->perm, struct JsObject_Dependencies, 1);
-        schemac__js_dec_Object_Dependencies(d, out->v[i].v);
+        out->v[i].v = SCHEMAC__JS_NEW(d->perm, struct JsObject_Dependencies_2, 1);
+        schemac__js_dec_Object_Dependencies_2(d, out->v[i].v);
         schemac__ws(d);
     }
     schemac__ws(d);
@@ -2312,8 +2312,8 @@ static void schemac__js_dec_Object(
 #if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 58, k.p);
 #endif
-                out->dependencies = SCHEMAC__JS_NEW(d->perm, struct JsObject_Dependencies_2, 1);
-                schemac__js_dec_Object_Dependencies_2(d, out->dependencies);
+                out->dependencies = SCHEMAC__JS_NEW(d->perm, struct JsObject_Dependencies, 1);
+                schemac__js_dec_Object_Dependencies(d, out->dependencies);
                 break;
             }
             goto unknown;
@@ -2504,30 +2504,30 @@ static void schemac__js_enc_Object_Definitions(
     schemac__enc_close(e, '}');
 }
 
-static void schemac__js_enc_Object_Dependencies(
-    struct Schemac__Enc *e, const struct JsObject_Dependencies *v
+static void schemac__js_enc_Object_Dependencies_2(
+    struct Schemac__Enc *e, const struct JsObject_Dependencies_2 *v
 ) {
     switch (v->kind) {
-    case JS_OBJECT_DEPENDENCIES_SCHEMA:
+    case JS_OBJECT_DEPENDENCIES_2_SCHEMA:
         schemac__js_enc_Schema(e, v->schema);
         break;
-    case JS_OBJECT_DEPENDENCIES_STRING_ARRAY:
+    case JS_OBJECT_DEPENDENCIES_2_STRING_ARRAY:
         schemac__js_enc_StringArray(e, &v->string_array);
         break;
     default:
-        SCHEMAC__JS_ENC_FAIL("Object_Dependencies", JS_ERR_MISSING);
+        SCHEMAC__JS_ENC_FAIL("Object_Dependencies_2", JS_ERR_MISSING);
     }
 }
 
-static void schemac__js_enc_Object_Dependencies_2(
-    struct Schemac__Enc *e, const struct JsObject_Dependencies_2 *v
+static void schemac__js_enc_Object_Dependencies(
+    struct Schemac__Enc *e, const struct JsObject_Dependencies *v
 ) {
     schemac__enc_open(e, '{');
     for (uint32_t i = 0; i < v->n; i++) {
         schemac__enc_next(e, i == 0);
         schemac__enc_cstr(e, v->v[i].k);
         schemac__enc_colon(e);
-        schemac__js_enc_Object_Dependencies(e, v->v[i].v);
+        schemac__js_enc_Object_Dependencies_2(e, v->v[i].v);
     }
     schemac__enc_close(e, '}');
 }
@@ -3013,7 +3013,7 @@ static void schemac__js_enc_Object(
         first = 0;
         schemac__put(e, "\"dependencies\"", 14);
         schemac__enc_colon(e);
-        schemac__js_enc_Object_Dependencies_2(e, v->dependencies);
+        schemac__js_enc_Object_Dependencies(e, v->dependencies);
     }
     if (v->_recursiveAnchor) {
         schemac__enc_next(e, first);

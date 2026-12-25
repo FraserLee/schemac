@@ -219,9 +219,9 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
             break;
         }
         case AT_DEPS: {
-            const struct JsObject_Dependencies_2 *m = s.v;
+            const struct JsObject_Dependencies *m = s.v;
             for (uint32_t k = 0; k < m->n; k++)
-                if (m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_SCHEMA)
+                if (m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_2_SCHEMA)
                     index_node(r, m->v[k].v->schema, base);
             break;
         }
@@ -356,11 +356,11 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
             break;
         }
         case AT_DEPS: {
-            const struct JsObject_Dependencies_2 *m = cur.v;
+            const struct JsObject_Dependencies *m = cur.v;
             cur = (Slot){0};
             for (uint32_t k = 0; k < m->n; k++) {
                 if (!str_eq(str_of(m->v[k].k), tok)) continue;
-                if (m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_SCHEMA)
+                if (m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_2_SCHEMA)
                     cur = (Slot){.at = AT_SCHEMA, .v = m->v[k].v->schema};
                 break;
             }
