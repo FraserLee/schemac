@@ -469,6 +469,37 @@ static void lower_str_bounds(Type *t, const struct JsObject *o)
     t->str.pattern     = str_of(o->pattern);
 }
 
+// Hold `on` against the whole value. Lists are short, so each grows by copy.
+static void add_assert(L *l, TypeId id, AssertKind kind, TypeId on)
+{
+    Type   *t = ir_at(l->ir, id);
+    Assert *a = New(l->a, Assert, t->n_asserts + 1);
+    for (int32_t i = 0; i < t->n_asserts; i++) a[i] = t->asserts[i];
+    a[t->n_asserts] = (Assert){kind, on};
+    t->asserts      = a;
+    t->n_asserts++;
+}
+
+// The empty schema, which every value satisfies.
+static TypeId lower_any(L *l, Str path)
+{
+    TypeId id = ir_add(l->ir, T_RAW);
+    ir_at(l->ir, id)->path = path;
+    ir_at(l->ir, id)->uses = 1;
+    return id;
+}
+
+// What the value must satisfy beyond its shape, held against it whole. Lower
+// the subschema before touching the type: lowering grows the table.
+static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
+                          Str base)
+{
+    if (o->not_) {
+        TypeId on = lower(l, o->not_, path_child(l, path, S("not")), base);
+        add_assert(l, id, A_NOT, on);
+    }
+}
+
 static Str doc_of(const struct JsSchema *schema)
 {
     return str_of(keywords(schema)->description);
@@ -989,10 +1020,10 @@ static void lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, S
 static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
 {
     if (node->kind == JS_SCHEMA_BOOLEAN) {
-        // `true`/`false` as a schema: accept anything / accept nothing.
-        TypeId id = ir_add(l->ir, T_RAW);
-        ir_at(l->ir, id)->path = path;
-        ir_at(l->ir, id)->uses = 1;
+        // `true` accepts anything. `false` accepts nothing, which is `not` of
+        // anything: the span is kept, and no value survives its check.
+        TypeId id = lower_any(l, path);
+        if (!node->boolean) add_assert(l, id, A_NOT, lower_any(l, path));
         return id;
     }
     const struct JsObject *o = node->object;
@@ -1041,6 +1072,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     }
 
     lower_shape(l, id, node, path, base);
+    lower_asserts(l, id, o, path, base);
     return id;
 }
 

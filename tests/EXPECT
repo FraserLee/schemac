@@ -95,9 +95,14 @@ bug:rt      addlprops-array-uninitialised     {"a":[1]} -> !ub
 bug:rt      patternprops-duplicated-by-raw    {"a":"1","xy":"2"} -> {"a":"1","xy":"2","xy":"2"}
 bug:rt      open-object-drops-unknown         {"foo":1,"quux":true} -> {"foo":1}
 bug:rt      dependent-schemas-unknown         {"baz":1} -> {}
+bug:rt      not-over-typeless                 {} -> !SCHEMA
 bug:rt      int32-format-vs-maximum           {"n":3000000000} -> !RANGE
 rt          number-round-trip                 {"x":24.9} -> {"x":24.9}
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
+
+# not-over-typeless: `not` holds a validator against the value, and a typeless
+# {"required":["a"]} still lowers to bytes that every value satisfies, so
+# not rejects everything. Faithful lowering makes {} pass and {"a":"x"} fail.
 
 # --- limitations, pinned so that a change to them is deliberate ---------------
 # With no regex engine, patternProperties routes by nothing: {"fxo":[1,2]} goes

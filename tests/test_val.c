@@ -608,6 +608,26 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtNested", "{\"id\":1,\"params\":{\"op\":\"add\",\"x\":2},\"more\":1}"},
 
     // --- a real protocol ------------------------------------------------
+    // not: a value matching the subschema is rejected, escapes and all.
+    {"VtNegations", "{}"},
+    {"VtNegations", "{\"notx\":\"y\"}"},
+    {"VtNegations", "{\"notx\":\"x\"}"},
+    {"VtNegations", "{\"notx\":\"\\u0078\"}"},
+    {"VtNegations", "{\"never\":1}"},
+    {"VtNegations", "{\"never\":null}"},
+    {"VtNegations", "{\"never\":{}}"},
+    {"VtNegations", "{\"nota\":\"bc\"}"},
+    {"VtNegations", "{\"nota\":\"abc\"}"},
+    {"VtNegations", "{\"nota\":\"\\u0061bc\"}"},
+    {"VtNegations", "{\"nota\":\"b\\u0061\"}"},
+    {"VtNegations", "{\"nota\":1}"},
+    {"VtNegations", "{\"deep\":[1]}"},
+    {"VtNegations", "{\"deep\":[\"a\"]}"},
+    {"VtNegations", "{\"deep\":[]}"},
+    {"VtNegations", "{\"deep\":[\"a\",1]}"},
+    // not of not: only 7 survives.
+    {"VtNegations", "{\"twice\":7}"},
+    {"VtNegations", "{\"twice\":8}"},
     {"MvTool", "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"}}"},
     {"MvTool", "{\"name\":\"t\",\"title\":\"T\",\"inputSchema\":"
                "{\"type\":\"object\",\"properties\":{\"a\":{}}}}"},

@@ -674,6 +674,56 @@ static void test_compound_const_and_mixed_enum(void)
     }
 }
 
+static void decode_negations(const char *text)
+{
+    LOAD(text);
+    struct ExNegations v = {0};
+    ex_decode_negations(buf, len, &perm, &scratch, &v);
+}
+
+// `not` holds a span validator against the value before it is decoded, so it
+// sees the document's own bytes and reports a match it must not have.
+static void test_negation(void)
+{
+    {
+        LOAD("{\"notx\":\"y\",\"neither\":3,\"nota\":\"bc\",\"deep\":[1]}");
+        struct ExNegations v = {0};
+        ex_decode_negations(buf, len, &perm, &scratch, &v);
+        CHECK(strcmp(v.notx, "y") == 0);
+        CHECK(v.neither == 3);
+        CHECK(strcmp(v.nota, "bc") == 0);
+        CHECK(v.deep.n == 1);
+    }
+    decode_negations("{}"); // absent members ask nothing
+
+    REJECTS(decode_negations("{\"notx\":\"x\"}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    REJECTS(decode_negations("{\"notx\":\"\\u0078\"}")); // x, however spelt
+    CHECK(last_err == EX_ERR_SCHEMA);
+    REJECTS(decode_negations("{\"neither\":2}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+
+    // false: no value at all, not even null.
+    REJECTS(decode_negations("{\"never\":1}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    REJECTS(decode_negations("{\"never\":null}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+
+    // A pattern reads the unescaped text, which the validator copies to scratch.
+    REJECTS(decode_negations("{\"nota\":\"abc\"}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    REJECTS(decode_negations("{\"nota\":\"\\u0061bc\"}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    decode_negations("{\"nota\":\"b\\u0061\"}");
+
+    // An array of strings is ruled out, the empty one included.
+    REJECTS(decode_negations("{\"deep\":[\"a\"]}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    REJECTS(decode_negations("{\"deep\":[]}"));
+    CHECK(last_err == EX_ERR_SCHEMA);
+    decode_negations("{\"deep\":[\"a\",1]}");
+}
+
 int main(void)
 {
     test_pinned_members();
@@ -695,6 +745,7 @@ int main(void)
     test_numeric_and_boolean_enums();
     test_compound_const_and_mixed_enum();
     test_absent_null_and_value();
+    test_negation();
 
     return check_report();
 }

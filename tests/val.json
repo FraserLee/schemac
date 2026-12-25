@@ -291,6 +291,17 @@
       "minItems": 2,
       "maxItems": 1
     },
+    "Negations": {
+      "description": "not, held against the value by the validator and the decoder alike.",
+      "type": "object",
+      "properties": {
+        "notx": {"type": "string", "not": {"const": "x"}},
+        "never": false,
+        "nota": {"type": "string", "not": {"type": "string", "pattern": "^a"}},
+        "deep": {"type": "array", "not": {"type": "array", "items": {"type": "string"}}},
+        "twice": {"type": "integer", "not": {"type": "integer", "not": {"enum": [7]}}}
+      }
+    },
     "Hostile": {
       "description": "Keys and values a C literal cannot hold raw.",
       "type": "object",

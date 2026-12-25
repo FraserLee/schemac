@@ -426,6 +426,17 @@
         }
       }
     },
+    "Negations": {
+      "description": "not, over subschemas whose layout says all they ask.",
+      "type": "object",
+      "properties": {
+        "notx": {"type": "string", "not": {"const": "x"}},
+        "neither": {"type": "integer", "not": {"enum": [1, 2]}},
+        "never": false,
+        "nota": {"type": "string", "not": {"type": "string", "pattern": "^a"}},
+        "deep": {"type": "array", "not": {"type": "array", "items": {"type": "string"}}}
+      }
+    },
     "Hostile": {
       "description": "Schema text is also C.\rA carriage return ends a comment line, a trailing backslash \\\nsplices the next one in, and */ closes a block comment.",
       "type": "object",
