@@ -133,6 +133,7 @@ rt          anyof-ranked-by-declared-keys     {"kind":"a"} -> !AMBIGUOUS
 clean       anyof-alike-branches
 noident     anyof-alike-branches              undecided
 rt          patternprops-overlap              {"fxo":[1,2]} -> {"fxo":[1,2]}
+rt          patternprops-overlap              {"foo":[1]} -> !SCHEMA
 rt          patternprops-all-apply            {"id":"a"} -> !SCHEMA
 rt          patternprops-all-apply            {"ixd":"ab"} -> !SCHEMA
 bug:rt      recursive-ref-nonobject           {"foo":false} -> !SYNTAX
