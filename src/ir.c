@@ -228,9 +228,37 @@ static const char *kind_name(TypeKind k)
 }
 
 
-static bool wants_name(const Type *t)
+// Mark what a decoded value can hold: the types reached through fields, bags,
+// elements and branches. A type reached only through an assertion is checked
+// by a validator, which names nothing, so it is never laid out at all.
+static void lay_out(Ir *ir, TypeId id, bool *seen)
 {
-    if (t->is_def || t->in_cycle || t->must_name) return true;
+    if (id == NO_TYPE || seen[id]) return;
+    seen[id] = true;
+    Type *t = &ir->types[id];
+    switch (t->kind) {
+    case T_STRUCT:
+        for (int32_t i = 0; i < t->st.n; i++) lay_out(ir, t->st.fields[i].type, seen);
+        lay_out(ir, t->st.extra, seen);
+        return;
+    case T_TUPLE:
+        for (int32_t i = 0; i < t->tup.n; i++) lay_out(ir, t->tup.fields[i].type, seen);
+        lay_out(ir, t->tup.rest, seen);
+        return;
+    case T_UNION:
+        for (int32_t i = 0; i < t->un.n; i++) lay_out(ir, t->un.variants[i].type, seen);
+        return;
+    case T_ARRAY: lay_out(ir, t->arr.elem, seen); return;
+    case T_MAP:   lay_out(ir, t->map.val, seen);  return;
+    default:      return;
+    }
+}
+
+static bool wants_name(const Type *t, bool laid_out)
+{
+    if (t->is_def) return true;
+    if (!laid_out) return false;
+    if (t->in_cycle || t->must_name) return true;
     // Name unions and enums to qualify their enum constants; name tuples for struct-
     // style members.
     if (t->kind == T_UNION || t->kind == T_ENUM || t->kind == T_TUPLE) return true;
@@ -516,9 +544,13 @@ void ir_assign_names(Ir *ir)
         }
     }
 
+    bool *laid_out = New(ir->a, bool, ir->n);
+    for (TypeId id = 1; id < (TypeId)ir->n; id++)
+        if (ir->types[id].is_def) lay_out(ir, id, laid_out);
+
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!wants_name(t) || (!t->is_def && !held[id] && !ir_stores(ir, id))) {
+        if (!wants_name(t, laid_out[id]) || (!t->is_def && !held[id] && !ir_stores(ir, id))) {
             t->name = (Str){0};
             continue;
         }
