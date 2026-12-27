@@ -361,7 +361,7 @@ static inline void heap_free(struct Arena *a) {
 
 // NUL-terminated string in input or perm. Null p means absent.
 // An empty string has nonnull p and zero length.
-struct Str { char *p; uint32_t n; };
+struct Schemac__Str { char *p; uint32_t n; };
 
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
@@ -508,7 +508,7 @@ static inline void schemac__js_byte(struct Schemac__Dec *d, char c) {
 
 // Keys may point into scratch or preserved input. Copy them to perm.
 static inline const char *schemac__js_key_cstr(
-    struct Schemac__Dec *d, struct Str k
+    struct Schemac__Dec *d, struct Schemac__Str k
 ) {
     char *copy = SCHEMAC__JS_NEW(d->perm, char, k.n + 1);
     memcpy(copy, k.p, k.n);
@@ -872,7 +872,9 @@ static struct Schemac__Count *schemac__js_container(struct Schemac__Dec *d) {
 }
 
 // In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__js_str(struct Schemac__Dec *d) {
+[[maybe_unused]] static struct Schemac__Str schemac__js_str(
+    struct Schemac__Dec *d
+) {
     schemac__ws(d);
     schemac__js_byte(d, '"');
 
@@ -934,7 +936,7 @@ static struct Schemac__Count *schemac__js_container(struct Schemac__Dec *d) {
 
     d->p = r + 1;
     *w   = '\0';
-    struct Str s = {start, (uint32_t)(w - start)};
+    struct Schemac__Str s = {start, (uint32_t)(w - start)};
     return s;
 }
 
@@ -1102,7 +1104,9 @@ static const double schemac__js_pow10_exact[] = {
 
 // Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
 // scratch.
-[[maybe_unused]] static struct Str schemac__js_key(struct Schemac__Dec *d) {
+[[maybe_unused]] static struct Schemac__Str schemac__js_key(
+    struct Schemac__Dec *d
+) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__js_str_end(start, d->end);
@@ -1110,7 +1114,7 @@ static const double schemac__js_pow10_exact[] = {
     schemac__ws(d);
     schemac__js_byte(d, ':');
     if (!memchr(start, '\\', n)) {
-        struct Str s = {start + 1, n - 2};
+        struct Schemac__Str s = {start + 1, n - 2};
         return s;
     }
 
@@ -1125,7 +1129,7 @@ static const double schemac__js_pow10_exact[] = {
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
 // Past the last member, step over the brace and return a null key.
-[[maybe_unused]] static struct Str schemac__js_first_key(
+[[maybe_unused]] static struct Schemac__Str schemac__js_first_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -1133,11 +1137,11 @@ static const double schemac__js_pow10_exact[] = {
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '}') return schemac__js_key(d);
     d->p++;
-    struct Str none = {};
+    struct Schemac__Str none = {};
     return none;
 }
 
-[[maybe_unused]] static struct Str schemac__js_next_key(
+[[maybe_unused]] static struct Schemac__Str schemac__js_next_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -1146,7 +1150,7 @@ static const double schemac__js_pow10_exact[] = {
         return schemac__js_key(d);
     }
     schemac__js_byte(d, '}');
-    struct Str none = {};
+    struct Schemac__Str none = {};
     return none;
 }
 
@@ -1785,7 +1789,7 @@ static void schemac__js_dec_Object_Type(
     case '"':
         out->kind = JS_OBJECT_TYPE_SIMPLE_TYPES;
         {
-            struct Str s = schemac__js_str(d);
+            struct Schemac__Str s = schemac__js_str(d);
             if (s.n == 5 && s.p[0] == 'a' && schemac__spells(s.p, "array", 5))
                 out->simple_types = JS_SIMPLE_TYPES_ARRAY;
             else if (s.n == 7 && s.p[0] == 'b' && schemac__spells(s.p, "boolean", 7))
@@ -1817,7 +1821,7 @@ static void schemac__js_dec_Object_Type(
             schemac__js_byte(d, '[');
             for (uint32_t i = 0; i < n; i++) {
                 if (i) schemac__js_byte(d, ',');
-                struct Str s = schemac__js_str(d);
+                struct Schemac__Str s = schemac__js_str(d);
                 if (s.n == 5 && s.p[0] == 'a' && schemac__spells(s.p, "array", 5))
                     out->array.v[i] = JS_SIMPLE_TYPES_ARRAY;
                 else if (s.n == 7 && s.p[0] == 'b' && schemac__spells(s.p, "boolean", 7))
@@ -1884,7 +1888,7 @@ static void schemac__js_dec_Object_Discriminator_Alt(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__js_first_key(d); k.p; k = schemac__js_next_key(d)) {
+    for (struct Schemac__Str k = schemac__js_first_key(d); k.p; k = schemac__js_next_key(d)) {
         switch (k.n) {
         case 12:
             if (memcmp(k.p, "propertyName", 12) != 0) goto unknown;
@@ -1942,14 +1946,14 @@ static void schemac__js_dec_Object(
     memset(out, 0, sizeof *out);
     out->extra.v = SCHEMAC__JS_NEW(d->perm, __typeof__(*out->extra.v), schemac__js_count(d));
     uint64_t seen[2] = {0};
-    for (struct Str k = schemac__js_first_key(d); k.p; k = schemac__js_next_key(d)) {
+    for (struct Schemac__Str k = schemac__js_first_key(d); k.p; k = schemac__js_next_key(d)) {
         switch (k.n) {
         case 3:
             if (k.p[0] == '$') {
                 if (memcmp(k.p, "$id", 3) != 0) goto unknown;
                 SCHEMAC__JS_ONCE(seen, 0, 0, k.p);
                 {
-                    struct Str s = schemac__js_str(d);
+                    struct Schemac__Str s = schemac__js_str(d);
                     if (SCHEMAC_VALIDATE && !schemac__js_re_0(s.p, s.n))
                         SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
                     out->_id = s.p;
@@ -1973,7 +1977,7 @@ static void schemac__js_dec_Object(
                     if (memcmp(k.p, "$anchor", 7) != 0) goto unknown;
                     SCHEMAC__JS_ONCE(seen, 0, 3, k.p);
                     {
-                        struct Str s = schemac__js_str(d);
+                        struct Schemac__Str s = schemac__js_str(d);
                         if (SCHEMAC_VALIDATE && !schemac__js_re_1(s.p, s.n))
                             SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
                         out->_anchor = s.p;
@@ -2146,7 +2150,7 @@ static void schemac__js_dec_Object(
                 if (memcmp(k.p, "$dynamicAnchor", 14) != 0) goto unknown;
                 SCHEMAC__JS_ONCE(seen, 0, 5, k.p);
                 {
-                    struct Str s = schemac__js_str(d);
+                    struct Schemac__Str s = schemac__js_str(d);
                     if (SCHEMAC_VALIDATE && !schemac__js_re_1(s.p, s.n))
                         SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
                     out->_dynamicAnchor = s.p;
@@ -2445,7 +2449,7 @@ static void schemac__js_dec_Object(
                 if (memcmp(k.p, "$recursiveAnchor", 16) != 0) goto unknown;
                 SCHEMAC__JS_ONCE(seen, 0, 59, k.p);
                 {
-                    struct Str s = schemac__js_str(d);
+                    struct Schemac__Str s = schemac__js_str(d);
                     if (SCHEMAC_VALIDATE && !schemac__js_re_1(s.p, s.n))
                         SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
                     out->_recursiveAnchor = s.p;

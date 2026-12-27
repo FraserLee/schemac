@@ -168,7 +168,7 @@ struct Raw { const char *p; uint32_t n; };
 
 // NUL-terminated string in input or perm. Null p means absent.
 // An empty string has nonnull p and zero length.
-struct Str { char *p; uint32_t n; };
+struct Schemac__Str { char *p; uint32_t n; };
 
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
@@ -663,7 +663,9 @@ static struct Schemac__Count *schemac__task_container(struct Schemac__Dec *d) {
 }
 
 // In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__task_str(struct Schemac__Dec *d) {
+[[maybe_unused]] static struct Schemac__Str schemac__task_str(
+    struct Schemac__Dec *d
+) {
     schemac__ws(d);
     schemac__task_byte(d, '"');
 
@@ -725,7 +727,7 @@ static struct Schemac__Count *schemac__task_container(struct Schemac__Dec *d) {
 
     d->p = r + 1;
     *w   = '\0';
-    struct Str s = {start, (uint32_t)(w - start)};
+    struct Schemac__Str s = {start, (uint32_t)(w - start)};
     return s;
 }
 
@@ -747,7 +749,9 @@ static struct Schemac__Count *schemac__task_container(struct Schemac__Dec *d) {
 
 // Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
 // scratch.
-[[maybe_unused]] static struct Str schemac__task_key(struct Schemac__Dec *d) {
+[[maybe_unused]] static struct Schemac__Str schemac__task_key(
+    struct Schemac__Dec *d
+) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__task_str_end(start, d->end);
@@ -755,7 +759,7 @@ static struct Schemac__Count *schemac__task_container(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__task_byte(d, ':');
     if (!memchr(start, '\\', n)) {
-        struct Str s = {start + 1, n - 2};
+        struct Schemac__Str s = {start + 1, n - 2};
         return s;
     }
 
@@ -770,7 +774,7 @@ static struct Schemac__Count *schemac__task_container(struct Schemac__Dec *d) {
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
 // Past the last member, step over the brace and return a null key.
-[[maybe_unused]] static struct Str schemac__task_first_key(
+[[maybe_unused]] static struct Schemac__Str schemac__task_first_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -778,11 +782,11 @@ static struct Schemac__Count *schemac__task_container(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '}') return schemac__task_key(d);
     d->p++;
-    struct Str none = {};
+    struct Schemac__Str none = {};
     return none;
 }
 
-[[maybe_unused]] static struct Str schemac__task_next_key(
+[[maybe_unused]] static struct Schemac__Str schemac__task_next_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -791,7 +795,7 @@ static struct Schemac__Count *schemac__task_container(struct Schemac__Dec *d) {
         return schemac__task_key(d);
     }
     schemac__task_byte(d, '}');
-    struct Str none = {};
+    struct Schemac__Str none = {};
     return none;
 }
 
@@ -813,13 +817,13 @@ void schemac_task_enc_fail_hook(const char *what, enum Err err) {
 static void schemac__task_dec_Task(struct Schemac__Dec *d, struct Task *out) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__task_first_key(d); k.p; k = schemac__task_next_key(d)) {
+    for (struct Schemac__Str k = schemac__task_first_key(d); k.p; k = schemac__task_next_key(d)) {
         switch (k.n) {
         case 5:
             if (!schemac__spells(k.p, "state", 5)) goto unknown;
             SCHEMAC__TASK_ONCE(seen, 0, 0, k.p);
             {
-                struct Str s = schemac__task_str(d);
+                struct Schemac__Str s = schemac__task_str(d);
                 if (s.n == 7 && s.p[0] == 'p' && schemac__spells(s.p, "pending", 7))
                     out->state = STATE_PENDING;
                 else if (s.n == 7 && s.p[0] == 'r' && schemac__spells(s.p, "running", 7))
@@ -836,7 +840,7 @@ static void schemac__task_dec_Task(struct Schemac__Dec *d, struct Task *out) {
             if (!schemac__spells(k.p, "priority", 8)) goto unknown;
             SCHEMAC__TASK_ONCE(seen, 0, 1, k.p);
             {
-                struct Str s = schemac__task_str(d);
+                struct Schemac__Str s = schemac__task_str(d);
                 if (s.n == 3 && schemac__spells(s.p, "low", 3))
                     out->priority = PRIORITY_LOW;
                 else if (s.n == 4 && schemac__spells(s.p, "high", 4))

@@ -160,7 +160,7 @@ struct Raw { const char *p; uint32_t n; };
 
 // NUL-terminated string in input or perm. Null p means absent.
 // An empty string has nonnull p and zero length.
-struct Str { char *p; uint32_t n; };
+struct Schemac__Str { char *p; uint32_t n; };
 
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
@@ -667,7 +667,7 @@ static struct Schemac__Count *schemac__nullable_container(
 }
 
 // In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__nullable_str(
+[[maybe_unused]] static struct Schemac__Str schemac__nullable_str(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -731,7 +731,7 @@ static struct Schemac__Count *schemac__nullable_container(
 
     d->p = r + 1;
     *w   = '\0';
-    struct Str s = {start, (uint32_t)(w - start)};
+    struct Schemac__Str s = {start, (uint32_t)(w - start)};
     return s;
 }
 
@@ -834,7 +834,7 @@ static const double schemac__nullable_pow10_exact[] = {
 
 // Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
 // scratch.
-[[maybe_unused]] static struct Str schemac__nullable_key(
+[[maybe_unused]] static struct Schemac__Str schemac__nullable_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -844,7 +844,7 @@ static const double schemac__nullable_pow10_exact[] = {
     schemac__ws(d);
     schemac__nullable_byte(d, ':');
     if (!memchr(start, '\\', n)) {
-        struct Str s = {start + 1, n - 2};
+        struct Schemac__Str s = {start + 1, n - 2};
         return s;
     }
 
@@ -859,7 +859,7 @@ static const double schemac__nullable_pow10_exact[] = {
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
 // Past the last member, step over the brace and return a null key.
-[[maybe_unused]] static struct Str schemac__nullable_first_key(
+[[maybe_unused]] static struct Schemac__Str schemac__nullable_first_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -867,11 +867,11 @@ static const double schemac__nullable_pow10_exact[] = {
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '}') return schemac__nullable_key(d);
     d->p++;
-    struct Str none = {};
+    struct Schemac__Str none = {};
     return none;
 }
 
-[[maybe_unused]] static struct Str schemac__nullable_next_key(
+[[maybe_unused]] static struct Schemac__Str schemac__nullable_next_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -880,7 +880,7 @@ static const double schemac__nullable_pow10_exact[] = {
         return schemac__nullable_key(d);
     }
     schemac__nullable_byte(d, '}');
-    struct Str none = {};
+    struct Schemac__Str none = {};
     return none;
 }
 
@@ -923,7 +923,7 @@ static void schemac__nullable_dec_Nullable(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__nullable_first_key(d); k.p; k = schemac__nullable_next_key(d)) {
+    for (struct Schemac__Str k = schemac__nullable_first_key(d); k.p; k = schemac__nullable_next_key(d)) {
         switch (k.n) {
         case 6:
             if (!schemac__spells(k.p, "sensor", 6)) goto unknown;

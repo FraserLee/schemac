@@ -167,7 +167,7 @@ struct Raw { const char *p; uint32_t n; };
 
 // NUL-terminated string in input or perm. Null p means absent.
 // An empty string has nonnull p and zero length.
-struct Str { char *p; uint32_t n; };
+struct Schemac__Str { char *p; uint32_t n; };
 
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
@@ -671,7 +671,9 @@ static struct Schemac__Count *schemac__mutual_container(
 }
 
 // In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__mutual_str(struct Schemac__Dec *d) {
+[[maybe_unused]] static struct Schemac__Str schemac__mutual_str(
+    struct Schemac__Dec *d
+) {
     schemac__ws(d);
     schemac__mutual_byte(d, '"');
 
@@ -733,7 +735,7 @@ static struct Schemac__Count *schemac__mutual_container(
 
     d->p = r + 1;
     *w   = '\0';
-    struct Str s = {start, (uint32_t)(w - start)};
+    struct Schemac__Str s = {start, (uint32_t)(w - start)};
     return s;
 }
 
@@ -755,7 +757,9 @@ static struct Schemac__Count *schemac__mutual_container(
 
 // Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
 // scratch.
-[[maybe_unused]] static struct Str schemac__mutual_key(struct Schemac__Dec *d) {
+[[maybe_unused]] static struct Schemac__Str schemac__mutual_key(
+    struct Schemac__Dec *d
+) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__mutual_str_end(start, d->end);
@@ -763,7 +767,7 @@ static struct Schemac__Count *schemac__mutual_container(
     schemac__ws(d);
     schemac__mutual_byte(d, ':');
     if (!memchr(start, '\\', n)) {
-        struct Str s = {start + 1, n - 2};
+        struct Schemac__Str s = {start + 1, n - 2};
         return s;
     }
 
@@ -778,7 +782,7 @@ static struct Schemac__Count *schemac__mutual_container(
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
 // Past the last member, step over the brace and return a null key.
-[[maybe_unused]] static struct Str schemac__mutual_first_key(
+[[maybe_unused]] static struct Schemac__Str schemac__mutual_first_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -786,11 +790,11 @@ static struct Schemac__Count *schemac__mutual_container(
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '}') return schemac__mutual_key(d);
     d->p++;
-    struct Str none = {};
+    struct Schemac__Str none = {};
     return none;
 }
 
-[[maybe_unused]] static struct Str schemac__mutual_next_key(
+[[maybe_unused]] static struct Schemac__Str schemac__mutual_next_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -799,7 +803,7 @@ static struct Schemac__Count *schemac__mutual_container(
         return schemac__mutual_key(d);
     }
     schemac__mutual_byte(d, '}');
-    struct Str none = {};
+    struct Schemac__Str none = {};
     return none;
 }
 
@@ -828,7 +832,7 @@ static void schemac__mutual_dec_Mutual(
     memset(out, 0, sizeof *out);
     schemac__mutual_count(d); // no deeper than SCHEMAC_MAX_DEPTH
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mutual_first_key(d); k.p; k = schemac__mutual_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mutual_first_key(d); k.p; k = schemac__mutual_next_key(d)) {
         switch (k.n) {
         case 4:
             if (!schemac__spells(k.p, "name", 4)) goto unknown;
@@ -869,7 +873,7 @@ static void schemac__mutual_dec_Entry(
     memset(out, 0, sizeof *out);
     schemac__mutual_count(d); // no deeper than SCHEMAC_MAX_DEPTH
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mutual_first_key(d); k.p; k = schemac__mutual_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mutual_first_key(d); k.p; k = schemac__mutual_next_key(d)) {
         switch (k.n) {
         case 5:
             if (!schemac__spells(k.p, "label", 5)) goto unknown;

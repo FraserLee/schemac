@@ -2211,7 +2211,7 @@ static inline void heap_free(struct Arena *a) {
 
 // NUL-terminated string in input or perm. Null p means absent.
 // An empty string has nonnull p and zero length.
-struct Str { char *p; uint32_t n; };
+struct Schemac__Str { char *p; uint32_t n; };
 
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
@@ -2752,7 +2752,7 @@ static struct Schemac__Count *schemac__mcp20241105_container(
 }
 
 // In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__mcp20241105_str(
+[[maybe_unused]] static struct Schemac__Str schemac__mcp20241105_str(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -2765,7 +2765,7 @@ static struct Schemac__Count *schemac__mcp20241105_container(
         tmp.p = (char *)memcpy(SCHEMAC__MCP20241105_NEW(d->perm, char, n), start, n);
         tmp.end        = tmp.p + n;
         tmp.keep_depth = 0;
-        struct Str s = schemac__mcp20241105_str(&tmp);
+        struct Schemac__Str s = schemac__mcp20241105_str(&tmp);
         d->nuls = tmp.nuls;
         return s;
     }
@@ -2829,7 +2829,7 @@ static struct Schemac__Count *schemac__mcp20241105_container(
 
     d->p = r + 1;
     *w   = '\0';
-    struct Str s = {start, (uint32_t)(w - start)};
+    struct Schemac__Str s = {start, (uint32_t)(w - start)};
     return s;
 }
 
@@ -3005,13 +3005,13 @@ static const double schemac__mcp20241105_pow10_exact[] = {
         schemac__mcp20241105_skip(d);
         return;
     }
-    struct Str got = schemac__mcp20241105_str(d);
+    struct Schemac__Str got = schemac__mcp20241105_str(d);
     if (got.n != n || memcmp(got.p, s, n) != 0) SCHEMAC__MCP20241105_FAIL(got.p, MCP20241105_ERR_ENUM);
 }
 
 // Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
 // scratch.
-[[maybe_unused]] static struct Str schemac__mcp20241105_key(
+[[maybe_unused]] static struct Schemac__Str schemac__mcp20241105_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -3021,7 +3021,7 @@ static const double schemac__mcp20241105_pow10_exact[] = {
     schemac__ws(d);
     schemac__mcp20241105_byte(d, ':');
     if (!memchr(start, '\\', n)) {
-        struct Str s = {start + 1, n - 2};
+        struct Schemac__Str s = {start + 1, n - 2};
         return s;
     }
 
@@ -3036,7 +3036,7 @@ static const double schemac__mcp20241105_pow10_exact[] = {
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
 // Past the last member, step over the brace and return a null key.
-[[maybe_unused]] static struct Str schemac__mcp20241105_first_key(
+[[maybe_unused]] static struct Schemac__Str schemac__mcp20241105_first_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -3044,11 +3044,11 @@ static const double schemac__mcp20241105_pow10_exact[] = {
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '}') return schemac__mcp20241105_key(d);
     d->p++;
-    struct Str none = {};
+    struct Schemac__Str none = {};
     return none;
 }
 
-[[maybe_unused]] static struct Str schemac__mcp20241105_next_key(
+[[maybe_unused]] static struct Schemac__Str schemac__mcp20241105_next_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -3057,21 +3057,21 @@ static const double schemac__mcp20241105_pow10_exact[] = {
         return schemac__mcp20241105_key(d);
     }
     schemac__mcp20241105_byte(d, '}');
-    struct Str none = {};
+    struct Schemac__Str none = {};
     return none;
 }
 
 // Read an object's string tag without modifying input or advancing the cursor.
-[[maybe_unused]] static struct Str schemac__mcp20241105_peek_tag(
+[[maybe_unused]] static struct Schemac__Str schemac__mcp20241105_peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
-    struct Str found = {};
+    struct Schemac__Str found = {};
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '{') return found;
 
     struct Schemac__Mcp20241105Mark m = schemac__mcp20241105_mark(d);
     schemac__mcp20241105_count(d); // so that skipping scans nothing again
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         schemac__ws(d);
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
@@ -3101,7 +3101,7 @@ static const double schemac__mcp20241105_pow10_exact[] = {
 
     struct Schemac__Mcp20241105Mark m = schemac__mcp20241105_mark(d);
     schemac__mcp20241105_count(d); // so that skipping scans nothing again
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         for (uint32_t j = 0; j < n_keys; j++)
             if (k.n == lens[j] && memcmp(k.p, keys[j], k.n) == 0)
                 seen |= UINT64_C(1) << j;
@@ -3135,7 +3135,9 @@ static const double schemac__mcp20241105_pow10_exact[] = {
 }
 
 // Decode base64 in place after unescaping.
-[[maybe_unused]] static struct Bytes schemac__mcp20241105_b64(struct Str s) {
+[[maybe_unused]] static struct Bytes schemac__mcp20241105_b64(
+    struct Schemac__Str s
+) {
     unsigned char *start = (unsigned char *)s.p, *w = start;
     uint32_t       acc   = 0;
     int            bits  = 0;
@@ -3445,7 +3447,7 @@ static void schemac__mcp20241105_dec_Annotations(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 8:
             if (k.p[0] == 'a') {
@@ -3457,7 +3459,7 @@ static void schemac__mcp20241105_dec_Annotations(
                 schemac__mcp20241105_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20241105_byte(d, ',');
-                    struct Str s = schemac__mcp20241105_str(d);
+                    struct Schemac__Str s = schemac__mcp20241105_str(d);
                     if (s.n == 9 && schemac__spells(s.p, "assistant", 9))
                         out->audience.v[i] = MCP20241105_ROLE_ASSISTANT;
                     else if (s.n == 4 && schemac__spells(s.p, "user", 4))
@@ -3489,7 +3491,7 @@ static void schemac__mcp20241105_dec_Annotated(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
@@ -3509,7 +3511,7 @@ static void schemac__mcp20241105_dec_BlobResourceContents(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 4:
             if (memcmp(k.p, "blob", 4) != 0) goto unknown;
@@ -3541,7 +3543,7 @@ static void schemac__mcp20241105_dec_CallToolRequest_Params(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 9:
             if (memcmp(k.p, "arguments", 9) != 0) goto unknown;
@@ -3570,7 +3572,7 @@ static void schemac__mcp20241105_dec_CallToolRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -3598,7 +3600,7 @@ static void schemac__mcp20241105_dec_TextContent(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
@@ -3632,7 +3634,7 @@ static void schemac__mcp20241105_dec_ImageContent(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
@@ -3671,7 +3673,7 @@ static void schemac__mcp20241105_dec_TextResourceContents(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 8:
             if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
@@ -3723,7 +3725,7 @@ static void schemac__mcp20241105_dec_EmbeddedResource(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
@@ -3755,7 +3757,7 @@ static void schemac__mcp20241105_dec_CallToolResult_Content_Item(
     struct Schemac__Dec *d, struct Mcp20241105CallToolResult_Content_Item *out
 ) {
     schemac__ws(d);
-    struct Str tag = schemac__mcp20241105_peek_tag(d, "type", 4);
+    struct Schemac__Str tag = schemac__mcp20241105_peek_tag(d, "type", 4);
     if (tag.n == 4 && schemac__spells(tag.p, "text", 4)) {
         out->kind = MCP20241105_CALL_TOOL_RESULT_CONTENT_ITEM_TEXT_CONTENT;
         schemac__mcp20241105_dec_TextContent(d, &out->text_content);
@@ -3779,7 +3781,7 @@ static void schemac__mcp20241105_dec_CallToolResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -3843,7 +3845,7 @@ static void schemac__mcp20241105_dec_CancelledNotification_Params(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (memcmp(k.p, "reason", 6) != 0) goto unknown;
@@ -3870,7 +3872,7 @@ static void schemac__mcp20241105_dec_CancelledNotification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -3898,7 +3900,7 @@ static void schemac__mcp20241105_dec_ClientCapabilities_Roots(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (memcmp(k.p, "listChanged", 11) != 0) goto unknown;
@@ -3918,7 +3920,7 @@ static void schemac__mcp20241105_dec_ClientCapabilities(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 12:
             if (memcmp(k.p, "experimental", 12) != 0) goto unknown;
@@ -3969,7 +3971,7 @@ static void schemac__mcp20241105_dec_InitializedNotification_Params(
     memset(out, 0, sizeof *out);
     out->raw = schemac__mcp20241105_keep(d);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -3991,7 +3993,7 @@ static void schemac__mcp20241105_dec_InitializedNotification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4038,7 +4040,7 @@ static void schemac__mcp20241105_dec_ProgressNotification_Params(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 8:
             if (memcmp(k.p, "progress", 8) != 0) goto unknown;
@@ -4071,7 +4073,7 @@ static void schemac__mcp20241105_dec_ProgressNotification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4099,7 +4101,7 @@ static void schemac__mcp20241105_dec_RootsListChangedNotification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4127,7 +4129,7 @@ static void schemac__mcp20241105_dec_ClientNotification(
     struct Schemac__Dec *d, struct Mcp20241105ClientNotification *out
 ) {
     schemac__ws(d);
-    struct Str tag = schemac__mcp20241105_peek_tag(d, "method", 6);
+    struct Schemac__Str tag = schemac__mcp20241105_peek_tag(d, "method", 6);
     if (tag.n == 23 && schemac__spells(tag.p, "notifications/cancelled", 23)) {
         out->kind = MCP20241105_CLIENT_NOTIFICATION_CANCELLED_NOTIFICATION;
         schemac__mcp20241105_dec_CancelledNotification(d, &out->cancelled_notification);
@@ -4156,7 +4158,7 @@ static void schemac__mcp20241105_dec_Implementation(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 4:
             if (memcmp(k.p, "name", 4) != 0) goto unknown;
@@ -4183,7 +4185,7 @@ static void schemac__mcp20241105_dec_InitializeRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4197,7 +4199,7 @@ static void schemac__mcp20241105_dec_InitializeRequest(
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
-                for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+                for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
                     switch (k.n) {
                     case 12:
                         if (memcmp(k.p, "capabilities", 12) != 0) goto unknown_1;
@@ -4239,7 +4241,7 @@ static void schemac__mcp20241105_dec_PingRequest_ParamsMeta(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 13:
             if (memcmp(k.p, "progressToken", 13) != 0) goto unknown;
@@ -4260,7 +4262,7 @@ static void schemac__mcp20241105_dec_PingRequest_Params(
     memset(out, 0, sizeof *out);
     out->raw = schemac__mcp20241105_keep(d);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -4281,7 +4283,7 @@ static void schemac__mcp20241105_dec_PingRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4310,7 +4312,7 @@ static void schemac__mcp20241105_dec_Params(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (memcmp(k.p, "cursor", 6) != 0) goto unknown;
@@ -4329,7 +4331,7 @@ static void schemac__mcp20241105_dec_ListResourcesRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4358,7 +4360,7 @@ static void schemac__mcp20241105_dec_ListResourceTemplatesRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4387,7 +4389,7 @@ static void schemac__mcp20241105_dec_ReadResourceRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4401,7 +4403,7 @@ static void schemac__mcp20241105_dec_ReadResourceRequest(
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
-                for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+                for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
                     switch (k.n) {
                     case 3:
                         if (memcmp(k.p, "uri", 3) != 0) goto unknown_1;
@@ -4433,7 +4435,7 @@ static void schemac__mcp20241105_dec_SubscribeRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4447,7 +4449,7 @@ static void schemac__mcp20241105_dec_SubscribeRequest(
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
-                for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+                for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
                     switch (k.n) {
                     case 3:
                         if (memcmp(k.p, "uri", 3) != 0) goto unknown_1;
@@ -4479,7 +4481,7 @@ static void schemac__mcp20241105_dec_UnsubscribeRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4493,7 +4495,7 @@ static void schemac__mcp20241105_dec_UnsubscribeRequest(
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
-                for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+                for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
                     switch (k.n) {
                     case 3:
                         if (memcmp(k.p, "uri", 3) != 0) goto unknown_1;
@@ -4525,7 +4527,7 @@ static void schemac__mcp20241105_dec_ListPromptsRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4554,7 +4556,7 @@ static void schemac__mcp20241105_dec_GetPromptRequest_Params(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 9:
             if (memcmp(k.p, "arguments", 9) != 0) goto unknown;
@@ -4596,7 +4598,7 @@ static void schemac__mcp20241105_dec_GetPromptRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4624,7 +4626,7 @@ static void schemac__mcp20241105_dec_ListToolsRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4653,7 +4655,7 @@ static void schemac__mcp20241105_dec_SetLevelRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4667,13 +4669,13 @@ static void schemac__mcp20241105_dec_SetLevelRequest(
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
-                for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+                for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
                     switch (k.n) {
                     case 5:
                         if (memcmp(k.p, "level", 5) != 0) goto unknown_1;
                         SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
                         {
-                            struct Str s = schemac__mcp20241105_str(d);
+                            struct Schemac__Str s = schemac__mcp20241105_str(d);
                             if (s.n == 5 && s.p[0] == 'a' && schemac__spells(s.p, "alert", 5))
                                 out->params.level = MCP20241105_LOGGING_LEVEL_ALERT;
                             else if (s.n == 8 && s.p[0] == 'c' && schemac__spells(s.p, "critical", 8))
@@ -4719,7 +4721,7 @@ static void schemac__mcp20241105_dec_PromptReference(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 4:
             if (k.p[0] == 'n') {
@@ -4747,7 +4749,7 @@ static void schemac__mcp20241105_dec_ResourceReference(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 4:
             if (memcmp(k.p, "type", 4) != 0) goto unknown;
@@ -4773,7 +4775,7 @@ static void schemac__mcp20241105_dec_CompleteRequest_ParamsRef(
     struct Schemac__Dec *d, struct Mcp20241105CompleteRequest_ParamsRef *out
 ) {
     schemac__ws(d);
-    struct Str tag = schemac__mcp20241105_peek_tag(d, "type", 4);
+    struct Schemac__Str tag = schemac__mcp20241105_peek_tag(d, "type", 4);
     if (tag.n == 10 && schemac__spells(tag.p, "ref/prompt", 10)) {
         out->kind = MCP20241105_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE;
         schemac__mcp20241105_dec_PromptReference(d, &out->prompt_reference);
@@ -4792,7 +4794,7 @@ static void schemac__mcp20241105_dec_CompleteRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -4806,7 +4808,7 @@ static void schemac__mcp20241105_dec_CompleteRequest(
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
-                for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+                for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
                     switch (k.n) {
                     case 8:
                         if (memcmp(k.p, "argument", 8) != 0) goto unknown_1;
@@ -4814,7 +4816,7 @@ static void schemac__mcp20241105_dec_CompleteRequest(
                         {
                             memset(&out->params.argument, 0, sizeof out->params.argument);
                             uint64_t seen[1] = {0};
-                            for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+                            for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
                                 switch (k.n) {
                                 case 4:
                                     if (memcmp(k.p, "name", 4) != 0) goto unknown_2;
@@ -4865,7 +4867,7 @@ static void schemac__mcp20241105_dec_ClientRequest(
     struct Schemac__Dec *d, struct Mcp20241105ClientRequest *out
 ) {
     schemac__ws(d);
-    struct Str tag = schemac__mcp20241105_peek_tag(d, "method", 6);
+    struct Schemac__Str tag = schemac__mcp20241105_peek_tag(d, "method", 6);
     if (tag.n == 10 && memcmp(tag.p, "initialize", 10) == 0) {
         out->kind = MCP20241105_CLIENT_REQUEST_INITIALIZE_REQUEST;
         schemac__mcp20241105_dec_InitializeRequest(d, &out->initialize_request);
@@ -4940,7 +4942,7 @@ static void schemac__mcp20241105_dec_Result(
     memset(out, 0, sizeof *out);
     out->raw = schemac__mcp20241105_keep(d);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -4961,7 +4963,7 @@ static void schemac__mcp20241105_dec_Content(
     struct Schemac__Dec *d, struct Mcp20241105Content *out
 ) {
     schemac__ws(d);
-    struct Str tag = schemac__mcp20241105_peek_tag(d, "type", 4);
+    struct Schemac__Str tag = schemac__mcp20241105_peek_tag(d, "type", 4);
     if (tag.n == 4 && schemac__spells(tag.p, "text", 4)) {
         out->kind = MCP20241105_CONTENT_TEXT_CONTENT;
         schemac__mcp20241105_dec_TextContent(d, &out->text_content);
@@ -4980,7 +4982,7 @@ static void schemac__mcp20241105_dec_CreateMessageResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (k.p[0] == '_') {
@@ -5004,7 +5006,7 @@ static void schemac__mcp20241105_dec_CreateMessageResult(
             if (memcmp(k.p, "role", 4) != 0) goto unknown;
             SCHEMAC__MCP20241105_ONCE(seen, 0, 3, k.p);
             {
-                struct Str s = schemac__mcp20241105_str(d);
+                struct Schemac__Str s = schemac__mcp20241105_str(d);
                 if (s.n == 9 && schemac__spells(s.p, "assistant", 9))
                     out->role = MCP20241105_ROLE_ASSISTANT;
                 else if (s.n == 4 && schemac__spells(s.p, "user", 4))
@@ -5033,7 +5035,7 @@ static void schemac__mcp20241105_dec_Root(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 4:
             if (memcmp(k.p, "name", 4) != 0) goto unknown;
@@ -5060,7 +5062,7 @@ static void schemac__mcp20241105_dec_ListRootsResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (k.p[0] == '_') {
@@ -5127,7 +5129,7 @@ static void schemac__mcp20241105_dec_CompleteResult_Completion(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 7:
             if (memcmp(k.p, "hasMore", 7) != 0) goto unknown;
@@ -5173,7 +5175,7 @@ static void schemac__mcp20241105_dec_CompleteResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -5202,7 +5204,7 @@ static void schemac__mcp20241105_dec_SamplingMessage(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 7:
             if (memcmp(k.p, "content", 7) != 0) goto unknown;
@@ -5213,7 +5215,7 @@ static void schemac__mcp20241105_dec_SamplingMessage(
             if (memcmp(k.p, "role", 4) != 0) goto unknown;
             SCHEMAC__MCP20241105_ONCE(seen, 0, 1, k.p);
             {
-                struct Str s = schemac__mcp20241105_str(d);
+                struct Schemac__Str s = schemac__mcp20241105_str(d);
                 if (s.n == 9 && schemac__spells(s.p, "assistant", 9))
                     out->role = MCP20241105_ROLE_ASSISTANT;
                 else if (s.n == 4 && schemac__spells(s.p, "user", 4))
@@ -5237,7 +5239,7 @@ static void schemac__mcp20241105_dec_ModelHint(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 4:
             if (memcmp(k.p, "name", 4) != 0) goto unknown;
@@ -5256,7 +5258,7 @@ static void schemac__mcp20241105_dec_ModelPreferences(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 12:
             if (memcmp(k.p, "costPriority", 12) != 0) goto unknown;
@@ -5311,13 +5313,13 @@ static void schemac__mcp20241105_dec_CreateMessageRequest_Params(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 14:
             if (memcmp(k.p, "includeContext", 14) != 0) goto unknown;
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
             {
-                struct Str s = schemac__mcp20241105_str(d);
+                struct Schemac__Str s = schemac__mcp20241105_str(d);
                 if (s.n == 10 && s.p[0] == 'a' && schemac__spells(s.p, "allServers", 10))
                     out->includeContext = MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS;
                 else if (s.n == 4 && s.p[0] == 'n' && schemac__spells(s.p, "none", 4))
@@ -5406,7 +5408,7 @@ static void schemac__mcp20241105_dec_CreateMessageRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -5434,7 +5436,7 @@ static void schemac__mcp20241105_dec_PromptMessage(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 7:
             if (memcmp(k.p, "content", 7) != 0) goto unknown;
@@ -5445,7 +5447,7 @@ static void schemac__mcp20241105_dec_PromptMessage(
             if (memcmp(k.p, "role", 4) != 0) goto unknown;
             SCHEMAC__MCP20241105_ONCE(seen, 0, 1, k.p);
             {
-                struct Str s = schemac__mcp20241105_str(d);
+                struct Schemac__Str s = schemac__mcp20241105_str(d);
                 if (s.n == 9 && schemac__spells(s.p, "assistant", 9))
                     out->role = MCP20241105_ROLE_ASSISTANT;
                 else if (s.n == 4 && schemac__spells(s.p, "user", 4))
@@ -5469,7 +5471,7 @@ static void schemac__mcp20241105_dec_GetPromptResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -5515,7 +5517,7 @@ static void schemac__mcp20241105_dec_ServerCapabilities_Prompts(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (memcmp(k.p, "listChanged", 11) != 0) goto unknown;
@@ -5535,7 +5537,7 @@ static void schemac__mcp20241105_dec_ServerCapabilities_Resources(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (memcmp(k.p, "listChanged", 11) != 0) goto unknown;
@@ -5561,7 +5563,7 @@ static void schemac__mcp20241105_dec_ServerCapabilities_Tools(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (memcmp(k.p, "listChanged", 11) != 0) goto unknown;
@@ -5581,7 +5583,7 @@ static void schemac__mcp20241105_dec_ServerCapabilities(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 12:
             if (memcmp(k.p, "experimental", 12) != 0) goto unknown;
@@ -5643,7 +5645,7 @@ static void schemac__mcp20241105_dec_InitializeResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -5688,7 +5690,7 @@ static void schemac__mcp20241105_dec_JSONRPCError_Error(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 4:
             if (k.p[0] == 'c') {
@@ -5721,7 +5723,7 @@ static void schemac__mcp20241105_dec_JSONRPCError(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "error", 5) != 0) goto unknown;
@@ -5753,7 +5755,7 @@ static void schemac__mcp20241105_dec_JSONRPCRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 2:
             if (memcmp(k.p, "id", 2) != 0) goto unknown;
@@ -5792,7 +5794,7 @@ static void schemac__mcp20241105_dec_JSONRPCNotification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 7:
             if (memcmp(k.p, "jsonrpc", 7) != 0) goto unknown;
@@ -5826,7 +5828,7 @@ static void schemac__mcp20241105_dec_JSONRPCResponse(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 2:
             if (memcmp(k.p, "id", 2) != 0) goto unknown;
@@ -5888,7 +5890,7 @@ static void schemac__mcp20241105_dec_PromptArgument(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (memcmp(k.p, "description", 11) != 0) goto unknown;
@@ -5921,7 +5923,7 @@ static void schemac__mcp20241105_dec_Prompt(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 9:
             if (memcmp(k.p, "arguments", 9) != 0) goto unknown;
@@ -5965,7 +5967,7 @@ static void schemac__mcp20241105_dec_ListPromptsResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -6011,7 +6013,7 @@ static void schemac__mcp20241105_dec_ResourceTemplate(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (k.p[0] == 'a') {
@@ -6056,7 +6058,7 @@ static void schemac__mcp20241105_dec_ListResourceTemplatesResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -6102,7 +6104,7 @@ static void schemac__mcp20241105_dec_Resource(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (k.p[0] == 'a') {
@@ -6153,7 +6155,7 @@ static void schemac__mcp20241105_dec_ListResourcesResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -6199,7 +6201,7 @@ static void schemac__mcp20241105_dec_ListRootsRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -6228,7 +6230,7 @@ static void schemac__mcp20241105_dec_Tool_InputSchema(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 10:
             if (memcmp(k.p, "properties", 10) != 0) goto unknown;
@@ -6289,7 +6291,7 @@ static void schemac__mcp20241105_dec_Tool(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 11:
             if (k.p[0] == 'd') {
@@ -6322,7 +6324,7 @@ static void schemac__mcp20241105_dec_ListToolsResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (k.p[0] == '_') {
@@ -6370,7 +6372,7 @@ static void schemac__mcp20241105_dec_LoggingMessageNotification_Params(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 4:
             if (memcmp(k.p, "data", 4) != 0) goto unknown;
@@ -6381,7 +6383,7 @@ static void schemac__mcp20241105_dec_LoggingMessageNotification_Params(
             if (memcmp(k.p, "level", 5) != 0) goto unknown;
             SCHEMAC__MCP20241105_ONCE(seen, 0, 1, k.p);
             {
-                struct Str s = schemac__mcp20241105_str(d);
+                struct Schemac__Str s = schemac__mcp20241105_str(d);
                 if (s.n == 5 && s.p[0] == 'a' && schemac__spells(s.p, "alert", 5))
                     out->level = MCP20241105_LOGGING_LEVEL_ALERT;
                 else if (s.n == 8 && s.p[0] == 'c' && schemac__spells(s.p, "critical", 8))
@@ -6422,7 +6424,7 @@ static void schemac__mcp20241105_dec_LoggingMessageNotification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -6450,7 +6452,7 @@ static void schemac__mcp20241105_dec_Notification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -6479,7 +6481,7 @@ static void schemac__mcp20241105_dec_PaginatedRequest(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -6508,7 +6510,7 @@ static void schemac__mcp20241105_dec_PaginatedResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -6534,7 +6536,7 @@ static void schemac__mcp20241105_dec_PromptListChangedNotification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -6563,7 +6565,7 @@ static void schemac__mcp20241105_dec_ReadResourceResult(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 5:
             if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
@@ -6604,7 +6606,7 @@ static void schemac__mcp20241105_dec_Request(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -6633,7 +6635,7 @@ static void schemac__mcp20241105_dec_ResourceContents(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 8:
             if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
@@ -6661,7 +6663,7 @@ static void schemac__mcp20241105_dec_ResourceListChangedNotification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -6690,7 +6692,7 @@ static void schemac__mcp20241105_dec_ResourceUpdatedNotification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -6704,7 +6706,7 @@ static void schemac__mcp20241105_dec_ResourceUpdatedNotification(
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
-                for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+                for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
                     switch (k.n) {
                     case 3:
                         if (memcmp(k.p, "uri", 3) != 0) goto unknown_1;
@@ -6736,7 +6738,7 @@ static void schemac__mcp20241105_dec_ToolListChangedNotification(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
+    for (struct Schemac__Str k = schemac__mcp20241105_first_key(d); k.p; k = schemac__mcp20241105_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
@@ -6764,7 +6766,7 @@ static void schemac__mcp20241105_dec_ServerNotification(
     struct Schemac__Dec *d, struct Mcp20241105ServerNotification *out
 ) {
     schemac__ws(d);
-    struct Str tag = schemac__mcp20241105_peek_tag(d, "method", 6);
+    struct Schemac__Str tag = schemac__mcp20241105_peek_tag(d, "method", 6);
     if (tag.n == 23 && schemac__spells(tag.p, "notifications/cancelled", 23)) {
         out->kind = MCP20241105_SERVER_NOTIFICATION_CANCELLED_NOTIFICATION;
         schemac__mcp20241105_dec_CancelledNotification(d, &out->cancelled_notification);
@@ -6807,7 +6809,7 @@ static void schemac__mcp20241105_dec_ServerRequest(
     struct Schemac__Dec *d, struct Mcp20241105ServerRequest *out
 ) {
     schemac__ws(d);
-    struct Str tag = schemac__mcp20241105_peek_tag(d, "method", 6);
+    struct Schemac__Str tag = schemac__mcp20241105_peek_tag(d, "method", 6);
     if (tag.n == 4 && schemac__spells(tag.p, "ping", 4)) {
         out->kind = MCP20241105_SERVER_REQUEST_PING_REQUEST;
         schemac__mcp20241105_dec_PingRequest(d, &out->ping_request);
