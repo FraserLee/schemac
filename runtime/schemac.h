@@ -248,8 +248,9 @@ SCHEMAC__API void schemac__enc_raw(struct Schemac__Enc *e, struct Raw r);
 //#end
 
 //#opt schemac__enc_raw_except
-// Write raw object members except keys in skip, and keys `routed` takes, given
-// self, the key quoted as written and the byte past it; null takes none.
+// Write raw object members except keys in skip, however they are escaped, and
+// keys `routed` takes, given self, the key quoted as written and the byte past
+// it; null takes none.
 // Declared fields and bags have already been written from the struct. Update
 // first to track comma insertion.
 SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,

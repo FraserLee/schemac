@@ -1306,10 +1306,11 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
         p += p < end;
         uint32_t key_n = (uint32_t)(p - key); // with its quotes
 
-        bool held = false;
+        // The decoder took an escaped key for the name it spells.
+        bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
         for (uint32_t i = 0; i < n_skip && !held; i++)
-            held = key_n == lens[i] + 2 &&
-                   memcmp(key + 1, skip[i], lens[i]) == 0;
+            held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
+                         : schemac__val_is(key, p, skip[i], lens[i]);
         held = held || (routed && routed(self, key, p));
         if (!held) {
             schemac__enc_next(e, *first);
