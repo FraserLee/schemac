@@ -109,6 +109,14 @@ SCHEMAC__API void schemac__enc_colon(struct Schemac__Enc *e) {
 
 #endif
 
+// Start a member. The key comes quoted and escaped.
+SCHEMAC__API void schemac__enc_key(struct Schemac__Enc *e, int first,
+                                   const char *key, size_t n) {
+    schemac__enc_next(e, first);
+    schemac__put(e, key, n);
+    schemac__enc_colon(e);
+}
+
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
     static const char hex[]  = "0123456789abcdef";

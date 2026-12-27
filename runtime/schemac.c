@@ -1329,10 +1329,8 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                          : schemac__val_is(key, p, skip[i], lens[i]);
         held = held || (routed && routed(self, key, p));
         if (!held) {
-            schemac__enc_next(e, *first);
+            schemac__enc_key(e, *first, key, key_n);
             *first = 0;
-            schemac__put(e, key, key_n);
-            schemac__enc_colon(e);
         }
         p = schemac__raw_ws(p, end);
         p = schemac__raw_ws(p + (p < end), end);

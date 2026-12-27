@@ -333,16 +333,11 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             sb_fmt(n->b, "%Q\", %S_ERR_MISSING);\n", f->json, n->screaming);
         }
 
-        if (state[i] == OPEN)
-            sb_fmt(n->b, "%Sschemac__enc_next(e, first);\n", inner);
-        else
-            sb_fmt(n->b, "%Sschemac__enc_next(e, %d);\n", inner,
-                   state[i] == FIRST);
-        if (state[i] != LATER && last > i) sb_fmt(n->b, "%Sfirst = 0;\n", inner);
         Str key = schemac_json(n->a, f->json);
-        sb_fmt(n->b, "%Sschemac__put(e, \"\\\"%Q\\\"\", %d);\n", inner,
-               key, (int)key.n + 2);
-        sb_fmt(n->b, "%Sschemac__enc_colon(e);\n", inner);
+        sb_fmt(n->b, "%Sschemac__enc_key(e, %s, \"\\\"%Q\\\"\", %d);\n", inner,
+               state[i] == OPEN ? "first" : state[i] == FIRST ? "1" : "0", key,
+               (int)key.n + 2);
+        if (state[i] != LATER && last > i) sb_fmt(n->b, "%Sfirst = 0;\n", inner);
 
         Str member = join(n, "$@", m, f->cname);
         if (f->nullable) {
