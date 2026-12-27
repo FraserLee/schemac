@@ -115,6 +115,13 @@ rt          type-array-bounds                 {"n":-1} -> !RANGE
 rt          type-array-bounds                 {"s":"abc"} -> !RANGE
 rt          not-over-typeless                 {} -> {}
 rt          not-over-typeless                 {"a":"x"} -> !SCHEMA
+# A `then` closed the object, typed its patterns and counted its members
+# whatever `if` said.
+rt          conditional-closure               {"k":"b","y":"s"} -> {"k":"b"}
+rt          conditional-closure               {"k":"a","y":1} -> !SCHEMA
+rt          conditional-closure               {"k":"a","z":"s"} -> !SCHEMA
+rt          conditional-closure               {"k":"a","z":1} -> {"k":"a"}
+rt          conditional-closure               {"k":"a"} -> !SCHEMA
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
 
 # --- limitations, pinned so that a change to them is deliberate ---------------

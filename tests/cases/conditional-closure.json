@@ -1,0 +1,1 @@
+{"type":"object","properties":{"k":{"type":"string"}},"if":{"properties":{"k":{"const":"a"}}},"then":{"additionalProperties":false,"properties":{"k":{}},"patternProperties":{"^z":{"type":"integer"}},"minProperties":2}}

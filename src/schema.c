@@ -949,41 +949,39 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
             acc_put(acc, str_of(o->properties->v[i].k),
                     o->properties->v[i].v, base, conditional);
 
-    if (!conditional)
-        for (uint32_t i = 0; i < o->required.n; i++)
-            acc_require(acc, str_of(o->required.v[i]));
+    // A branch's members join the layout as optional, and the rest of what it
+    // says waits for its assertion: a closure, a pattern's type, a count or a
+    // dependency held whatever the condition would reject what it admits.
+    if (conditional) return;
+
+    for (uint32_t i = 0; i < o->required.n; i++) acc_require(acc, str_of(o->required.v[i]));
 
     if (o->additionalProperties) {
         acc->additional     = o->additionalProperties;
         acc->additional_own = o->properties;
     }
 
-    // Compositions intersect, so the tightest bound of any member governs. A
-    // conditional branch's counts and dependencies are conditional too; only
-    // unconditional ones are merged here.
-    if (!conditional && o->has.minProperties &&
-        (!acc->has_min_props || o->minProperties > acc->min_props)) {
+    // Compositions intersect, so the tightest bound of any member governs.
+    if (o->has.minProperties && (!acc->has_min_props || o->minProperties > acc->min_props)) {
         acc->has_min_props = true;
         acc->min_props     = o->minProperties;
     }
-    if (!conditional && o->has.maxProperties &&
-        (!acc->has_max_props || o->maxProperties < acc->max_props)) {
+    if (o->has.maxProperties && (!acc->has_max_props || o->maxProperties < acc->max_props)) {
         acc->has_max_props = true;
         acc->max_props     = o->maxProperties;
     }
-    if (!conditional)
-        for (uint32_t i = 0; i < o->dependentRequired.n; i++) {
-            if (acc->ndeps == acc->depcap)
-                die("object with more than %d dependentRequired entries", acc->depcap);
-            struct JsStringArray names = o->dependentRequired.v[i].v;
-            Str *need = New(l->a, Str, names.n ? names.n : 1);
-            for (uint32_t j = 0; j < names.n; j++) need[j] = str_of(names.v[j]);
-            acc->deps[acc->ndeps++] = (Dep){
-                .on     = str_of(o->dependentRequired.v[i].k),
-                .need   = need,
-                .n_need = (int32_t)names.n,
-            };
-        }
+    for (uint32_t i = 0; i < o->dependentRequired.n; i++) {
+        if (acc->ndeps == acc->depcap)
+            die("object with more than %d dependentRequired entries", acc->depcap);
+        struct JsStringArray names = o->dependentRequired.v[i].v;
+        Str *need = New(l->a, Str, names.n ? names.n : 1);
+        for (uint32_t j = 0; j < names.n; j++) need[j] = str_of(names.v[j]);
+        acc->deps[acc->ndeps++] = (Dep){
+            .on     = str_of(o->dependentRequired.v[i].k),
+            .need   = need,
+            .n_need = (int32_t)names.n,
+        };
+    }
 
     if (o->patternProperties)
         for (uint32_t i = 0; i < o->patternProperties->n; i++)
