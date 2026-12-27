@@ -38,4 +38,9 @@ struct JsSchema *refs_find (Refs *r, Str ref, Str base, Str *base_out);
 // $dynamicRef must be a bare "#name".
 struct JsSchema *refs_find_dynamic (Refs *r, Str ref, Str *base_out);
 
+// Where text, the source root was decoded from, spells keyword key of a schema below
+// root: for keywords whose decoded values point at no text. Null if it does not.
+const char *refs_keyword (const char *text, const struct JsSchema *root,
+                          const struct JsSchema *node, Str key);
+
 #endif

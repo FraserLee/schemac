@@ -162,6 +162,33 @@ static bool schema_slot(const struct JsObject *o, int i, Slot *s)
 
 #undef SLOT
 
+// The k-th entry of a slot, false past the last. Null for one that is no schema.
+static bool slot_entry(const Slot *s, uint32_t k, struct JsSchema **out)
+{
+    switch (s->at) {
+    case AT_NONE:   return false;
+    case AT_SCHEMA: *out = s->v; return k == 0;
+    case AT_ARRAY: {
+        const struct JsSchemaArray *arr = s->v;
+        if (k < arr->n) *out = arr->v[k];
+        return k < arr->n;
+    }
+    case AT_MAP: {
+        const struct JsProperties *m = s->v;
+        if (k < m->n) *out = m->v[k].v;
+        return k < m->n;
+    }
+    case AT_DEPS: {
+        const struct JsObject_Dependencies *m = s->v;
+        if (k < m->n)
+            *out = m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_2_SCHEMA
+                       ? m->v[k].v->schema : nullptr;
+        return k < m->n;
+    }
+    }
+    return false;
+}
+
 // --- indexing ----------------------------------------------------------------
 
 static void record(Target *list, int32_t *n, int32_t cap, Str uri,
@@ -199,33 +226,11 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
         record(r->dynamic, &r->n_dynamic, r->cap_dynamic, dyn, node);
     }
 
-    Slot s;
-    for (int i = 0; schema_slot(o, i, &s); i++) {
-        switch (s.at) {
-        case AT_NONE: break;
-        case AT_SCHEMA:
-            index_node(r, s.v, base);
-            break;
-        case AT_ARRAY: {
-            const struct JsSchemaArray *arr = s.v;
-            for (uint32_t k = 0; k < arr->n; k++)
-                index_node(r, arr->v[k], base);
-            break;
-        }
-        case AT_MAP: {
-            const struct JsProperties *m = s.v;
-            for (uint32_t k = 0; k < m->n; k++) index_node(r, m->v[k].v, base);
-            break;
-        }
-        case AT_DEPS: {
-            const struct JsObject_Dependencies *m = s.v;
-            for (uint32_t k = 0; k < m->n; k++)
-                if (m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_2_SCHEMA)
-                    index_node(r, m->v[k].v->schema, base);
-            break;
-        }
-        }
-    }
+    Slot             s;
+    struct JsSchema *entry;
+    for (int i = 0; schema_slot(o, i, &s); i++)
+        for (uint32_t k = 0; slot_entry(&s, k, &entry); k++)
+            if (entry) index_node(r, entry, base);
 }
 
 void refs_index(Refs *r, struct JsSchema *root, Str base)
@@ -468,4 +473,69 @@ struct JsSchema *refs_find_dynamic(Refs *r, Str ref, Str *base_out)
     Sb b = diag_msg();
     sb_fmt(&b, "$dynamicRef %S: no $dynamicAnchor of that name", ref);
     ref_die(ref, &b, did_you_mean(name, cand, r->n_dynamic));
+}
+
+// --- source positions --------------------------------------------------------
+//
+// Walk the text beside the schemas decoded from it. Decoding has checked it, so
+// brackets balance and every value is whole.
+
+static const char *next_token(const char *p)
+{
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == ',' ||
+           *p == ':') p++;
+    return p;
+}
+
+static const char *past_value(const char *p)
+{
+    int32_t depth = 0;
+    do {
+        p = next_token(p);
+        if (*p == '"') {
+            for (p++; *p != '"'; p++) p += *p == '\\';
+            p++;
+        } else if (*p == '{' || *p == '[') {
+            depth++, p++;
+        } else if (*p == '}' || *p == ']') {
+            depth--, p++;
+        } else {
+            while (!strchr(" \t\n\r,:]}", *p)) p++;
+        }
+    } while (depth);
+    return p;
+}
+
+// The quote that opens key in the object at p, or null.
+static const char *find_key(const char *p, Str key)
+{
+    for (p = next_token(p + 1); *p == '"'; p = next_token(past_value(past_value(p))))
+        if (strncmp(p + 1, key.p, (size_t)key.n) == 0 && p[key.n + 1] == '"')
+            return p;
+    return nullptr;
+}
+
+const char *refs_keyword(const char *text, const struct JsSchema *root,
+                         const struct JsSchema *node, Str key)
+{
+    text = next_token(text);
+    if (root->kind != JS_SCHEMA_OBJECT) return nullptr;
+    if (root == node) return find_key(text, key);
+
+    Slot s;
+    for (int i = 0; schema_slot(root->object, i, &s); i++) {
+        const char *p = s.at == AT_NONE ? nullptr : find_key(text, s.key);
+        if (!p) continue;
+        p = next_token(past_value(p));
+        if (s.at != AT_SCHEMA) p = next_token(p + 1);
+
+        struct JsSchema *entry;
+        for (uint32_t k = 0; slot_entry(&s, k, &entry); k++) {
+            if (s.at == AT_MAP || s.at == AT_DEPS) p = next_token(past_value(p));
+            const char *at = entry ? refs_keyword(p, entry, node, key) : nullptr;
+            if (at) return at;
+            p = next_token(past_value(p));
+        }
+    }
+    return nullptr;
 }
