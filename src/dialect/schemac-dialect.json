@@ -4,7 +4,7 @@
     "$dynamicAnchor": "meta",
 
     "title": "The dialect schemac compiles",
-    "$comment": "JSON Schema 2020-12 with four extensions. Indexed first so its $dynamicAnchor applies these extensions to nested subschemas.",
+    "$comment": "JSON Schema 2020-12 with extensions. Indexed first so its $dynamicAnchor applies these extensions to nested subschemas.",
 
     "allOf": [{"$ref": "https://json-schema.org/draft/2020-12/schema"}],
     "type": ["object", "boolean"],
@@ -41,6 +41,21 @@
             "$comment": "Preserve undeclared members, as with additionalProperties: true.",
             "type": "boolean",
             "default": false
+        },
+        "schemac-inline": {
+            "$comment": "Store a string, array or map inside its struct, sized by maxLength, maxItems or maxProperties.",
+            "type": "boolean",
+            "default": false
+        },
+        "schemac-inline-size": {
+            "$comment": "Store it inside its struct with room for this many bytes, items or members. Implies schemac-inline.",
+            "type": "integer",
+            "minimum": 1
+        },
+        "schemac-store-as": {
+            "$comment": "Store any value as its undecoded JSON, or a string as a pointer and length.",
+            "type": "string",
+            "enum": ["raw", "span"]
         }
     }
 }
