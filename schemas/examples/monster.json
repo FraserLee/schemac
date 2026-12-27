@@ -1,0 +1,59 @@
+{
+    "$id": "https://example.com/monster",
+    "title": "Monster",
+    "description": "Shared stats, and a species told apart by its kind.",
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "health": {"type": "integer", "format": "uint32"},
+        "level": {"type": "integer", "format": "uint32"},
+        "position": {"$ref": "#/$defs/Vec3"},
+        "resistances": {
+            "type": "object",
+            "additionalProperties": {"type": "number", "format": "float"}
+        },
+        "species": {"oneOf": [
+            {"$ref": "#/$defs/Slime"},
+            {"$ref": "#/$defs/Goblin"},
+            {"$ref": "#/$defs/Skeleton"}
+        ]}
+    },
+    "required": ["name", "health", "species"],
+    "additionalProperties": false,
+    "$defs": {
+        "Vec3": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number", "format": "float"},
+                "y": {"type": "number", "format": "float"},
+                "z": {"type": "number", "format": "float"}
+            },
+            "required": ["x", "y", "z"],
+            "additionalProperties": false
+        },
+        "Slime": {
+            "type": "object",
+            "properties": {
+                "kind": {"const": "slime"},
+                "splitsInto": {"type": "integer", "format": "uint32"}
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+        },
+        "Goblin": {
+            "type": "object",
+            "properties": {"kind": {"const": "goblin"}},
+            "required": ["kind"],
+            "additionalProperties": false
+        },
+        "Skeleton": {
+            "type": "object",
+            "properties": {
+                "kind": {"const": "skeleton"},
+                "weapon": {"enum": ["sword", "bow", "staff"]}
+            },
+            "required": ["kind", "weapon"],
+            "additionalProperties": false
+        }
+    }
+}
