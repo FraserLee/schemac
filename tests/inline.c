@@ -67,6 +67,7 @@ typedef struct InEither either_t;
 typedef struct InKept   kept_t;
 typedef struct InMixed  mixed_t;
 typedef struct InSieve  sieve_t;
+typedef struct InNarrowed narrowed_t;
 
 #define ENCODES(kind, v, text)                                                 \
     do {                                                                       \
@@ -284,7 +285,35 @@ static void test_sieve(void)
     DECODE_REJECTS(sieve, "{\"x1\":1,\"x2\":2,\"x3\":3}", IN_ERR_RANGE);
 }
 
+#define NARROWED                                                               \
+    "{\"few\":[1,2],\"positive\":[3],\"tag\":\"xy\",\"number\":5,"    \
+    "\"pair\":[1,\"b\"],\"warm\":\"red\",\"nest\":[[[]]]}"
+
+static void test_narrowed(void)
+{
+    LOAD(NARROWED);
+    struct InNarrowed v;
+    in_decode_narrowed(buf, len, &perm, &scratch, &v);
+    static_assert(_Generic(v.few.v, int64_t *: 1) && _Generic(v.positive.v, int64_t *: 1));
+    static_assert(sizeof v.tag == 8);
+    CHECK(v.few.n == 2 && v.positive.v[0] == 3 && strcmp(v.tag, "xy") == 0);
+    CHECK(v.number.integer == 5 && strcmp(v.pair._1, "b") == 0 && v.warm == 1);
+    CHECK(v.nest.n == 1);
+    ENCODES(narrowed, &v, NARROWED);
+}
+
 #if SCHEMAC_VALIDATE
+static void test_narrowed_checked(void)
+{
+    DECODE_REJECTS(narrowed, "{\"positive\":[2,0]}", IN_ERR_SCHEMA);
+    DECODE_REJECTS(narrowed, "{\"tag\":\"xyzw\"}", IN_ERR_SCHEMA);
+    DECODE_REJECTS(narrowed, "{\"number\":4}", IN_ERR_SCHEMA);
+    DECODE_REJECTS(narrowed, "{\"warm\":\"blue\"}", IN_ERR_SCHEMA);
+    DECODE_REJECTS(narrowed, "{\"few\":[1,2,3]}", IN_ERR_RANGE);
+    DECODE_REJECTS(narrowed, "{\"nest\":[[[],[]]]}", IN_ERR_RANGE);
+    DECODE_REJECTS(narrowed, "{\"tag\":\"y\"}", IN_ERR_PATTERN);
+}
+
 static bool takes(void (*decode)(size_t len, struct Arena *, struct Arena *),
                   const char *text)
 {
@@ -355,7 +384,9 @@ int main(void)
     test_kept();
     test_mixed();
     test_sieve();
+    test_narrowed();
 #if SCHEMAC_VALIDATE
+    test_narrowed_checked();
     test_agreement();
 #endif
     return check_report();

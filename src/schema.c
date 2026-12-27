@@ -582,26 +582,55 @@ static struct JsSchema *object_schema(Arena *a, const struct JsObject *o)
     return s;
 }
 
-// Both a reference and the schema it names bound the value: move the bounds
-// beside the reference into a copy of that schema, and return the rest.
-static struct JsSchema *tighten(Arena *a, struct JsObject *to, const struct JsObject *by)
+// Whether unevaluatedItems or unevaluatedProperties would read differently were by,
+// written beside a reference to to, held in to's allOf.
+static bool entangled(const struct JsObject *to, const struct JsObject *by)
+{
+    return ((to->unevaluatedItems || to->unevaluatedProperties) &&
+            (by->items || by->prefixItems || by->contains || by->properties ||
+             by->patternProperties || by->additionalProperties || by->allOf ||
+             by->anyOf || by->oneOf || by->if_ || by->dependentSchemas ||
+             by->unevaluatedItems || by->unevaluatedProperties)) ||
+           (by->unevaluatedItems && by->unevaluatedItems->kind != JS_SCHEMA_BOOLEAN) ||
+           (by->unevaluatedProperties &&
+            by->unevaluatedProperties->kind != JS_SCHEMA_BOOLEAN);
+}
+
+// Move bounds beside a reference into a copy of what it names. Return the rest.
+// Storage of the target's own keeps the size its own bounds give it.
+static struct JsSchema *tighten(Arena *a, struct JsObject *to, const struct JsObject *by,
+                                bool sizes)
 {
     struct JsSchema *rest = object_schema(a, by);
+    struct JsObject *left = rest->object;
 #define TIGHTEN(key, op)                                                       \
     if (by->has.key) {                                                         \
         if (!to->has.key || by->key op to->key) to->key = by->key;             \
-        to->has.key           = true;                                          \
-        rest->object->has.key = false;                                         \
+        to->has.key   = true;                                                  \
+        left->has.key = false;                                                 \
     }
-    TIGHTEN(maxLength, <)
-    TIGHTEN(maxItems, <)
-    TIGHTEN(maxProperties, <)
-    TIGHTEN(minLength, >)
-    TIGHTEN(minItems, >)
-    TIGHTEN(minProperties, >)
+    if (sizes) {
+        TIGHTEN(maxLength, <)
+        TIGHTEN(maxItems, <)
+        TIGHTEN(maxProperties, <)
+        TIGHTEN(minLength, >)
+        TIGHTEN(minItems, >)
+        TIGHTEN(minProperties, >)
+    }
+    TIGHTEN(maximum, <)
+    TIGHTEN(exclusiveMaximum, <)
+    TIGHTEN(minimum, >)
+    TIGHTEN(exclusiveMinimum, >)
 #undef TIGHTEN
-    set_storage(rest->object, &empty);
-    rest->object->_id = rest->object->_ref = rest->object->_dynamicRef = nullptr;
+#define MOVE(key) if (!to->key) to->key = by->key, left->key = 0;
+    MOVE(pattern)
+    MOVE(uniqueItems)
+    MOVE(unevaluatedItems)
+    MOVE(unevaluatedProperties)
+#undef MOVE
+    if (by->description) to->description = by->description;
+    set_storage(left, &empty);
+    left->_ref = left->_dynamicRef = nullptr;
     return rest;
 }
 
@@ -2254,12 +2283,40 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
     return false;
 }
 
-// Storage keywords beside a reference speak for that use alone, so lower a copy of
-// what it names with them in place of the target's own.
+enum { MAX_HOPS = 64 };
+
+// Whether what stands beside a reference leaves the layout to the schema it names.
+static bool layout_referenced(L *l, struct JsSchema *node, Str base)
+{
+    const struct JsObject *o = keywords(node);
+    if (!constrains(o) || o->const_.p || o->enum_.n || o->allOf || o->anyOf ||
+        o->oneOf || o->properties || o->additionalProperties || o->patternProperties)
+        return false;
+
+    bool elements = o->items || o->prefixItems;
+    for (int hops = 0; hops < MAX_HOPS; hops++) {
+        Str ref;
+        base = refs_base(l->refs, keywords(node), base);
+        if (!(node = one_ref(l, node, &base, &ref))) return false;
+        const struct JsObject *t = keywords(node);
+        if (entangled(t, o)) return false;
+        if (has_storage(t)) return true;
+        if (composes_object(l, node, base, 0)) return false; // lower_object merges it
+        if (t->items || t->prefixItems) elements = false;
+        if (t->type.kind || t->const_.p || t->enum_.n || t->allOf || t->anyOf ||
+            t->oneOf || t->prefixItems || array_keywords(t))
+            return !elements;
+    }
+    return false;
+}
+
+// Lay out a use of a reference as a copy of what it names, with the storage keywords
+// and constraints beside it.
 static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
 {
-    const struct JsObject *use = keywords(node);
-    if (!has_storage(use)) return lower_type(l, node, path, base);
+    const struct JsObject *use  = keywords(node);
+    bool                   told = has_storage(use);
+    if (!told && !layout_referenced(l, node, base)) return lower_type(l, node, path, base);
 
     TypeId *slot = cache_slot(l, node);
     if (*slot != NO_TYPE) return used(l, *slot, path);
@@ -2271,27 +2328,32 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         keyword_die(node, S("schemac-inline"), &m, (Str){0});
     }
 
-    enum { MAX_HOPS = 64 };
     struct JsSchema *shape = node, *target, **rest = New(l->a, struct JsSchema *, MAX_HOPS);
     uint32_t         n_rest = 0;
     Str              ref;
-    base = refs_base(l->refs, use, base);
     for (int hops = 0; !shape->object->allOf && !shape->object->properties; hops++) {
+        const struct JsObject *by = shape->object;
+        base   = refs_base(l->refs, by, base);
         Str at = base;
         if (!(target = one_ref(l, shape, &base, &ref))) break;
         if (hops == MAX_HOPS) die("references nested too deep");
         // The target first, so that what is inside it is named after it.
         lower(l, target, ref, base);
-        struct JsSchema *copy = object_schema(l->a, keywords(target));
+        if (!has_storage(use)) node = target, use = keywords(target);
+        struct JsSchema *copy = object_schema(l->a, keywords(target)), *beside;
         set_storage(copy->object, use);
-        struct JsSchema *beside = tighten(l->a, copy->object, shape->object);
+        if (entangled(copy->object, by)) {
+            beside = object_schema(l->a, by);
+            set_storage(beside->object, &empty);
+        } else {
+            beside = tighten(l->a, copy->object, by, told || !has_storage(use));
+        }
         if (constrains(beside->object)) {
-            if (!str_eq(at, base)) beside->object->_id = at.p;
-            rest[n_rest++] = beside;
+            beside->object->_id = refs_id(l->refs, at);
+            rest[n_rest++]      = beside;
         }
         shape = copy;
     }
-    // What else a reference says beside it holds as allOf holds it.
     if (n_rest) {
         const struct JsSchemaArray *all = shape->object->allOf;
         for (uint32_t i = 0; all && i < all->n; i++) {

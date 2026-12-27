@@ -144,6 +144,29 @@
             },
             "additionalProperties": {"type": "string"}
         },
+        "Number": {"anyOf": [{"type": "integer"}, {"type": "string"}]},
+        "Pair": {
+            "type": "array", "prefixItems": [{"type": "integer"}, {"type": "string"}],
+            "minItems": 2
+        },
+        "Color": {"enum": ["red", "blue"]},
+        "Narrowed": {
+            "type": "object",
+            "properties": {
+                "few": {"$ref": "#/$defs/Ids", "maxItems": 2},
+                "positive": {"$ref": "#/$defs/Ids", "items": {"minimum": 1}},
+                "tag": {"$ref": "#/$defs/Tag", "maxLength": 3, "pattern": "^x"},
+                "number": {"$ref": "#/$defs/Number", "minimum": 5},
+                "pair": {"$ref": "#/$defs/Pair", "unevaluatedItems": false},
+                "warm": {"$ref": "#/$defs/Color", "not": {"const": "blue"}},
+                "nest": {
+                    "type": "array", "items": {"$ref": "#/$defs/Nest", "maxItems": 1}
+                }
+            }
+        },
+        "Nest": {
+            "type": "array", "items": {"$ref": "#/$defs/Nest", "maxItems": 1}
+        },
         "Boxed": {
             "type": "object",
             "properties": {

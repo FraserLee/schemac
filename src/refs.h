@@ -35,6 +35,9 @@ void  refs_index (Refs *r, struct JsSchema *root, Str base);
 // The base URI inside o. Each $id resolves once, against the first base given.
 Str   refs_base (Refs *r, const struct JsObject *o, Str base);
 
+// An $id that refs_base takes to mean uri.
+const char *refs_id (Refs *r, Str uri);
+
 // RFC 3986 section 5: resolve `ref` against `base`.
 Str   uri_resolve (Arena *a, Str base, Str ref);
 

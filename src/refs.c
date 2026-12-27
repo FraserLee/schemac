@@ -214,6 +214,13 @@ static Str rebase(Refs *r, const char *id, Str uri)
     return uri;
 }
 
+const char *refs_id(Refs *r, Str uri)
+{
+    char *id = str_cat(r->a, uri, S("")).p;
+    rebase(r, id, uri);
+    return id;
+}
+
 Str refs_base(Refs *r, const struct JsObject *o, Str base)
 {
     Str id = str_of(o->_id);
