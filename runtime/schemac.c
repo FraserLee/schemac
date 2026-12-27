@@ -83,37 +83,28 @@ static char *schemac__str_end(char *p, char *end) {
     SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
 }
 
+// Step past a run of digits, which must have at least one.
+static char *schemac__digits_end(char *p, char *end) {
+    if (p >= end || *p < '0' || *p > '9') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+    while (p < end && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
 static char *schemac__num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if SCHEMAC_VALIDATE
-    if (p >= end) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-    if (*p == '0') {
-        p++;
-    } else {
-        if (*p < '1' || *p > '9') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+    if (!SCHEMAC_VALIDATE) {
+        for (; p < end; p++)
+            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
+                *p != '+' && *p != '-') break;
+        return p;
     }
-    if (p < end && *p == '.') {
-        p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
-    }
+    p = p < end && *p == '0' ? p + 1 : schemac__digits_end(p, end);
+    if (p < end && *p == '.') p = schemac__digits_end(p + 1, end);
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = schemac__digits_end(p, end);
     }
-#else
-    while (p < end) {
-        char c = *p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        p++;
-    }
-#endif
     return p;
 }
 
