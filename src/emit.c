@@ -75,7 +75,7 @@ typedef struct {
     const char *beg;   // body, past that line
     const char *end;   // the //#end line
     const char *after; // past that line
-    Str         sym;   // as the runtime spells it, e.g. schemac_f64
+    Str         sym;   // as the runtime spells it, e.g. schemac__i64
     bool        want;
 } Opt;
 

@@ -211,7 +211,11 @@ void sb_i64(Sb *b, int64_t v)
 void sb_f64(Sb *b, double v)
 {
     char tmp[32];
-    int  n = snprintf(tmp, sizeof tmp, "%.17g", v);
+    int  n = 0;
+    for (int digits = 15; digits <= 17; digits++) {
+        n = snprintf(tmp, sizeof tmp, "%.*g", digits, v);
+        if (strtod(tmp, nullptr) == v) break;
+    }
     sb_str(b, (Str){tmp, n});
 }
 

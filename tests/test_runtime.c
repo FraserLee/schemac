@@ -194,28 +194,45 @@ static void test_numbers(void)
     };
     for (size_t i = 0; i < sizeof exact / sizeof *exact; i++) {
         WITH(exact[i].text, d);
-        double got = schemac__f64(&d);
+        double got = schemac__real(&d, 64);
         CHECK(got == exact[i].want);
     }
     {
         // Beyond 17 significant digits the scaled conversion can err by a few ulps.
         WITH("1.7976931348623157e308", d);
-        double got = schemac__f64(&d);
+        double got = schemac__real(&d, 64);
         double want = 1.7976931348623157e308;
         CHECK(got > want * 0.9999999999999 && got < want * 1.0000000000001);
     }
     {
-        WITH("1e400", d);
-        CHECK(schemac__f64(&d) > 1e308);
-    }
-    {
         WITH("1e-400", d);
-        CHECK(schemac__f64(&d) == 0.0);
+        CHECK(schemac__real(&d, 64) == 0.0);
     }
     {
-        // An exponent too large for an int must not be accumulated into one.
-        WITH("1e4294967296", d);
-        CHECK(schemac__f64(&d) > 1e308);
+        WITH("3.4028235e38", d); // rounds to FLT_MAX, from above
+        CHECK((float)schemac__real(&d, 32) == 3.4028234663852886e38f);
+    }
+    {
+        WITH("0.1", d);
+        CHECK(schemac__real(&d, 32) == 0.1);
+    }
+    // 1e4294967296 has an exponent that would wrap to 0 in an int.
+    struct { const char *text; int is_float; } too_big[] = {
+        {"1e400", 0}, {"-1e309", 0}, {"1e4294967296", 0}, {"1e39", 1}, {"-3.5e38", 1},
+    };
+    for (volatile size_t i = 0; i < sizeof too_big / sizeof *too_big; i++) {
+        checks++;
+        trapped = 1;
+        if (setjmp(trap) == 0) {
+            WITH(too_big[i].text, d);
+            if (too_big[i].is_float) schemac__real(&d, 32);
+            else                     schemac__real(&d, 64);
+            failures++;
+            fprintf(stderr, "\n  read %s", too_big[i].text);
+        } else {
+            CHECK(last_err == SCHEMAC_ERR_RANGE);
+        }
+        trapped = 0;
     }
     {
         WITH("-9223372036854775808", d); // INT64_MIN, no positive counterpart
@@ -327,11 +344,11 @@ static void test_numbers(void)
     }
     {
         WITH("1.5", d);
-        CHECK(schemac__f64(&d) == 1.5);
+        CHECK(schemac__real(&d, 64) == 1.5);
     }
     {
         WITH("-2.5e3", d);
-        CHECK(schemac__f64(&d) == -2500.0);
+        CHECK(schemac__real(&d, 64) == -2500.0);
     }
     {
         WITH("true", d);
@@ -391,27 +408,38 @@ static void test_encoder_numbers(void)
     CHECK(strcmp(out, "-9223372036854775808") == 0);
 
     e = schemac__enc(out, sizeof out);
-    schemac__enc_f64(&e, 42.0);
+    schemac__enc_real(&e, 42.0, 64);
     out[e.len] = 0;
     CHECK(strcmp(out, "42") == 0);
 }
 
-// Decoding 1e400 can produce infinity, which JSON cannot encode.
+static void test_encode_floats(void)
+{
+    static const struct { float v; const char *want; } rows[] = {
+        {0.1f, "0.1"}, {3.4f, "3.4"}, {-2.5e-7f, "-2.5e-07"}, {16777216.0f, "16777216"},
+        {3.4028234663852886e38f, "3.4028235e+38"},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        char out[32] = {0};
+        struct Schemac__Enc e = schemac__enc(out, sizeof out);
+        schemac__enc_real(&e, rows[i].v, 32);
+        CHECK(strcmp(out, rows[i].want) == 0);
+        CHECK((float)strtod(out, NULL) == rows[i].v);
+    }
+}
+
 static void test_encode_refuses_an_infinity(void)
 {
-    double inf;
-    {
-        WITH("1e400", d);
-        inf = schemac__f64(&d);
-        CHECK(inf > 1e308);
-    }
+    static const char big[] = "1e400";
+    double inf = schemac__val_f64(big, big + 5);
+    CHECK(inf > 1e308);
 
     char out[32];
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
         struct Schemac__Enc e = schemac__enc(out, sizeof out);
-        schemac__enc_f64(&e, inf);
+        schemac__enc_real(&e, inf, 64);
         failures++;
         fprintf(stderr, "\n  encoded an infinity as %.*s", (int)e.len, out);
     } else {
@@ -638,7 +666,7 @@ static void test_the_typed_readers_check_what_they_read(void)
             switch (bad_numbers[i].which) {
             case 0: schemac__i64(&d); break;
             case 1: schemac__u64(&d); break;
-            default: schemac__f64(&d); break;
+            default: schemac__real(&d, 64); break;
             }
             failures++;
             fprintf(stderr, "\n  a number reader accepted %s",
@@ -809,6 +837,7 @@ int main(void)
     test_encoder_reports_length();
     test_encoder_escapes();
     test_encoder_numbers();
+    test_encode_floats();
     test_encode_refuses_an_infinity();
     test_raw_splices_compacted();
     test_raw_validation();

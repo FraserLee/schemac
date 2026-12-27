@@ -1,0 +1,7 @@
+{"type":"object","properties":{
+  "e":{"type":"number","format":"float","enum":[0.1,2.5]},
+  "m":{"type":"number","format":"float","maximum":3.4},
+  "a":{"type":"array","items":{"type":"number","format":"float","minimum":0.1}},
+  "f":{"type":"number","format":"float"},
+  "d":{"type":"number"},
+  "not":{"not":{"type":"number","format":"float","maximum":3.4}}}}

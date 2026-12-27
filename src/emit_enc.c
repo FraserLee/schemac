@@ -138,7 +138,10 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%s%S_enc_%s(e, %S);\n", ind, n->fn,
                num_is_unsigned(t->num.repr) ? "u64" : "i64", v);
         return;
-    case T_NUM:   sb_fmt(n->b, "%s%S_enc_f64(e, %S);\n",   ind, n->fn, v); return;
+    case T_NUM:
+        sb_fmt(n->b, "%s%S_enc_real(e, %S, %d);\n", ind, n->fn, v,
+               t->num.repr == NUM_F32 ? 32 : 64);
+        return;
     case T_STR:
         if (t->cap)
             sb_fmt(n->b, "%s%S_enc_inline(e, %S, sizeof %S);\n", ind, n->fn, v, v);

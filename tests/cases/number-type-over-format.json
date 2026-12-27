@@ -1,0 +1,3 @@
+{"type":"object","properties":{
+  "t":{"type":"number","format":"unix-time"},
+  "i":{"type":"integer","format":"double"}}}

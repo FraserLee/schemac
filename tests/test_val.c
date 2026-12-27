@@ -143,6 +143,8 @@ static void expect(const char *type, const char *json, bool want, bool decoded)
 
 // The decoder selects one branch and compares raw tags.
 static const struct { const char *type, *json; } wider[] = {
+    {"VtScalars", "{\"ratio\":1e309}"},
+    {"VtScalars", "{\"single\":1e39}"},
     {"VtTagged", "{\"kind\":\"te\\u0078t\",\"text\":\"x\"}"},
     {"MvPrimitiveSchemaDefinition", "{\"type\":\"string\"}"},
     {"MvPrimitiveSchemaDefinition", "{\"type\":\"number\"}"},
@@ -220,7 +222,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtScalars", "{\"ratio\":1.5}"},
     {"VtScalars", "{\"ratio\":-0.0}"},
     {"VtScalars", "{\"ratio\":1e308}"},
-    {"VtScalars", "{\"ratio\":1e309}"},
     {"VtScalars", "{\"ratio\":1.}"},
     {"VtScalars", "{\"ratio\":.5}"},
     {"VtScalars", "{\"ratio\":1e}"},
@@ -569,7 +570,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtChosen", "{\"rate\":5e-1}"},
     {"VtChosen", "{\"rate\":1}"},
     {"VtChosen", "{\"rate\":0}"},
-    {"VtChosen", "{\"rate\":1e400}"},
     {"VtChosen", "{\"rate\":-0.5}"},
     {"VtChosen", "{\"grade\":99999999999999999999}"},
     {"VtChosen", "{\"fixed\":7}"},
@@ -586,6 +586,7 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtChosen", "{\"banded\":5}"},
     {"VtChosen", "{\"on\":true}"},
     {"VtChosen", "{\"on\":false}"},
+    {"VtChosen", "{\"rate\":1e400}"},
     {"VtChosen", "{\"on\":1}"},
     {"VtChosen", "{\"on\":tru}"},
     {"VtChosen", "{\"off\":false}"},

@@ -93,17 +93,17 @@ static void check(D *d, const char *ind, Str bad, Str at, const char *err)
 // --- scalars -----------------------------------------------------------------
 
 // Each reader checks its type's range, so only tighter bounds need code.
-static const struct { const char *name; double min, max; } num_reader[] = {
-    [NUM_I8]  = {"i8",  INT8_MIN,  INT8_MAX},
-    [NUM_I16] = {"i16", INT16_MIN, INT16_MAX},
-    [NUM_I32] = {"i32", INT32_MIN, INT32_MAX},
-    [NUM_I64] = {"i64", -INFINITY, INFINITY},
-    [NUM_U8]  = {"u8",  0,         UINT8_MAX},
-    [NUM_U16] = {"u16", 0,         UINT16_MAX},
-    [NUM_U32] = {"u32", 0,         UINT32_MAX},
-    [NUM_U64] = {"u64", 0,         INFINITY},
-    [NUM_F32] = {"i64", -INFINITY, INFINITY},
-    [NUM_F64] = {"i64", -INFINITY, INFINITY},
+static const struct { const char *call; double min, max; } num_reader[] = {
+    [NUM_I8]  = {"i8(d)",  INT8_MIN,  INT8_MAX},
+    [NUM_I16] = {"i16(d)", INT16_MIN, INT16_MAX},
+    [NUM_I32] = {"i32(d)", INT32_MIN, INT32_MAX},
+    [NUM_I64] = {"i64(d)", -INFINITY, INFINITY},
+    [NUM_U8]  = {"u8(d)",  0,         UINT8_MAX},
+    [NUM_U16] = {"u16(d)", 0,         UINT16_MAX},
+    [NUM_U32] = {"u32(d)", 0,         UINT32_MAX},
+    [NUM_U64] = {"u64(d)", 0,         INFINITY},
+    [NUM_F32] = {"real(d, 32)", -INFINITY, INFINITY},
+    [NUM_F64] = {"real(d, 64)", -INFINITY, INFINITY},
 };
 
 // Keep the string s, whose text lies in the input, NUL-terminated.
@@ -120,6 +120,12 @@ static void store_text(D *d, const Type *t, Str lv, Str s, const char *ind)
         sb_fmt(d->b, "%s%S = %S.p;\n", ind, lv, s);
 }
 
+static bool num_checked(const Type *t)
+{
+    return t->num.has_min || t->num.has_max || t->num.has_emin || t->num.has_emax ||
+           t->num.has_mult || t->num.n_allowed;
+}
+
 static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
@@ -133,9 +139,12 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     case T_INT:
     case T_NUM: {
         auto r = &num_reader[t->num.repr];
-        sb_fmt(d->b, "%s%S = %s%S_%s(d);\n", ind, lv,
-               t->num.repr == NUM_F32 ? "(float)" : "", d->fn,
-               t->kind == T_NUM ? "f64" : r->name);
+        // Bounds apply to a float before it is rounded.
+        bool wide = t->num.repr == NUM_F32 && num_checked(t);
+        Str  out  = lv;
+        if (wide) lv = S("real");
+        sb_fmt(d->b, "%s%s%S = %s%S_%s;\n", ind, wide ? "double " : "", lv,
+               t->num.repr == NUM_F32 && !wide ? "(float)" : "", d->fn, r->call);
 
         bool lo = t->num.has_min && t->num.min > r->min;
         bool hi = t->num.has_max && t->num.max < r->max;
@@ -161,6 +170,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
                 sb_fmt(&c, "%s%S != %f", i ? " && " : "", lv, t->num.allowed[i]);
             check(d, ind, sb_done(&c, d->a), S("d->p"), "ENUM");
         }
+        if (wide) sb_fmt(d->b, "%s%S = (float)real;\n", ind, out);
         return;
     }
     case T_STR: {
@@ -1325,6 +1335,8 @@ static bool has_locals(const D *d, const Type *t)
         return !t->exact;
     case T_STRUCT:
         return t->st.n || d->choosers;
+    case T_NUM:
+        return t->num.repr == NUM_F32 && num_checked(t);
     default:
         return false;
     }
@@ -1348,9 +1360,8 @@ static void decode_pinned(D *d, TypeId id, const char *ind)
     switch (t->kind) {
     case T_INT:
     case T_NUM: {
-        bool is_u = num_is_unsigned(t->num.repr);
-        sb_fmt(d->b, "if (%S_%s(d) != %f) {\n%s%S_FAIL(d->p, %S_ERR_RANGE);\n",
-               d->fn, t->kind == T_NUM ? "f64" : is_u ? "u64" : "i64",
+        sb_fmt(d->b, "if (%S_%s != %f) {\n%s%S_FAIL(d->p, %S_ERR_RANGE);\n",
+               d->fn, num_reader[t->num.repr].call,
                t->num.n_allowed ? t->num.allowed[0] : t->num.min, in, d->mac,
                d->screaming);
         break;

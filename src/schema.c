@@ -151,6 +151,16 @@ static void explain(Sb *b, Where w, enum JsErr err)
 
     case JS_ERR_RANGE:
         named(b, w.key);
+        if (str_eq(w.key, S("multipleOf")) && strtod(w.token.p, nullptr) <= 0) {
+            sb_cstr(b, "must be above 0");
+            return;
+        }
+        if (str_eq(w.key, S("multipleOf")) || str_eq(w.key, S("minimum")) ||
+            str_eq(w.key, S("maximum")) || str_eq(w.key, S("exclusiveMinimum")) ||
+            str_eq(w.key, S("exclusiveMaximum"))) {
+            sb_cstr(b, "outside what a double can hold");
+            return;
+        }
         if (w.found == '[')      sb_str(b, empty_array(w.key));
         else if (w.found == '-') sb_cstr(b, "must not be negative");
         else if (str_eq(w.token, S("0"))) sb_cstr(b, "must be at least 1");
@@ -496,11 +506,7 @@ static double const_num(struct Raw raw, bool *is_int)
 static NumRepr num_repr_of(const struct JsObject *o, bool is_integer)
 {
     Str f = str_of(o->format);
-    if (str_eq(f, S("float")))     return NUM_F32;
-    if (str_eq(f, S("double")))    return NUM_F64;
-    // Represent epoch timestamps as integers.
-    if (str_eq(f, S("unix-time"))) return NUM_I64;
-    if (!is_integer) return NUM_F64;
+    if (!is_integer) return str_eq(f, S("float")) ? NUM_F32 : NUM_F64;
     if (str_eq(f, S("int8")))      return NUM_I8;
     if (str_eq(f, S("int16")))     return NUM_I16;
     if (str_eq(f, S("int32")))     return NUM_I32;

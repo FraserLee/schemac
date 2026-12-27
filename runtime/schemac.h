@@ -89,9 +89,10 @@ SCHEMAC__API uint16_t schemac__u16(struct Schemac__Dec *d);
 //#opt schemac__u32
 SCHEMAC__API uint32_t schemac__u32(struct Schemac__Dec *d);
 //#end
-//#opt schemac__f64
-SCHEMAC__API double schemac__f64(struct Schemac__Dec *d);
+//#opt schemac__real
+SCHEMAC__API double schemac__real(struct Schemac__Dec *d, int bits);
 //#end
+
 //#opt schemac__bool
 SCHEMAC__API int schemac__bool(struct Schemac__Dec *d);
 //#end
@@ -224,9 +225,10 @@ SCHEMAC__API void schemac__enc_u64(struct Schemac__Enc *e, uint64_t v);
 //#opt schemac__enc_i64
 SCHEMAC__API void schemac__enc_i64(struct Schemac__Enc *e, int64_t v);
 //#end
-//#opt schemac__enc_f64
-SCHEMAC__API void schemac__enc_f64(struct Schemac__Enc *e, double v);
+//#opt schemac__enc_real
+SCHEMAC__API void schemac__enc_real(struct Schemac__Enc *e, double v, int bits);
 //#end
+
 //#opt schemac__enc_bytes
 SCHEMAC__API void schemac__enc_bytes(
     struct Schemac__Enc *e, struct Bytes b

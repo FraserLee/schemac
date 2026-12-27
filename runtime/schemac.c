@@ -422,7 +422,7 @@ SCHEMAC__API uint32_t schemac__u32(struct Schemac__Dec *d) {
 }
 //#end
 
-//#opt schemac__f64
+//#opt schemac__real
 // Exact powers of ten for single-rounding conversion.
 static const double schemac__pow10_exact[] = {
     1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
@@ -430,8 +430,9 @@ static const double schemac__pow10_exact[] = {
 };
 
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding.
-SCHEMAC__API double schemac__f64(struct Schemac__Dec *d) {
+// Other values may differ by a few ulp due to repeated rounding. A number must fit
+// a double, or a float for 32 bits, but is not rounded to one. 0 admits infinities.
+SCHEMAC__API double schemac__real(struct Schemac__Dec *d, int bits) {
     enum { SCHEMAC__POW10_EXACT_MAX = 22, SCHEMAC__MANTISSA_EXACT_DIGITS = 19 };
 
     schemac__ws(d);
@@ -488,6 +489,8 @@ SCHEMAC__API double schemac__f64(struct Schemac__Dec *d) {
         v = step > 0 ? v * schemac__pow10_exact[step] : v / schemac__pow10_exact[-step];
         exp -= step;
     }
+    double max = bits == 32 ? 0x1.fffffefffffffp127 : DBL_MAX; // rounds to FLT_MAX
+    if (SCHEMAC_VALIDATE && bits && v > max) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
     return neg ? -v : v;
 }
 //#end
@@ -1306,16 +1309,17 @@ SCHEMAC__API void schemac__enc_i64(struct Schemac__Enc *e, int64_t v) {
 }
 //#end
 
-//#opt schemac__enc_f64
-// The shortest of 15, 16 or 17 significant digits that reads back exactly.
-SCHEMAC__API void schemac__enc_f64(struct Schemac__Enc *e, double v) {
+//#opt schemac__enc_real
+// The shortest text that reads back as the same double, or float for 32 bits.
+SCHEMAC__API void schemac__enc_real(struct Schemac__Enc *e, double v, int bits) {
     if (!(v >= -DBL_MAX && v <= DBL_MAX))
         SCHEMAC__ENC_FAIL("an infinity or a NaN", SCHEMAC_ERR_RANGE);
     char buf[32];
     int  n = 0;
-    for (int digits = 15; digits <= 17; digits++) {
+    for (int digits = bits == 32 ? 6 : 15; digits <= 17; digits++) {
         n = snprintf(buf, sizeof buf, "%.*g", digits, v);
-        if (strtod(buf, NULL) == v) break;
+        double back = strtod(buf, NULL);
+        if (bits == 32 ? (float)back == (float)v : back == v) break;
     }
     // JSON requires a decimal point even in locales that use a comma.
     for (int i = 0; i < n; i++) if (buf[i] == ',') buf[i] = '.';
@@ -1607,7 +1611,7 @@ SCHEMAC__API double schemac__val_f64(const char *p, const char *end) {
     struct Schemac__Dec d = {};
     d.p   = (char *)p;
     d.end = (char *)end;
-    return schemac__f64(&d);
+    return schemac__real(&d, 0);
 }
 //#end
 

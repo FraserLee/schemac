@@ -176,11 +176,7 @@ static void emit_num(V *v, TypeId id)
 
     sb_fmt(v->b, "    const char *q = %S_val_num_end(p, end);\n", v->fn);
     sb_cstr(v->b, "    if (!q) return NULL;\n");
-    if (needs_value(t)) {
-        Sb b = sb_new(v->a);
-        sb_fmt(&b, "%S_val_f64(p, q)", v->fn);
-        emit_value(v, id, sb_done(&b, v->a));
-    }
+    if (needs_value(t)) sb_fmt(v->b, "    double n = %S_val_f64(p, q);\n", v->fn);
     emit_bounds(v, t);
     sb_cstr(v->b, "    return q;\n");
 }
