@@ -389,10 +389,12 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
     Str   p    = schemac_deref(lv);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
-    // Without validation, only the tail and a short prefix need the count.
+    // Without validation, only the tail and a short prefix need the count, and a
+    // recursive tuple the scan's limit on depth.
     bool rest = t->tup.rest != NO_TYPE, brief = schemac_short(t);
     if (brief) sb_fmt(d->b, "%smemset(%S, 0, sizeof *%S);\n", ind, p, p);
-    sb_fmt(d->b, rest || brief ? "%suint32_t n = %S_count(d);\n"
+    sb_fmt(d->b, rest || brief || t->in_cycle
+                               ? "%suint32_t n = %S_count(d);\n"
                                : "%suint32_t n = SCHEMAC_VALIDATE ? %S_count(d) : 0;\n",
            ind, d->fn);
     int64_t lo = t->tup.min_items == t->tup.n ? 0 : t->tup.min_items;
@@ -712,6 +714,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // The input's member count bounds every bag.
     for (int32_t i = 0; i < t->st.n_routes; i++) bag_new(d, m, t->st.routes[i].cname, ind);
     if (t->st.extra != NO_TYPE) bag_new(d, m, S("extra"), ind);
+    // A chain of objects recurses as deep as its input goes, unless something
+    // here has scanned it.
+    if (t->in_cycle && !t->st.keep_raw && !t->st.n_routes && t->st.extra == NO_TYPE &&
+        !d->choosers)
+        sb_fmt(d->b, "%s%S_count(d); // no deeper than SCHEMAC_MAX_DEPTH\n", ind, d->fn);
     if (t->st.n)
         sb_fmt(d->b, "%suint64_t seen[%d] = {0};\n", ind, seen_words);
     Str    *dep_names   = NULL;

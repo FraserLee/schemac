@@ -537,7 +537,15 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
             emit_routed(&n, id);
         sb_fmt(b, "static void %S(struct Schemac__Enc *e, "
                   "const struct %S *v)\n{\n", enc_fn(&n, id), t->name);
+        // The decoder bounds how deep a recursive value nests, a caller need not. A
+        // union opens nothing itself.
+        bool nests = t->in_cycle && t->kind != T_UNION;
+        if (nests)
+            sb_fmt(b, "    if (++e->nest > SCHEMAC_MAX_DEPTH)\n"
+                      "        %S_ENC_FAIL(\"%Q\", %S_ERR_DEPTH);\n",
+                   n.mac, schemac_bare(ir, t->name), n.screaming);
         encode_body(&n, id, S("(*v)"), "    ");
+        if (nests) sb_cstr(b, "    e->nest--;\n");
         sb_cstr(b, "}\n\n");
     }
 

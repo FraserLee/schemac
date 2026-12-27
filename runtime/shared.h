@@ -98,6 +98,7 @@ static inline bool schemac__spells(const char *p, const char *name, size_t n) {
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
+    int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];

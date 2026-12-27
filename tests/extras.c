@@ -32,7 +32,7 @@ void schemac_ex_enc_fail_hook(const char *what, enum ExErr err)
 }
 
 static char perm_mem[1 << 20], scratch_mem[1 << 20];
-static char buf[4096], out[4096];
+static char buf[8192], out[8192];
 
 #define LOAD(text)                                                             \
     struct Arena perm = arena(perm_mem, sizeof perm_mem);                      \
@@ -1064,8 +1064,48 @@ static void test_composition(void)
     }
 }
 
+// `mid`, inside `depth` of what `open` and `close` make.
+static size_t nested(const char *open, const char *mid, const char *close, int depth)
+{
+    char *w = buf;
+    for (int i = 0; i < depth; i++) w = stpcpy(w, open);
+    w = stpcpy(w, mid);
+    for (int i = 0; i < depth; i++) w = stpcpy(w, close);
+    return (size_t)(w - buf);
+}
+
+static void test_recursion_is_bounded(void)
+{
+    struct Arena perm = arena(perm_mem, sizeof perm_mem);
+    struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
+
+    size_t len = nested("{\"next\":", "{}", "}", SCHEMAC_MAX_DEPTH - 1);
+    struct ExChain chain = {0};
+    ex_decode_chain(buf, len, &perm, &scratch, &chain);
+    CHECK(ex_encode_chain(&chain, out, sizeof out) == len);
+
+    len = nested("{\"next\":", "{}", "}", SCHEMAC_MAX_DEPTH);
+    REJECTS(ex_decode_chain(buf, len, &perm, &scratch, &chain));
+    CHECK(last_err == EX_ERR_DEPTH);
+
+    len = nested("[", "null", "]", SCHEMAC_MAX_DEPTH);
+    struct ExNest nest = {0};
+    ex_decode_nest(buf, len, &perm, &scratch, &nest);
+    CHECK(ex_encode_nest(&nest, out, sizeof out) == len);
+
+    len = nested("[", "null", "]", SCHEMAC_MAX_DEPTH + 1);
+    REJECTS(ex_decode_nest(buf, len, &perm, &scratch, &nest));
+    CHECK(last_err == EX_ERR_DEPTH);
+
+    // A caller can build what no document decodes to.
+    struct ExChain loop = {.next = &loop};
+    REJECTS(ex_encode_chain(&loop, out, sizeof out));
+    CHECK(last_err == EX_ERR_DEPTH && strcmp(last_what, "Chain") == 0);
+}
+
 int main(void)
 {
+    test_recursion_is_bounded();
     test_pinned_members();
     test_tag_only_branch();
     test_null_everywhere();
