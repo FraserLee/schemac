@@ -1,6 +1,5 @@
 {
     "$id": "https://example.com/monster",
-    "title": "Monster",
     "description": "Shared stats, and a species told apart by its kind.",
     "type": "object",
     "properties": {
