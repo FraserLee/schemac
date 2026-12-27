@@ -5,7 +5,7 @@ code requires <stdint.h>, <stddef.h> and <string.h>.
 
 ```sh
 make
-./build/schemac schemas/mcp/schema.json
+./build/schemac schemas/mcp/draft/schema.json
 ```
 
 `schemac -h` lists the options; schemac.1 describes them (`man ./schemac.1`).

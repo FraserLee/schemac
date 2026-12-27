@@ -4,8 +4,8 @@
 #define MCP_IMPLEMENTATION
 #include "mcp.h"
 
-#define MCP6_IMPLEMENTATION
-#include "mcp6.h"
+#define MCP20250618_IMPLEMENTATION
+#include "mcp20250618.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -25,8 +25,9 @@ int main(void)
         "\"clientInfo\":{\"name\":\"probe\",\"version\":\"1.0\"}}}";
     memcpy(buf, init, sizeof init);
 
-    struct Mcp6InitializeRequest req = {0};
-    mcp6_decode_initialize_request(buf, sizeof init - 1, &perm, &scratch, &req);
+    struct Mcp20250618InitializeRequest req = {0};
+    mcp20250618_decode_initialize_request(buf, sizeof init - 1, &perm, &scratch,
+                                          &req);
 
     CHECK(strcmp(req.params.protocolVersion, "2025-06-18") == 0);
     CHECK(strcmp(req.params.clientInfo.name, "probe") == 0);

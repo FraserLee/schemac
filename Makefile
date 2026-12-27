@@ -99,14 +99,14 @@ cases: build/schemac
 	@$(RUNCASES)
 
 # Compile generated headers and decode protocol messages.
-build/mcp.h: build/schemac schemas/mcp/schema.json
-	./build/schemac -p Mcp -o build schemas/mcp/schema.json
+build/mcp.h: build/schemac schemas/mcp/draft/schema.json
+	./build/schemac -p Mcp -o build schemas/mcp/draft/schema.json
 
 # The draft-07 MCP schema exercises definitions and older vocabulary.
-build/mcp6.h: build/schemac schemas/mcp/2025-06-18/schema.json
-	./build/schemac -p Mcp6 -o build schemas/mcp/2025-06-18/schema.json
+build/mcp20250618.h: build/schemac schemas/mcp/2025-06-18/schema.json
+	./build/schemac -p Mcp20250618 -o build schemas/mcp/2025-06-18/schema.json
 
-build/mcp_two_versions: tests/mcp_two_versions.c build/mcp.h build/mcp6.h
+build/mcp_two_versions: tests/mcp_two_versions.c build/mcp.h build/mcp20250618.h
 	$(TESTCC) -Ibuild -o $@ $<
 
 # The measured document is included with #embed.
