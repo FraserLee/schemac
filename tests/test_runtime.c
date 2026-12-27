@@ -469,8 +469,8 @@ static void test_encode_floats(void)
 
 static void test_encode_refuses_an_infinity(void)
 {
-    static const char big[] = "1e400";
-    double inf = schemac__val_f64(big, big + 5);
+    WITH("1e400", d);
+    double inf = schemac__real(&d, 0);
     CHECK(inf > 1e308);
 
     char out[32];

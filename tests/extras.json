@@ -703,6 +703,127 @@
           ]
         }
       ]
+    },
+    "Spread": {
+      "type": "object",
+      "anyOf": [
+        {
+          "properties": {
+            "k": {
+              "type": "integer"
+            },
+            "c": {
+              "$ref": "#/$defs/Spread"
+            }
+          },
+          "required": [
+            "k"
+          ]
+        },
+        {
+          "properties": {
+            "q": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "q"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Guarded": {
+      "type": "object",
+      "properties": {
+        "k": {
+          "type": "integer"
+        }
+      },
+      "if": {
+        "properties": {
+          "c": {
+            "$ref": "#/$defs/Guarded"
+          }
+        },
+        "required": [
+          "c"
+        ]
+      },
+      "then": {
+        "required": [
+          "k"
+        ]
+      },
+      "unevaluatedProperties": {
+        "$ref": "#/$defs/Guarded"
+      }
+    },
+    "Doubled": {
+      "type": "object",
+      "properties": {
+        "k": {
+          "type": "integer"
+        },
+        "c": {
+          "$ref": "#/$defs/Doubled"
+        }
+      },
+      "allOf": [
+        {
+          "patternProperties": {
+            "^c$": {
+              "$ref": "#/$defs/Doubled"
+            }
+          }
+        }
+      ]
+    },
+    "Ping": {
+      "type": "object",
+      "properties": {
+        "k": {
+          "type": "integer"
+        },
+        "c": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Ping"
+            }
+          ],
+          "not": {
+            "not": {
+              "$ref": "#/$defs/Pong"
+            }
+          }
+        }
+      },
+      "required": [
+        "k"
+      ]
+    },
+    "Pong": {
+      "type": "object",
+      "properties": {
+        "k": {
+          "type": "number"
+        },
+        "c": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Pong"
+            }
+          ],
+          "not": {
+            "not": {
+              "$ref": "#/$defs/Ping"
+            }
+          }
+        }
+      },
+      "required": [
+        "k"
+      ]
     }
   }
 }

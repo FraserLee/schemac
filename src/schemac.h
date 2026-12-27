@@ -67,6 +67,7 @@ Str  sb_done (Sb *b, Arena *a); // copies, with a NUL
 // Formats: %s char*, %S Str, %d int, %l int64_t, %f double, %c char, %% percent. %Q
 // escapes Str for C string or character literals.
 void sb_fmt  (Sb *b, const char *fmt, ...);
+Str  str_fmt (Arena *a, const char *fmt, ...);
 
 // --- files -------------------------------------------------------------------
 
@@ -548,6 +549,7 @@ Str  schemac_bare      (Ir *ir, Str name);  // strips the prefix
 bool schemac_has_fn    (const Type *t);     // a named composite: gets a
                                             // definition and two functions
 
-Str  schemac_validator (Arena *a, Str fn, TypeId id);
+// Predicates on the value at a decoder's cursor, collected as decoders ask for them.
+typedef struct Checks Checks;
 
 #endif

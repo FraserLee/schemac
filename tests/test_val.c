@@ -28,7 +28,7 @@ int choose_either(const char *span, unsigned n)
 
 struct ValCase {
     const char *name;
-    bool      (*val)(const char *p, uint32_t n, struct Arena *s);
+    bool      (*val)(char *buf, size_t n);
     void      (*dec)(char *buf, size_t n);
 };
 
@@ -80,23 +80,18 @@ static bool decodes(const struct ValCase *c, const char *json, size_t n)
     return ok;
 }
 
-// Validation must restore scratch space and leave the input intact.
-static char val_borrow[1 << 16];
-
+// Validation must leave the input intact.
 static bool validates(const struct ValCase *c, const char *json, size_t n)
 {
     memcpy(seen, json, n);
-    struct Arena s  = arena(val_borrow, sizeof val_borrow);
-    bool         ok = c->val(seen, (uint32_t)n, &s);
+    volatile bool ok = false;
+    trapped = 1;
+    if (setjmp(trap) == 0) ok = c->val(seen, n);
+    trapped = 0;
     if (memcmp(seen, json, n) != 0) {
         failures++;
-        fprintf(stderr, "\n  %s: validating wrote to the span: %.*s",
+        fprintf(stderr, "\n  %s: validating wrote to the input: %.*s",
                 c->name, (int)n, json);
-    }
-    if (s.beg != val_borrow) {
-        failures++;
-        fprintf(stderr, "\n  %s: validating kept %d bytes of scratch: %.*s",
-                c->name, (int)(s.beg - val_borrow), (int)n, json);
     }
     return ok;
 }
@@ -141,7 +136,7 @@ static void expect(const char *type, const char *json, bool want, bool decoded)
     }
 }
 
-// The decoder selects one branch, compares raw tags, and holds a number to its type.
+// The decoder rejects duplicate members, tries one branch and holds a number to its type.
 static const struct { const char *type, *json; } wider[] = {
     {"VtScalars", "{\"count\":1e19}"},
     {"VtScalars", "{\"count\":1e999999999}"},
@@ -157,7 +152,9 @@ static const struct { const char *type, *json; } wider[] = {
     {"VtScalars", "{\"huge\":18446744073709551616}"},
     {"VtScalars", "{\"ratio\":1e309}"},
     {"VtScalars", "{\"single\":1e39}"},
-    {"VtTagged", "{\"kind\":\"te\\u0078t\",\"text\":\"x\"}"},
+    {"VtScalars", "{\"flag\":true,\"flag\":false}"},
+    {"VtClosed", "{\"a\":\"x\",\"a\":\"y\"}"},
+    {"VtRouted", "{\"id\":\"a\",\"id\":\"b\"}"},
     {"MvPrimitiveSchemaDefinition", "{\"type\":\"string\"}"},
     {"MvPrimitiveSchemaDefinition", "{\"type\":\"number\"}"},
     {"MvPrimitiveSchemaDefinition", "{\"type\":\"boolean\"}"},
@@ -167,6 +164,7 @@ static const struct { const char *type, *json; } wider[] = {
 };
 
 static const struct { const char *type, *json; } corpus[] = {
+    {"VtTagged", "{\"kind\":\"te\\u0078t\",\"text\":\"x\"}"},
     {"VtScalars", "{}"},
     {"VtScalars", "  {  }  "},
     {"VtScalars", "{"},
@@ -185,7 +183,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtScalars", "{\"flag\":true} "},
     {"VtScalars", "{\"flag\":true} x"},
     {"VtScalars", "{\"flag\":true}{}"},
-    {"VtScalars", "{\"flag\":true,\"flag\":false}"},
     {"VtScalars", "{\"flag\":true,\"unknown\":[1,{\"a\":null}]}"},
     {"VtScalars", "{\"unknown\":[1,}"},
 
@@ -297,7 +294,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtClosed", "{\"a\":\"x\",\"c\":1}"},
     {"VtClosed", "{\"b\":1}"},
     {"VtClosed", "{\"a\":1}"},
-    {"VtClosed", "{\"a\":\"x\",\"a\":\"y\"}"},
     {"VtExtras", "{\"name\":\"x\"}"},
     {"VtExtras", "{\"name\":\"x\",\"n\":1}"},
     {"VtExtras", "{\"name\":\"x\",\"n\":\"1\"}"},
@@ -460,7 +456,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtRouted", "{}"},
     {"VtRouted", "{\"id\":\"a\"}"},
     {"VtRouted", "{\"id\":1}"},
-    {"VtRouted", "{\"id\":\"a\",\"id\":\"b\"}"},
     {"VtRouted", "{\"x-a\":\"s\"}"},
     {"VtRouted", "{\"x-a\":1}"},
     {"VtRouted", "{\"x-\":\"\"}"},

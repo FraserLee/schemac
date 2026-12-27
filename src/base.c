@@ -226,10 +226,8 @@ static void sb_escaped(Sb *b, Str s)
     }
 }
 
-void sb_fmt(Sb *b, const char *fmt, ...)
+static void sb_vfmt(Sb *b, const char *fmt, va_list ap)
 {
-    va_list ap;
-    va_start(ap, fmt);
     for (const char *p = fmt; *p; p++) {
         if (*p != '%') { sb_ch(b, *p); continue; }
         switch (*++p) {
@@ -244,7 +242,24 @@ void sb_fmt(Sb *b, const char *fmt, ...)
         default:  die("sb_fmt: bad verb %%%c", *p);
         }
     }
+}
+
+void sb_fmt(Sb *b, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    sb_vfmt(b, fmt, ap);
     va_end(ap);
+}
+
+Str str_fmt(Arena *a, const char *fmt, ...)
+{
+    Sb      b = sb_new(a);
+    va_list ap;
+    va_start(ap, fmt);
+    sb_vfmt(&b, fmt, ap);
+    va_end(ap);
+    return sb_done(&b, a);
 }
 
 Str sb_done(Sb *b, Arena *a)

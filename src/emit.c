@@ -891,45 +891,6 @@ static bool schemac_held(Ir *ir, Arena *a, const Type *t, int32_t route)
     return false;
 }
 
-// Mark types needed for assertions and overlapping patterns. Return NULL if
-// none.
-static bool *schemac_validated(Ir *ir, Arena *a)
-{
-    bool *want = ir->validate;
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        const Type *t = &ir->types[id];
-        if (t->kind == T_RAW && schemac_raw_checked(t)) {
-            if (!want) want = New(a, bool, ir->n);
-            want[id] = true;
-        }
-        for (int32_t i = 0; i < t->n_asserts; i++) {
-            if (!want) want = New(a, bool, ir->n);
-            want[t->asserts[i].on]    = true;
-            want[t->asserts[i].then]  = true;
-            want[t->asserts[i].else_] = true;
-        }
-        for (int32_t i = 0; t->kind == T_UNION && i < t->un.n; i++)
-            for (int32_t j = 0; j < t->un.n; j++) {
-                if (!ir_rivals(ir, t, i, j)) continue;
-                if (!want) want = New(a, bool, ir->n);
-                want[t->un.variants[j].type] = true;
-            }
-        if (t->kind != T_STRUCT) continue;
-        for (int32_t i = 0; i < t->st.n; i++) {
-            const Field *f = &t->st.fields[i];
-            if (!f->discard || ir_accepts_any(ir, f->type)) continue;
-            if (!want) want = New(a, bool, ir->n);
-            want[f->type] = true;
-        }
-        for (int32_t i = 0; i < t->st.n_routes; i++) {
-            if (!schemac_held(ir, a, t, i)) continue;
-            if (!want) want = New(a, bool, ir->n);
-            want[t->st.routes[i].type] = true;
-        }
-    }
-    return want;
-}
-
 static Str schemac_matcher(Patterns ps, Str pattern)
 {
     int32_t i = 0;
@@ -940,908 +901,694 @@ static Str schemac_matcher(Patterns ps, Str pattern)
 
 // --- validating --------------------------------------------------------------
 //
-// Span validators return the end of the value or NULL. They leave input intact
-// so other branches can retry. Forward declarations allow recursive types.
+// Predicates on the value at a decoder's cursor. Short ones are expressions. The others
+// are functions, written when something first asks for them.
+
+typedef enum { ATOM, COMPARE, BOTH, EITHER } Op; // what an expression needs () against
 
 typedef struct {
+    Str s;
+    Op  op;
+} Test;
+
+typedef enum : uint8_t { NEW, OPENED, INLINE, CALLED } State;
+
+typedef struct {
+    State state;
+    bool  loops;   // asked for while open
+    bool  written; // INLINE, but some caller needs a pointer to it
+    Test  test;    // INLINE
+    Str   fn;
+} Known;
+
+struct Checks {
     Ir      *ir;
     Arena   *a;
-    Sb      *b;
-    Patterns rx; // the matchers the decoders emit, shared by name
-    Str      fn;
-    bool    *seen;  // by TypeId
-    TypeId  *order; // reached, in the order bodies are emitted
-    int32_t  n;
-} V;
+    Sb       b;
+    Patterns rx;
+    Names    nm;
+    Known   *of; // by TypeId
+    TypeId  *loops;
+    int32_t  n_loops;
+};
 
-// --- validating: helpers -----------------------------------------------------
+enum { WRAP = 92, LONG = 72 }; // where to break lines, and an expression to name
 
-// Format masks as hexadecimal to avoid signed decimal output.
-static Str val_hex64(V *v, uint64_t x)
+static Test fits(Checks *c, TypeId id);
+
+// --- validating: expressions -------------------------------------------------
+
+static Test yes(void) { return (Test){S("true"), ATOM}; }
+static Test no(void)  { return (Test){S("false"), ATOM}; }
+
+static bool is_yes(Test t) { return str_eq(t.s, S("true")); }
+static bool is_no(Test t)  { return str_eq(t.s, S("false")); }
+
+#define TEST(c, op, ...) ((Test){str_fmt((c)->a, __VA_ARGS__), op})
+
+static Str within(Checks *c, Test t, Op outer)
 {
-    Sb b = sb_new(v->a);
+    return t.op >= BOTH && t.op != outer ? str_fmt(c->a, "(%S)", t.s) : t.s;
+}
+
+static Test both(Checks *c, Test a, Test b)
+{
+    if (is_no(a) || is_no(b)) return no();
+    if (is_yes(a)) return b;
+    if (is_yes(b)) return a;
+    return TEST(c, BOTH, "%S && %S", within(c, a, BOTH), within(c, b, BOTH));
+}
+
+static Test either(Checks *c, Test a, Test b)
+{
+    if (is_yes(a) || is_yes(b)) return yes();
+    if (is_no(a)) return b;
+    if (is_no(b)) return a;
+    return TEST(c, EITHER, "%S || %S", within(c, a, EITHER), within(c, b, EITHER));
+}
+
+static Test negate(Checks *c, Test t)
+{
+    if (is_yes(t)) return no();
+    if (is_no(t)) return yes();
+    return TEST(c, ATOM, t.op == ATOM ? "!%S" : "!(%S)", t.s);
+}
+
+// Break a long expression before the operators nothing encloses.
+static Str wrap(Checks *c, Str s, ptrdiff_t col, const char *ind)
+{
+    if (col + s.n <= WRAP) return s;
+    Sb        b      = sb_new(c->a);
+    int32_t   depth  = 0;
+    ptrdiff_t from   = 0, cut = 0;
+    bool      quoted = false;
+    for (ptrdiff_t i = 0; i <= s.n; i++) {
+        bool op = !depth && !quoted && i + 2 < s.n && s.p[i] == ' ' &&
+                  s.p[i + 1] == s.p[i + 2] && (s.p[i + 1] == '&' || s.p[i + 1] == '|');
+        if (op || i == s.n) {
+            if (cut > from && col + i - from > WRAP) {
+                sb_fmt(&b, "%S\n%s   ", (Str){s.p + from, cut - from}, ind);
+                from = cut;
+                col  = (ptrdiff_t)strlen(ind) + 3;
+            }
+            cut = i;
+        }
+        if (i == s.n) break;
+        char ch = s.p[i];
+        if (quoted && ch == '\\') i++;
+        else if (ch == '"')       quoted = !quoted;
+        else if (quoted)          continue;
+        else if (ch == '\'')      i += s.p[i + 1] == '\\' ? 3 : 2;
+        else                      depth += (ch == '(') - (ch == ')');
+    }
+    sb_str(&b, (Str){s.p + from, s.n - from});
+    return sb_done(&b, c->a);
+}
+
+static Str hex(Checks *c, uint64_t v)
+{
+    char    text[16];
+    int32_t n = 0;
+    do text[n++] = "0123456789abcdef"[v & 15]; while (v >>= 4);
+    Sb b = sb_new(c->a);
     sb_cstr(&b, "0x");
-    for (int32_t shift = 60; shift >= 0; shift -= 4) {
-        uint64_t nibble = (x >> shift) & 15;
-        if (!nibble && shift && b.len == 2) continue; // no leading zeroes
-        sb_ch(&b, "0123456789abcdef"[nibble]);
-    }
-    return sb_done(&b, v->a);
+    while (n) sb_ch(&b, text[--n]);
+    return sb_done(&b, c->a);
 }
 
-static Str schemac_span_fn(Arena *a, Str fn, TypeId id)
+// --- validating: functions ---------------------------------------------------
+
+static Str name_of(Checks *c, const char *what, TypeId id)
 {
-    Sb b = sb_new(a);
-    sb_fmt(&b, "%S_span_%d", fn, (int)id);
-    return sb_done(&b, a);
+    Str name = ir_at(c->ir, id)->name;
+    return name.n ? str_fmt(c->a, "%S_%s_%S", c->nm.fn, what, schemac_bare(c->ir, name))
+                  : str_fmt(c->a, "%S_%s%d", c->nm.fn, what, (int)id);
 }
 
-static Str fn_of(V *v, TypeId id) { return schemac_span_fn(v->a, v->fn, id); }
-
-static Str shape_of(V *v, TypeId id)
+static void define(Checks *c, Str fn, Str body, Test t)
 {
-    Sb b = sb_new(v->a);
-    sb_fmt(&b, "%S_shape_%d", v->fn, (int)id);
-    return sb_done(&b, v->a);
-}
-
-Str schemac_validator(Arena *a, Str fn, TypeId id)
-{
-    Sb b = sb_new(a);
-    sb_fmt(&b, "%S_valid_%d", fn, (int)id);
-    return sb_done(&b, a);
-}
-
-// Declare reachable types before emitting bodies.
-static void reach(V *v, TypeId id)
-{
-    if (id == NO_TYPE || v->seen[id]) return;
-    v->seen[id]       = true;
-    v->order[v->n++] = id;
-
-    Type *t = ir_at(v->ir, id);
-    for (int32_t i = 0; i < t->n_asserts; i++) {
-        Assert *a = &t->asserts[i];
-        reach(v, a->on);
-        reach(v, a->then);
-        reach(v, a->else_);
-        for (int32_t c = 0; c < a->n_conds; c++) reach(v, a->conds[c]);
-        for (int32_t e = 0; e < a->n_evals; e++)
-            if (a->evals[e].kind == E_CONTAINS) reach(v, a->evals[e].on);
-    }
-    switch (t->kind) {
-    case T_STRUCT:
-        for (int32_t i = 0; i < t->st.n; i++) reach(v, t->st.fields[i].type);
-        for (int32_t i = 0; i < t->st.n_routes; i++) reach(v, t->st.routes[i].type);
-        reach(v, t->st.extra);
-        return;
-    case T_UNION:
-        for (int32_t i = 0; i < t->un.n; i++) reach(v, t->un.variants[i].type);
-        return;
-    case T_TUPLE:
-        for (int32_t i = 0; i < t->tup.n; i++) reach(v, t->tup.fields[i].type);
-        reach(v, t->tup.rest);
-        return;
-    case T_ARRAY: reach(v, t->arr.elem); return;
-    case T_MAP:   reach(v, t->map.val);  return;
-    case T_RAW:
-        for (int32_t k = 0; k < N_KINDS; k++) reach(v, t->raw.as[k]);
-        return;
-    default:      return;
-    }
+    sb_fmt(&c->b, "static bool %S(struct Schemac__Dec *d)\n{\n%S    return %S;\n}\n\n",
+           fn, body, wrap(c, t.s, 11, "    "));
 }
 
 // --- validating: scalars -----------------------------------------------------
 
-// Keep numeric checks in sync with the decoder.
-static void emit_bounds(V *v, const Type *t)
+// Whether the value is of one of the kinds, given as TOK_ bits.
+static Test opens(Checks *c, unsigned kinds)
 {
-    Sb  c   = sb_new(v->a);
-    int any = 0;
-    if (t->num.has_min && t->num.has_max && t->num.min == t->num.max) {
-        sb_fmt(&c, "n != %f", t->num.min);
-        any++;
-    } else {
-        if (t->num.has_min) {
-            sb_fmt(&c, "n < %f", t->num.min);
-            any++;
+    static const char *const by[N_KINDS] = {
+        [K_OBJ] = "{",           [K_ARR]  = "[",  [K_STR]  = "\\\"",
+        [K_NUM] = "-0123456789", [K_BOOL] = "tf", [K_NULL] = "n",
+    };
+    if ((kinds & TOK_ANY) == TOK_ANY) return yes();
+    if (kinds == TOK_BOOL) return (Test){S("*d->p == 't' || *d->p == 'f'"), EITHER};
+    Sb      b = sb_new(c->a);
+    int32_t n = 0;
+    for (int32_t k = 0; k < N_KINDS; k++) {
+        if (!(kinds & (1u << k))) continue;
+        sb_cstr(&b, by[k]);
+        n += k == K_NUM || k == K_BOOL ? 2 : 1;
+    }
+    Str set = sb_done(&b, c->a);
+    if (!n) return no();
+    if (n > 1) return TEST(c, COMPARE, "strchr(\"%S\", *d->p) != NULL", set);
+    return TEST(c, COMPARE, "*d->p == '%s'", kinds == TOK_STR ? "\"" : set.p);
+}
+
+static Test same(Checks *c, const char *what, Str s)
+{
+    return TEST(c, ATOM, "%S_same(d, %s, \"%Q\", %d)", c->nm.fn, what, s, (int)s.n);
+}
+
+static Test equals(Checks *c, Str json)
+{
+    return TEST(c, ATOM, "%S_is_json(d, \"%Q\", %d)", c->nm.fn, json, (int)json.n);
+}
+
+static Test number(Checks *c, const char *op, double v)
+{
+    return TEST(c, COMPARE, "%S_peek_f64(d) %s %f", c->nm.fn, op, v);
+}
+
+static Test whole(Checks *c, Wide lo, Wide hi)
+{
+    uint64_t below = lo < 0 && -lo <= UINT64_MAX ? (uint64_t)-lo : 0;
+    uint64_t above = hi > 0 && hi <= UINT64_MAX ? (uint64_t)hi : 0;
+    return TEST(c, ATOM, "%S_is_whole(d, %S, %S, %d)", c->nm.fn, hex(c, below), hex(c, above),
+                (-lo > UINT64_MAX) + 2 * (hi > UINT64_MAX));
+}
+
+// is_whole takes bounds either side of 0, and of 64 bits.
+static Test fits_int(Checks *c, const Type *t)
+{
+    Wide lo = t->num.lo, hi = t->num.hi;
+    if (lo > hi) return no();
+    Test all = whole(c, lo, hi);
+    if (lo > UINT64_MAX || (-lo > UINT64_MAX && lo > -WIDE_MAX))
+        all = both(c, all, number(c, ">=", (double)lo));
+    else if (lo > 0)
+        all = both(c, all, negate(c, whole(c, 0, lo - 1)));
+    if (-hi > UINT64_MAX || (hi > UINT64_MAX && hi < WIDE_MAX))
+        all = both(c, all, number(c, "<=", (double)hi));
+    else if (hi < 0)
+        all = both(c, all, negate(c, whole(c, hi + 1, 0)));
+    if (!t->num.n_allowed) return all;
+    Test any = no();
+    for (int32_t i = 0; i < t->num.n_ints; i++) {
+        Sb b = sb_new(c->a);
+        schemac_digits(&b, t->num.ints[i]);
+        any = either(c, any, equals(c, sb_done(&b, c->a)));
+    }
+    return lo == -WIDE_MAX && hi == WIDE_MAX ? any : both(c, all, any);
+}
+
+static Test fits_number(Checks *c, const Type *t)
+{
+    Test all = t->kind == T_INT ? fits_int(c, t) : opens(c, TOK_NUM);
+    if (t->kind == T_NUM) {
+        if (t->num.has_min && t->num.has_max && t->num.min == t->num.max) {
+            all = both(c, all, number(c, "==", t->num.min));
+        } else {
+            if (t->num.has_min) all = both(c, all, number(c, ">=", t->num.min));
+            if (t->num.has_max) all = both(c, all, number(c, "<=", t->num.max));
         }
-        if (t->num.has_max)
-            sb_fmt(&c, "%sn > %f", any++ ? " || " : "", t->num.max);
-    }
-    if (t->num.has_emin)
-        sb_fmt(&c, "%sn <= %f", any++ ? " || " : "", t->num.emin);
-    if (t->num.has_emax)
-        sb_fmt(&c, "%sn >= %f", any++ ? " || " : "", t->num.emax);
-    if (t->num.mult)
-        sb_fmt(&c, "%s!%S_multiple_of(p, q, %l, %d)", any++ ? " || " : "",
-               v->fn, (int64_t)t->num.mult, (int)t->num.mult_exp);
-    if (any) sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
-
-    if (t->num.n_allowed) {
-        Sb e = sb_new(v->a);
-        for (int32_t i = 0; i < t->num.n_allowed; i++)
-            sb_fmt(&e, "%sn != %f", i ? " && " : "", t->num.allowed[i]);
-        sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&e, v->a));
-    }
-}
-
-static bool needs_value(const Type *t)
-{
-    return t->num.has_min || t->num.has_max || t->num.has_emin ||
-           t->num.has_emax || t->num.n_allowed;
-}
-
-// Fail an integer, mag negated where neg, that is op n: '<', '>' or '!'.
-static void cmp_int(V *v, Sb *c, char op, Wide n)
-{
-    if (c->len) sb_cstr(c, op == '!' ? " && " : " || ");
-    if (n > UINT64_MAX || -n > UINT64_MAX) {
-        sb_fmt(c, "%S_val_f64(p, q) %s %f", v->fn, op == '<' ? "<" : ">", (double)n);
-        return;
-    }
-    if (op == '!')      sb_cstr(c, n < 0 ? "(!neg || mag != " : "(neg || mag != ");
-    else if (op == '<') sb_cstr(c, n > 0 ? "(neg || mag < " : "(neg && mag > ");
-    else                sb_cstr(c, n < 0 ? "(!neg || mag < " : "(!neg && mag > ");
-    schemac_int(c, n < 0 ? -n : n);
-    sb_ch(c, ')');
-}
-
-// A format's range is the decoder's, for its type. The schema admits any integer.
-static void validate_int(V *v, TypeId id)
-{
-    Type *t  = ir_at(v->ir, id);
-    Wide  lo = t->num.lo, hi = t->num.hi;
-
-    sb_cstr(v->b, "    uint64_t mag;\n    bool     neg;\n");
-    sb_fmt(v->b, "    const char *q = %S_val_int(p, end, %s, %s, &mag, &neg);\n", v->fn,
-           -lo > UINT64_MAX && !t->num.n_allowed ? "true" : "false",
-           hi > UINT64_MAX && !t->num.n_allowed ? "true" : "false");
-    sb_cstr(v->b, "    if (!q) return NULL;\n");
-
-    Sb c = sb_new(v->a);
-    if (lo == hi) {
-        cmp_int(v, &c, '!', lo);
-    } else {
-        if (lo > -WIDE_MAX) cmp_int(v, &c, '<', lo);
-        if (hi < WIDE_MAX)  cmp_int(v, &c, '>', hi);
+        if (t->num.has_emin) all = both(c, all, number(c, ">", t->num.emin));
+        if (t->num.has_emax) all = both(c, all, number(c, "<", t->num.emax));
     }
     if (t->num.mult)
-        sb_fmt(&c, "%s!%S_multiple_of(p, q, %l, %d)", c.len ? " || " : "", v->fn,
-               (int64_t)t->num.mult, (int)t->num.mult_exp);
-    if (c.len) sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
-
-    c = sb_new(v->a);
-    for (int32_t i = 0; i < t->num.n_ints; i++) cmp_int(v, &c, '!', t->num.ints[i]);
-    if (c.len) sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
-    sb_cstr(v->b, "    return q;\n");
+        all = both(c, all, TEST(c, ATOM, "%S_is_multiple(d, %l, %d)", c->nm.fn,
+                                (int64_t)t->num.mult, (int)t->num.mult_exp));
+    if (t->kind == T_INT || !t->num.n_allowed) return all;
+    Test any = no();
+    for (int32_t i = 0; i < t->num.n_allowed; i++)
+        any = either(c, any, number(c, "==", t->num.allowed[i]));
+    return both(c, all, any);
 }
 
-static void validate_num(V *v, TypeId id)
+static Test fits_string(Checks *c, const Type *t)
 {
-    Type *t = ir_at(v->ir, id);
-
-    sb_fmt(v->b, "    const char *q = %S_val_num_end(p, end);\n", v->fn);
-    sb_cstr(v->b, "    if (!q) return NULL;\n");
-    if (needs_value(t)) sb_fmt(v->b, "    double n = %S_val_f64(p, q);\n", v->fn);
-    emit_bounds(v, t);
-    sb_cstr(v->b, "    return q;\n");
-}
-
-// Lengths are in code points, counted no further than the bound.
-static void emit_lens(V *v, const Type *t, Sb *c, int *any)
-{
+    Test all = opens(c, TOK_STR);
+    if (t->kind == T_BYTES) all = TEST(c, ATOM, "%S_is_b64(d)", c->nm.fn);
     if (t->str.min_len > 0)
-        sb_fmt(c, "%s%S_val_cps(p, q, %l) < %l", (*any)++ ? " || " : "",
-               v->fn, t->str.min_len, t->str.min_len);
+        all = both(c, all, TEST(c, COMPARE, "%S_peek_len(d) >= %l", c->nm.fn, t->str.min_len));
     if (t->str.has_max_len)
-        sb_fmt(c, "%s%S_val_cps(p, q, %l) > %l", (*any)++ ? " || " : "",
-               v->fn, t->str.max_len + 1, t->str.max_len);
+        all = both(c, all, TEST(c, COMPARE, "%S_peek_len(d) <= %l", c->nm.fn, t->str.max_len));
+    if (!t->str.pattern.n) return all;
+    return both(c, all, TEST(c, ATOM, "%S_matches(d, %S)", c->nm.fn,
+                             schemac_matcher(c->rx, t->str.pattern)));
 }
 
-static void validate_str(V *v, TypeId id)
+static Test fits_enum(Checks *c, const Type *t, Sb *body)
 {
-    Type *t   = ir_at(v->ir, id);
-    Sb    c   = sb_new(v->a);
-    int   any = 0;
-
-    sb_fmt(v->b, "    const char *q = %S_val_str_end(p, end);\n", v->fn);
-    sb_cstr(v->b, "    if (!q) return NULL;\n");
-
-    // Apply length and pattern checks to the encoded base64 text.
-    if (t->kind == T_BYTES) sb_fmt(&c, "%s!%S_val_b64(p, q)", any++ ? " || " : "", v->fn);
-    emit_lens(v, t, &c, &any);
-    if (t->str.pattern.n)
-        sb_fmt(&c, "%s!%S_val_match(p, q, %S, s)", any++ ? " || " : "", v->fn,
-               schemac_matcher(v->rx, t->str.pattern));
-    if (any) sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
-    sb_cstr(v->b, "    return q;\n");
-}
-
-static void validate_enum(V *v, TypeId id)
-{
-    Type *t = ir_at(v->ir, id);
-
-    sb_fmt(v->b, "    const char *q = %S_val_str_end(p, end);\n", v->fn);
-    sb_cstr(v->b, "    if (!q) return NULL;\n");
-    for (int32_t i = 0; i < t->en.n; i++)
-        sb_fmt(v->b, "    if (%S_val_is(p, q, \"%Q\", %d)) return q;\n",
-               v->fn, t->en.values[i], (int)t->en.values[i].n);
-    sb_cstr(v->b, "    return NULL;\n");
-}
-
-static bool kinded(const Type *t)
-{
-    bool any = t->raw.kinds;
-    for (int32_t k = 0; k < N_KINDS; k++) any |= t->raw.as[k] != NO_TYPE;
+    Test        any  = no();
+    const char *what = str_fmt(c->a, "%S_peek_str(d)", c->nm.fn).p;
+    if (t->en.n > 2) {
+        sb_fmt(body, "    const char *s = %s;\n", what);
+        what = "s";
+    }
+    for (int32_t i = 0; i < t->en.n; i++) any = either(c, any, same(c, what, t->en.values[i]));
     return any;
 }
 
-static void validate_raw(V *v, TypeId id)
+static Test fits_raw(Checks *c, const Type *t)
 {
-    Type *t = ir_at(v->ir, id);
-
-    if (kinded(t)) {
-        assert(!t->raw.n_allowed); // literals lower before kinds are considered
-        static const char *const opens[N_KINDS] = {
-            [K_OBJ]  = "case '{':",
-            [K_ARR]  = "case '[':",
-            [K_STR]  = "case '\"':",
-            [K_NUM]  = ("case '-': case '0': case '1': case '2': case '3': case '4':\n"
-                        "    case '5': case '6': case '7': case '8': case '9':"),
-            [K_BOOL] = "case 't': case 'f':",
-            [K_NULL] = "case 'n':",
-        };
-        sb_cstr(v->b, "    if (p == end) return NULL;\n    switch (*p) {\n");
-        for (int32_t k = 0; k < N_KINDS; k++) {
-            bool ok = !t->raw.kinds || t->raw.kinds & (1u << k);
-            sb_fmt(v->b, "    %s ", opens[k]);
-            if (!ok)                          sb_cstr(v->b, "return NULL;\n");
-            else if (t->raw.as[k] != NO_TYPE) sb_fmt(v->b, "return %S(p, end, depth, s);\n",
-                                                     fn_of(v, t->raw.as[k]));
-            else                              sb_cstr(v->b, "break;\n");
-        }
-        sb_cstr(v->b, "    }\n");
+    unsigned plain = t->raw.kinds ? t->raw.kinds : TOK_ANY;
+    Test     all   = no();
+    for (int32_t k = 0; k < N_KINDS; k++) {
+        if (!t->raw.as[k] || !(plain & (1u << k))) continue;
+        all = either(c, all, fits(c, t->raw.as[k]));
+        plain &= ~(1u << k);
     }
-
-    if (!t->raw.n_allowed) {
-        sb_fmt(v->b, "    return %S_val_end(p, end, depth);\n", v->fn);
-        return;
-    }
-    sb_fmt(v->b, "    const char *q = %S_val_end(p, end, depth);\n", v->fn);
-    sb_cstr(v->b, "    if (!q) return NULL;\n");
-
-    Sb c = sb_new(v->a);
+    all = either(c, opens(c, plain), all);
+    if (!t->raw.n_allowed) return all;
+    Test any = no();
     for (int32_t i = 0; i < t->raw.n_allowed; i++)
-        sb_fmt(&c, "%s!%S_json_eq(p, (uint32_t)(q - p), \"%Q\", %d)",
-               i ? " && " : "", v->fn, t->raw.allowed[i],
-               (int)t->raw.allowed[i].n);
-    sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
-    sb_cstr(v->b, "    return q;\n");
+        any = either(c, any, equals(c, t->raw.allowed[i]));
+    return both(c, all, any);
 }
 
 // --- validating: containers --------------------------------------------------
 
-// Hold the count n to its bounds, hi < 0 for none.
-static void emit_count(V *v, int64_t lo, int64_t hi)
+// Bound the member count, with hi < 0 for none.
+static Test counts(Checks *c, int64_t lo, int64_t hi)
 {
-    if (lo <= 0 && hi < 0) return;
-    sb_cstr(v->b, "    if (");
-    if (lo > 0) sb_fmt(v->b, "n < %l", lo);
-    if (hi >= 0) sb_fmt(v->b, "%sn > %l", lo > 0 ? " || " : "", hi);
-    sb_cstr(v->b, ") return NULL;\n");
+    Test all = yes();
+    if (lo > 0)
+        all = both(c, all, TEST(c, COMPARE, "%S_count(d) >= %l", c->nm.fn, lo));
+    if (hi >= 0)
+        all = both(c, all, TEST(c, COMPARE, "%S_count(d) <= %l", c->nm.fn, hi));
+    return all;
 }
 
-static void validate_array(V *v, TypeId id)
+static Test unique(Checks *c, bool asked)
 {
-    Type *t = ir_at(v->ir, id);
-    bool  count = t->arr.min_items > 0 || t->arr.max_items >= 0;
-
-    sb_cstr(v->b, "    if (p == end || *p != '[') return NULL;\n");
-    sb_cstr(v->b, "    if (depth >= SCHEMAC_MAX_DEPTH) return NULL;\n");
-    // Check uniqueness before unescaping.
-    if (t->arr.unique)
-        sb_fmt(v->b, "    if (!%S_val_unique(p, end, depth, s))"
-                     " return NULL;\n", v->fn);
-    if (count) sb_cstr(v->b, "    uint32_t n = 0;\n");
-    sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);
-    sb_cstr(v->b, "    while (p < end && *p != ']') {\n");
-    sb_fmt(v->b, "        p = %S(p, end, depth + 1, s);\n", fn_of(v, t->arr.elem));
-    sb_cstr(v->b, "        if (!p) return NULL;\n");
-    if (count) sb_cstr(v->b, "        n++;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(p, end);\n", v->fn);
-    sb_cstr(v->b, "        if (p == end || *p != ',') break;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
-    sb_cstr(v->b, "        if (p < end && *p == ']') return NULL;"
-                  " // a trailing comma\n");
-    sb_cstr(v->b, "    }\n");
-    sb_cstr(v->b, "    if (p == end || *p != ']') return NULL;\n");
-    emit_count(v, t->arr.min_items, t->arr.max_items);
-    sb_cstr(v->b, "    return p + 1;\n");
+    return asked ? TEST(c, ATOM, "%S_unique_items(d)", c->nm.fn) : yes();
 }
 
-// prefixItems hold the fixed positions; `items` takes whatever follows.
-static void validate_tuple(V *v, TypeId id)
+static void open_loop(Checks *c, Sb *b, char open)
 {
-    Type *t = ir_at(v->ir, id);
-    bool  min = t->tup.min_items > t->tup.n;
-    bool  max = t->tup.has_max_items && !(t->tup.closed && t->tup.max_items >= t->tup.n);
-    Sb tb = sb_new(v->a);
-    if (t->tup.rest != NO_TYPE) sb_fmt(&tb, "%S(p, end, depth + 1, s)", fn_of(v, t->tup.rest));
-    else if (!t->tup.closed)    sb_fmt(&tb, "%S_val_end(p, end, depth + 1)", v->fn);
-    Str tail = sb_done(&tb, v->a);
-
-    sb_cstr(v->b, "    if (p == end || *p != '[') return NULL;\n");
-    sb_cstr(v->b, "    if (depth >= SCHEMAC_MAX_DEPTH) return NULL;\n");
-    // prefixItems does not excuse uniqueItems.
-    if (t->tup.unique)
-        sb_fmt(v->b, "    if (!%S_val_unique(p, end, depth, s))"
-                     " return NULL;\n", v->fn);
-    if (min || max)
-        sb_fmt(v->b, "    uint32_t n = %d;\n", (int)t->tup.n);
-    sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);
-
-    for (int32_t i = 0; i < t->tup.n; i++) {
-        if (i >= t->tup.min_items && (!t->tup.has_max_items || i <= t->tup.max_items))
-            sb_cstr(v->b, "    if (p < end && *p == ']') return p + 1;\n");
-        if (i) {
-            sb_cstr(v->b, "    if (p == end || *p != ',') return NULL;\n");
-            sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);
-        }
-        sb_fmt(v->b, "    p = %S(p, end, depth + 1, s);\n",
-               fn_of(v, t->tup.fields[i].type));
-        sb_cstr(v->b, "    if (!p) return NULL;\n");
-        sb_fmt(v->b, "    p = %S_val_ws(p, end);\n", v->fn);
-    }
-
-    if (tail.n) {
-        // Every further member follows a comma: a fixed position precedes it.
-        sb_cstr(v->b, "    while (p < end && *p == ',') {\n");
-        sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
-        sb_fmt(v->b, "        p = %S;\n", tail);
-        sb_cstr(v->b, "        if (!p) return NULL;\n");
-        if (min || max) sb_cstr(v->b, "        n++;\n");
-        sb_fmt(v->b, "        p = %S_val_ws(p, end);\n", v->fn);
-        sb_cstr(v->b, "    }\n");
-    }
-    sb_cstr(v->b, "    if (p == end || *p != ']') return NULL;\n");
-    if (min || max) {
-        Sb  c   = sb_new(v->a);
-        int any = 0;
-        if (min) {
-            sb_fmt(&c, "n < %l", t->tup.min_items);
-            any++;
-        }
-        if (max) sb_fmt(&c, "%sn > %l", any++ ? " || " : "", t->tup.max_items);
-        sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
-    }
-    sb_cstr(v->b, "    return p + 1;\n");
-}
-
-static void validate_map(V *v, TypeId id)
-{
-    Type *t = ir_at(v->ir, id);
-    bool  count = t->map.min_props > 0 || t->map.max_props >= 0;
-
-    sb_cstr(v->b, "    if (p == end || *p != '{') return NULL;\n");
-    sb_cstr(v->b, "    if (depth >= SCHEMAC_MAX_DEPTH) return NULL;\n");
-    if (count) sb_cstr(v->b, "    uint32_t n = 0;\n");
-    sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);
-    sb_cstr(v->b, "    while (p < end && *p != '}') {\n");
-    sb_fmt(v->b, "        const char *%s = %S_val_str_end(p, end);\n",
-           t->map.key.n ? "k = p, *ke" : "ke", v->fn);
-    sb_cstr(v->b, "        if (!ke) return NULL;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(ke, end);\n", v->fn);
-    sb_cstr(v->b, "        if (p == end || *p != ':') return NULL;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
-    if (!t->map.key.n)
-        sb_fmt(v->b, "        p = %S(p, end, depth + 1, s);\n", fn_of(v, t->map.val));
-    else if (t->map.closed)
-        sb_fmt(v->b, "        p = %S_val_match(k, ke, %S, s) ? %S(p, end, depth + 1, s)"
-                     " : NULL;\n",
-               v->fn, schemac_matcher(v->rx, t->map.key), fn_of(v, t->map.val));
+    sb_fmt(b, "    if (*d->p != '%c') return false;\n"
+              "    struct %SMark at = %S_mark(d);\n"
+              "    bool ok = true;\n", open, c->nm.ty, c->nm.fn);
+    if (open == '[')
+        sb_fmt(b, "    for (uint32_t i = 0; ok && %S_next_item(d, i); i++) {\n", c->nm.fn);
     else
-        sb_fmt(v->b, "        p = %S_val_match(k, ke, %S, s) ? %S(p, end, depth + 1, s)\n"
-                     "              : %S_val_end(p, end, depth + 1);\n",
-               v->fn, schemac_matcher(v->rx, t->map.key), fn_of(v, t->map.val),
-               v->fn);
-    sb_cstr(v->b, "        if (!p) return NULL;\n");
-    if (count) sb_cstr(v->b, "        n++;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(p, end);\n", v->fn);
-    sb_cstr(v->b, "        if (p == end || *p != ',') break;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
-    sb_cstr(v->b, "        if (p < end && *p == '}') return NULL;"
-                  " // a trailing comma\n");
-    sb_cstr(v->b, "    }\n");
-    sb_cstr(v->b, "    if (p == end || *p != '}') return NULL;\n");
-    emit_count(v, t->map.min_props, t->map.max_props);
-    sb_cstr(v->b, "    return p + 1;\n");
+        sb_fmt(b, "    for (const char *k = %S_first_key(d); ok && k;"
+                  " k = %S_next_key(d)) {\n        schemac__ws(d);\n", c->nm.fn, c->nm.fn);
+}
+
+static Test close_loop(Checks *c, Sb *b, char open)
+{
+    if (open == '{') sb_fmt(b, "        %S_pass(d);\n", c->nm.fn);
+    sb_fmt(b, "    }\n    %S_release(d, at);\n", c->nm.fn);
+    return (Test){S("ok"), ATOM};
+}
+
+static Str     checks_fn(Checks *c, TypeId id);
+
+static Test fits_array(Checks *c, const Type *t)
+{
+    Test all = both(c, opens(c, TOK_ARR), counts(c, t->arr.min_items, t->arr.max_items));
+    all = both(c, all, unique(c, t->arr.unique));
+    if (is_yes(fits(c, t->arr.elem))) return all;
+    return both(c, all, TEST(c, ATOM, "%S_items_are(d, %S)", c->nm.fn,
+                             checks_fn(c, t->arr.elem)));
+}
+
+static Test fits_tuple(Checks *c, const Type *t, Sb *body)
+{
+    int64_t max = t->tup.has_max_items ? t->tup.max_items : -1;
+    if (t->tup.closed && (max < 0 || max > t->tup.n)) max = t->tup.n;
+    Test all = both(c, counts(c, t->tup.min_items, max), unique(c, t->tup.unique));
+
+    Sb in = sb_new(c->a);
+    for (int32_t i = 0; i < t->tup.n; i++) {
+        Test f = fits(c, t->tup.fields[i].type);
+        if (is_yes(f)) continue;
+        sb_fmt(&in, "        if (i == %d) ok = %S;\n", (int)i, wrap(c, f.s, 28, "            "));
+    }
+    Test rest = t->tup.rest ? fits(c, t->tup.rest) : yes();
+    if (!is_yes(rest))
+        sb_fmt(&in, "        if (i >= %d) ok = %S;\n", (int)t->tup.n,
+               wrap(c, rest.s, 28, "            "));
+    if (!in.len) return both(c, opens(c, TOK_ARR), all);
+
+    open_loop(c, body, '[');
+    sb_str(body, sb_done(&in, c->a));
+    return both(c, close_loop(c, body, '['), all);
+}
+
+static Test matches_key(Checks *c, Str pattern, const char *len)
+{
+    return TEST(c, ATOM, "%S(k, %s)", schemac_matcher(c->rx, pattern), len);
+}
+
+static Test fits_map(Checks *c, const Type *t, Sb *body)
+{
+    Test all = counts(c, t->map.min_props, t->map.max_props);
+    Test val = fits(c, t->map.val);
+    if (t->map.key.n) {
+        Test key = matches_key(c, t->map.key, "d->len");
+        val = t->map.closed ? both(c, key, val) : either(c, negate(c, key), val);
+    }
+    if (is_yes(val)) return both(c, opens(c, TOK_OBJ), all);
+
+    open_loop(c, body, '{');
+    sb_fmt(body, "        ok = %S;\n", wrap(c, val.s, 13, "        "));
+    return both(c, close_loop(c, body, '{'), all);
 }
 
 // --- validating: objects -----------------------------------------------------
 
-// The first match determines storage. Every matching pattern still constrains
-// the value, including declared fields.
-static void emit_held(V *v, const Type *t, int32_t from, Str name, const char *ind)
+// The keys whose presence matters, as bits of seen.
+typedef struct {
+    Str    *names;
+    int32_t n;
+} Noted;
+
+static int32_t noted(Noted *k, Str name)
 {
-    for (int32_t j = from; j < t->st.n_routes; j++) {
-        if (!schemac_held(v->ir, v->a, t, j)) continue;
-        Str re = schemac_matcher(v->rx, t->st.routes[j].pattern);
-        if (name.p && !rx_matches(v->a, t->st.routes[j].pattern, name)) continue;
-        if (name.p) sb_fmt(v->b, "%sif (p &&\n", ind);
-        else        sb_fmt(v->b, "%sif (p && %S_val_match(k, ke, %S, s) &&\n", ind,
-                           v->fn, re);
-        sb_fmt(v->b, "%s    %S(at, p, depth + 1, s) != p) return NULL;\n", ind,
-               fn_of(v, t->st.routes[j].type));
-    }
+    for (int32_t i = 0; i < k->n; i++)
+        if (str_eq(k->names[i], name)) return i;
+    k->names[k->n] = name;
+    return k->n++;
 }
 
-static bool any_held(V *v, const Type *t)
+static Str seen(Checks *c, const Noted *k, int32_t word)
 {
-    for (int32_t j = 0; j < t->st.n_routes; j++)
-        if (schemac_held(v->ir, v->a, t, j)) return true;
-    return false;
+    return k->n <= 64 ? S("seen") : str_fmt(c->a, "seen[%d]", (int)word);
 }
 
-static void validate_struct(V *v, TypeId id)
+static Test has_all(Checks *c, const Noted *k, const uint64_t *want)
 {
-    Type   *t           = ir_at(v->ir, id);
-    int32_t seen_words  = (t->st.n + 63) / 64;
-    Str    *dep_names   = NULL;
-    int32_t n_dep_names = schemac_watched(v->a, t, &dep_names);
-    bool    counts      = t->st.has_min_props || t->st.has_max_props;
-
-    int32_t n_required = 0;
-    for (int32_t i = 0; i < t->st.n; i++) n_required += t->st.fields[i].required;
-
-    sb_cstr(v->b, "    if (p == end || *p != '{') return NULL;\n");
-    sb_cstr(v->b, "    if (depth >= SCHEMAC_MAX_DEPTH) return NULL;\n");
-    if (t->st.n)
-        sb_fmt(v->b, "    uint64_t seen[%d] = {0};\n", (int)seen_words);
-    if (n_dep_names) sb_cstr(v->b, "    uint64_t dep_seen = 0;\n");
-    if (counts)      sb_cstr(v->b, "    uint32_t n_props = 0;\n");
-    sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);
-    sb_cstr(v->b, "    while (p < end && *p != '}') {\n");
-    // Keys are compared decoded, the way the decoder reads them.
-    if (t->st.n || t->st.n_routes || n_dep_names)
-        sb_fmt(v->b, "        const char *k = p, *ke = %S_val_str_end(p, end);\n",
-               v->fn);
-    else
-        sb_fmt(v->b, "        const char *ke = %S_val_str_end(p, end);\n", v->fn);
-    sb_cstr(v->b, "        if (!ke) return NULL;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(ke, end);\n", v->fn);
-    sb_cstr(v->b, "        if (p == end || *p != ':') return NULL;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
-    if (counts) sb_cstr(v->b, "        n_props++;\n");
-    if (any_held(v, t)) sb_cstr(v->b, "        const char *at = p;\n");
-
-    for (int32_t i = 0; i < t->st.n; i++) {
-        Field *f = &t->st.fields[i];
-        sb_fmt(v->b, "        %sif (%S_val_is(k, ke, \"%Q\", %d)) {\n",
-               i ? "} else " : "", v->fn, f->json, (int)f->json.n);
-        Str bit = val_hex64(v, UINT64_C(1) << (i % 64));
-        sb_fmt(v->b, "            if (seen[%d] & UINT64_C(%S)) return NULL;\n",
-               (int)(i / 64), bit);
-        sb_fmt(v->b, "            seen[%d] |= UINT64_C(%S);\n", (int)(i / 64),
-               bit);
-        if (f->nullable)
-            sb_cstr(v->b, "            if (end - p >= 4 &&"
-                          " memcmp(p, \"null\", 4) == 0) p += 4;\n"
-                          "            else ");
-        else
-            sb_cstr(v->b, "            ");
-        sb_fmt(v->b, "p = %S(p, end, depth + 1, s);\n", fn_of(v, f->type));
-        emit_held(v, t, 0, f->json, "            ");
+    Test all = yes();
+    for (int32_t w = 0; w * 64 < k->n; w++) {
+        if (!want[w]) continue;
+        Str mask = hex(c, want[w]);
+        all = both(c, all, TEST(c, COMPARE, "(%S & %S) == %S", seen(c, k, w), mask, mask));
     }
+    return all;
+}
 
-    sb_fmt(v->b, "        %s{\n", t->st.n ? "} else " : "");
-    for (int32_t i = 0; i < n_dep_names; i++)
-        sb_fmt(v->b, "            if (%S_val_is(k, ke, \"%Q\", %d))"
-                     " dep_seen |= UINT64_C(%S);\n",
-               v->fn, dep_names[i], (int)dep_names[i].n,
-               val_hex64(v, UINT64_C(1) << i));
-    sb_cstr(v->b, "            ");
-    for (int32_t i = 0; i < t->st.n_routes; i++) {
-        sb_fmt(v->b, "if (%S_val_match(k, ke, %S, s)) {\n"
-                     "                p = %S(p, end, depth + 1, s);\n",
-               v->fn, schemac_matcher(v->rx, t->st.routes[i].pattern),
-               fn_of(v, t->st.routes[i].type));
-        emit_held(v, t, i + 1, (Str){0}, "                ");
-        sb_cstr(v->b, "            } else ");
-    }
-    if (t->st.extra != NO_TYPE)
-        sb_fmt(v->b, "p = %S(p, end, depth + 1, s);\n", fn_of(v, t->st.extra));
-    else if (t->st.closed)
-        sb_cstr(v->b, "return NULL; // additionalProperties: false\n");
-    else
-        sb_fmt(v->b, "p = %S_val_end(p, end, depth + 1);\n", v->fn);
-    sb_cstr(v->b, "        }\n");
+// Every matching pattern constrains the value, wherever it is stored.
+static Test held(Checks *c, const Type *t, Str name)
+{
+    Test all = yes();
+    for (int32_t i = 0; i < t->st.n_routes; i++)
+        if (rx_matches(c->a, t->st.routes[i].pattern, name))
+            all = both(c, all, fits(c, t->st.routes[i].type));
+    return all;
+}
 
-    sb_cstr(v->b, "        if (!p) return NULL;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(p, end);\n", v->fn);
-    sb_cstr(v->b, "        if (p == end || *p != ',') break;\n");
-    sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
-    sb_cstr(v->b, "        if (p < end && *p == '}') return NULL;"
-                  " // a trailing comma\n");
-    sb_cstr(v->b, "    }\n");
-    sb_cstr(v->b, "    if (p == end || *p != '}') return NULL;\n");
-
-    if (n_required) {
-        uint64_t *want = New(v->a, uint64_t, seen_words);
-        for (int32_t i = 0; i < t->st.n; i++)
-            if (t->st.fields[i].required) want[i / 64] |= UINT64_C(1) << (i % 64);
-
-        sb_cstr(v->b, "    //");
-        for (int32_t i = 0; i < t->st.n; i++) {
-            if (!t->st.fields[i].required) continue;
-            sb_ch(v->b, ' ');
-            schemac_comment(v->b, t->st.fields[i].json);
-        }
-        sb_ch(v->b, '\n');
-        for (int32_t w = 0; w < seen_words; w++) {
-            if (!want[w]) continue;
-            Str mask = val_hex64(v, want[w]);
-            sb_fmt(v->b, "    if ((seen[%d] & UINT64_C(%S)) != UINT64_C(%S))"
-                         " return NULL;\n",
-                   w, mask, mask);
-        }
-    }
-    if (t->st.has_min_props)
-        sb_fmt(v->b, "    if (n_props < %l) return NULL;\n", t->st.min_props);
-    if (t->st.has_max_props)
-        sb_fmt(v->b, "    if (n_props > %l) return NULL;\n", t->st.max_props);
-
+static Test fits_struct(Checks *c, const Type *t, Sb *body)
+{
+    int32_t most = 1 + t->st.n + t->st.n_need;
+    for (int32_t i = 0; i < t->st.n_deps; i++) most += 1 + t->st.deps[i].n_need;
+    Noted     k     = {.names = New(c->a, Str, most)};
+    int32_t   words = (most + 63) / 64;
+    uint64_t *want  = New(c->a, uint64_t, words);
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (t->st.fields[i].required) noted(&k, t->st.fields[i].json);
+    for (int32_t i = 0; i < t->st.n_need; i++) noted(&k, t->st.need[i]);
+    for (int32_t i = 0; i < k.n; i++) want[i / 64] |= UINT64_C(1) << i % 64;
     for (int32_t i = 0; i < t->st.n_deps; i++) {
-        Dep *dep = &t->st.deps[i];
-        if (!dep->n_need) continue; // a dependency on nothing constrains nothing
-
-        uint64_t *want = New(v->a, uint64_t, seen_words ? seen_words : 1);
-        uint64_t  want_extra = 0;
-        for (int32_t j = 0; j < dep->n_need; j++) {
-            int32_t at = schemac_field_index(t, dep->need[j]);
-            if (at >= 0) {
-                want[at / 64] |= UINT64_C(1) << (at % 64);
-                continue;
-            }
-            for (int32_t k = 0; k < n_dep_names; k++)
-                if (str_eq(dep_names[k], dep->need[j]))
-                    want_extra |= UINT64_C(1) << k;
-        }
-
-        int32_t on = schemac_field_index(t, dep->on);
-        Str     on_bit;
-        if (on >= 0) {
-            Sb b = sb_new(v->a);
-            sb_fmt(&b, "seen[%d] & UINT64_C(%S)", on / 64,
-                   val_hex64(v, UINT64_C(1) << (on % 64)));
-            on_bit = sb_done(&b, v->a);
-        } else {
-            int32_t at = 0;
-            for (int32_t k = 0; k < n_dep_names; k++)
-                if (str_eq(dep_names[k], dep->on)) at = k;
-            Sb b = sb_new(v->a);
-            sb_fmt(&b, "dep_seen & UINT64_C(%S)", val_hex64(v, UINT64_C(1) << at));
-            on_bit = sb_done(&b, v->a);
-        }
-
-        sb_cstr(v->b, "    // ");
-        schemac_comment(v->b, dep->on);
-        sb_cstr(v->b, " needs");
-        for (int32_t j = 0; j < dep->n_need; j++) {
-            sb_ch(v->b, ' ');
-            schemac_comment(v->b, dep->need[j]);
-        }
-        sb_ch(v->b, '\n');
-        sb_fmt(v->b, "    if (%S) {\n", on_bit);
-        for (int32_t w = 0; w < seen_words; w++) {
-            if (!want[w]) continue;
-            Str mask = val_hex64(v, want[w]);
-            sb_fmt(v->b, "        if ((seen[%d] & UINT64_C(%S)) !="
-                         " UINT64_C(%S)) return NULL;\n",
-                   w, mask, mask);
-        }
-        if (want_extra) {
-            Str mask = val_hex64(v, want_extra);
-            sb_fmt(v->b, "        if ((dep_seen & UINT64_C(%S)) !="
-                         " UINT64_C(%S)) return NULL;\n",
-                   mask, mask);
-        }
-        sb_cstr(v->b, "    }\n");
+        noted(&k, t->st.deps[i].on);
+        for (int32_t j = 0; j < t->st.deps[i].n_need; j++) noted(&k, t->st.deps[i].need[j]);
     }
-    if (t->st.n_need) {
-        uint64_t need = 0;
-        for (int32_t i = 0; i < t->st.n_need; i++)
-            for (int32_t k = 0; k < n_dep_names; k++)
-                if (str_eq(dep_names[k], t->st.need[i])) need |= UINT64_C(1) << k;
-        Str mask = val_hex64(v, need);
-        sb_fmt(v->b, "    if ((dep_seen & UINT64_C(%S)) != UINT64_C(%S)) return NULL;\n",
-               mask, mask);
+
+    Test all = has_all(c, &k, want);
+    for (int32_t i = 0; i < t->st.n_deps; i++) {
+        uint64_t *need = New(c->a, uint64_t, words);
+        for (int32_t j = 0; j < t->st.deps[i].n_need; j++) {
+            int32_t at = noted(&k, t->st.deps[i].need[j]);
+            need[at / 64] |= UINT64_C(1) << at % 64;
+        }
+        int32_t on  = noted(&k, t->st.deps[i].on);
+        Test    has = TEST(c, COMPARE, "%S & %S", seen(c, &k, on / 64),
+                           hex(c, UINT64_C(1) << on % 64));
+        all = both(c, all, either(c, negate(c, has), has_all(c, &k, need)));
     }
-    sb_cstr(v->b, "    return p + 1;\n");
+    all = both(c, all, counts(c, t->st.has_min_props ? t->st.min_props : 0,
+                              t->st.has_max_props ? t->st.max_props : -1));
+
+    // What becomes of a key no property declares.
+    Test extra = t->st.extra ? fits(c, t->st.extra) : t->st.closed ? no() : yes();
+    bool open  = is_yes(extra) && !t->st.n_routes;
+
+    Sb   in    = sb_new(c->a);
+    bool chain = false;
+    for (int32_t i = 0; i < k.n; i++)
+        if (schemac_field_index(t, k.names[i]) < 0)
+            sb_fmt(&in, "        if (%S) %S |= %S;\n", same(c, "k", k.names[i]).s,
+                   seen(c, &k, i / 64), hex(c, UINT64_C(1) << i % 64));
+    for (int32_t i = 0; i < t->st.n; i++) {
+        const Field *f   = &t->st.fields[i];
+        Test         val = fits(c, f->type);
+        if (f->nullable) val = either(c, opens(c, TOK_NULL), val);
+        val = both(c, val, held(c, t, f->json));
+
+        int32_t bit = 0;
+        while (bit < k.n && !str_eq(k.names[bit], f->json)) bit++;
+        if (open && bit == k.n && is_yes(val)) continue;
+
+        Sb say = sb_new(c->a);
+        if (bit < k.n)
+            sb_fmt(&say, "%S |= %S", seen(c, &k, bit / 64), hex(c, UINT64_C(1) << bit % 64));
+        if (bit == k.n || !is_yes(val)) sb_fmt(&say, "%sok = %S", say.len ? ", " : "", val.s);
+        Str lead = str_fmt(c->a, "        %sif (%S) ", chain ? "else " : "",
+                           same(c, "k", f->json).s);
+        sb_fmt(&in, "%S%S;\n", lead, wrap(c, sb_done(&say, c->a), lead.n, "            "));
+        chain = true;
+    }
+    if (t->st.n_routes) {
+        Sb by = sb_new(c->a);
+        for (int32_t i = 0; i < t->st.n_routes; i++) {
+            Test val = fits(c, t->st.routes[i].type);
+            if (is_yes(val) && is_yes(extra)) continue;
+            sb_fmt(&by, "            if (ok && %S) %sok = %S;\n",
+                   matches_key(c, t->st.routes[i].pattern, "len").s,
+                   is_yes(extra) ? "" : "routed = true, ",
+                   wrap(c, val.s, 60, "                "));
+        }
+        if (!is_yes(extra))
+            sb_fmt(&by, "            if (ok && !routed) ok = %S;\n",
+                   wrap(c, extra.s, 36, "                "));
+        if (by.len)
+            sb_fmt(&in, "        %s{\n            uint32_t len = d->len;\n%s%S        }\n",
+                   chain ? "else " : "",
+                   is_yes(extra) ? "" : "            bool routed = false;\n", sb_done(&by, c->a));
+    } else if (!open) {
+        sb_fmt(&in, "        %sok = %S;\n", chain ? "else " : "",
+               wrap(c, extra.s, 18, "            "));
+    }
+    if (!in.len) return both(c, opens(c, TOK_OBJ), all);
+
+    if (k.n > 64) sb_fmt(body, "    uint64_t seen[%d] = {0};\n", (int)(k.n + 63) / 64);
+    else if (k.n) sb_cstr(body, "    uint64_t seen = 0;\n");
+    open_loop(c, body, '{');
+    sb_str(body, sb_done(&in, c->a));
+    return both(c, close_loop(c, body, '{'), all);
 }
 
 // --- validating: unions ------------------------------------------------------
 
-// Try each branch unless a unique constant selects one. That shortcut keeps
-// recursive tagged unions linear.
-static void validate_union(V *v, TypeId id)
+static Test fits_union(Checks *c, const Type *t)
 {
-    Type *t   = ir_at(v->ir, id);
-    bool  tag = t->un.disc == DISC_TAG && !t->un.mapped;
-    for (int32_t i = 0; i < t->un.n; i++)
-        for (int32_t j = 0; j < i; j++) tag &= !ir_rivals(v->ir, t, i, j);
-    if (tag) {
-        sb_cstr(v->b, "    if (p < end && *p == '{') {\n"
-                      "        const char *te, *in = p;\n");
-        if (t->un.nest_key.n) // the branches share the member holding it
-            sb_fmt(v->b, "        in = %S_val_enter(p, end, \"%Q\", %d);\n",
-                   v->fn, t->un.nest_key, (int)t->un.nest_key.n);
-        sb_fmt(v->b, "        const char *tag = %S_val_tag(in, end, \"%Q\", %d, &te);\n"
-                     "        if (!tag) return NULL;\n",
-               v->fn, t->un.disc_prop, (int)t->un.disc_prop.n);
-        for (int32_t i = 0; i < t->un.n; i++) {
-            Variant *b = &t->un.variants[i];
-            for (int32_t k = 0; k < b->n_disc; k++)
-                sb_fmt(v->b, "        if (%S_val_is(tag, te, \"%Q\", %d))"
-                             " return %S(p, end, depth, s);\n",
-                       v->fn, b->disc_values[k], (int)b->disc_values[k].n,
-                       fn_of(v, b->type));
-        }
-        sb_cstr(v->b, "        return NULL;\n    }\n");
-    }
-    bool any = false;
+    bool    rivals = false;
+    int32_t always = 0; // branches that accept anything
+    Test    any = no(), others = no();
+    Sb      sum = sb_new(c->a);
     for (int32_t i = 0; i < t->un.n; i++) {
-        if (tag && t->un.variants[i].tokens == TOK_OBJ) continue;
-        if (!any) sb_cstr(v->b, "    const char *q;\n");
-        any = true;
-        sb_fmt(v->b, "    if ((q = %S(p, end, depth, s)))", fn_of(v, t->un.variants[i].type));
-        bool rival = false;
-        for (int32_t j = i + 1; j < t->un.n; j++) {
-            if (!ir_rivals(v->ir, t, i, j)) continue;
-            sb_fmt(v->b, "%s%S(p, q, depth, s) == q",
-                   rival ? " ||\n               " : "\n        return ",
-                   fn_of(v, t->un.variants[j].type));
-            rival = true;
-        }
-        sb_cstr(v->b, rival ? " ? NULL : q;\n" : " return q;\n");
+        Test b = fits(c, t->un.variants[i].type);
+        any    = either(c, any, b);
+        if (is_yes(b)) always++;
+        else           others = either(c, others, b);
+        sb_fmt(&sum, b.op == ATOM ? "%s%S" : "%s(%S)", i ? " + " : "", b.s);
+        for (int32_t j = 0; j < i; j++) rivals |= ir_rivals(c->ir, t, i, j);
     }
-    sb_cstr(v->b, "    return NULL;\n");
+    if (!rivals) return any;
+    if (always) return always == 1 ? negate(c, others) : no();
+    return TEST(c, COMPARE, "%S == 1", sb_done(&sum, c->a));
 }
 
-// --- validating: dispatch ----------------------------------------------------
+// --- validating: assertions --------------------------------------------------
 
-static const char *fmt_max(Arena *a, int64_t max)
+// Whether evaluator e covers the member or element at hand.
+static Test covers(Checks *c, const Eval *e)
 {
-    Sb b = sb_new(a);
-    sb_fmt(&b, " || n > %l", max);
-    return sb_done(&b, a).p;
-}
-
-// Emit the condition under which evaluator e covers this key or index.
-static Str evaluates(V *v, const Eval *e)
-{
-    Sb b = sb_new(v->a);
-    if (e->need)
-        sb_fmt(&b, "(took & UINT64_C(%S)) == UINT64_C(%S)", val_hex64(v, e->need),
-               val_hex64(v, e->need));
-    if (e->deny) sb_fmt(&b, "%s!(took & UINT64_C(%S))", b.len ? " && " : "", val_hex64(v, e->deny));
-    const char *and = b.len ? " && " : "";
+    Test when = yes();
+    if (e->need | e->deny)
+        when = TEST(c, COMPARE, "(took & %S) == %S", hex(c, e->need | e->deny),
+                    hex(c, e->need));
     switch (e->kind) {
-    case E_ANY:
-        if (!b.len) sb_cstr(&b, "true");
-        break;
-    case E_NAME:
-        sb_fmt(&b, "%s%S_val_is(k, ke, \"%Q\", %d)", and, v->fn, e->s, (int)e->s.n);
-        break;
-    case E_PATTERN:
-        sb_fmt(&b, "%s%S_val_match(k, ke, %S, s)", and, v->fn,
-               schemac_matcher(v->rx, e->s));
-        break;
-    case E_PREFIX:
-        sb_fmt(&b, "%si < %l", and, e->n);
-        break;
-    case E_CONTAINS:
-        sb_fmt(&b, "%s%S(a, ae, depth + 1, s) == ae", and, fn_of(v, e->on));
-        break;
+    case E_ANY:      return when;
+    case E_NAME:     return both(c, when, same(c, "k", e->s));
+    case E_PATTERN:  return both(c, when, matches_key(c, e->s, "d->len"));
+    case E_PREFIX:   return both(c, when, TEST(c, COMPARE, "i < %l", e->n));
+    case E_CONTAINS: return both(c, when, fits(c, e->on));
     }
-    return sb_done(&b, v->a);
+    return no();
 }
 
-// Evaluate conditions on the whole value before checking uncovered members or
-// elements. The first pass already verified JSON syntax.
-static void emit_unevaluated(V *v, const Assert *a)
+// Members or elements nothing covers must satisfy a->on.
+static Test covered(Checks *c, TypeId id, int32_t nth, const Assert *a)
 {
-    bool items = a->kind == A_ITEMS;
-    sb_fmt(v->b, "    if (*%S_val_ws(p, q) == '%c') { // %s\n", v->fn, items ? '[' : '{',
-           items ? "unevaluatedItems" : "unevaluatedProperties");
-    if (a->n_conds) sb_cstr(v->b, "        uint64_t took = 0;\n");
-    for (int32_t c = 0; c < a->n_conds; c++)
-        sb_fmt(v->b, "        if (%S(p, q, depth, s) == q) took |= UINT64_C(%S);\n",
-               fn_of(v, a->conds[c]), val_hex64(v, UINT64_C(1) << c));
-    if (items)
-        sb_fmt(v->b, "        int64_t i = 0;\n"
-                     "        for (const char *a = %S_val_ws(%S_val_ws(p, q) + 1, q);"
-                     " *a != ']'; i++) {\n",
-               v->fn, v->fn);
-    else
-        sb_fmt(v->b, "        for (const char *k = %S_val_ws(%S_val_ws(p, q) + 1, q);"
-                     " *k == '\"'; ) {\n"
-                     "            const char *ke = %S_val_str_end(k, q);\n"
-                     "            const char *a  = %S_val_ws(%S_val_ws(ke, q) + 1, q);\n",
-               v->fn, v->fn, v->fn, v->fn, v->fn);
-    sb_fmt(v->b, "            const char *ae = %S_val_end(a, q, depth + 1);\n", v->fn);
-    if (a->n_evals) {
-        sb_cstr(v->b, "            if (!(");
-        for (int32_t i = 0; i < a->n_evals; i++)
-            sb_fmt(v->b, "%s(%S)", i ? " ||\n                  " : "",
-                   evaluates(v, &a->evals[i]));
-        sb_cstr(v->b, ") &&\n                ");
-    } else {
-        sb_cstr(v->b, "            if (");
-    }
-    sb_fmt(v->b, "%S(a, ae, depth + 1, s) != ae) return NULL;\n", fn_of(v, a->on));
-    sb_fmt(v->b, "            %s = %S_val_ws(ae, q);\n"
-                 "            if (*%s == ',') %s = %S_val_ws(%s + 1, q);\n"
-                 "        }\n    }\n",
-           items ? "a" : "k", v->fn, items ? "a" : "k", items ? "a" : "k", v->fn,
-           items ? "a" : "k");
+    char open = a->kind == A_ITEMS ? '[' : '{';
+    Test ok   = no();
+    for (int32_t i = 0; i < a->n_evals; i++) ok = either(c, ok, covers(c, &a->evals[i]));
+    ok = either(c, ok, fits(c, a->on));
+    if (is_yes(ok)) return yes();
+
+    Sb body = sb_new(c->a);
+    if (a->n_conds) sb_cstr(&body, "    uint64_t took = 0;\n");
+    for (int32_t i = 0; i < a->n_conds; i++)
+        sb_fmt(&body, "    if (%S) took |= %S;\n", fits(c, a->conds[i]).s,
+               hex(c, UINT64_C(1) << i));
+    open_loop(c, &body, open);
+    sb_fmt(&body, "        ok = %S;\n", wrap(c, ok.s, 13, "        "));
+    Test done = close_loop(c, &body, open);
+
+    Str fn = str_fmt(c->a, "%S_%s%d_%d", c->nm.fn, open == '[' ? "items" : "props", (int)id,
+                     (int)nth);
+    define(c, fn, sb_done(&body, c->a), done);
+    return either(c, negate(c, opens(c, open == '[' ? TOK_ARR : TOK_OBJ)),
+                  TEST(c, ATOM, "%S(d)", fn));
 }
 
-// Reuse the span delimited by the shape check for every assertion.
-static void emit_asserts(V *v, TypeId id)
+static Test holds(Checks *c, TypeId id, int32_t nth)
 {
-    Type *t = ir_at(v->ir, id);
-
-    sb_fmt(v->b, "static const char *%S(const char *p, const char *end,"
-                 " int depth, struct Arena *s)\n{\n", fn_of(v, id));
-    sb_fmt(v->b, "    const char *q = %S(p, end, depth, s);\n", shape_of(v, id));
-    sb_cstr(v->b, "    if (!q) return NULL;\n");
-    for (int32_t i = 0; i < t->n_asserts; i++) {
-        Assert *a = &t->asserts[i];
-        switch (a->kind) {
-        case A_NOT:
-            sb_fmt(v->b, "    if (%S(p, q, depth, s) == q) return NULL; // not\n",
-                   fn_of(v, a->on));
-            break;
-        case A_ALL:
-            sb_fmt(v->b, "    if (%S(p, q, depth, s) != q) return NULL; // allOf\n",
-                   fn_of(v, a->on));
-            break;
-        case A_IF: {
-            Sb c = sb_new(v->a);
-            sb_fmt(&c, "%S(p, q, depth, s) == q", fn_of(v, a->on));
-            Str cond = sb_done(&c, v->a);
-            if (a->then && a->else_)
-                sb_fmt(v->b, "    if (%S ? %S(p, q, depth, s) != q : %S(p, q, depth, s) != q)"
-                             " return NULL; // if\n",
-                       cond, fn_of(v, a->then), fn_of(v, a->else_));
-            else
-                sb_fmt(v->b, "    if (%s(%S) && %S(p, q, depth, s) != q) return NULL; // if\n",
-                       a->then ? "" : "!", cond, fn_of(v, a->then ? a->then : a->else_));
-            break;
-        }
-        case A_CONTAINS:
-            sb_fmt(v->b, "    if (*%S_val_ws(p, q) == '[') { // contains\n"
-                         "        int64_t n = %S_val_count(%S_val_ws(p, q), q, depth + 1, s, %S);\n"
-                         "        if (n < %l%s) return NULL;\n    }\n",
-                   v->fn, v->fn, v->fn, fn_of(v, a->on), a->min,
-                   a->max < 0 ? "" : fmt_max(v->a, a->max));
-            break;
-        case A_NAMES:
-            sb_fmt(v->b, "    if (!%S_val_names(p, q, depth, %S, s)) return NULL;"
-                         " // propertyNames\n",
-                   v->fn, fn_of(v, a->on));
-            break;
-        case A_PROPS:
-        case A_ITEMS:
-            emit_unevaluated(v, a);
-            break;
-        }
+    const Assert *a = &ir_at(c->ir, id)->asserts[nth];
+    switch (a->kind) {
+    case A_NOT: return negate(c, fits(c, a->on));
+    case A_ALL: return fits(c, a->on);
+    case A_IF: {
+        Test on = fits(c, a->on);
+        return both(c, a->then ? either(c, negate(c, on), fits(c, a->then)) : yes(),
+                    a->else_ ? either(c, on, fits(c, a->else_)) : yes());
     }
-    sb_cstr(v->b, "    return q;\n}\n\n");
+    case A_CONTAINS: {
+        Str max = a->max < 0 ? S("UINT32_MAX") : str_fmt(c->a, "%l", a->max);
+        return either(c, negate(c, opens(c, TOK_ARR)),
+                      TEST(c, ATOM, "%S_contains(d, %S, %l, %S)", c->nm.fn,
+                           checks_fn(c, a->on), a->min, max));
+    }
+    case A_NAMES:
+        if (is_yes(fits(c, a->on))) return yes();
+        return either(c, negate(c, opens(c, TOK_OBJ)),
+                      TEST(c, ATOM, "%S_names_are(d, %S)", c->nm.fn, checks_fn(c, a->on)));
+    case A_PROPS:
+    case A_ITEMS: return covered(c, id, nth, a);
+    }
+    return no();
 }
 
-static void validate_body(V *v, TypeId id)
-{
-    Type *t = ir_at(v->ir, id);
+// --- validating: types -------------------------------------------------------
 
-    sb_fmt(v->b, "static const char *%S(const char *p, const char *end,"
-                 " int depth, struct Arena *s)\n{\n",
-           t->n_asserts ? shape_of(v, id) : fn_of(v, id));
+static Test fits_shape(Checks *c, const Type *t, Sb *body)
+{
     switch (t->kind) {
     case T_BOOL:
-    case T_NULL:
+        if (!t->boo.has_only) return opens(c, TOK_BOOL);
+        return TEST(c, COMPARE, "*d->p == '%c'", t->boo.only ? 't' : 'f');
+    case T_NULL:   return opens(c, TOK_NULL);
     case T_INT:
-    case T_NUM:
+    case T_NUM:    return fits_number(c, t);
     case T_STR:
-    case T_BYTES:
-    case T_ENUM:
-        sb_cstr(v->b, "    (void)depth, (void)s;\n");
-        break;
-    case T_RAW:
-        sb_cstr(v->b, "    (void)s;\n");
-        break;
-    case T_STRUCT: // a struct of rules alone reaches no helper
-        if (!t->st.n && !t->st.n_routes && t->st.extra == NO_TYPE)
-            sb_cstr(v->b, "    (void)s;\n");
-        break;
-    default:
-        break;
+    case T_BYTES:  return fits_string(c, t);
+    case T_ENUM:   return fits_enum(c, t, body);
+    case T_RAW:    return fits_raw(c, t);
+    case T_ARRAY:  return fits_array(c, t);
+    case T_TUPLE:  return fits_tuple(c, t, body);
+    case T_MAP:    return fits_map(c, t, body);
+    case T_STRUCT: return fits_struct(c, t, body);
+    case T_UNION:  return fits_union(c, t);
     }
-    sb_fmt(v->b, "    p = %S_val_ws(p, end);\n", v->fn);
-
-    switch (t->kind) {
-    case T_BOOL:
-        if (t->boo.has_only) {
-            int n = t->boo.only ? 4 : 5;
-            sb_fmt(v->b, "    return end - p >= %d && memcmp(p, \"%s\", %d)"
-                         " == 0 ? p + %d : NULL;\n",
-                   n, t->boo.only ? "true" : "false", n, n);
-            break;
-        }
-        sb_cstr(v->b, "    if (end - p >= 4 && memcmp(p, \"true\", 4) == 0)"
-                      " return p + 4;\n");
-        sb_cstr(v->b, "    if (end - p >= 5 && memcmp(p, \"false\", 5) == 0)"
-                      " return p + 5;\n");
-        sb_cstr(v->b, "    return NULL;\n");
-        break;
-    case T_NULL:
-        sb_cstr(v->b, "    return end - p >= 4 && memcmp(p, \"null\", 4) == 0"
-                      " ? p + 4 : NULL;\n");
-        break;
-    case T_INT:   validate_int(v, id);    break;
-    case T_NUM:   validate_num(v, id);    break;
-    case T_STR:
-    case T_BYTES: validate_str(v, id);    break;
-    case T_ENUM:  validate_enum(v, id);   break;
-    case T_RAW:    validate_raw(v, id);    break;
-    case T_ARRAY:  validate_array(v, id);  break;
-    case T_TUPLE:  validate_tuple(v, id);  break;
-    case T_MAP:    validate_map(v, id);    break;
-    case T_STRUCT: validate_struct(v, id); break;
-    case T_UNION:  validate_union(v, id);  break;
-    }
-    sb_cstr(v->b, "}\n\n");
-    if (t->n_asserts) emit_asserts(v, id);
+    return no();
 }
 
-// Validators for want[id] preserve input and release scratch space.
-static void emit_validators(Ir *ir, Arena *a, Sb *b, Patterns rx, const bool *want)
+// Whether the value at the cursor satisfies type id. Every cycle comes back to a type
+// still open, so it is enough to remember what those say about each container.
+static Test fits(Checks *c, TypeId id)
 {
-    V v = {
-        .ir    = ir, .a = a, .b = b,
-        .fn    = schemac_names(ir, a).fn,
-        .rx    = rx,
-        .seen  = New(a, bool, ir->n),
-        .order = New(a, TypeId, ir->n),
-    };
-    for (TypeId id = 1; id < (TypeId)ir->n; id++)
-        if (want[id]) reach(&v, id);
-    if (!v.n) return;
-
-    sb_cstr(b, "// Span validators\n\n");
-    for (int32_t k = 0; k < v.n; k++) {
-        TypeId id = v.order[k];
-        sb_fmt(b, "static const char *%S(const char *p, const char *end, int depth,"
-                  " struct Arena *s);\n", fn_of(&v, id));
-        if (ir_at(ir, id)->n_asserts)
-            sb_fmt(b, "static const char *%S(const char *p, const char *end,"
-                      " int depth, struct Arena *s);\n", shape_of(&v, id));
+    Known *k = &c->of[id];
+    if (k->state == INLINE) return k->test;
+    if (k->state == NEW) {
+        const Type *t = ir_at(c->ir, id);
+        k->state = OPENED;
+        k->fn    = name_of(c, "fits", id);
+        Sb   b   = sb_new(c->a);
+        Test all = fits_shape(c, t, &b);
+        for (int32_t i = 0; i < t->n_asserts; i++) all = both(c, all, holds(c, id, i));
+        Str body = sb_done(&b, c->a);
+        if (!k->loops && !body.n && all.s.n <= LONG) {
+            k->state = INLINE;
+            k->test  = all;
+            return all;
+        }
+        if (k->loops) c->loops[c->n_loops++] = id;
+        define(c, k->loops ? name_of(c, "shape", id) : k->fn, body, all);
+        k->state = CALLED;
     }
-    sb_ch(b, '\n');
-    for (int32_t k = 0; k < v.n; k++) validate_body(&v, v.order[k]);
+    k->loops |= k->state == OPENED;
+    return TEST(c, ATOM, "%S(d)", k->fn);
+}
 
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        if (!want[id]) continue;
-        Type *t = ir_at(ir, id);
-        sb_fmt(b, "// Validate %s%S.\n", t->name.n ? "a " : "",
-               t->name.n ? t->name : t->path);
-        sb_fmt(b, "[[maybe_unused]] static bool %S(const char *p, uint32_t n,"
-                  " struct Arena *s)\n{\n", schemac_validator(a, v.fn, id));
-        sb_fmt(b, "    const char *end = p + n, *q = %S(p, end, 0, s);\n",
-               fn_of(&v, id));
-        sb_fmt(b, "    return q && %S_val_ws(q, end) == end;\n}\n\n", v.fn);
+// a function of the decoder
+static Str checks_fn(Checks *c, TypeId id)
+{
+    Test   t = fits(c, id);
+    Known *k = &c->of[id];
+    if (k->state == INLINE && !k->written) {
+        define(c, k->fn, is_yes(t) || is_no(t) ? S("    (void)d;\n") : (Str){0}, t);
+        k->written = true;
     }
+    return k->fn;
+}
+
+static Checks *checks_new(Ir *ir, Arena *a, Patterns rx)
+{
+    Checks *c = New(a, Checks, 1);
+    *c = (Checks){.ir = ir, .a = a, .b = sb_new(a), .rx = rx, .nm = schemac_names(ir, a),
+                  .of = New(a, Known, ir->n), .loops = New(a, TypeId, ir->n)};
+    for (TypeId id = 1; ir->validate && id < (TypeId)ir->n; id++)
+        if (ir->validate[id]) checks_fn(c, id);
+    return c;
+}
+
+// C for: the value is not of type id
+static Str checks_unfit(Checks *c, TypeId id)
+{
+    return negate(c, fits(c, id)).s;
+}
+
+// Of a raw value, only what its kind and its allowed values leave to check.
+static Str checks_raw_unfit(Checks *c, TypeId id)
+{
+    const Type *t   = ir_at(c->ir, id);
+    Test        any = no();
+    for (int32_t k = 0; k < N_KINDS; k++)
+        if (t->raw.as[k])
+            any = either(c, any, both(c, opens(c, 1u << k), negate(c, fits(c, t->raw.as[k]))));
+    return any.s;
+}
+
+// or breaks its nth assertion
+static Str checks_broken(Checks *c, TypeId id, int32_t nth)
+{
+    return negate(c, holds(c, id, nth)).s;
+}
+
+static void checks_emit(Checks *c, Sb *b)
+{
+    for (int32_t i = 0; i < c->n_loops; i++)
+        sb_fmt(b, "static bool %S(struct Schemac__Dec *d);\n", c->of[c->loops[i]].fn);
+    if (c->n_loops) sb_ch(b, '\n');
+    sb_str(b, sb_done(&c->b, c->a));
+    for (int32_t i = 0; i < c->n_loops; i++)
+        sb_fmt(b, "static bool %S(struct Schemac__Dec *d)\n{\n"
+                  "    return %S_once(d, %d, %d, %S);\n}\n\n",
+               c->of[c->loops[i]].fn, c->nm.fn, (int)i, (int)c->n_loops,
+               name_of(c, "shape", c->loops[i]));
 }
 
 // --- decoding ----------------------------------------------------------------
@@ -1853,6 +1600,7 @@ typedef struct {
     Arena   *a;
     Sb      *b;
     Patterns rx;
+    Checks  *checks;
     Str      tag, screaming, fn, mac, ty, lower;
     // Track enclosing objects only if a union chooser can read siblings.
     bool   choosers;
@@ -2019,6 +1767,17 @@ static void check_int(D *d, const Type *t, Str v, const char *ind)
     check(d, ind, c.len ? sb_done(&c, d->a) : S("true"), S("d->p"), "ENUM");
 }
 
+// Check the original text of a value, before in-place unescaping.
+static void hold(D *d, Str key, Str unfit, const char *ind)
+{
+    if (key.p) sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE && %S(k, d->len)) {\n"
+                            "%s    uint32_t len = d->len;\n", ind, key, ind);
+    else       sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE) {\n", ind);
+    sb_fmt(d->b, "%s    %S_vet(d);\n%s    if (%S)\n%s        %S_FAIL(d->p, %S_ERR_SCHEMA);\n",
+           ind, d->fn, ind, unfit, ind, d->mac, d->screaming);
+    sb_fmt(d->b, key.p ? "%s    d->len = len;\n%s}\n" : "%s%s}\n", key.p ? ind : "", ind);
+}
+
 static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
@@ -2118,6 +1877,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         return;
     }
     case T_RAW:
+        if (schemac_raw_checked(t)) hold(d, (Str){0}, checks_raw_unfit(d->checks, id), ind);
         sb_fmt(d->b, "%s%S = %S_raw(d);\n", ind, lv, d->fn);
         if (t->raw.n_allowed) {
             Sb c = sb_new(d->a);
@@ -2144,10 +1904,6 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             check(d, ind, fmt(d, "!($)", sb_done(&c, d->a), (Str){0}),
                   fmt(d, "$.p", lv, (Str){0}), "TYPE");
         }
-        if (schemac_raw_checked(t))
-            check(d, ind, fmt(d, "!$(@.p, @.n, d->scratch)",
-                              schemac_validator(d->a, d->fn, id), lv),
-                  fmt(d, "$.p", lv, (Str){0}), "SCHEMA");
         return;
     case T_NULL:
         sb_fmt(d->b, "%s%S_null(d);\n", ind, d->fn);
@@ -2416,33 +2172,18 @@ static void decode_held(D *d, const Type *t, int32_t from, Str name, const char 
         Route *r = &t->st.routes[j];
         if (!schemac_held(d->ir, d->a, t, j)) continue;
         if (name.p && !rx_matches(d->a, r->pattern, name)) continue;
-        if (name.p) sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE) {\n", ind);
-        else        sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE && %S(k, d->len)) {\n", ind,
-                           schemac_matcher(d->rx, r->pattern));
-        sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
-        sb_fmt(d->b, "%s    struct Raw span = %S_raw(d);\n", ind, d->fn);
-        sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
-        sb_fmt(d->b, "%s    if (!%S(span.p, span.n, d->scratch))"
-                     " %S_FAIL(span.p, %S_ERR_SCHEMA);\n",
-               ind, schemac_validator(d->a, d->fn, r->type), d->mac, d->screaming);
-        sb_fmt(d->b, "%s}\n", ind);
+        hold(d, name.p ? (Str){0} : schemac_matcher(d->rx, r->pattern),
+             checks_unfit(d->checks, r->type), ind);
     }
 }
 
 static void skip_checked(D *d, const Field *f, const char *ind)
 {
-    if (ir_accepts_any(d->ir, f->type)) {
-        sb_fmt(d->b, "%s%S_skip(d);\n", ind, d->fn);
-        return;
+    if (!ir_accepts_any(d->ir, f->type)) {
+        Str unfit = checks_unfit(d->checks, f->type);
+        hold(d, (Str){0}, f->nullable ? str_fmt(d->a, "*d->p != 'n' && %S", unfit) : unfit, ind);
     }
-    if (f->nullable) sb_fmt(d->b, "%sif (!%S_is_null(d)) {\n", ind, d->fn);
-    else             sb_fmt(d->b, "%s{\n", ind);
-    const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
-    sb_fmt(d->b, "%sstruct Raw span = %S_raw(d);\n", in, d->fn);
-    check(d, in, fmt(d, "!$(span.p, span.n, d->scratch)",
-                     schemac_validator(d->a, d->fn, f->type), (Str){0}),
-          S("span.p"), "SCHEMA");
-    sb_fmt(d->b, "%s}\n", ind);
+    sb_fmt(d->b, "%s%S_skip(d);\n", ind, d->fn);
 }
 
 static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
@@ -2825,30 +2566,15 @@ static void token_cases(D *d, unsigned tk, const char *ind)
     sb_ch(d->b, '\n');
 }
 
-// Open a block that validates the original span, before in-place unescaping.
-static void open_check(D *d, const char *ind)
-{
-    sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE) {\n", ind);
-    sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
-    sb_fmt(d->b, "%s    struct Raw span = %S_raw(d);\n", ind, d->fn);
-    sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
-}
-
 static void decode_rivals(D *d, const Type *t, int32_t i, const char *ind)
 {
-    bool any = false;
+    Str any = {0};
     for (int32_t j = 0; j < t->un.n; j++) {
         if (!ir_rivals(d->ir, t, i, j)) continue;
-        if (!any) open_check(d, ind);
-        if (any) sb_fmt(d->b, " ||\n%s        ", ind);
-        else     sb_fmt(d->b, "%s    if (", ind);
-        any = true;
-        sb_fmt(d->b, "%S(span.p, span.n, d->scratch)",
-               schemac_validator(d->a, d->fn, t->un.variants[j].type));
+        Str is = str_fmt(d->a, "%S(d)", checks_fn(d->checks, t->un.variants[j].type));
+        any    = any.n ? str_fmt(d->a, "%S || %S", any, is) : is;
     }
-    if (any)
-        sb_fmt(d->b, ") %S_FAIL(span.p, %S_ERR_SCHEMA); // oneOf\n%s}\n",
-               d->mac, d->screaming, ind);
+    if (any.n) hold(d, (Str){0}, any, ind);
 }
 
 static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind,
@@ -3126,64 +2852,17 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
 
 static void decode_asserts(D *d, TypeId id, const char *ind)
 {
+    static const char *const what[] = {
+        [A_NOT]      = "not",      [A_ALL]   = "allOf",         [A_IF]    = "if",
+        [A_CONTAINS] = "contains", [A_NAMES] = "propertyNames",
+        [A_PROPS]    = "unevaluatedProperties", [A_ITEMS] = "unevaluatedItems",
+    };
     Type *t = ir_at(d->ir, id);
-    open_check(d, ind);
-    for (int32_t i = 0; i < t->n_asserts; i++) {
-        Assert *a = &t->asserts[i];
-        switch (a->kind) {
-        case A_NOT:
-            sb_fmt(d->b, "%s    if (%S(span.p, span.n, d->scratch))"
-                         " %S_FAIL(span.p, %S_ERR_SCHEMA); // not\n",
-                   ind, schemac_validator(d->a, d->fn, a->on), d->mac,
-                   d->screaming);
-            break;
-        case A_ALL:
-            sb_fmt(d->b, "%s    if (!%S(span.p, span.n, d->scratch))"
-                         " %S_FAIL(span.p, %S_ERR_SCHEMA); // allOf\n",
-                   ind, schemac_validator(d->a, d->fn, a->on), d->mac,
-                   d->screaming);
-            break;
-        case A_IF: {
-            Str c = fmt(d, "$(span.p, span.n, d->scratch)",
-                        schemac_validator(d->a, d->fn, a->on), (Str){0});
-            Str t = a->then ? fmt(d, "$(span.p, span.n, d->scratch)",
-                                  schemac_validator(d->a, d->fn, a->then), (Str){0})
-                            : (Str){0};
-            Str e = a->else_ ? fmt(d, "$(span.p, span.n, d->scratch)",
-                                   schemac_validator(d->a, d->fn, a->else_), (Str){0})
-                             : (Str){0};
-            if (t.n && e.n)
-                sb_fmt(d->b, "%s    if (%S ? !%S : !%S)", ind, c, t, e);
-            else
-                sb_fmt(d->b, "%s    if (%s%S && !%S)", ind, t.n ? "" : "!", c,
-                       t.n ? t : e);
-            sb_fmt(d->b, " %S_FAIL(span.p, %S_ERR_SCHEMA); // if\n", d->mac,
-                   d->screaming);
-            break;
-        }
-        case A_CONTAINS:
-            sb_fmt(d->b, "%s    if (span.p[0] == '[') { // contains\n"
-                         "%s        int64_t n = %S_val_count(span.p, span.p + span.n, 1,"
-                         " d->scratch, %S);\n",
-                   ind, ind, d->fn, schemac_span_fn(d->a, d->fn, a->on));
-            sb_fmt(d->b, "%s        if (n < %l", ind, a->min);
-            if (a->max >= 0) sb_fmt(d->b, " || n > %l", a->max);
-            sb_fmt(d->b, ") %S_FAIL(span.p, %S_ERR_SCHEMA);\n%s    }\n", d->mac,
-                   d->screaming, ind);
-            break;
-        case A_PROPS:
-        case A_ITEMS:
-            assert(!"held through A_ALL, by a validator");
-            break;
-        case A_NAMES:
-            sb_fmt(d->b, "%s    if (!%S_val_names(span.p, span.p + span.n, 0, %S,"
-                         " d->scratch))\n"
-                         "%s        %S_FAIL(span.p, %S_ERR_SCHEMA); // propertyNames\n",
-                   ind, d->fn, schemac_span_fn(d->a, d->fn, a->on), ind, d->mac,
-                   d->screaming);
-            break;
-        }
-    }
+    sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE) {\n%s    %S_vet(d);\n", ind, ind, d->fn);
+    for (int32_t i = 0; i < t->n_asserts; i++)
+        sb_fmt(d->b, "%s    if (%S)\n%s        %S_FAIL(d->p, %S_ERR_SCHEMA); // %s\n", ind,
+               checks_broken(d->checks, id, i), ind, d->mac, d->screaming,
+               what[t->asserts[i].kind]);
     sb_fmt(d->b, "%s}\n", ind);
 }
 
@@ -3422,11 +3101,11 @@ static CodecOrder schemac_codec_order(Ir *ir, Arena *a)
 
 // --- decoding: entry ---------------------------------------------------------
 
-static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
+static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
 {
     Names nm = schemac_names(ir, a);
     D     d  = {
-        .ir = ir, .a = a, .b = b, .rx = rx, .tag = nm.tag,
+        .ir = ir, .a = a, .b = b, .rx = rx, .checks = checks, .tag = nm.tag,
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
         .lower = nm.lower,
     };
@@ -4615,9 +4294,11 @@ Str emit_header(Ir *ir, Arena *a)
         rx_emit(a, &gen, &tables, rx.at[i].fn, rx.at[i].pattern);
         sb_ch(&gen, '\n');
     }
-    bool *validated = schemac_validated(ir, a);
-    if (validated) emit_validators(ir, a, &gen, rx, validated);
-    emit_decoders(ir, a, &gen, rx);
+    Checks *checks = checks_new(ir, a, rx);
+    Sb      dec    = sb_new(a);
+    emit_decoders(ir, a, &dec, rx, checks);
+    checks_emit(checks, &gen);
+    sb_str(&gen, sb_done(&dec, a));
     emit_encoders(ir, a, &gen, rx);
     Str code = sb_done(&gen, a);
 

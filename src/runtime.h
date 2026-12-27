@@ -142,7 +142,8 @@ struct Schemac__Dec {
     struct Schemac__Count *counts;
     uint32_t count_n, count_cap, count_at;
     struct Schemac__Open *open;
-    uint32_t open_cap;
+    uint32_t open_cap, verdict_cap;
+    uint8_t *verdicts; // by container, then recursive type: 0 unknown, 1 no, 2 yes
 
     uint32_t keep_depth; // preserve input while nonzero
     uint32_t len, nuls; // of the last string or key: bytes, and \u0000 kept
@@ -472,41 +473,6 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                                          const char *),
                                           const void *self);
 //#end
-
-//# Span validators report invalid input without calling failure hooks.
-//# They read [p, end) without modifying it.
-
-//#opt schemac__val_ws
-static inline const char *schemac__val_ws(const char *p, const char *end) {
-    for (; p < end; p++)
-        if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') break;
-    return p;
-}
-//#end
-
-//#opt schemac__val_str_end
-SCHEMAC__API const char *schemac__val_str_end(const char *p, const char *end);
-//#end
-
-//#opt schemac__val_num_end
-SCHEMAC__API const char *schemac__val_num_end(const char *p, const char *end);
-//#end
-
-//#opt schemac__val_int
-SCHEMAC__API const char *schemac__val_int(const char *p, const char *end,
-                                          bool below, bool above, uint64_t *mag,
-                                          bool *neg);
-//#end
-
-//#opt schemac__val_f64
-SCHEMAC__API double schemac__val_f64(const char *p, const char *end);
-//#end
-
-//#opt schemac__val_end
-SCHEMAC__API const char *schemac__val_end(const char *p, const char *end,
-                                          int depth);
-//#end
-
 //#opt schemac__val_next
 //# Read decoded bytes without modifying the string.
 struct Schemac__ValStr {
@@ -522,55 +488,6 @@ static inline struct Schemac__ValStr schemac__val_bytes(const char *p,
 }
 
 SCHEMAC__API int32_t schemac__val_next(struct Schemac__ValStr *s);
-//#end
-
-//#opt schemac__val_cps
-SCHEMAC__API uint32_t schemac__val_cps(const char *p, const char *end,
-                                       uint32_t cap);
-//#end
-
-//#opt schemac__val_is
-SCHEMAC__API bool schemac__val_is(const char *p, const char *end,
-                                  const char *lit, uint32_t n);
-//#end
-
-//#opt schemac__val_b64
-SCHEMAC__API bool schemac__val_b64(const char *p, const char *end);
-//#end
-
-//#opt schemac__val_names
-SCHEMAC__API bool schemac__val_names(
-    const char *p, const char *end, int depth,
-    const char *(*name)(const char *, const char *, int, struct Arena *),
-    struct Arena *s);
-//#end
-
-//#opt schemac__val_tag
-SCHEMAC__API const char *schemac__val_tag(const char *p, const char *end,
-                                          const char *key, uint32_t key_n,
-                                          const char **te);
-//#end
-
-//#opt schemac__val_enter
-SCHEMAC__API const char *schemac__val_enter(const char *p, const char *end,
-                                            const char *key, uint32_t key_n);
-//#end
-
-//#opt schemac__val_match
-SCHEMAC__API bool schemac__val_match(const char *p, const char *end,
-                                     bool (*re)(const char *, uint32_t),
-                                     struct Arena *scratch);
-//#end
-
-//#opt schemac__val_count
-SCHEMAC__API int64_t schemac__val_count(
-    const char *p, const char *end, int depth, struct Arena *s,
-    const char *(*is)(const char *, const char *, int, struct Arena *));
-//#end
-
-//#opt schemac__val_unique
-SCHEMAC__API bool schemac__val_unique(const char *p, const char *end, int depth,
-                                      struct Arena *s);
 //#end
 
 //#part defaults ---------------------------------------------------------------

@@ -1103,6 +1103,26 @@ static void test_recursion_is_bounded(void)
     CHECK(last_err == EX_ERR_DEPTH && strcmp(last_what, "Chain") == 0);
 }
 
+// Checking a child more than once a level would never finish.
+static void test_deep_validation(void)
+{
+    struct Arena data = arena(data_mem, sizeof data_mem);
+    struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
+    size_t len;
+#define DEEP(T, fn)                                                            \
+    do {                                                                       \
+        struct T v = {0};                                                      \
+        len = nested("{\"k\":1,\"c\":", "{\"k\":1}", "}", 400);                 \
+        ex_decode_##fn(buf, len, &data, &scratch, &v);                         \
+        len = nested("{\"k\":1,\"c\":", "{\"k\":\"\"}", "}", 400);              \
+        REJECTS(ex_decode_##fn(buf, len, &data, &scratch, &v));                \
+    } while (0)
+    DEEP(ExSpread, spread);
+    DEEP(ExGuarded, guarded);
+    DEEP(ExDoubled, doubled);
+    DEEP(ExPing, ping);
+}
+
 int main(void)
 {
     test_recursion_is_bounded();
@@ -1132,6 +1152,7 @@ int main(void)
     test_typeless();
     test_conditions();
     test_composition();
+    test_deep_validation();
 
     return check_report();
 }
