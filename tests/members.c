@@ -124,8 +124,45 @@ static void test_identifier(void)
     CHECK(at.y == 2);
 }
 
+// --- schemac-indirect ---------------------------------------------------------
+
+static void test_indirect(void)
+{
+    struct MembersPointers v;
+    const char *text = "{\"need\":{\"x\":1,\"y\":2},\"may\":{\"x\":3,\"y\":4},"
+                       "\"held\":{\"x\":5,\"y\":6},\"null\":{\"x\":7,\"y\":8},"
+                       "\"any\":{\"x\":9,\"y\":0}}";
+    DECODE(pointers, text, &v);
+    CHECK(v.need->y == 2 && v.may->y == 4 && v.held.y == 6);
+    CHECK(v.null->y == 8 && v.any.vec2->x == 9);
+    CHECK((char *)v.need >= perm_mem && (char *)v.need < perm.beg);
+    ENCODES(pointers, &v, text);
+
+    text = "{\"need\":{\"x\":1,\"y\":2},\"null\":null}";
+    DECODE(pointers, text, &v);
+    CHECK(!v.may && !v.null && v.is_null.null);
+    ENCODES(pointers, &v, text);
+
+    v.need = nullptr;
+    REJECTS(members_encode_pointers(&v, out, sizeof out), MEMBERS_ERR_MISSING);
+    struct MembersPointers_Any any = {.kind = MEMBERS_POINTERS_ANY_VEC2};
+    v = (struct MembersPointers){.need = &(struct MembersVec2){1, 2}, .any = any,
+                                 .has.any = true};
+    REJECTS(members_encode_pointers(&v, out, sizeof out), MEMBERS_ERR_MISSING);
+
+    // Choose the pointer in a cycle.
+    struct MembersBefore b;
+    static_assert(_Generic(b.after, struct MembersAfter: 1, default: 0) &&
+                  _Generic(b.after.before, struct MembersBefore *: 1, default: 0));
+    text = "{\"after\":{\"before\":{\"id\":3}}}";
+    DECODE(before, text, &b);
+    CHECK(b.after.before->id == 3 && !b.after.before->has.after);
+    ENCODES(before, &b, text);
+}
+
 int main(void)
 {
+    test_indirect();
     test_widths();
     test_identifier();
     return check_report();

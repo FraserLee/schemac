@@ -118,14 +118,14 @@ static TypeId child_at(Ir *ir, TypeId id, int32_t i)
     }
 }
 
-// Whether child i already sits behind a pointer, as a slice's elements do.
+// Whether a pointer already separates child i.
 static bool child_is_apart(Ir *ir, TypeId id, int32_t i)
 {
     Type *t = ir_at(ir, id);
     switch (t->kind) {
-    case T_STRUCT: return i >= t->st.n;
+    case T_STRUCT: return i >= t->st.n || t->st.fields[i].boxed;
     case T_TUPLE:  return i == t->tup.n;
-    case T_UNION:  return false;
+    case T_UNION:  return t->un.variants[i].boxed;
     default:       return !t->cap || t->boxed;
     }
 }
@@ -229,7 +229,7 @@ void ir_mark_cycles(Ir *ir)
         switch (t->kind) {
         case T_STRUCT:
             for (int32_t i = 0; i < t->st.n; i++)
-                t->st.fields[i].boxed = value[t->st.fields[i].type] == value[id];
+                t->st.fields[i].boxed |= value[t->st.fields[i].type] == value[id];
             break;
         case T_TUPLE:
             for (int32_t i = 0; i < t->tup.n; i++)
@@ -237,7 +237,7 @@ void ir_mark_cycles(Ir *ir)
             break;
         case T_UNION:
             for (int32_t i = 0; i < t->un.n; i++)
-                t->un.variants[i].boxed = value[t->un.variants[i].type] == value[id];
+                t->un.variants[i].boxed |= value[t->un.variants[i].type] == value[id];
             break;
         default:
             break;

@@ -1,0 +1,1 @@
+{"$defs": {"P": {"schemac-indirect": true, "type": "object", "properties": {"x": {"type": "integer"}}}}}

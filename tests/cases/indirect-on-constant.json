@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"a": {"$ref": "#/$defs/K", "schemac-indirect": true}}, "$defs": {"K": {"type": "object", "properties": {"k": {"const": "k"}}, "required": ["k"]}}}

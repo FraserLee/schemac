@@ -39,6 +39,12 @@ static Str member(N *n, Str m, Str cname, bool boxed)
     return boxed ? join(n, "(*$)", v, (Str){0}) : v;
 }
 
+static void check_boxed(N *n, const Type *t, Str m, Str cname, const char *ind)
+{
+    sb_fmt(n->b, "%sif (!%S%S) %S_ENC_FAIL(\"%Q.%Q\", %S_ERR_MISSING);\n", ind, m, cname,
+           n->mac, schemac_bare(n->ir, t->name), cname, n->screaming);
+}
+
 static Str enc_fn(N *n, TypeId id)
 {
     return join(n, "$_enc_@", n->fn, schemac_bare(n->ir, ir_at(n->ir, id)->name));
@@ -222,6 +228,7 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     for (int32_t i = 0; i < t->tup.n; i++) {
         sb_fmt(n->b, "%sschemac__enc_next(e, %d);\n", ind, i == 0);
         Field *f = &t->tup.fields[i];
+        if (f->boxed) check_boxed(n, t, m, f->cname, ind);
         encode_value(n, f->type, member(n, m, f->cname, f->boxed), ind);
     }
     if (t->tup.rest != NO_TYPE) {
@@ -402,9 +409,9 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
         Variant *var = &t->un.variants[i];
         sb_fmt(n->b, "%scase %S%S_%S:\n", ind, n->tag, up,
                schemac_screaming(n->a, var->cname));
-        encode_value(n, var->type,
-                     member(n, m, schemac_branch(n->a, var), var->boxed),
-                     deep.p);
+        Str branch = schemac_branch(n->a, var);
+        if (var->boxed) check_boxed(n, t, m, branch, deep.p);
+        encode_value(n, var->type, member(n, m, branch, var->boxed), deep.p);
         sb_fmt(n->b, "%s    break;\n", ind);
     }
     // Name the union type in diagnostics: shared types have no unique root path.

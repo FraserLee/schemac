@@ -59,7 +59,7 @@ typedef struct {
     bool    deprecated;
     bool    read_only; // server may send it, clients must not
     bool    write_only; // clients may send it, never returned
-    bool    boxed; // held by pointer, to close a cycle
+    bool    boxed; // held by pointer, as asked or to close a cycle
     Str     default_json; // verbatim JSON of `default`, or empty
 } Field;
 
@@ -139,7 +139,7 @@ typedef struct {
     bool    named; // by the schema, which cname points into
     Str     doc;
     TypeId  type;
-    bool    boxed; // held by pointer, to close a cycle
+    bool    boxed; // held by pointer, as asked or to close a cycle
     // A const supplies one tag, a string enum can supply several.
     Str     *disc_values;
     int32_t  n_disc;

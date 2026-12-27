@@ -208,3 +208,9 @@ refuse      identifier-names-two-types        both answer to
 refuse      identifier-in-allof               neither a member nor a type
 refuse      identifier-on-folded-union        a union with null alone
 refuse      identifier-beside-element-ref     a type is named where it is defined
+refuse      indirect-on-string                only a struct can be held by pointer
+refuse      indirect-on-integer               only a struct can be held by pointer
+refuse      indirect-on-array                 this value is behind one already
+refuse      indirect-on-unnamed-struct        needs a name
+refuse      indirect-on-constant              stores nothing to point at
+refuse      indirect-on-definition            a property or a union branch

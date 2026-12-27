@@ -58,6 +58,41 @@
                 }
             }
         },
-        "Text": {"type": "string"}
+        "Text": {"type": "string"},
+
+        "Pointers": {
+            "type": "object",
+            "properties": {
+                "need": {"$ref": "#/$defs/geo.point", "schemac-indirect": true},
+                "may": {"$ref": "#/$defs/geo.point", "schemac-indirect": true},
+                "held": {"$ref": "#/$defs/geo.point"},
+                "null": {
+                    "anyOf": [
+                        {"$ref": "#/$defs/geo.point", "schemac-indirect": true},
+                        {"type": "null"}
+                    ]
+                },
+                "any": {
+                    "anyOf": [
+                        {"$ref": "#/$defs/geo.point", "schemac-indirect": true},
+                        {"type": "integer"}
+                    ]
+                }
+            },
+            "required": ["need"]
+        },
+        "Before": {
+            "type": "object",
+            "properties": {
+                "after": {"$ref": "#/$defs/After"},
+                "id": {"type": "integer"}
+            }
+        },
+        "After": {
+            "type": "object",
+            "properties": {
+                "before": {"$ref": "#/$defs/Before", "schemac-indirect": true}
+            }
+        }
     }
 }

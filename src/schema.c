@@ -21,6 +21,14 @@ struct Stored {
     const struct JsSchema *node; // where they are written
 };
 
+// A use of schemac-indirect, checked once types have names.
+typedef struct Pointed Pointed;
+struct Pointed {
+    Pointed               *prev;
+    TypeId                 id;
+    const struct JsSchema *node;
+};
+
 typedef struct {
     Ir       *ir;
     Arena    *a; // persists for the run
@@ -37,6 +45,7 @@ typedef struct {
     const struct JsObject *node;
     bool                   took_props, took_items;
     Stored   *stored; // newest first
+    Pointed  *pointed;
 } L;
 
 static TypeId lower(L *l, struct JsSchema *node, Str path, Str base);
@@ -574,6 +583,7 @@ static Str storage_key(const struct JsObject *o)
 static void unmark(struct JsObject *o)
 {
     o->schemac_identifier = nullptr;
+    o->schemac_indirect = o->has.schemac_indirect = false;
 }
 
 static void set_storage(struct JsObject *to, const struct JsObject *from)
@@ -1351,10 +1361,66 @@ static void check_identifier(L *l, const Marked *m)
                        (Str){0});
 }
 
+static void misplaced(const struct JsSchema *node, Str key, const char *where)
+{
+    Sb m = diag_msg();
+    sb_fmt(&m, "only %s can say this", where);
+    keyword_die(node, key, &m, (Str){0});
+}
+
 static void check_marked(L *l)
 {
-    for (const Marked *m = l->refs->marked; m; m = m->prev)
-        if (m->node->object->schemac_identifier) check_identifier(l, m);
+    for (const Marked *m = l->refs->marked; m; m = m->prev) {
+        const struct JsObject *o        = m->node->object;
+        bool                   property = str_eq(m->in, S("properties"));
+        bool branch = str_eq(m->in, S("anyOf")) || str_eq(m->in, S("oneOf"));
+
+        if (o->schemac_identifier) check_identifier(l, m);
+        if (o->schemac_indirect && !property && !branch)
+            misplaced(m->node, S("schemac-indirect"), "a property or a union branch");
+    }
+}
+
+static bool is_indirect(L *l, const struct JsSchema *node, TypeId id)
+{
+    if (!keywords(node)->schemac_indirect) return false;
+    Pointed *p = New(l->a, Pointed, 1);
+    *p         = (Pointed){l->pointed, id, node};
+    l->pointed = p;
+    return true;
+}
+
+static void check_pointed(L *l)
+{
+    for (const Pointed *p = l->pointed; p; p = p->prev) {
+        const Type *t    = ir_at(l->ir, p->id);
+        Sb          m    = diag_msg();
+        Str         note = {0};
+        switch (t->kind) {
+        case T_STRUCT:
+        case T_UNION:
+        case T_TUPLE:
+            if (!ir_stores(l->ir, p->id)) {
+                sb_cstr(&m, "this stores nothing to point at");
+            } else if (!t->name.n) {
+                sb_cstr(&m, "the struct to point at needs a name");
+                note = S("a struct in $defs is named after its key");
+            } else {
+                continue;
+            }
+            break;
+        case T_STR:
+        case T_BYTES:
+        case T_RAW:
+        case T_ARRAY:
+        case T_MAP:
+            if (!t->cap) note = S("this value is behind one already");
+            [[fallthrough]];
+        default:
+            sb_cstr(&m, "only a struct can be held by pointer");
+        }
+        keyword_die(p->node, S("schemac-indirect"), &m, note);
+    }
 }
 
 // Deduplicate without keywords that describe the member.
@@ -1362,6 +1428,7 @@ static Str type_text(L *l, const struct JsSchema *node, Str base)
 {
     struct JsObject o = *node->object;
     if (is_member(l, node)) o.schemac_identifier = nullptr;
+    o.schemac_indirect = o.has.schemac_indirect = false;
     return canonical_text(l->a, &(struct JsSchema){.kind = JS_SCHEMA_OBJECT, .object = &o},
                           base);
 }
@@ -1965,7 +2032,9 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         TypeId      type = lower_member(l, acc.decl[i], acc.ndecl[i], at, &primary);
         struct JsSchema       *sub = primary->schema;
         const struct JsObject *so  = keywords(sub);
-        Str given = str_of(keywords(member_of(&acc, i)->schema)->schemac_identifier);
+        const Decl            *by     = member_of(&acc, i);
+        struct JsSchema       *member = by->schema;
+        Str                    given  = str_of(keywords(member)->schemac_identifier);
         fields[i] = (Field){
             .json         = name,
             .cname        = given.n ? given : cname_of(l->a, name),
@@ -1982,10 +2051,14 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
 
         TypeId bare = without_null(l, fields[i].type);
         if (bare != NO_TYPE) {
+            const Type *folded = ir_at(l->ir, fields[i].type);
+            for (int32_t v = 0; v < 2; v++)
+                fields[i].boxed |= folded->un.variants[v].boxed;
             fields[i].type     = bare;
             fields[i].nullable = true;
             ir_at(l->ir, bare)->uses++;
         }
+        fields[i].boxed |= is_indirect(l, member, fields[i].type);
     }
 
     number_fields(l, fields, acc.nprops);
@@ -2057,6 +2130,7 @@ static void lower_union(L *l, TypeId id, struct JsSchema *alts, uint32_t n_alts,
         TypeId bt = lower(l, &alts[i], path_index(l, path_child(l, path, S("anyOf")), i), base);
         Str    given = str_of(keywords(&alts[i])->schemac_identifier);
         vs[i] = (Variant){.cname = given, .named = given.n, .type = bt,
+                          .boxed = is_indirect(l, &alts[i], bt),
                           .doc = doc_of(&alts[i])};
     }
     Type *t = ir_at(l->ir, id);
@@ -2587,5 +2661,6 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
 
     ir_mark_cycles(ir);
     ir_assign_names(ir);
+    check_pointed(&l);
     ir_plan_dispatch(ir);
 }
