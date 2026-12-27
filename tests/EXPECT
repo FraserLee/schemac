@@ -126,6 +126,10 @@ rt          oneof-two-match                   {"o":{"a":1}} -> {"o":{"a":1}}
 rt          oneof-two-match                   {"o":{"a":1,"c":true}} -> !SCHEMA
 rt          oneof-two-match                   {"o":{"c":true}} -> {"o":{"c":true}}
 rt          oneof-two-match                   {"z":null,"s":"x"} -> {"s":"x","z":null}
+rt          empty-enum                        {} -> {}
+rt          empty-enum                        {"a":1} -> !SCHEMA
+rt          empty-enum                        {"s":"x"} -> !SCHEMA
+rt          empty-enum                        {"m":2} -> !SCHEMA
 noident     union-only-asserts                SC_EITHER_RAW
 ident       union-only-asserts                email
 ident       union-only-asserts                by_a

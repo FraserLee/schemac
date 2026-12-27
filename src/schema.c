@@ -850,7 +850,7 @@ static unsigned type_kinds(const struct JsObject *o)
 
 static bool constrains(const struct JsObject *o)
 {
-    return o->type.kind || o->const_.p || o->enum_.n || o->allOf.v || o->anyOf.v ||
+    return o->type.kind || o->const_.p || o->enum_.v || o->allOf.v || o->anyOf.v ||
            o->oneOf.v || o->not_ || o->if_ || o->properties.v || o->additionalProperties ||
            o->prefixItems.v || o->contains || object_keywords(o) || array_keywords(o) ||
            string_keywords(o) || number_keywords(o);
@@ -888,7 +888,7 @@ static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned ad
                    : simple_kinds(o->type.simple_types);
         if ((k & admits) != admits) return false;
     }
-    if (o->const_.p || o->enum_.n || o->anyOf.v || o->oneOf.v || o->not_ || o->if_ ||
+    if (o->const_.p || o->enum_.v || o->anyOf.v || o->oneOf.v || o->not_ || o->if_ ||
         o->patternProperties.v || o->propertyNames || o->dependentSchemas.v ||
         o->unevaluatedProperties || array_keywords(o) || o->prefixItems.v ||
         string_keywords(o) || number_keywords(o) || o->_dynamicRef)
@@ -1262,6 +1262,7 @@ static void lower_beside(L *l, TypeId id, struct JsSchema *node, Str path, Str b
     }
 
     unmark(rest);
+    if (!rest->enum_.n) rest->enum_.v = nullptr;
     rest->_id = rest->_ref = rest->_dynamicRef = nullptr;
     CLEAR(rest->allOf);
     rest->not_          = rest->if_ = rest->contains = rest->propertyNames = nullptr;
@@ -1309,6 +1310,8 @@ static void lower_members(L *l, TypeId id, struct JsSchema *node, Str path,
 static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
                           Str base)
 {
+    if (o->enum_.v && !o->enum_.n) // no value is one of none
+        add_assert(l, id, (Assert){.kind = A_NOT, .on = lower_any(l, path)});
     if (o->not_) {
         TypeId on = lower_checked(l, o->not_, path_child(l, path, S("not")), base);
         add_assert(l, id, (Assert){.kind = A_NOT, .on = on});
