@@ -258,6 +258,16 @@ static bool starts(const char *p, const char *lit)
     return strncmp(p, lit, strlen(lit)) == 0;
 }
 
+// Past the prototype at p, or p itself. A header defines its functions in order,
+// each where it is described.
+static const char *past_prototype(const char *p)
+{
+    const char *q = p + (starts(p, "[[noreturn]] ") ? 13 : 0);
+    if (!starts(q, "SCHEMAC__API ")) return p;
+    q += strcspn(q, ";{");
+    return *q == ';' ? line_end(q) : p;
+}
+
 // Replace runtime prefixes token by token.
 static void emit_runtime(Sb *b, const char *src, const Spell *sp,
                          const Opt *opts, int32_t n_opt)
@@ -272,6 +282,10 @@ static void emit_runtime(Sb *b, const char *src, const Spell *sp,
             if (opts[i].end  == p) jump = opts[i].after;
         }
         if (jump) { p = jump; continue; }
+        if ((src == runtime_h || src == shared_h) && past_prototype(p) != p) {
+            p = past_prototype(p);
+            continue;
+        }
         // Omit runtime maintenance notes and markers.
         if (starts(p, "//#")) p = line_end(p);
         else if (starts(p, "#include \"")) {
