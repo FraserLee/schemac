@@ -122,10 +122,6 @@ static inline struct Arena arena(void *mem, size_t n) {
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated string in input or data. Null p means absent.
-// An empty string has nonnull p and zero length.
-struct Schemac__Str { char *p; uint32_t n; };
-
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
@@ -149,7 +145,7 @@ struct Schemac__Dec {
     uint32_t open_cap;
 
     uint32_t keep_depth; // preserve input while nonzero
-    uint32_t nuls; // \u0000 kept in the last string
+    uint32_t len, nuls; // of the last string or key: bytes, and \u0000 kept
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -280,9 +276,11 @@ static inline void schemac__byte(struct Schemac__Dec *d, char c) {
     d->p++;
 }
 
-SCHEMAC__API struct Schemac__Str schemac__str(struct Schemac__Dec *d);
+SCHEMAC__API char *schemac__str(struct Schemac__Dec *d);
 //#opt schemac__str_into
-SCHEMAC__API void schemac__str_into(struct Schemac__Str s, char *out, size_t size);
+SCHEMAC__API void schemac__str_into(
+    struct Schemac__Dec *d, const char *s, char *out, size_t size
+);
 //#end
 //#opt schemac__i64
 SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d);
@@ -319,11 +317,11 @@ SCHEMAC__API int schemac__bool(struct Schemac__Dec *d);
 SCHEMAC__API void schemac__null(struct Schemac__Dec *d);
 //#end
 //#opt schemac__b64
-SCHEMAC__API struct Bytes schemac__b64(struct Schemac__Str s);
+SCHEMAC__API struct Bytes schemac__b64(struct Schemac__Dec *d, char *s);
 //#end
 //#opt schemac__bytes_into
 SCHEMAC__API uint32_t schemac__bytes_into(
-    struct Schemac__Str s, unsigned char *out, size_t size
+    struct Schemac__Dec *d, char *s, unsigned char *out, size_t size
 );
 //#end
 //#opt schemac__raw
@@ -334,11 +332,11 @@ SCHEMAC__API void schemac__skip(struct Schemac__Dec *d);
 SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t n);
 //#end
 
-SCHEMAC__API struct Schemac__Str schemac__key(struct Schemac__Dec *d);
+SCHEMAC__API char *schemac__key(struct Schemac__Dec *d);
 
 //#opt schemac__first_key
-SCHEMAC__API struct Schemac__Str schemac__first_key(struct Schemac__Dec *d);
-SCHEMAC__API struct Schemac__Str schemac__next_key(struct Schemac__Dec *d);
+SCHEMAC__API char *schemac__first_key(struct Schemac__Dec *d);
+SCHEMAC__API char *schemac__next_key(struct Schemac__Dec *d);
 //#end
 
 //#opt schemac__mark
@@ -369,17 +367,17 @@ static inline void schemac__keep_end(struct Schemac__Dec *d) {
 //#opt schemac__key_cstr
 // Keys may point into scratch or preserved input. Copy them to data.
 static inline const char *schemac__key_cstr(
-    struct Schemac__Dec *d, struct Schemac__Str k
+    struct Schemac__Dec *d, const char *k
 ) {
-    char *copy = SCHEMAC__NEW(d->data, char, k.n + 1);
-    memcpy(copy, k.p, k.n);
-    copy[k.n] = '\0';
+    char *copy = SCHEMAC__NEW(d->data, char, d->len + 1);
+    memcpy(copy, k, d->len);
+    copy[d->len] = '\0';
     return copy;
 }
 //#end
 
 //#opt schemac__peek_tag
-SCHEMAC__API struct Schemac__Str schemac__peek_tag(
+SCHEMAC__API const char *schemac__peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 );
 //#end
@@ -400,7 +398,7 @@ SCHEMAC__API struct Raw schemac_member(struct Schemac__Dec *d,
 [[noreturn]] SCHEMAC__API void schemac__undecided(void);
 //#end
 //#opt schemac__cp_count
-SCHEMAC__API uint32_t schemac__cp_count(const struct Schemac__Dec *d, struct Schemac__Str s,
+SCHEMAC__API uint32_t schemac__cp_count(const struct Schemac__Dec *d, const char *s,
                                         uint32_t cap);
 //#end
 //#opt schemac__multiple_of

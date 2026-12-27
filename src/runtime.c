@@ -350,8 +350,8 @@ SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d) {
     if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
 }
 
-// In-place unescaping never overtakes the reader.
-SCHEMAC__API struct Schemac__Str schemac__str(struct Schemac__Dec *d) {
+// Leave the length in d->len. In-place unescaping never overtakes the reader.
+SCHEMAC__API char *schemac__str(struct Schemac__Dec *d) {
     schemac__ws(d);
 //#opt schemac__keep
     if (d->keep_depth) { // unescape a copy in data, and leave the input be
@@ -363,7 +363,8 @@ SCHEMAC__API struct Schemac__Str schemac__str(struct Schemac__Dec *d) {
         tmp.p = (char *)memcpy(SCHEMAC__NEW(d->data, char, n), start, n);
         tmp.end        = tmp.p + n;
         tmp.keep_depth = 0;
-        struct Schemac__Str s = schemac__str(&tmp);
+        char *s = schemac__str(&tmp);
+        d->len  = tmp.len;
         d->nuls = tmp.nuls;
         return s;
     }
@@ -432,18 +433,20 @@ SCHEMAC__API struct Schemac__Str schemac__str(struct Schemac__Dec *d) {
         }
     }
 
-    d->p = r + 1;
-    *w   = '\0';
-    struct Schemac__Str s = {start, (uint32_t)(w - start)};
-    return s;
+    d->p   = r + 1;
+    d->len = (uint32_t)(w - start);
+    *w     = '\0';
+    return start;
 }
 
 //#opt schemac__str_into
-// Copy a decoded string into out, which holds size bytes with the NUL. One too
-// long fails even in trusted input: it would be written past the end.
-SCHEMAC__API void schemac__str_into(struct Schemac__Str s, char *out, size_t size) {
-    if (s.n >= size) SCHEMAC__FAIL(s.p, SCHEMAC_ERR_RANGE);
-    memcpy(out, s.p, s.n + 1);
+// Copy the string just read into out, which holds size bytes with the NUL. One
+// too long fails even in trusted input: it would be written past the end.
+SCHEMAC__API void schemac__str_into(
+    struct Schemac__Dec *d, const char *s, char *out, size_t size
+) {
+    if (d->len >= size) SCHEMAC__FAIL(s, SCHEMAC_ERR_RANGE);
+    memcpy(out, s, d->len + 1);
 }
 //#end
 
@@ -674,24 +677,22 @@ SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t
         schemac__skip(d);
         return;
     }
-    struct Schemac__Str got = schemac__str(d);
-    if (got.n != n || memcmp(got.p, s, n) != 0) SCHEMAC__FAIL(got.p, SCHEMAC_ERR_ENUM);
+    const char *got = schemac__str(d);
+    if (d->len != n || memcmp(got, s, n) != 0) SCHEMAC__FAIL(got, SCHEMAC_ERR_ENUM);
 }
 //#end
 
-// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
-// scratch.
-SCHEMAC__API struct Schemac__Str schemac__key(struct Schemac__Dec *d) {
+// Read a key and its colon. Keys may lack a NUL terminator, and have their
+// length in d->len. Escaped keys use scratch.
+SCHEMAC__API char *schemac__key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
     schemac__ws(d);
     schemac__byte(d, ':');
-    if (!memchr(start, '\\', n)) {
-        struct Schemac__Str s = {start + 1, n - 2};
-        return s;
-    }
+    d->len = n - 2;
+    if (!memchr(start, '\\', n)) return start + 1;
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__NEW(d->scratch, char, n);
@@ -699,58 +700,59 @@ SCHEMAC__API struct Schemac__Str schemac__key(struct Schemac__Dec *d) {
     struct Schemac__Dec tmp = *d;
     tmp.p   = copy;
     tmp.end = copy + n;
-    return schemac__str(&tmp);
+    copy    = schemac__str(&tmp);
+    d->len  = tmp.len;
+    return copy;
 }
 
 //#opt schemac__first_key
 // Walk an object by its keys, each leaving the cursor at the member's value.
 // Past the last member, step over the brace and return a null key.
-SCHEMAC__API struct Schemac__Str schemac__first_key(struct Schemac__Dec *d) {
+SCHEMAC__API char *schemac__first_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__byte(d, '{');
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '}') return schemac__key(d);
     d->p++;
-    struct Schemac__Str none = {};
-    return none;
+    return NULL;
 }
 
-SCHEMAC__API struct Schemac__Str schemac__next_key(struct Schemac__Dec *d) {
+SCHEMAC__API char *schemac__next_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p < d->end && *d->p == ',') {
         d->p++;
         return schemac__key(d);
     }
     schemac__byte(d, '}');
-    struct Schemac__Str none = {};
-    return none;
+    return NULL;
 }
 //#end
 
 //#opt schemac__peek_tag
 // Read an object's string tag without modifying input or advancing the cursor.
-SCHEMAC__API struct Schemac__Str schemac__peek_tag(
+// Return null, and a length of 0, if there is none.
+SCHEMAC__API const char *schemac__peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
-    struct Schemac__Str found = {};
+    const char *tag = NULL;
+    d->len = 0;
     schemac__ws(d);
-    if (d->p >= d->end || *d->p != '{') return found;
+    if (d->p >= d->end || *d->p != '{') return tag;
 
     struct Schemac__Mark m = schemac__mark(d);
     schemac__count(d); // so that skipping scans nothing again
-    for (struct Schemac__Str k = schemac__first_key(d); k.p; k = schemac__next_key(d)) {
+    for (const char *k = schemac__first_key(d); k; k = schemac__next_key(d)) {
         schemac__ws(d);
-        if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
+        if (d->len == key_n && memcmp(k, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
-            char *e = schemac__str_end(d->p, d->end);
-            found.p = d->p + 1;
-            found.n = (uint32_t)(e - d->p - 2);
+            tag = d->p + 1;
             break;
         }
         schemac__skip(d);
     }
+    d->len = tag ? (uint32_t)(schemac__str_end(d->p, d->end) - tag - 1) : 0;
     schemac__release(d, m);
-    return found;
+    return tag;
 }
 //#end
 
@@ -768,9 +770,9 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
 
     struct Schemac__Mark m = schemac__mark(d);
     schemac__count(d); // so that skipping scans nothing again
-    for (struct Schemac__Str k = schemac__first_key(d); k.p; k = schemac__next_key(d)) {
+    for (const char *k = schemac__first_key(d); k; k = schemac__next_key(d)) {
         for (uint32_t j = 0; j < n_keys; j++)
-            if (k.n == lens[j] && memcmp(k.p, keys[j], k.n) == 0)
+            if (d->len == lens[j] && memcmp(k, keys[j], lens[j]) == 0)
                 seen |= UINT64_C(1) << j;
         if (seen == all) break;
         schemac__skip(d);
@@ -887,12 +889,12 @@ SCHEMAC__API uint32_t schemac__bits(uint64_t v)
 
 //#opt schemac__cp_count
 // Count up to cap code points, which JSON Schema measures length in.
-SCHEMAC__API uint32_t schemac__cp_count(const struct Schemac__Dec *d, struct Schemac__Str s,
+SCHEMAC__API uint32_t schemac__cp_count(const struct Schemac__Dec *d, const char *s,
                                         uint32_t cap)
 {
     uint32_t k = 0, extra = 5 * d->nuls; // one code point kept as six
-    for (uint32_t i = 0; i < s.n && k < cap + extra; i++)
-        k += ((unsigned char)s.p[i] & 0xc0) != 0x80;
+    for (uint32_t i = 0; i < d->len && k < cap + extra; i++)
+        k += ((unsigned char)s[i] & 0xc0) != 0x80;
     return k - extra;
 }
 //#end
@@ -1333,8 +1335,8 @@ SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
     if (d->p >= d->end || *d->p != '{') return false;
 
     schemac__count(d); // so that skipping scans nothing again
-    for (struct Schemac__Str k = schemac__first_key(d); k.p; k = schemac__next_key(d)) {
-        if (k.n == key_n && memcmp(k.p, key, key_n) == 0) return true;
+    for (const char *k = schemac__first_key(d); k; k = schemac__next_key(d)) {
+        if (d->len == key_n && memcmp(k, key, key_n) == 0) return true;
         schemac__skip(d);
     }
     return false;
@@ -1365,18 +1367,18 @@ SCHEMAC__API struct Raw schemac__keep(struct Schemac__Dec *d) {
 
 //#opt schemac__b64
 
-// Decode base64 in place after unescaping.
-SCHEMAC__API struct Bytes schemac__b64(struct Schemac__Str s) {
-    unsigned char *start = (unsigned char *)s.p, *w = start;
-    uint32_t       acc   = 0;
+// Decode the string just read from base64, in place.
+SCHEMAC__API struct Bytes schemac__b64(struct Schemac__Dec *d, char *s) {
+    unsigned char *start = (unsigned char *)s, *w = start;
+    uint32_t       acc   = 0, n = d->len;
     int            bits  = 0;
 
     // Padding may be left out, but where there is any it completes a group of four.
-    if (s.n && s.n % 4 == 0)
-        for (int i = 0; i < 2 && s.p[s.n - 1] == '='; i++) s.n--;
-    if (SCHEMAC_VALIDATE && s.n % 4 == 1) SCHEMAC__FAIL(s.p, SCHEMAC_ERR_TYPE);
+    if (n && n % 4 == 0)
+        for (int i = 0; i < 2 && s[n - 1] == '='; i++) n--;
+    if (SCHEMAC_VALIDATE && n % 4 == 1) SCHEMAC__FAIL(s, SCHEMAC_ERR_TYPE);
 
-    for (const char *r = s.p; r < s.p + s.n; r++) {
+    for (const char *r = s; r < s + n; r++) {
         char c = *r;
         int  v;
         if      (c >= 'A' && c <= 'Z') v = c - 'A';
@@ -1404,9 +1406,9 @@ SCHEMAC__API struct Bytes schemac__b64(struct Schemac__Str s) {
 // Decode base64 into out, which holds size bytes, and return how many came. Too
 // many fail even in trusted input.
 SCHEMAC__API uint32_t schemac__bytes_into(
-    struct Schemac__Str s, unsigned char *out, size_t size
+    struct Schemac__Dec *d, char *s, unsigned char *out, size_t size
 ) {
-    struct Bytes b = schemac__b64(s);
+    struct Bytes b = schemac__b64(d, s);
     if (b.n > size) SCHEMAC__FAIL((const char *)b.p, SCHEMAC_ERR_RANGE);
     memcpy(out, b.p, b.n);
     return b.n;

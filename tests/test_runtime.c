@@ -55,9 +55,9 @@ static void test_the_scan_runs_only_where_it_is_asked_to(void)
     CHECK(d.count_n == 0);
 
     schemac__byte(&d, '{');
-    struct Schemac__Str k = schemac__key(&d);
-    CHECK(k.n == 1);
-    CHECK(k.p[0] == 'a');
+    const char *k = schemac__key(&d);
+    CHECK(d.len == 1);
+    CHECK(k[0] == 'a');
     // Reading an object key needs no scan.
     CHECK(d.count_n == 0);
 
@@ -76,7 +76,8 @@ static void test_the_scan_runs_only_where_it_is_asked_to(void)
     schemac__ws(&d);
     schemac__byte(&d, ',');
     schemac__key(&d);
-    CHECK(schemac__str(&d).n == 1);
+    schemac__str(&d);
+    CHECK(d.len == 1);
     schemac__ws(&d);
     schemac__byte(&d, '}');
     schemac__dec_finish(&d);
@@ -90,16 +91,16 @@ static void test_string_is_scanned_before_it_is_rewritten(void)
 
     schemac__byte(&d, '{');
     schemac__key(&d);
-    struct Schemac__Str s = schemac__str(&d);
-    CHECK(s.n == 5);
-    CHECK(memcmp(s.p, "hello", 5) == 0);
+    const char *s = schemac__str(&d);
+    CHECK(d.len == 5);
+    CHECK(memcmp(s, "hello", 5) == 0);
 
     schemac__ws(&d);
     schemac__byte(&d, ',');
     schemac__key(&d);
-    struct Schemac__Str e = schemac__str(&d);
-    CHECK(e.n == 3);
-    CHECK(memcmp(e.p, "a\nb", 3) == 0);
+    const char *e = schemac__str(&d);
+    CHECK(d.len == 3);
+    CHECK(memcmp(e, "a\nb", 3) == 0);
 
     schemac__ws(&d);
     schemac__byte(&d, '}');
@@ -150,11 +151,11 @@ static void test_unescape_in_place(void)
 
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         WITH(cases[i].text, d);
-        struct Schemac__Str s = schemac__str(&d);
-        CHECK(s.n == cases[i].n);
-        CHECK(memcmp(s.p, cases[i].want, s.n) == 0);
-        CHECK(s.p[s.n] == '\0');
-        CHECK(s.p >= input && s.p + s.n <= input + strlen(cases[i].text));
+        const char *s = schemac__str(&d);
+        CHECK(d.len == cases[i].n);
+        CHECK(memcmp(s, cases[i].want, d.len) == 0);
+        CHECK(s[d.len] == '\0');
+        CHECK(s >= input && s + d.len <= input + strlen(cases[i].text));
     }
 }
 
@@ -166,8 +167,8 @@ static void test_raw_is_untouched(void)
 
     CHECK(schemac__count(&d) == 2);
     schemac__byte(&d, '{');
-    struct Schemac__Str k1 = schemac__str(&d);
-    CHECK(k1.n == 4 && memcmp(k1.p, "keep", 4) == 0);
+    const char *k1 = schemac__str(&d);
+    CHECK(d.len == 4 && memcmp(k1, "keep", 4) == 0);
     schemac__byte(&d, ':');
 
     struct Raw raw  = schemac__raw(&d);
@@ -177,11 +178,11 @@ static void test_raw_is_untouched(void)
     CHECK(memchr(raw.p, '\n', raw.n) == NULL);
 
     schemac__byte(&d, ',');
-    struct Schemac__Str k2 = schemac__str(&d);
-    CHECK(k2.n == 4 && memcmp(k2.p, "then", 4) == 0);
+    const char *k2 = schemac__str(&d);
+    CHECK(d.len == 4 && memcmp(k2, "then", 4) == 0);
     schemac__byte(&d, ':');
-    struct Schemac__Str v = schemac__str(&d);
-    CHECK(v.n == 1 && v.p[0] == 'x');
+    const char *v = schemac__str(&d);
+    CHECK(d.len == 1 && v[0] == 'x');
 }
 
 static void test_numbers(void)
@@ -363,7 +364,7 @@ static void test_numbers(void)
 static void test_base64_in_place(void)
 {
     WITH("\"aGVsbG8=\"", d);
-    struct Bytes b = schemac__b64(schemac__str(&d));
+    struct Bytes b = schemac__b64(&d, schemac__str(&d));
     CHECK(b.n == 5);
     CHECK(memcmp(b.p, "hello", 5) == 0);
     CHECK((char *)b.p >= input);
@@ -372,7 +373,7 @@ static void test_base64_in_place(void)
 static void test_base64_may_escape_its_slash(void)
 {
     WITH("\"\\/w==\"", d);
-    struct Bytes b = schemac__b64(schemac__str(&d));
+    struct Bytes b = schemac__b64(&d, schemac__str(&d));
     CHECK(b.n == 1 && b.p[0] == 0xFF);
 }
 
@@ -544,7 +545,7 @@ static void test_bytes_roundtrip(void)
         out[e.len] = 0;
 
         WITH(out, d);
-        struct Bytes back = schemac__b64(schemac__str(&d));
+        struct Bytes back = schemac__b64(&d, schemac__str(&d));
         CHECK(back.n == n);
         CHECK(n == 0 || memcmp(back.p, src, n) == 0);
     }
@@ -560,14 +561,14 @@ static void test_keep_decodes_without_rewriting(void)
     CHECK(raw.p == d.base && raw.n == strlen(text));
 
     schemac__byte(&d, '{');
-    struct Schemac__Str k = schemac__key(&d);
-    CHECK(k.n == 1 && k.p[0] == 's');
-    struct Schemac__Str v = schemac__str(&d);
+    const char *k = schemac__key(&d);
+    CHECK(d.len == 1 && k[0] == 's');
+    const char *v = schemac__str(&d);
     schemac__byte(&d, '}');
     schemac__keep_end(&d);
 
-    CHECK(v.n == 3 && memcmp(v.p, "a\nb", 4) == 0);
-    CHECK(v.p < input || v.p >= input + sizeof input);
+    CHECK(d.len == 3 && memcmp(v, "a\nb", 4) == 0);
+    CHECK(v < input || v >= input + sizeof input);
     CHECK(memcmp(raw.p, text, raw.n) == 0);
 }
 
@@ -579,7 +580,7 @@ static void test_keep_covers_base64(void)
     struct Raw raw = schemac__keep(&d);
     schemac__byte(&d, '{');
     schemac__key(&d);
-    struct Bytes b = schemac__b64(schemac__str(&d));
+    struct Bytes b = schemac__b64(&d, schemac__str(&d));
     schemac__byte(&d, '}');
     schemac__keep_end(&d);
 
@@ -715,9 +716,9 @@ static void test_the_typed_readers_check_what_they_read(void)
 
     {
         WITH("\"\xc3\xa9\xe2\x82\xac\xf0\x9f\x92\xa9\"", d);
-        struct Schemac__Str s = schemac__str(&d);
-        CHECK(s.n == 9);
-        CHECK(memcmp(s.p, "\xc3\xa9\xe2\x82\xac\xf0\x9f\x92\xa9", 9) == 0);
+        const char *s = schemac__str(&d);
+        CHECK(d.len == 9);
+        CHECK(memcmp(s, "\xc3\xa9\xe2\x82\xac\xf0\x9f\x92\xa9", 9) == 0);
     }
 }
 

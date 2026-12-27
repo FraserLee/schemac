@@ -1,4 +1,4 @@
-// Both include orders must share Schemac__Str and Arena.
+// Both include orders must share Schemac__Dec and Arena.
 #define SCHEMAC_DEFAULTS
 #ifdef RUNTIME_FIRST
 #include "runtime.h"
@@ -28,8 +28,8 @@ int main(void)
 
     char key[] = "\"k\":";
     struct Schemac__Dec d = schemac__dec(key, sizeof key - 1, &data, &scratch);
-    struct Schemac__Str k = schemac__key(&d);
-    CHECK(k.n == 1 && k.p[0] == 'k');
+    const char *k = schemac__key(&d);
+    CHECK(d.len == 1 && k[0] == 'k');
 
     heap_free(&data);
     heap_free(&scratch);

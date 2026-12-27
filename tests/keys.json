@@ -68,6 +68,23 @@
       },
       "patternProperties": {"^z": {"type": "string"}},
       "additionalProperties": false
+    },
+    "Nested": {
+      "description": "The tag is a member of a member.",
+      "anyOf": [
+        {
+          "title": "Alpha",
+          "type": "object",
+          "properties": {"in": {"properties": {"tag": {"const": "alpha"}}, "required": ["tag"]}},
+          "required": ["in"]
+        },
+        {
+          "title": "Gamma",
+          "type": "object",
+          "properties": {"in": {"properties": {"tag": {"const": "gamma"}}, "required": ["tag"]}},
+          "required": ["in"]
+        }
+      ]
     }
   }
 }

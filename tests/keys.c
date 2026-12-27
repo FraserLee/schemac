@@ -179,6 +179,25 @@ static void test_closed_rejects_lookalikes(void)
 }
 #endif
 
+// The last key read, "fives", is as long as either tag.
+static void test_nested_tag_is_absent(void)
+{
+    struct KeysNested v;
+    {
+        LOAD("{\"fives\":1,\"in\":{\"tag\":\"gamma\"}}");
+        keys_decode_nested(buf, len, &data, &scratch, &v);
+        CHECK(v.kind == KEYS_NESTED_IN_1);
+    }
+    {
+        LOAD("{\"fives\":1}");
+        REJECTS(keys_decode_nested(buf, len, &data, &scratch, &v), KEYS_ERR_AMBIGUOUS);
+    }
+    {
+        LOAD("{\"in\":{\"fives\":1}}");
+        REJECTS(keys_decode_nested(buf, len, &data, &scratch, &v), KEYS_ERR_AMBIGUOUS);
+    }
+}
+
 int main(void)
 {
     test_closed_declared();
@@ -189,6 +208,7 @@ int main(void)
     test_integers_by_value();
     test_short_prefix();
     test_enum_values_alike_for_long();
+    test_nested_tag_is_absent();
 #if SCHEMAC_VALIDATE
     test_closed_rejects_lookalikes();
 #else
