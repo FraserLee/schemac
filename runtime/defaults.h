@@ -28,7 +28,9 @@ static inline int schemac__heap_grow(struct Arena *a, size_t need) {
 }
 
 static inline struct Arena heap(void) {
-    return (struct Arena){.grow = schemac__heap_grow};
+    struct Arena a = {};
+    a.grow = schemac__heap_grow;
+    return a;
 }
 
 static inline void heap_free(struct Arena *a) {

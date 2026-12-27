@@ -66,9 +66,12 @@ SCHEMAC__API void schemac__dec_init(struct Schemac__Dec *d,
                                     size_t n,
                                     struct Arena *perm,
                                     struct Arena *scratch) {
-    *d = (struct Schemac__Dec){
-        .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
-    };
+    struct Schemac__Dec empty = {};
+    *d = empty;
+    d->p       = d->base = buf;
+    d->end     = buf + n;
+    d->perm    = perm;
+    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY

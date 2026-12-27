@@ -105,7 +105,10 @@ struct Schemac__Enc {
 
 // Write to out; use null with zero capacity to measure output.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
-    return (struct Schemac__Enc){.p = out, .cap = cap};
+    struct Schemac__Enc e = {};
+    e.p   = out;
+    e.cap = cap;
+    return e;
 }
 
 static inline void schemac__put(

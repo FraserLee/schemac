@@ -112,7 +112,8 @@ SCHEMAC__API struct Str schemac__key(struct Schemac__Dec *d);
 struct Schemac__Mark { char *p; uint32_t count_at; };
 
 static inline struct Schemac__Mark schemac__mark(struct Schemac__Dec *d) {
-    return (struct Schemac__Mark){d->p, d->count_at};
+    struct Schemac__Mark m = {d->p, d->count_at};
+    return m;
 }
 
 static inline void schemac__release(

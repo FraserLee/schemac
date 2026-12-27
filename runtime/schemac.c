@@ -209,8 +209,10 @@ static void schemac__scan(struct Schemac__Dec *d) {
                 d->open = SCHEMAC__GROW_TABLE(
                     d, struct Schemac__Open, d->open, d->open_cap);
             d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            d->open[depth++] = (struct Schemac__Open){
-                .slot = d->count_n++, .obj = *p == '{'};
+            struct Schemac__Open open = {};
+            open.slot = d->count_n++;
+            open.obj  = *p == '{';
+            d->open[depth++] = open;
             p++;
             break;
         }
@@ -343,7 +345,8 @@ SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d) {
 
     d->p = r + 1; // past the closing quote
     *w   = '\0'; // fits: w is at or before that quote
-    return (struct Str){start, (uint32_t)(w - start)};
+    struct Str s = {start, (uint32_t)(w - start)};
+    return s;
 }
 
 // --- scalars -----------------------------------------------------------------
@@ -553,7 +556,10 @@ SCHEMAC__API struct Str schemac__key(struct Schemac__Dec *d) {
     char *start = d->p;
     d->p = schemac__str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
-    if (!memchr(start, '\\', n)) return (struct Str){start + 1, n - 2};
+    if (!memchr(start, '\\', n)) {
+        struct Str s = {start + 1, n - 2};
+        return s;
+    }
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__NEW(d->scratch, char, n);
@@ -584,7 +590,8 @@ SCHEMAC__API struct Str schemac__peek_tag(
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
             char *e = schemac__str_end(d->p, d->end);
-            found = (struct Str){d->p + 1, (uint32_t)(e - d->p - 2)};
+            found.p = d->p + 1;
+            found.n = (uint32_t)(e - d->p - 2);
             break;
         }
         schemac__skip(d);
@@ -634,7 +641,8 @@ SCHEMAC__API struct Raw schemac__extent(struct Schemac__Dec *d)
 {
     schemac__ws(d);
     struct Schemac__Count *c = schemac__container(d);
-    return (struct Raw){d->base + c->at, c->end - c->at};
+    struct Raw r = {d->base + c->at, c->end - c->at};
+    return r;
 }
 //#end
 
@@ -695,8 +703,10 @@ SCHEMAC__API struct Raw schemac_member(struct Schemac__Dec *d,
         const char *v = schemac__ws_end((char *)p, (char *)end);
         p = schemac__span_value(v, end);
 
-        if (kn == key_n && memcmp(k, key, key_n) == 0)
-            return (struct Raw){v, (uint32_t)(p - v)};
+        if (kn == key_n && memcmp(k, key, key_n) == 0) {
+            struct Raw r = {v, (uint32_t)(p - v)};
+            return r;
+        }
 
         p = schemac__ws_end((char *)p, (char *)end);
         if (p < end && *p == ',') p++;
@@ -805,7 +815,8 @@ static struct Schemac__Num schemac__num_split(const char *p, const char *end)
         exp += last[-1] == '0';
         last--;
     }
-    return (struct Schemac__Num){first, last, exp, neg};
+    struct Schemac__Num num = {first, last, exp, neg};
+    return num;
 }
 
 static bool schemac__digits_eq(struct Schemac__Num x, struct Schemac__Num y)
@@ -877,7 +888,9 @@ static bool schemac__str_eq(const char *a, const char *ae,
     if (!memchr(ap, '\\', an) && !memchr(bp, '\\', bn))
         return an == bn && memcmp(ap, bp, an) == 0;
 
-    struct Schemac__StrIt x = {.p = ap, .end = ae}, y = {.p = bp, .end = be};
+    struct Schemac__StrIt x = {}, y = {};
+    x.p = ap, x.end = ae;
+    y.p = bp, y.end = be;
     for (;;) {
         int cx = schemac__str_next(&x), cy = schemac__str_next(&y);
         if (cx != cy) return false;
@@ -1077,7 +1090,8 @@ SCHEMAC__API struct Raw schemac__raw(struct Schemac__Dec *d) {
     schemac__ws(d);
     const char *start = d->p;
     schemac__skip(d);
-    return (struct Raw){start, (uint32_t)(d->p - start)};
+    struct Raw r = {start, (uint32_t)(d->p - start)};
+    return r;
 }
 //#end
 
@@ -1121,7 +1135,8 @@ SCHEMAC__API struct Bytes schemac__b64(struct Str s) {
             *w++ = (unsigned char)(acc >> bits);
         }
     }
-    return (struct Bytes){start, (uint32_t)(w - start)};
+    struct Bytes b = {start, (uint32_t)(w - start)};
+    return b;
 }
 //#end
 
@@ -1457,7 +1472,9 @@ SCHEMAC__API const char *schemac__val_int(const char *p, const char *end,
 SCHEMAC__API double schemac__val_f64(const char *p, const char *end) {
     // The token was scanned, so the decoder's own conversion cannot fail on
     // it, and it only reads.
-    struct Schemac__Dec d = {.p = (char *)p, .end = (char *)end};
+    struct Schemac__Dec d = {};
+    d.p   = (char *)p;
+    d.end = (char *)end;
     return schemac__f64(&d);
 }
 //#end
