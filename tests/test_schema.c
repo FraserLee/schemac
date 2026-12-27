@@ -145,6 +145,34 @@ static void test_cycles(Arena *a)
     CHECK(ir_at(&ir, by_name(&ir, "TValue"))->in_cycle);
     CHECK(ir_at(&ir, by_name(&ir, "TObj"))->in_cycle);
     CHECK(!ir_at(&ir, by_name(&ir, "TLeaf"))->in_cycle);
+    CHECK(!ir_at(&ir, by_name(&ir, "TValue"))->un.variants[0].boxed);
+    CHECK(str_eq(ir_at(&ir, by_name(&ir, "TObj"))->entry, S("TObjEntry")));
+
+    ir = lower_text(a,
+        "{\"$defs\":{"
+        "  \"Node\":{\"type\":\"object\",\"properties\":{"
+        "     \"next\":{\"$ref\":\"#/$defs/Node\"},"
+        "     \"kids\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/Node\"}},"
+        "     \"named\":{\"type\":\"object\",\"additionalProperties\":{\"$ref\":\"#/$defs/Node\"}}}},"
+        "  \"Pair\":{\"type\":\"array\",\"prefixItems\":["
+        "     {\"type\":\"integer\"},{\"$ref\":\"#/$defs/Tree\"}]},"
+        "  \"Tree\":{\"anyOf\":[{\"$ref\":\"#/$defs/Pair\"},{\"type\":\"string\"}]},"
+        "  \"List\":{\"type\":\"object\",\"properties\":{"
+        "     \"head\":{\"$ref\":\"#/$defs/Node\"},"
+        "     \"tree\":{\"$ref\":\"#/$defs/Tree\"}}}"
+        "}}");
+    TypeId node = by_name(&ir, "TNode"), list = by_name(&ir, "TList");
+    // Only members inside a by-value cycle need pointers.
+    CHECK(field_of(&ir, node, "next")->boxed);
+    CHECK(!field_of(&ir, node, "kids")->boxed);
+    CHECK(!field_of(&ir, node, "named")->boxed);
+    CHECK(!field_of(&ir, list, "head")->boxed);
+    CHECK(!field_of(&ir, list, "tree")->boxed);
+    CHECK(ir_at(&ir, by_name(&ir, "TPair"))->tup.fields[1].boxed);
+    CHECK(ir_at(&ir, by_name(&ir, "TTree"))->un.variants[0].boxed);
+    CHECK(!ir_at(&ir, field_of(&ir, node, "kids")->type)->name.n);
+    CHECK(!ir_at(&ir, field_of(&ir, node, "named")->type)->name.n);
+    CHECK(str_eq(ir_at(&ir, field_of(&ir, node, "named")->type)->entry, S("TNamedEntry")));
 }
 
 static void test_pointer_escapes(Arena *a)

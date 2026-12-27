@@ -72,7 +72,7 @@ static void reply_call(const struct McpCallToolRequest *req,
 
     int64_t a = 0, b = 0;
     for (uint32_t i = 0; i < args.n; i++) {
-        int64_t v = args.v[i].v->json_value_alt.integer;
+        int64_t v = args.v[i].v.json_value_alt.integer;
         if (strcmp(args.v[i].k, "a") == 0) a = v;
         if (strcmp(args.v[i].k, "b") == 0) b = v;
     }

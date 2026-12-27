@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/recursive",
-    "description": "The recursive field is a pointer.",
+    "description": "A self reference through an array, whose pointer closes the cycle.",
     "type": "object",
     "properties": {
         "name": {"type": "string"},

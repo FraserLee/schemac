@@ -33,6 +33,12 @@ static Str dot(N *n, Str v)
     return p.n ? join(n, "$->", p, (Str){0}) : join(n, "$.", v, (Str){0});
 }
 
+static Str member(N *n, Str m, Str cname, bool boxed)
+{
+    Str v = join(n, "$@", m, cname);
+    return boxed ? join(n, "(*$)", v, (Str){0}) : v;
+}
+
 static Str enc_fn(N *n, TypeId id)
 {
     return join(n, "$_enc_@", n->fn, schemac_bare(n->ir, ir_at(n->ir, id)->name));
@@ -178,7 +184,8 @@ static void encode_array(N *n, TypeId id, Str v, const char *ind)
            sb_done(&count, n->a), i);
     sb_fmt(n->b, "%s    schemac__enc_next(e, %S == 0);\n", ind, i);
     n->loops++;
-    encode_value(n, t->arr.elem, join(n, "$[@]", list, i), deep.p);
+    encode_value(n, t->arr.elem, member(n, join(n, "$[@]", list, i), (Str){0}, t->boxed),
+                 deep.p);
     n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
     sb_fmt(n->b, "%sschemac__enc_close(e, ']');\n", ind);
@@ -198,7 +205,8 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
     sb_fmt(n->b, "%s    schemac__enc_cstr(e, %Sv[%S].k);\n", ind, m, i);
     sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
     n->loops++;
-    encode_value(n, t->map.val, join(n, "$v[@].v", m, i), deep.p);
+    encode_value(n, t->map.val,
+                 member(n, m, join(n, "v[$].v", i, (Str){0}), t->boxed), deep.p);
     n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
     sb_fmt(n->b, "%sschemac__enc_close(e, '}');\n", ind);
@@ -213,8 +221,8 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     sb_fmt(n->b, "%sschemac__enc_open(e, '[');\n", ind);
     for (int32_t i = 0; i < t->tup.n; i++) {
         sb_fmt(n->b, "%sschemac__enc_next(e, %d);\n", ind, i == 0);
-        encode_value(n, t->tup.fields[i].type,
-                     join(n, "$@", m, t->tup.fields[i].cname), ind);
+        Field *f = &t->tup.fields[i];
+        encode_value(n, f->type, member(n, m, f->cname, f->boxed), ind);
     }
     if (t->tup.rest != NO_TYPE) {
         sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
@@ -310,7 +318,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         Field      *f     = &t->st.fields[i];
         Str         inner = f->required ? str_from(ind)
                                         : join(n, "$    ", str_from(ind), (Str){0});
-        const char *at    = schemac_absent_at(n->ir, f->type);
+        const char *at    = schemac_absent_at(n->ir, f);
 
         // NULL means absent. A present empty span has a nonnull pointer.
         if (!f->required && !at)
@@ -337,16 +345,16 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                (int)key.n + 2);
         if (state[i] != LATER && last > i) sb_fmt(n->b, "%Sfirst = 0;\n", inner);
 
-        Str member = join(n, "$@", m, f->cname);
+        Str value = member(n, m, f->cname, f->boxed);
         if (f->nullable) {
             // Brace composite encoders so else guards every emitted statement.
             sb_fmt(n->b, "%Sif (%Sis_null.%S) {\n", inner, m, f->cname);
             sb_fmt(n->b, "%S    schemac__put(e, \"null\", 4);\n", inner);
             sb_fmt(n->b, "%S} else {\n", inner);
-            encode_value(n, f->type, member, join(n, "$    ", inner, (Str){0}).p);
+            encode_value(n, f->type, value, join(n, "$    ", inner, (Str){0}).p);
             sb_fmt(n->b, "%S}\n", inner);
         } else {
-            encode_value(n, f->type, member, inner.p);
+            encode_value(n, f->type, value, inner.p);
         }
 
         if (!f->required) sb_fmt(n->b, "%s}\n", ind);
@@ -395,7 +403,8 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%scase %S%S_%S:\n", ind, n->tag, up,
                schemac_screaming(n->a, var->cname));
         encode_value(n, var->type,
-                     join(n, "$@", m, schemac_snake(n->a, var->cname)), deep.p);
+                     member(n, m, schemac_snake(n->a, var->cname), var->boxed),
+                     deep.p);
         sb_fmt(n->b, "%s    break;\n", ind);
     }
     // Name the union type in diagnostics: shared types have no unique root path.
@@ -457,9 +466,6 @@ static void encode_value(N *n, TypeId id, Str v, const char *ind)
         encode_pinned(n, id, ind);
         return;
     }
-
-    // A member whose type closes a cycle is a pointer, so it is read through.
-    if (schemac_indirect(n->ir, id)) v = join(n, "(*$)", v, (Str){0});
 
     if (schemac_has_fn(t)) {
         Str p = schemac_deref(v);

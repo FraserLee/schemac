@@ -118,8 +118,21 @@ static TypeId child_at(Ir *ir, TypeId id, int32_t i)
     }
 }
 
+// Whether child i already sits behind a pointer, as a slice's elements do.
+static bool child_is_apart(Ir *ir, TypeId id, int32_t i)
+{
+    Type *t = ir_at(ir, id);
+    switch (t->kind) {
+    case T_STRUCT: return i >= t->st.n;
+    case T_TUPLE:  return i == t->tup.n;
+    case T_UNION:  return false;
+    default:       return !t->cap || t->boxed;
+    }
+}
+
+// Number cycles from 1 in of[]. By value, ignore children behind pointers.
 // Iterative Tarjan traversal avoids stack exhaustion on untrusted schemas.
-void ir_mark_cycles(Ir *ir)
+static void find_cycles(Ir *ir, bool by_value, int32_t *of)
 {
     Arena scratch = *ir->a;
 
@@ -132,7 +145,7 @@ void ir_mark_cycles(Ir *ir)
 
     for (int32_t i = 0; i < ir->n; i++) index[i] = -1;
 
-    int32_t next = 0, sp = 0;
+    int32_t next = 0, sp = 0, n_cycles = 0;
 
     for (TypeId root = 1; root < (TypeId)ir->n; root++) {
         if (index[root] != -1) continue;
@@ -148,8 +161,9 @@ void ir_mark_cycles(Ir *ir)
             TypeId v = call[depth];
 
             if (cursor[depth] < child_count(ir, v)) {
-                TypeId w = child_at(ir, v, cursor[depth]++);
-                if (w == NO_TYPE) continue;
+                int32_t i = cursor[depth]++;
+                TypeId  w = child_at(ir, v, i);
+                if (w == NO_TYPE || (by_value && child_is_apart(ir, v, i))) continue;
                 if (index[w] == -1) {
                     index[w] = lowlink[w] = next++;
                     stk[sp++] = w;
@@ -170,11 +184,13 @@ void ir_mark_cycles(Ir *ir)
                 bool cyclic = members > 1;
                 if (!cyclic) {
                     for (int32_t i = 0; i < child_count(ir, v); i++)
-                        if (child_at(ir, v, i) == v) cyclic = true;
+                        if (child_at(ir, v, i) == v &&
+                            !(by_value && child_is_apart(ir, v, i))) cyclic = true;
                 }
+                n_cycles += cyclic;
                 for (int32_t i = base; i < sp; i++) {
                     on_stk[stk[i]] = false;
-                    if (cyclic) ir->types[stk[i]].in_cycle = true;
+                    if (cyclic) of[stk[i]] = n_cycles;
                 }
                 sp = base;
             }
@@ -185,14 +201,47 @@ void ir_mark_cycles(Ir *ir)
             }
         }
     }
+}
 
-    // An array or map stored in place holds the structs of its cycle by pointer, so
-    // it needs none itself. Only a cycle of containers has no struct to stop at.
+void ir_mark_cycles(Ir *ir)
+{
+    int32_t *any   = New(ir->a, int32_t, ir->n);
+    int32_t *value = New(ir->a, int32_t, ir->n);
+    find_cycles(ir, false, any);
+
+    // Inline containers in a cycle point to their elements, structs first.
+    find_cycles(ir, true, value);
+    for (int pass = 0; pass < 2; pass++) {
+        for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+            Type *t = &ir->types[id];
+            if (!t->cap || !value[id]) continue;
+            TypeId elem = child_at(ir, id, 0);
+            t->boxed = value[elem] == value[id] && (pass || !ir->types[elem].cap);
+        }
+        memset(value, 0, (size_t)ir->n * sizeof *value);
+        find_cycles(ir, true, value);
+    }
+
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->cap || !t->in_cycle) continue;
-        TypeKind held = ir_at(ir, child_at(ir, id, 0))->kind;
-        if (held != T_ARRAY && held != T_MAP) t->in_cycle = false;
+        t->in_cycle = any[id];
+        if (!value[id]) continue;
+        switch (t->kind) {
+        case T_STRUCT:
+            for (int32_t i = 0; i < t->st.n; i++)
+                t->st.fields[i].boxed = value[t->st.fields[i].type] == value[id];
+            break;
+        case T_TUPLE:
+            for (int32_t i = 0; i < t->tup.n; i++)
+                t->tup.fields[i].boxed = value[t->tup.fields[i].type] == value[id];
+            break;
+        case T_UNION:
+            for (int32_t i = 0; i < t->un.n; i++)
+                t->un.variants[i].boxed = value[t->un.variants[i].type] == value[id];
+            break;
+        default:
+            break;
+        }
     }
 }
 
@@ -271,9 +320,10 @@ static bool wants_name(const Type *t, bool laid_out)
 {
     if (t->is_def) return true;
     if (!laid_out) return false;
-    if (t->in_cycle || t->must_name) return true;
+    if (t->must_name) return true;
     if (t->kind == T_UNION || t->kind == T_ENUM || t->kind == T_TUPLE) return true;
     if (t->kind != T_STRUCT) return false;
+    if (t->in_cycle) return true;
     if (t->st.n_routes || t->st.extra != NO_TYPE || t->st.keep_raw) return true;
     // Name structs with optional fields to qualify presence-mask constants.
     for (int32_t i = 0; i < t->st.n; i++)
@@ -418,6 +468,10 @@ static bool name_taken(const Ir *ir, Str name, TypeId except)
     for (TypeId i = 1; i < (TypeId)ir->n; i++) {
         if (i == except) continue;
         if (same_ident(ir->types[i].name, name)) return true;
+        if (same_ident(ir->types[i].entry, name)) return true;
+        if (ir->types[i].kind == T_STRUCT)
+            for (int32_t k = 0; k < ir->types[i].st.n_routes; k++)
+                if (same_ident(ir->types[i].st.routes[k].entry, name)) return true;
         for (int32_t k = 0; k < ir->types[i].n_aliases; k++)
             if (same_ident(ir->types[i].aliases[k].name, name)) return true;
 
@@ -432,6 +486,19 @@ static bool name_taken(const Ir *ir, Str name, TypeId except)
         }
     }
     return false;
+}
+
+static Str numbered(Ir *ir, Str name, TypeId id)
+{
+    Str out = name;
+    for (int32_t suffix = 2; name_taken(ir, out, id); suffix++) {
+        Sb b = sb_new(ir->a);
+        sb_str(&b, name);
+        sb_ch(&b, '_');
+        sb_i64(&b, suffix);
+        out = sb_done(&b, ir->a);
+    }
+    return out;
 }
 
 static Str struct_cname(Ir *ir, const Type *t)
@@ -523,6 +590,17 @@ static void name_variants(Ir *ir)
     }
 }
 
+static Str entry_name(Ir *ir, TypeId id, Str bag, TypeId val)
+{
+    const Type *t = &ir->types[id];
+    if (val == NO_TYPE || ir->types[val].in_cycle != t->in_cycle) return (Str){0};
+    Sb b = sb_new(ir->a);
+    sb_str(&b, t->name.n ? t->name : name_from_path(ir, t->path, true));
+    append_pascal(&b, bag);
+    sb_cstr(&b, "Entry");
+    return numbered(ir, sb_done(&b, ir->a), id);
+}
+
 void ir_assign_names(Ir *ir)
 {
     bool *held = New(ir->a, bool, ir->n);
@@ -550,7 +628,7 @@ void ir_assign_names(Ir *ir)
         case T_ARRAY:
         case T_MAP:
             // An exact array is no struct: its declarator repeats without a name.
-            ir->types[elem].must_name = !ir->types[elem].exact;
+            ir->types[elem].must_name = !ir->types[elem].exact || t->boxed;
             break;
         default:
             break;
@@ -622,14 +700,21 @@ void ir_assign_names(Ir *ir)
         if (full[id].n) ir->types[id].name = (Str){0};
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         if (!full[id].n) continue;
+        ir->types[id].name = numbered(ir, full[id], id);
+    }
+
+    // Name pairs in a cycle: inline ones would need a complete value type.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        t->name = full[id];
-        for (int32_t suffix = 2; name_taken(ir, t->name, id); suffix++) {
-            Sb b = sb_new(ir->a);
-            sb_str(&b, full[id]);
-            sb_ch(&b, '_');
-            sb_i64(&b, suffix);
-            t->name = sb_done(&b, ir->a);
+        if (!t->in_cycle || t->cap) continue;
+        if (t->kind == T_MAP) {
+            t->entry = entry_name(ir, id, (Str){0}, t->map.val);
+        } else if (t->kind == T_STRUCT) {
+            t->entry = entry_name(ir, id, (Str){0}, t->st.extra);
+            for (int32_t i = 0; i < t->st.n_routes; i++) {
+                Route *r = &t->st.routes[i];
+                r->entry = entry_name(ir, id, r->cname, r->type);
+            }
         }
     }
 

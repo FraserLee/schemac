@@ -494,6 +494,7 @@ static const char *num_ctype(NumRepr r)
 }
 
 static void emit_def(E *e, TypeId id);
+static void emit_dep(E *e, const Type *from, TypeId id, bool pointed_to);
 
 // Named composites get definitions and codecs; other types are inline.
 bool schemac_has_fn(const Type *t)
@@ -503,22 +504,16 @@ bool schemac_has_fn(const Type *t)
                          t->kind == T_ARRAY);
 }
 
-// Store cycle edges as pointers to incomplete types.
-bool schemac_indirect(Ir *ir, TypeId id)
-{
-    Type *t = ir_at(ir, id);
-    return t->in_cycle && t->name.n > 0;
-}
-
 // Null pointers mark absent spans; present empty spans have nonnull pointers.
 // Inline structs, and members with no storage, need presence bits.
-const char *schemac_absent_at(Ir *ir, TypeId id)
+const char *schemac_absent_at(Ir *ir, const Field *f)
 {
-    if (!ir_stores(ir, id)) return nullptr;
-    if (schemac_indirect(ir, id)) return ""; // the member is the pointer
-    if (ir_at(ir, id)->cap) return nullptr;  // in place, so never null
-    switch (ir_at(ir, id)->kind) {
-    case T_STR:   return ""; // so is a string
+    const Type *t = ir_at(ir, f->type);
+    if (!ir_stores(ir, f->type)) return nullptr;
+    if (f->boxed) return "";
+    if (t->cap) return nullptr;
+    switch (t->kind) {
+    case T_STR:   return "";
     case T_BYTES:
     case T_RAW:   return ".p";
     case T_ARRAY:
@@ -535,23 +530,29 @@ bool schemac_c_array(const Type *t)
     return t->cap && (t->kind == T_STR || (t->exact && !t->name.n));
 }
 
+static void emit_member(E *e, TypeId id, bool boxed, Str name, const char *indent);
+
 // Declare name, itself a declarator such as *v.
 static void emit_decl(E *e, TypeId id, Str name, const char *indent)
 {
     Type *t = ir_at(e->ir, id);
-    if (schemac_indirect(e->ir, id)) name = str_cat(e->a, S("*"), name);
     if (schemac_c_array(t)) {
         Sb b = sb_new(e->a);
         sb_fmt(&b, name.p[0] == '*' ? "(%S)[%l]" : "%S[%l]", name,
                t->kind == T_STR ? t->cap + 1 : t->cap); // and a NUL
         name = sb_done(&b, e->a);
         if (t->kind == T_ARRAY) {
-            emit_decl(e, t->arr.elem, name, indent);
+            emit_member(e, t->arr.elem, t->boxed, name, indent);
             return;
         }
     }
     bool ptr = emit_ref(e, id, indent);
     sb_fmt(&e->b, "%s%S", ptr ? "" : " ", name);
+}
+
+static void emit_member(E *e, TypeId id, bool boxed, Str name, const char *indent)
+{
+    emit_decl(e, id, boxed ? str_cat(e->a, S("*"), name) : name, indent);
 }
 
 // The smallest count that holds cap, or a slice's.
@@ -580,6 +581,25 @@ void schemac_emit_ref(Ir *ir, Sb *b, TypeId id, const char *indent)
     E e = {.ir = ir, .a = b->a, .b = *b};
     emit_ref(&e, id, indent ? indent : "");
     *b = e.b;
+}
+
+void schemac_emit_decl(Ir *ir, Sb *b, TypeId id, Str name, const char *indent)
+{
+    E e = {.ir = ir, .a = b->a, .b = *b};
+    emit_decl(&e, id, name, indent);
+    *b = e.b;
+}
+
+static void emit_pairs(E *e, Str entry, TypeId val, bool boxed, Str name,
+                       const char *indent)
+{
+    if (entry.n) {
+        sb_fmt(&e->b, "struct %S %S;", entry, name);
+        return;
+    }
+    sb_cstr(&e->b, "struct { const char *k; ");
+    emit_member(e, val, boxed, S("v"), indent);
+    sb_fmt(&e->b, "; } %S;", name);
 }
 
 static bool emit_ref(E *e, TypeId id, const char *indent)
@@ -615,21 +635,21 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
     case T_RAW:   sb_cstr(&e->b, "struct Raw");               return false;
     case T_ARRAY:
         sb_cstr(&e->b, "struct { ");
-        emit_decl(e, t->arr.elem, storage(e, t), indent);
+        emit_member(e, t->arr.elem, t->boxed, storage(e, t), indent);
         sb_fmt(&e->b, "; uint%d_t n; }", (int)count_bits(t->cap));
         return false;
     case T_MAP:
-        sb_cstr(&e->b, "struct { struct { const char *k; ");
-        emit_decl(e, t->map.val, S("v"), indent);
-        sb_fmt(&e->b, "; } %S; uint%d_t n; }", storage(e, t),
-               (int)count_bits(t->cap));
+        sb_cstr(&e->b, "struct { ");
+        emit_pairs(e, t->entry, t->map.val, t->boxed, storage(e, t), indent);
+        sb_fmt(&e->b, " uint%d_t n; }", (int)count_bits(t->cap));
         return false;
     case T_STRUCT:
         sb_cstr(&e->b, "struct {\n");
         for (int32_t i = 0; i < t->st.n; i++) {
-            if (!ir_stores(e->ir, t->st.fields[i].type)) continue;
+            Field *f = &t->st.fields[i];
+            if (!ir_stores(e->ir, f->type)) continue;
             sb_fmt(&e->b, "%s    ", indent);
-            emit_decl(e, t->st.fields[i].type, t->st.fields[i].cname, indent);
+            emit_member(e, f->type, f->boxed, f->cname, indent);
             sb_cstr(&e->b, ";\n");
         }
         sb_fmt(&e->b, "%s}", indent);
@@ -648,7 +668,7 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
 
 static bool wants_has(Ir *ir, const Field *f)
 {
-    return !f->required && !schemac_absent_at(ir, f->type);
+    return !f->required && !schemac_absent_at(ir, f);
 }
 
 static void emit_aliases(E *e, const Type *t)
@@ -679,11 +699,11 @@ static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
     sb_fmt(&e->b, " } %s;\n", name);
 }
 
-static void emit_bag(E *e, TypeId type, Str name)
+static void emit_bag(E *e, Str entry, TypeId type, Str name)
 {
-    sb_cstr(&e->b, "    struct { struct { const char *k; ");
-    emit_decl(e, type, S("v"), "    ");
-    sb_fmt(&e->b, "; } *v; uint32_t n; } %S;\n", name);
+    sb_cstr(&e->b, "    struct { ");
+    emit_pairs(e, entry, type, false, S("*v"), "    ");
+    sb_fmt(&e->b, " uint32_t n; } %S;\n", name);
 }
 
 static void emit_struct(E *e, TypeId id)
@@ -699,7 +719,7 @@ static void emit_struct(E *e, TypeId id)
         if (!ir_stores(e->ir, f->type)) continue;
         if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
         sb_cstr(&e->b, "    ");
-        emit_decl(e, f->type, f->cname, "    ");
+        emit_member(e, f->type, f->boxed, f->cname, "    ");
         sb_ch(&e->b, ';');
         if (f->deprecated)       sb_cstr(&e->b, " // deprecated");
         if (f->read_only)        sb_cstr(&e->b, " // readOnly");
@@ -715,9 +735,10 @@ static void emit_struct(E *e, TypeId id)
         sb_cstr(&e->b, "    // ");
         schemac_comment(&e->b, t->st.routes[i].pattern);
         sb_ch(&e->b, '\n');
-        emit_bag(e, t->st.routes[i].type, t->st.routes[i].cname);
+        emit_bag(e, t->st.routes[i].entry, t->st.routes[i].type,
+                 t->st.routes[i].cname);
     }
-    if (t->st.extra != NO_TYPE) emit_bag(e, t->st.extra, S("extra"));
+    if (t->st.extra != NO_TYPE) emit_bag(e, t->entry, t->st.extra, S("extra"));
     if (t->st.keep_raw)
         sb_cstr(&e->b, "\n    // original JSON object\n"
                        "    struct Raw raw;\n");
@@ -758,7 +779,7 @@ static void emit_union(E *e, TypeId id)
         if (!any) sb_cstr(&e->b, "\n    union {\n");
         any = true;
         sb_cstr(&e->b, "        ");
-        emit_decl(e, v->type, schemac_snake(e->a, v->cname), "        ");
+        emit_member(e, v->type, v->boxed, schemac_snake(e->a, v->cname), "        ");
         sb_cstr(&e->b, ";\n");
     }
     sb_cstr(&e->b, any ? "    };\n};\n\n" : "};\n\n");
@@ -838,7 +859,7 @@ static void emit_tuple(E *e, TypeId id)
             emit_doc(e, f->doc, "    ");
         }
         sb_cstr(&e->b, "    ");
-        emit_decl(e, f->type, f->cname, "    ");
+        emit_member(e, f->type, f->boxed, f->cname, "    ");
         sb_cstr(&e->b, ";\n");
     }
     if (t->tup.rest != NO_TYPE) {
@@ -855,48 +876,66 @@ static void emit_slice(E *e, TypeId id)
     emit_doc(e, t->doc, "");
     emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
+    sb_cstr(&e->b, "    ");
     if (t->kind == T_MAP) {
         if (t->map.key.n) {
-            sb_cstr(&e->b, "    // ");
+            sb_cstr(&e->b, "// ");
             schemac_comment(&e->b, t->map.key);
-            sb_ch(&e->b, '\n');
+            sb_cstr(&e->b, "\n    ");
         }
-        sb_cstr(&e->b, "    struct { const char *k; ");
-        emit_decl(e, t->map.val, S("v"), "    ");
-        sb_fmt(&e->b, "; } %S;\n", storage(e, t));
+        emit_pairs(e, t->entry, t->map.val, t->boxed, storage(e, t), "    ");
+        sb_ch(&e->b, '\n');
     } else {
-        sb_cstr(&e->b, "    ");
-        emit_decl(e, t->arr.elem, storage(e, t), "    ");
+        emit_member(e, t->arr.elem, t->boxed, storage(e, t), "    ");
         sb_cstr(&e->b, ";\n");
     }
     if (!t->exact) sb_fmt(&e->b, "    uint%d_t n;\n", (int)count_bits(t->cap));
     sb_cstr(&e->b, "};\n\n");
 }
 
+static void emit_entry(E *e, const Type *t, Str entry, TypeId val)
+{
+    if (!entry.n) return;
+    emit_dep(e, t, val, false);
+    sb_fmt(&e->b, "struct %S {\n    const char *k;\n    ", entry);
+    emit_decl(e, val, S("v"), "    ");
+    sb_cstr(&e->b, ";\n};\n\n");
+}
+
+// Members held by value must be defined first.
 static void emit_deps(E *e, TypeId id)
+{
+    Type *t = ir_at(e->ir, id);
+    switch (t->kind) {
+    case T_STRUCT:
+        for (int32_t i = 0; i < t->st.n; i++)
+            emit_dep(e, t, t->st.fields[i].type, t->st.fields[i].boxed);
+        for (int32_t i = 0; i < t->st.n_routes; i++)
+            emit_dep(e, t, t->st.routes[i].type, true);
+        emit_dep(e, t, t->st.extra, true);
+        return;
+    case T_TUPLE:
+        for (int32_t i = 0; i < t->tup.n; i++)
+            emit_dep(e, t, t->tup.fields[i].type, t->tup.fields[i].boxed);
+        emit_dep(e, t, t->tup.rest, true);
+        return;
+    case T_UNION:
+        for (int32_t i = 0; i < t->un.n; i++)
+            emit_dep(e, t, t->un.variants[i].type, t->un.variants[i].boxed);
+        return;
+    case T_ARRAY: emit_dep(e, t, t->arr.elem, !t->cap || t->boxed); return;
+    case T_MAP:   emit_dep(e, t, t->map.val, !t->cap || t->boxed);  return;
+    default:      return;
+    }
+}
+
+static void emit_dep(E *e, const Type *from, TypeId id, bool pointed_to)
 {
     if (id == NO_TYPE) return;
     Type *t = ir_at(e->ir, id);
-    if (schemac_indirect(e->ir, id)) return;
-    if (t->name.n) { emit_def(e, id); return; }
-
-    switch (t->kind) {
-    case T_STRUCT:
-        for (int32_t i = 0; i < t->st.n; i++) emit_deps(e, t->st.fields[i].type);
-        for (int32_t i = 0; i < t->st.n_routes; i++) emit_deps(e, t->st.routes[i].type);
-        emit_deps(e, t->st.extra);
-        return;
-    case T_TUPLE:
-        for (int32_t i = 0; i < t->tup.n; i++) emit_deps(e, t->tup.fields[i].type);
-        emit_deps(e, t->tup.rest);
-        return;
-    case T_UNION:
-        for (int32_t i = 0; i < t->un.n; i++) emit_deps(e, t->un.variants[i].type);
-        return;
-    case T_ARRAY: emit_deps(e, t->arr.elem); return;
-    case T_MAP:   emit_deps(e, t->map.val);  return;
-    default:      return;
-    }
+    if (pointed_to && t->in_cycle && t->in_cycle == from->in_cycle) return;
+    if (t->name.n) emit_def(e, id);
+    else           emit_deps(e, id);
 }
 
 static void emit_def(E *e, TypeId id)
@@ -905,32 +944,15 @@ static void emit_def(E *e, TypeId id)
     Type *t = ir_at(e->ir, id);
     if (t->name.n == 0) return;
     e->done[id] = true;
+    emit_deps(e, id);
 
     switch (t->kind) {
-    case T_ENUM: emit_enum(e, id); return;
-    case T_STRUCT:
-        for (int32_t i = 0; i < t->st.n; i++) emit_deps(e, t->st.fields[i].type);
-        for (int32_t i = 0; i < t->st.n_routes; i++) emit_deps(e, t->st.routes[i].type);
-        emit_deps(e, t->st.extra);
-        emit_struct(e, id);
-        return;
-    case T_UNION:
-        for (int32_t i = 0; i < t->un.n; i++) emit_deps(e, t->un.variants[i].type);
-        emit_union(e, id);
-        return;
-    case T_TUPLE:
-        for (int32_t i = 0; i < t->tup.n; i++) emit_deps(e, t->tup.fields[i].type);
-        emit_deps(e, t->tup.rest);
-        emit_tuple(e, id);
-        return;
+    case T_ENUM:   emit_enum(e, id);   return;
+    case T_STRUCT: emit_struct(e, id); return;
+    case T_UNION:  emit_union(e, id);  return;
+    case T_TUPLE:  emit_tuple(e, id);  return;
     case T_MAP:
-        emit_deps(e, t->map.val);
-        emit_slice(e, id);
-        return;
-    case T_ARRAY:
-        emit_deps(e, t->arr.elem);
-        emit_slice(e, id);
-        return;
+    case T_ARRAY:  emit_slice(e, id);  return;
     case T_RAW:
     case T_STR:
     case T_BYTES:
@@ -1180,7 +1202,14 @@ Str emit_header(Ir *ir, Arena *a)
     Sb outer = e.b;
     e.b = sb_new(a);
 
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) emit_def(&e, id);
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        emit_def(&e, id);
+        const Type *t = &ir->types[id];
+        emit_entry(&e, t, t->entry, t->kind == T_MAP ? t->map.val : t->st.extra);
+        if (t->kind != T_STRUCT) continue;
+        for (int32_t i = 0; i < t->st.n_routes; i++)
+            emit_entry(&e, t, t->st.routes[i].entry, t->st.routes[i].type);
+    }
     emit_cxx_tags(&e);
     Str defs = sb_done(&e.b, a);
 

@@ -49,6 +49,7 @@ typedef struct {
     bool    deprecated;
     bool    read_only; // server may send it, clients must not
     bool    write_only; // clients may send it, never returned
+    bool    boxed; // held by pointer, to close a cycle
     Str     default_json; // verbatim JSON of `default`, or empty
 } Field;
 
@@ -110,6 +111,7 @@ typedef struct {
 typedef struct {
     Str    pattern; // ECMA-262 source: the key, where the schema wrote it
     Str    cname; // pattern, pattern_2, ...
+    Str    entry; // pair struct's name; empty while inline
     TypeId type;
 } Route;
 
@@ -126,6 +128,7 @@ typedef struct {
     Str     cname; // variant tag suffix
     Str     doc;
     TypeId  type;
+    bool    boxed; // held by pointer, to close a cycle
     // A const supplies one tag, a string enum can supply several.
     Str     *disc_values;
     int32_t  n_disc;
@@ -137,16 +140,18 @@ typedef struct {
 typedef struct {
     TypeKind  kind;
     Str       name; // C type name; empty while inline
+    Str       entry; // pair struct's name; empty while inline
     Str       doc;
     Str       path; // where it was first found
     const char *at; // the document byte that path's last key starts at
     int32_t   uses; // how many places reference it
     bool      is_def; // came from $defs, so always named
-    bool      in_cycle; // must be named: cannot nest forever
+    int32_t   in_cycle; // cycle number, or 0
     bool      must_name; // an array element or map value, so never nested
 
     // Stored in place, with room for this many bytes, items or members; 0 by pointer.
     int64_t   cap;
+    bool      boxed; // inline elements held by pointer
     bool      exact; // an array that always holds cap items, so needs no count
 
     // Alias name and source location for collision diagnostics.
@@ -277,7 +282,7 @@ Type   *ir_at       (Ir *ir, TypeId id);
 TypeId  ir_lookup   (Ir *ir, Str canonical);
 void    ir_intern   (Ir *ir, Str canonical, TypeId id);
 
-// Mark types reachable from cycles for named, pointer-based emission.
+// Mark cycles and box the members that close them.
 void    ir_mark_cycles (Ir *ir);
 
 // Choose named definitions versus single-use inline types. Run after ir_mark_cycles.
