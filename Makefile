@@ -141,12 +141,13 @@ build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)
 	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Iruntime $<
 	$(TESTCC) -Ibuild -Iruntime -o $@ $< runtime/schemac.c
 
-# Check that only entry points and failure hooks are exported.
+# Check that only entry points and failure hooks are exported. Read the object:
+# a linked program also carries the C runtime's and the sanitizers' symbols.
 build/two_headers: tests/two_headers.c build/mcp.h build/ex.h
-	$(TESTCC) -Ibuild -o $@ tests/two_headers.c
-	@nm -g $@ 2>/dev/null | grep ' T ' | awk '{print $$3}' \
-		| grep -vE '^_(mcp|ex)_(decode|encode)_|^_schemac_(mcp|ex)_(enc_)?fail_hook$$|^_main$$' \
-		| grep -vE '^__mh_execute_header$$' \
+	$(TESTCC) -Ibuild -c -o $@.o tests/two_headers.c
+	$(TESTCC) -o $@ $@.o
+	@nm -g $@.o | awk '$$2 == "T" {print $$3}' \
+		| grep -vE '^_?((mcp|ex)_(decode|encode)_.*|schemac_(mcp|ex)_(enc_)?fail_hook|main)$$' \
 		| sed 's/^/  leaked: /' > build/two_headers.leaks; \
 	if [ -s build/two_headers.leaks ]; then \
 		cat build/two_headers.leaks; \
