@@ -1258,17 +1258,14 @@ static void decode_pinned(D *d, TypeId id, const char *ind)
         decode_scalar(d, id, (Str){0}, ind);
         return;
     }
+    if (t->kind == T_ENUM) {
+        Str v = t->en.values[0];
+        sb_fmt(d->b, "%s%S_const(d, \"%Q\", %d);\n", ind, d->fn, v, (int)v.n);
+        return;
+    }
     const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
     sb_fmt(d->b, "%sif (!SCHEMAC_VALIDATE) {\n%s%S_skip(d);\n%s} else ", ind, in, d->fn, ind);
     switch (t->kind) {
-    case T_ENUM: {
-        Str v = t->en.values[0];
-        sb_fmt(d->b, "{\n%sstruct Str s = %S_str(d);\n", in, d->fn);
-        sb_fmt(d->b, "%sif (s.n != %d || memcmp(s.p, \"%Q\", %d) != 0)\n"
-                     "%s    %S_FAIL(s.p, %S_ERR_ENUM);\n",
-               in, (int)v.n, v, (int)v.n, in, d->mac, d->screaming);
-        break;
-    }
     case T_INT:
     case T_NUM: {
         bool is_u = t->num.repr == NUM_U32 || t->num.repr == NUM_U64;

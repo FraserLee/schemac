@@ -518,6 +518,18 @@ SCHEMAC__API void schemac__skip(struct Schemac__Dec *d) {
     }
 }
 
+//#opt schemac__const
+// Read a string that can only be s, or skip it when validation is off.
+SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t n) {
+    if (!SCHEMAC_VALIDATE) {
+        schemac__skip(d);
+        return;
+    }
+    struct Str got = schemac__str(d);
+    if (got.n != n || memcmp(got.p, s, n) != 0) SCHEMAC__FAIL(got.p, SCHEMAC_ERR_ENUM);
+}
+//#end
+
 SCHEMAC__API struct Str schemac__key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;

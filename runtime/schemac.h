@@ -103,6 +103,9 @@ SCHEMAC__API uint32_t schemac__bytes_into(
 SCHEMAC__API struct Raw schemac__raw(struct Schemac__Dec *d);
 //#end
 SCHEMAC__API void schemac__skip(struct Schemac__Dec *d);
+//#opt schemac__const
+SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t n);
+//#end
 
 // Keys may lack a NUL terminator. Escaped keys use scratch.
 SCHEMAC__API struct Str schemac__key(struct Schemac__Dec *d);
