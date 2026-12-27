@@ -1182,6 +1182,8 @@ static bool alike(const Em *e, int32_t h, int32_t j, int32_t t, int32_t *nt)
 static int32_t chain(const Em *e, int32_t h, int32_t *step, int32_t *exit)
 {
     int32_t best = 1;
+    *step = *exit = -1; // no run of two or more
+
     for (int32_t j = 0; j < e->narm[h]; j++) {
         int32_t t = e->arm[h][j].to, L = 1, nt;
         if (t == h || !absorbable(e, t)) continue;
