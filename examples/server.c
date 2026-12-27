@@ -1,11 +1,12 @@
-// A minimal MCP server: JSON-RPC 2.0 over stdio, one message per line.
-//
-//   cc -std=c23 -Wall -Wextra -Wpedantic -Ibuild \
-//       -o build/ex_server examples/server.c
-//
-// Talks to examples/client.c over a pipe and a fifo for the way back:
-//
-//   mkfifo back && ./build/ex_client < back | ./build/ex_server > back
+/* A minimal MCP server: JSON-RPC 2.0 over stdio, one message per line.
+
+     cc -std=c23 -Wall -Wextra -Wpedantic -Ibuild \
+         -o build/ex_server examples/server.c
+
+   Talks to examples/client.c over a pipe and a fifo for the way back:
+
+     mkfifo back && ./build/ex_client < back | ./build/ex_server > back
+*/
 
 #define MCP_IMPLEMENTATION
 #define SCHEMAC_DEFAULTS

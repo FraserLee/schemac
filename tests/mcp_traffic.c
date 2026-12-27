@@ -277,7 +277,7 @@ static void test_truncated_input_stays_in_bounds(void)
         "{\"name\":\"t\",", "{\"inputSchema\":{\"type\":\"object\"",
         "{\"icons\":[", "{\"icons\":[{",
     };
-    for (size_t i = 0; i < sizeof cut / sizeof *cut; i++) {
+    for (volatile size_t i = 0; i < sizeof cut / sizeof *cut; i++) {
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {

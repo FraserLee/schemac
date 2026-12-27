@@ -601,7 +601,7 @@ static void test_the_typed_readers_check_what_they_read(void)
         "\"\\q\"",              // not an escape
         "\"\\ud83d\"",          // a lone high surrogate
     };
-    for (size_t i = 0; i < sizeof bad_strings / sizeof *bad_strings; i++) {
+    for (volatile size_t i = 0; i < sizeof bad_strings / sizeof *bad_strings; i++) {
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {
@@ -620,7 +620,7 @@ static void test_the_typed_readers_check_what_they_read(void)
         {"00", 1}, {".5", 1},
         {"01.5", 2}, {".5", 2}, {"-.724", 2},
     };
-    for (size_t i = 0; i < sizeof bad_numbers / sizeof *bad_numbers; i++) {
+    for (volatile size_t i = 0; i < sizeof bad_numbers / sizeof *bad_numbers; i++) {
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {
@@ -654,7 +654,7 @@ static void test_rejects(void)
         "[1,,2]", "-", ".5", "1e", "\"\\u00\"", "\"\\udc00\"",
         "\"raw\ncontrol\"", "\"\xc3\x28\"", "\"\xed\xa0\x80\"", "", "tru",
     };
-    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+    for (volatile size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {

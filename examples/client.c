@@ -1,12 +1,13 @@
-// A minimal MCP client: discovers a server, lists its tools, calls one.
-//
-//   cc -std=c23 -Wall -Wextra -Wpedantic -Ibuild \
-//       -o build/ex_client examples/client.c
-//
-// Requests go to stdout, replies come back on stdin, so pair it with
-// examples/server.c over a pipe and a fifo for the way back:
-//
-//   mkfifo back && ./build/ex_client < back | ./build/ex_server > back
+/* A minimal MCP client: discovers a server, lists its tools, calls one.
+
+     cc -std=c23 -Wall -Wextra -Wpedantic -Ibuild \
+         -o build/ex_client examples/client.c
+
+   Requests go to stdout, replies come back on stdin, so pair it with
+   examples/server.c over a pipe and a fifo for the way back:
+
+     mkfifo back && ./build/ex_client < back | ./build/ex_server > back
+*/
 
 #define MCP_IMPLEMENTATION
 #define SCHEMAC_DEFAULTS
