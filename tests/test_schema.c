@@ -1,6 +1,4 @@
-#include "ir.h"
-#include "refs.h"
-#include "schema.h"
+#include "schemac.h"
 
 #include <stdio.h>
 #include <string.h>

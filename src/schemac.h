@@ -1,7 +1,112 @@
-#ifndef SCHEMAC_IR_H
-#define SCHEMAC_IR_H
+// What the generator's files share, each section building on those above it.
+#ifndef SCHEMAC_H
+#define SCHEMAC_H
 
-#include "base.h"
+#include <stddef.h>
+#include <stdint.h>
+
+// --- arenas and strings ------------------------------------------------------
+
+// Arena: contiguous bump allocation; abort on allocation failure.
+
+typedef struct {
+    char *beg, *end;
+} Arena;
+
+Arena  arena_new   (size_t cap);
+void  *arena_alloc (Arena *a, ptrdiff_t size, ptrdiff_t align, ptrdiff_t count);
+
+#define New(a, T, n) ((T *)arena_alloc((a), sizeof(T), alignof(T), (n)))
+
+// Slices borrow input or arena storage. Assume no NUL terminator.
+
+typedef struct {
+    char      *p;
+    ptrdiff_t  n;
+} Str;
+
+// Use S_INIT for static initializers.
+#define S_INIT(lit) {(char *)(lit), (ptrdiff_t)sizeof(lit) - 1}
+#define S(lit)      ((Str)S_INIT(lit))
+
+Str       str_from       (const char *cstr);
+bool      str_eq         (Str a, Str b);
+Str       str_cut        (Str s, ptrdiff_t from); // s[from..]
+Str       str_stem       (Str path);              // a/tool.schema.json -> tool
+Str       str_cat        (Arena *a, Str x, Str y);
+uint64_t  str_hash       (Str s);
+
+// --- C identifiers -----------------------------------------------------------
+
+// Shared C23/C++ keyword table. Callers first rewrite reserved _Uppercase and __ names,
+// which are omitted here.
+bool is_c_keyword (Str s);
+
+// Whether a header that generated code includes defines this as a macro.
+bool is_c_macro (Str s);
+
+// Case and underscore differences can collide in generated enum or macro names.
+bool same_ident (Str a, Str b);
+
+// Append-only builder.
+
+typedef struct {
+    Arena     *a;
+    char      *p;
+    ptrdiff_t  len, cap;
+} Sb;
+
+Sb   sb_new  (Arena *a);
+void sb_str  (Sb *b, Str s);
+void sb_cstr (Sb *b, const char *s);
+void sb_ch   (Sb *b, char c);
+void sb_i64  (Sb *b, int64_t v);
+void sb_f64  (Sb *b, double v);
+Str  sb_done (Sb *b, Arena *a); // copies, with a NUL
+
+// Formats: %s char*, %S Str, %d int, %l int64_t, %f double, %c char, %% percent. %Q
+// escapes Str for C string or character literals.
+void sb_fmt  (Sb *b, const char *fmt, ...);
+
+// --- files -------------------------------------------------------------------
+
+// Read a writable, NUL-terminated file into the arena; abort on read failure.
+Str read_file (Arena *a, const char *path);
+
+// --- diagnostics -------------------------------------------------------------
+
+[[noreturn]] void die(const char *fmt, ...);
+
+// Decode in live. Keep original bytes for diagnostics and JSON Pointer lookup.
+void diag_document (Arena *a, const char *path, Str live, Str pristine);
+
+typedef struct {
+    Str       file;      // empty when the pointer lay outside every document
+    int32_t   line;      // 1-based, of the quoted line
+    Str       line_text; // that line, its newline excluded
+    ptrdiff_t span;      // the offending token, as an index into line_text
+    ptrdiff_t span_n;    // its length, clipped to the line; 0 if there is none
+    Str       token;     // the offending token itself, however many lines long
+    Str       pointer;   // "#/properties/a/oneOf"; "#" at the document root
+    Str       key;       // innermost member name, out past any array index
+    Str       parent;    // the member name outside that one
+    char      found;     // the token's first byte, so its JSON type
+    char      before;    // last non-space byte ahead of it, 0 if there is none
+    bool      is_value;   // a JSON value rather than punctuation
+    bool      value_slot; // a value belonged where the walk stopped
+} Where;
+
+Where diag_at (const char *at);
+
+Sb                diag_msg  (void);
+Str               diag_text (Sb *b); // for a note, which is not the message
+             void diag_warn (Where w, Sb *msg, Str note);
+[[noreturn]] void diag_die  (Where w, Sb *msg, Str note);
+
+// Return the nearest plausible typo by edit distance, or an empty string.
+Str diag_nearest (Str want, const Str *names, int32_t n);
+
+// --- types -------------------------------------------------------------------
 
 typedef uint32_t TypeId;
 
@@ -339,5 +444,110 @@ void    ir_dump     (Ir *ir, Sb *out);
 
 bool    ir_accepts_any (Ir *ir, TypeId id);
 bool    ir_any_string  (Ir *ir, TypeId id);
+
+// --- references --------------------------------------------------------------
+
+// Resolve IDs, anchors and references across loaded documents.
+
+struct JsSchema; // in js.h
+
+// Map null keywords to empty slices.
+static inline Str str_of(const char *s) { return s ? str_from(s) : (Str){0}; }
+
+typedef struct {
+    Str              uri;  // absolute, with any fragment
+    struct JsSchema *node;
+    Str              base; // for the references in node
+} Target;
+
+// A schema with member keywords.
+typedef struct Marked Marked;
+struct Marked {
+    Marked                *prev;
+    const struct JsSchema *node;
+    Str                    in; // parent keyword; empty at the root
+};
+
+typedef struct {
+    Arena  *a;
+
+    Marked *marked;
+
+    Target *ids; // $id and $anchor, by absolute URI
+    int32_t n_ids, cap_ids;
+
+    // Outermost anchor first so #meta resolves to the root schema.
+    Target *dynamic;
+    int32_t n_dynamic, cap_dynamic;
+
+    struct Rebase *bases;
+} Refs;
+
+Refs  refs_new  (Arena *a, int32_t cap);
+
+// Index IDs and anchors with their active base URI, visiting only schema positions.
+void  refs_index (Refs *r, struct JsSchema *root, Str base);
+
+// RFC 3986 section 5: resolve `ref` against `base`.
+Str   uri_resolve (Arena *a, Str base, Str ref);
+
+// --- patterns ----------------------------------------------------------------
+
+// Return NULL on success, or a diagnostic for unsupported or oversized
+// patterns.
+const char *rx_check (Arena *a, Str pat);
+
+// Share Unicode tables across patterns in one header. Initialize *tabs to NULL.
+typedef struct RxTable RxTable;
+
+// After rx_check, emit static bool fn_name(const char *p, uint32_t n) to search
+// n bytes. Large patterns use NFA simulation with up to 32 KiB of stack.
+void rx_emit (Arena *a, Sb *b, RxTable **tabs, Str fn_name, Str pat);
+
+// Run a checked pattern at generation time.
+bool rx_matches (Arena *a, Str pat, Str text);
+
+// --- lowering ----------------------------------------------------------------
+
+// Decode the supported schema dialect through js.h; fail with a source location.
+struct JsSchema *schema_read (Arena *a, Str text, const char *path);
+
+// `refs` must already have every document indexed, including `root` itself.
+void schema_lower (Ir *ir, struct JsSchema *root, Str base, Refs *refs);
+
+// --- the header --------------------------------------------------------------
+
+// Bumped by hand; recorded in every generated header.
+#define SCHEMAC_VERSION "0.4"
+
+// Emit declarations and implementation guarded by <MODULE>_IMPLEMENTATION.
+Str emit_header (Ir *ir, Arena *a);
+
+// Only schema names take the optional -p prefix. Runtime symbols use the module
+// name.
+typedef struct {
+    Str prefix;    // Mcp, or empty: the schema's types
+    Str tag;       // MCP_, or empty: the schema's enumerators
+    Str module;    // Mcp
+    Str lower;     // mcp: public functions, mcp_member, and the file name
+    Str hook;      // schemac_mcp: caller-defined hooks, schemac_mcp_fail_hook
+    Str screaming; // MCP: public macros, which stay unique either way
+    Str fn;        // schemac__mcp: internal functions, schemac__mcp_byte
+    Str mac;       // SCHEMAC__MCP: internal macros, SCHEMAC__MCP_FAIL
+    Str ty;        // Schemac__Mcp: internal types, Schemac__McpMark
+} Names;
+
+Names schemac_names (Ir *ir, Arena *a);
+
+// A definition's public entry point: <verb> is "decode" or "encode".
+Str schemac_entry (Ir *ir, Arena *a, const char *verb, Str name);
+
+Str  schemac_snake     (Arena *a, Str s);   // TextContent -> text_content
+Str  schemac_pascal    (Arena *a, Str s);   // text_content -> TextContent
+Str  schemac_bare      (Ir *ir, Str name);  // strips the prefix
+bool schemac_has_fn    (const Type *t);     // a named composite: gets a
+                                            // definition and two functions
+
+Str  schemac_validator (Arena *a, Str fn, TypeId id);
 
 #endif

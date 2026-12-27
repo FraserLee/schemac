@@ -1,14 +1,233 @@
-//# Include once per translation unit. Generated headers supply the guard.
-//# src/emit.c rewrites prefixes and drops //# comments. Any other mention
-//# of an optional symbol, even in a comment, keeps its block.
-//# Generated headers omit the prototypes: define a function before its first use.
+//# src/emit.c pastes each //#part at its own place in the header, writes the includes
+//# above the first itself, rewrites prefixes and drops //# comments. An //#opt block
+//# is kept where its symbol is mentioned, even in a comment.
+//# Include once per translation unit. Generated headers supply the guard, and omit the
+//# prototypes: define a function before its first use. The parts called standalone are
+//# for including these files as they are.
 
+#include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
-#include "shared.h"
-#include "err.h"
-#include "hooks.h"
+//#part values -----------------------------------------------------------------
+//# Guard each type separately so generated headers can share it.
+//#opt Bytes
+#ifndef SCHEMAC__BYTES
+#define SCHEMAC__BYTES
+// Decoded base64 data may contain NUL bytes.
+struct Bytes { unsigned char *p; uint32_t n; };
+#endif
 
+//#end
+//#opt Raw
+#ifndef SCHEMAC__RAW
+#define SCHEMAC__RAW
+// Raw JSON borrows the input buffer.
+struct Raw { const char *p; uint32_t n; };
+#endif
+
+//#end
+
+//#part err --------------------------------------------------------------------
+//# Pruning unused errors changes enum values between generated headers.
+enum SchemacErr {
+    SCHEMAC_ERR_SYNTAX = 1,
+//#opt SCHEMAC_ERR_DEPTH
+    SCHEMAC_ERR_DEPTH,
+//#end
+//#opt SCHEMAC_ERR_UTF8
+    SCHEMAC_ERR_UTF8,
+//#end
+//#opt SCHEMAC_ERR_TYPE
+    SCHEMAC_ERR_TYPE,
+//#end
+//#opt SCHEMAC_ERR_MISSING
+    SCHEMAC_ERR_MISSING, // missing required member
+//#end
+//#opt SCHEMAC_ERR_UNKNOWN
+    SCHEMAC_ERR_UNKNOWN, // undeclared member in a closed object
+//#end
+//#opt SCHEMAC_ERR_ENUM
+    SCHEMAC_ERR_ENUM,
+//#end
+//#opt SCHEMAC_ERR_PATTERN
+    SCHEMAC_ERR_PATTERN, // pattern mismatch
+//#end
+//#opt SCHEMAC_ERR_RANGE
+    SCHEMAC_ERR_RANGE,
+//#end
+//#opt SCHEMAC_ERR_AMBIGUOUS
+    SCHEMAC_ERR_AMBIGUOUS, // cannot select a union branch
+//#end
+//#opt SCHEMAC_ERR_SPACE
+    SCHEMAC_ERR_SPACE, // arena exhausted
+//#end
+//#opt SCHEMAC_ERR_DUPLICATE
+    SCHEMAC_ERR_DUPLICATE, // duplicate member or uniqueItems violation
+//#end
+//#opt SCHEMAC_ERR_SCHEMA
+    SCHEMAC_ERR_SCHEMA, // subschema validation failed
+//#end
+};
+
+//#part hooks ------------------------------------------------------------------
+// at points to the decode error. what identifies the value or key.
+[[noreturn]] void schemac_fail_hook(const char *at, enum SchemacErr err);
+//#opt SCHEMAC__ENC_FAIL
+[[noreturn]] void schemac_enc_fail_hook(const char *what, enum SchemacErr err);
+//#end
+
+//#part arena ------------------------------------------------------------------
+#ifndef SCHEMAC__ARENA
+#define SCHEMAC__ARENA
+struct Arena {
+    char *beg, *end;
+    // On success, set beg and end to a new block and return 1.
+    // Return 0 on failure. Keep previous allocations valid.
+    int  (*grow)(struct Arena *a, size_t need);
+    void  *grow_ctx;
+};
+
+static inline struct Arena arena(void *mem, size_t n) {
+    struct Arena a = {};
+    a.beg = (char *)mem;
+    a.end = a.beg + n;
+    return a;
+}
+#endif
+
+//#part shared -----------------------------------------------------------------
+//# Generated headers share this code. Keep module-specific names out
+//# of it, including comments (see src/emit.c).
+
+//#opt schemac__api_fallback
+#ifndef SCHEMAC__API
+#  define SCHEMAC__API
+#endif
+//#end
+
+#ifndef SCHEMAC__SHARED
+#define SCHEMAC__SHARED
+
+#ifndef SCHEMAC_VALIDATE
+#  ifdef NDEBUG
+#    define SCHEMAC_VALIDATE 0
+#  else
+#    define SCHEMAC_VALIDATE 1
+#  endif
+#endif
+
+#ifndef SCHEMAC_MAX_DEPTH
+#  define SCHEMAC_MAX_DEPTH 512
+#endif
+
+// NUL-terminated string in input or perm. Null p means absent.
+// An empty string has nonnull p and zero length.
+struct Schemac__Str { char *p; uint32_t n; };
+
+struct Schemac__Count {
+    uint32_t at;  // offset of the opening bracket
+    uint32_t end; // one past the closing bracket
+    uint32_t n;
+};
+
+struct Schemac__Open {
+    uint32_t slot; // count table index
+    uint32_t len : 31; // members read
+    uint32_t obj : 1; // 1 for object, 0 for array
+};
+
+struct Schemac__Dec {
+    char *p, *end;
+    char *base; // counts are offsets from here
+    struct Arena *perm, *scratch;
+
+    struct Schemac__Count *counts;
+    uint32_t count_n, count_cap, count_at;
+    struct Schemac__Open *open;
+    uint32_t open_cap;
+
+    uint32_t keep_depth; // preserve input while nonzero
+    uint32_t nuls; // \u0000 kept in the last string
+
+    // Only decoders with choosers track the enclosing object.
+    struct Raw obj;
+};
+
+// buf is modified during decoding and must outlive all decoded values.
+static inline struct Schemac__Dec schemac__dec(
+    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+) {
+    struct Schemac__Dec d = {};
+    d.p = d.base = buf;
+    d.end        = buf + n;
+    d.perm       = perm;
+    d.scratch    = scratch;
+    return d;
+}
+
+static inline char *schemac__ws_end(char *p, char *end) {
+    for (; p < end; p++)
+        if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') break;
+    return p;
+}
+
+static inline void schemac__ws(struct Schemac__Dec *d) {
+    d->p = schemac__ws_end(d->p, d->end);
+}
+
+// Whether a name picked out by its length and at most one byte is the whole of
+// it, which only untrusted input can fail.
+static inline bool schemac__spells(const char *p, const char *name, size_t n) {
+    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
+}
+
+// Count all output bytes even after the buffer fills.
+#ifdef SCHEMAC_PRETTY
+#  define SCHEMAC__ENC_NEST 32
+#endif
+
+struct Schemac__Enc {
+    char  *p;
+    size_t cap, len;
+    int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
+    bool   bare; // the container just opened holds nothing yet
+    const char *seen, *seen_end; // the longest kept object just written
+#ifdef SCHEMAC_PRETTY
+    // Nested containers beyond the column table reuse its last column.
+    size_t line, col[SCHEMAC__ENC_NEST];
+    int    depth;
+#endif
+};
+
+// Pass null and zero capacity to measure output.
+static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
+    struct Schemac__Enc e = {};
+    e.p   = out;
+    e.cap = cap;
+    return e;
+}
+
+static inline void schemac__put(
+    struct Schemac__Enc *e, const char *s, size_t n
+) {
+    if (e->len < e->cap) {
+        size_t room = e->cap - e->len;
+        memcpy(e->p + e->len, s, n < room ? n : room);
+    }
+    e->len += n;
+}
+
+static inline void schemac__putc(struct Schemac__Enc *e, char c) {
+    if (e->len < e->cap) e->p[e->len] = c;
+    e->len++;
+}
+
+SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s);
+#endif
+
+//#part runtime ----------------------------------------------------------------
 #define SCHEMAC__FAIL(at, err) schemac_fail_hook((at), (err))
 //#opt SCHEMAC__ENC_FAIL
 #define SCHEMAC__ENC_FAIL(what, err) schemac_enc_fail_hook((what), (err))
@@ -350,3 +569,47 @@ SCHEMAC__API int64_t schemac__val_count(
 SCHEMAC__API bool schemac__val_unique(const char *p, const char *end, int depth,
                                       struct Arena *s);
 //#end
+
+//#part defaults ---------------------------------------------------------------
+//# SCHEMAC_DEFAULTS can appear on a second include, outside the guard.
+#ifdef SCHEMAC_DEFAULTS
+#include <stdlib.h>
+
+#ifndef SCHEMAC__HEAP
+#define SCHEMAC__HEAP
+
+// Decoded pointers must stay valid, so growth links blocks through grow_ctx.
+struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
+
+static inline int schemac__heap_grow(struct Arena *a, size_t need) {
+    struct Schemac__Block *last = (struct Schemac__Block *)a->grow_ctx;
+    size_t size = last ? last->size * 2 : (size_t)1 << 17;
+    while (size < need + sizeof(struct Schemac__Block)) size *= 2;
+
+    struct Schemac__Block *b = (struct Schemac__Block *)malloc(size);
+    if (!b) return 0;
+    b->prev     = last;
+    b->size     = size;
+    a->grow_ctx = b;
+    a->beg      = (char *)(b + 1);
+    a->end      = (char *)b + size;
+    return 1;
+}
+
+static inline struct Arena heap(void) {
+    struct Arena a = {};
+    a.grow = schemac__heap_grow;
+    return a;
+}
+
+static inline void heap_free(struct Arena *a) {
+    struct Schemac__Block *b = (struct Schemac__Block *)a->grow_ctx;
+    while (b) {
+        struct Schemac__Block *prev = b->prev;
+        free(b);
+        b = prev;
+    }
+    *a = heap();
+}
+#endif
+#endif

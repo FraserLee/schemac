@@ -4,7 +4,7 @@
 // dot consume one UTF-8 code point, even above U+FFFF. Dot excludes line
 // terminators. Anchors refer to the whole input. Accept Unicode property and
 // code point escapes.
-#include "rx.h"
+#include "schemac.h"
 
 #include <stdio.h>
 #include <stdlib.h>

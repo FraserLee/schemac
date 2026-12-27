@@ -1,9 +1,5 @@
 // Emit validators for test_val.c. With no type arguments, include every decodable definition.
-#include "base.h"
-#include "emit.h"
-#include "ir.h"
-#include "refs.h"
-#include "schema.h"
+#include "schemac.h"
 
 #include <stdio.h>
 #include <string.h>

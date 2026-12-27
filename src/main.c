@@ -1,9 +1,6 @@
 #define _POSIX_C_SOURCE 200809L // getcwd
-#include "base.h"
-#include "refs.h"
-#include "emit.h"
-#include "ir.h"
-#include "schema.h"
+#include "js.h"
+#include "schemac.h"
 
 #include <stdio.h>
 #include <stdlib.h>
