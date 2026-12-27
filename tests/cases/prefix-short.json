@@ -1,0 +1,6 @@
+{"type":"object","properties":{
+  "t":{"prefixItems":[{"type":"string"},{"type":"object","properties":{"x":{"type":"integer"}}},
+                      {"const":"on"},{"type":"null"}],
+       "items":{"type":"boolean"},"minItems":1},
+  "u":{"type":"array","items":{"prefixItems":[{"type":"integer"}]}},
+  "f":{"prefixItems":[{"type":"integer"},{"type":"integer"}],"minItems":2}}}

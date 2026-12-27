@@ -138,15 +138,11 @@ static void decode_wide_int(void)
     ex_decode_null_positions(buf, n, &p2, &s2, &v);
 }
 
-static void decode_short_tuple(void)
+static void decode_empty_tuple(void)
 {
-    struct Arena p2 = arena(perm_mem, sizeof perm_mem);
-    struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
-    const char *text = "[\"head\"]";
-    size_t n = strlen(text);
-    memcpy(buf, text, n + 1);
-    struct ExTuple bad = {0};
-    ex_decode_tuple(buf, n, &p2, &s2, &bad);
+    LOAD("[]");
+    struct ExTuple bad;
+    ex_decode_tuple(buf, len, &perm, &scratch, &bad);
 }
 
 static void test_tuple(void)
@@ -157,6 +153,7 @@ static void test_tuple(void)
     ex_decode_tuple(buf, len, &perm, &scratch, &v);
     CHECK(strcmp(v._0, "head") == 0);
     CHECK(v._1 == 7);
+    CHECK(v.n == 2);
     CHECK(v.rest.n == 2);
     CHECK(v.rest.v[0] == 1);
     CHECK(v.rest.v[1] == 0);
@@ -165,8 +162,29 @@ static void test_tuple(void)
     out[need] = 0;
     CHECK(strcmp(out, "[\"head\",7,true,false]") == 0);
 
-    REJECTS(decode_short_tuple());
-    CHECK(last_err == EX_ERR_MISSING);
+    {
+        LOAD("[\"head\"]");
+        memset(&v, 0xbe, sizeof v);
+        ex_decode_tuple(buf, len, &perm, &scratch, &v);
+        CHECK(v.n == 1);
+        CHECK(strcmp(v._0, "head") == 0);
+        CHECK(v._1 == 0);
+        CHECK(v.rest.n == 0);
+        need = ex_encode_tuple(&v, out, sizeof out);
+        CHECK(need == 8 && memcmp(out, "[\"head\"]", 8) == 0);
+    }
+    REJECTS(decode_empty_tuple());
+    CHECK(last_err == EX_ERR_RANGE);
+
+    v.n = 0;
+    REJECTS(ex_encode_tuple(&v, out, sizeof out));
+    CHECK(last_err == EX_ERR_RANGE && strcmp(last_what, "Tuple") == 0);
+    v.n = 3;
+    REJECTS(ex_encode_tuple(&v, out, sizeof out));
+    v.n = 1;
+    v.rest.n = 1;
+    REJECTS(ex_encode_tuple(&v, out, sizeof out));
+    CHECK(last_err == EX_ERR_RANGE);
 }
 
 static size_t encode_into(size_t need)

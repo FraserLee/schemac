@@ -314,6 +314,8 @@ static void check_bounds(D *d, int64_t lo, int64_t hi, int64_t cap, const char *
     Sb c = sb_new(d->a);
     if (lo == hi) {
         sb_fmt(&c, "n != %l", lo);
+    } else if (hi >= 0 && lo > hi) {
+        sb_cstr(&c, "true");
     } else {
         if (lo > 0)            sb_fmt(&c, "n < %l", lo);
         if (lo > 0 && hi >= 0) sb_cstr(&c, " || ");
@@ -384,41 +386,50 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
     Str   m    = dot(d, lv);
+    Str   p    = schemac_deref(lv);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
-    // Only the tail needs the count, once validation is off.
-    bool rest = t->tup.rest != NO_TYPE;
-    if (rest) sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
-    sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-    if (!rest) sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
-    sb_fmt(d->b, "%sif (n < %d) %S_FAIL(d->p, %S_ERR_MISSING);\n", ind,
-           (int)t->tup.n, d->mac, d->screaming);
-    if (t->tup.closed)
-        sb_fmt(d->b, "%sif (n > %d) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
-               (int)t->tup.n, d->mac, d->screaming);
-    if (t->tup.min_items > t->tup.n)
-        sb_fmt(d->b, "%sif (n < %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
-               t->tup.min_items, d->mac, d->screaming);
-    if (t->tup.has_max_items && !(t->tup.closed && t->tup.max_items >= t->tup.n))
-        sb_fmt(d->b, "%sif (n > %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
-               t->tup.max_items, d->mac, d->screaming);
+    // Without validation, only the tail and a short prefix need the count.
+    bool rest = t->tup.rest != NO_TYPE, brief = schemac_short(t);
+    if (brief) sb_fmt(d->b, "%smemset(%S, 0, sizeof *%S);\n", ind, p, p);
+    sb_fmt(d->b, rest || brief ? "%suint32_t n = %S_count(d);\n"
+                               : "%suint32_t n = SCHEMAC_VALIDATE ? %S_count(d) : 0;\n",
+           ind, d->fn);
+    int64_t lo = t->tup.min_items == t->tup.n ? 0 : t->tup.min_items;
+    int64_t hi = t->tup.has_max_items ? t->tup.max_items : -1;
+    if (t->tup.closed && (hi < 0 || hi > t->tup.n)) hi = t->tup.n;
+    if (!brief) {
+        Sb c = sb_new(d->a);
+        sb_fmt(&c, "n < %d", (int)t->tup.n);
+        check(d, ind, sb_done(&c, d->a), S("d->p"), "MISSING");
+    }
+    check_bounds(d, lo, hi, 0, ind);
     if (t->tup.unique)
-        sb_fmt(d->b, "%sif (!%S_unique_items(d))\n"
-                     "%s    %S_FAIL(d->p, %S_ERR_DUPLICATE);\n",
-               ind, d->fn, ind, d->mac, d->screaming);
-    sb_cstr(d->b, "#endif\n");
+        check(d, ind, fmt(d, "!$_unique_items(d)", d->fn, (Str){0}), S("d->p"),
+              "DUPLICATE");
+    if (brief && t->tup.closed)
+        sb_fmt(d->b, "%s%Sn = n;\n", ind, m);
+    else if (brief)
+        sb_fmt(d->b, "%s%Sn = n < %d ? n : %d;\n", ind, m, (int)t->tup.n, (int)t->tup.n);
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s%S_byte(d, '[');\n", ind, d->fn);
+    if (t->tup.min_items <= 0) sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
 
     for (int32_t i = 0; i < t->tup.n; i++) {
-        if (i) sb_fmt(d->b, "%s%S_byte(d, ',');\n", ind, d->fn);
+        bool        maybe = i >= t->tup.min_items;
+        const char *in    = maybe ? deep.p : ind;
+        if (maybe) sb_fmt(d->b, "%sif (n > %d) {\n", ind, (int)i);
+        if (i) sb_fmt(d->b, "%s%S_byte(d, ',');\n", in, d->fn);
         Field *f = &t->tup.fields[i];
-        decode_member(d, f->type, f->boxed, fmt(d, "$@", m, f->cname), ind, false);
-        sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
+        decode_member(d, f->type, f->boxed, fmt(d, "$@", m, f->cname), in, maybe);
+        sb_fmt(d->b, "%sschemac__ws(d);\n", in);
+        if (maybe) sb_fmt(d->b, "%s}\n", ind);
     }
 
     if (rest) {
-        sb_fmt(d->b, "%s%Srest.n = n - %d;\n", ind, m, (int)t->tup.n);
+        if (brief) sb_fmt(d->b, "%s%Srest.n = n > %d ? n - %d : 0;\n", ind, m,
+                          (int)t->tup.n, (int)t->tup.n);
+        else       sb_fmt(d->b, "%s%Srest.n = n - %d;\n", ind, m, (int)t->tup.n);
         sb_fmt(d->b, "%s%Srest.v = %S_NEW(d->perm, __typeof__(*%Srest.v), %Srest.n);\n",
                ind, m, d->mac, m, m);
         sb_fmt(d->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);

@@ -141,11 +141,8 @@ static void expect(const char *type, const char *json, bool want, bool decoded)
     }
 }
 
-// The decoder requires complete tuples, selects one branch and compares raw tags.
+// The decoder selects one branch and compares raw tags.
 static const struct { const char *type, *json; } wider[] = {
-    {"VtPair", "[\"a\"]"},
-    {"VtPair", "[]"},
-    {"VtFixed", "[\"a\"]"},
     {"VtTagged", "{\"kind\":\"te\\u0078t\",\"text\":\"x\"}"},
     {"MvPrimitiveSchemaDefinition", "{\"type\":\"string\"}"},
     {"MvPrimitiveSchemaDefinition", "{\"type\":\"number\"}"},
@@ -349,6 +346,11 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtPair", "[\"a\",1,]"},
     {"VtFixed", "[\"a\",1]"},
     {"VtFixed", "[\"a\",1,true]"},
+    {"VtPair", "[\"a\"]"},
+    {"VtPair", "[]"},
+    {"VtPair", "[\"a\",]"},
+    {"VtFixed", "[\"a\"]"},
+    {"VtFixed", "[]"},
     {"VtTable", "{}"},
     {"VtTable", "{\"a\":1}"},
     {"VtTable", "{\"a\":1,\"b\":2}"},

@@ -224,12 +224,27 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     Str   m    = dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
+    if (schemac_short(t)) {
+        int64_t lo = t->tup.min_items, hi = t->tup.n;
+        if (t->tup.has_max_items && t->tup.max_items < hi) hi = t->tup.max_items;
+        sb_fmt(n->b, "%sif (", ind);
+        if (lo > 0) sb_fmt(n->b, "%Sn < %l || ", m, lo);
+        sb_fmt(n->b, "%Sn > %l", m, hi);
+        if (t->tup.rest != NO_TYPE)
+            sb_fmt(n->b, " || (%Sn < %d && %Srest.n)", m, (int)t->tup.n, m);
+        sb_fmt(n->b, ")\n%s    %S_ENC_FAIL(\"%Q\", %S_ERR_RANGE);\n", ind,
+               n->mac, schemac_bare(n->ir, t->name), n->screaming);
+    }
     sb_fmt(n->b, "%sschemac__enc_open(e, '[');\n", ind);
     for (int32_t i = 0; i < t->tup.n; i++) {
-        sb_fmt(n->b, "%sschemac__enc_next(e, %d);\n", ind, i == 0);
+        bool        maybe = i >= t->tup.min_items;
+        const char *in    = maybe ? deep.p : ind;
+        if (maybe) sb_fmt(n->b, "%sif (%Sn > %d) {\n", ind, m, (int)i);
+        sb_fmt(n->b, "%sschemac__enc_next(e, %d);\n", in, i == 0);
         Field *f = &t->tup.fields[i];
-        if (f->boxed) check_boxed(n, t, m, f->cname, ind);
-        encode_value(n, f->type, member(n, m, f->cname, f->boxed), ind);
+        if (f->boxed) check_boxed(n, t, m, f->cname, in);
+        encode_value(n, f->type, member(n, m, f->cname, f->boxed), in);
+        if (maybe) sb_fmt(n->b, "%s}\n", ind);
     }
     if (t->tup.rest != NO_TYPE) {
         sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);

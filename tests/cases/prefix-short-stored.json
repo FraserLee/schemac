@@ -1,0 +1,7 @@
+{"type":"object","properties":{
+  "t":{"prefixItems":[{"type":"string","maxLength":7,"schemac-inline":true},
+                      {"type":"string"},
+                      {"type":"array","items":{"type":"integer"},"maxItems":3,"schemac-inline":true}],
+       "items":{"type":"string"}},
+  "a":{"type":"array","maxItems":2,"schemac-inline":true,
+       "items":{"prefixItems":[{"type":"integer"},{"type":"string"}],"items":false,"minItems":1}}}}

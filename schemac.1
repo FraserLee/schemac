@@ -24,6 +24,11 @@ and
 Objects become structs, arrays become slices, and
 .Ic prefixItems
 becomes a positional struct with an optional tail.
+Unless
+.Ic minItems
+covers every position, a last member
+.Va n
+counts those present and the others are zero.
 .Ic anyOf
 and
 .Ic oneOf
@@ -266,10 +271,6 @@ or
 .Ic oneOf
 declares further properties, the decoder checks those beside the union
 without storing them.
-.Pp
-Arrays must fill every
-.Ic prefixItems
-position.
 .Pp
 .Ic pattern
 rejects lookaround and backreferences.

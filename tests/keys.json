@@ -10,6 +10,12 @@
         "c": {"const": 7}
       }
     },
+    "Prefix": {
+      "description": "An array may end within its prefix.",
+      "type": "array",
+      "prefixItems": [{"type": "string"}, {"type": "integer"}, {"const": "k"}],
+      "items": {"type": "integer"}
+    },
     "Lengths": {
       "description": "Dispatch by length, then by one byte.",
       "type": "object",

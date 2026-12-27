@@ -160,10 +160,27 @@ rt          union-only-asserts                {"one":{"kind":"a","n":1,"pos":{"x
 rt          union-only-asserts                {"one":{"kind":"b","pos":{"y":2}}} -> {"one":{"kind":"b","pos":{"y":2}}}
 rt          union-only-asserts                {"one":{"kind":"b","n":1,"pos":{"y":2}}} -> !SCHEMA
 rt          union-only-asserts                {"typed":{"v":1}} -> {"typed":{"v":1}}
-# A tuple decoder needs a value for each fixed field. JSON Schema allows shorter arrays.
+ident       prefix-held-whole                 n
 rt          prefix-held-whole                 {"t":[3]} -> {"t":[3]}
 rt          prefix-held-whole                 {"t":[3,4]} -> !SCHEMA
 rt          prefix-held-whole                 {"c":[1,2]} -> !RANGE
+rt          prefix-held-whole                 {"c":[1]} -> {"c":[1]}
+rt          prefix-held-whole                 {"c":[ ]} -> {"c":[]}
+rt          prefix-short                      {"t":[]} -> !RANGE
+rt          prefix-short                      {"t":["a"]} -> {"t":["a"]}
+rt          prefix-short                      {"t":["a",{"x":1}]} -> {"t":["a",{"x":1}]}
+rt          prefix-short                      {"t":["a",{},"on",null]} -> {"t":["a",{},"on",null]}
+rt          prefix-short                      {"t":["a",{},"on",null,true,false]} -> {"t":["a",{},"on",null,true,false]}
+rt          prefix-short                      {"t":["a",{},"off"]} -> !ENUM
+rt          prefix-short                      {"t":["a",]} -> !SYNTAX
+rt          prefix-short                      {"u":[[1],[]]} -> {"u":[[1],[]]}
+rt          prefix-short                      {"f":[1]} -> !MISSING
+rt          prefix-short                      {"f":[1,2]} -> {"f":[1,2]}
+rt          prefix-short-stored               {"t":[],"a":[]} -> {"t":[],"a":[]}
+rt          prefix-short-stored               {"t":["ab"],"a":[[1]]} -> {"t":["ab"],"a":[[1]]}
+rt          prefix-short-stored               {"t":["ab","c"],"a":[[1,"x"],[2]]} -> {"t":["ab","c"],"a":[[1,"x"],[2]]}
+rt          prefix-short-stored               {"t":["ab","c",[1,2],"d"]} -> {"t":["ab","c",[1,2],"d"]}
+rt          prefix-short-stored               {"a":[[1,"x"],[]]} -> !RANGE
 rt          unevaluated                       {"kind":"a","x":1,"w":{}} -> {"x":1,"w":{},"kind":"a"}
 rt          unevaluated                       {"kind":"a","w":{}} -> !SCHEMA
 rt          unevaluated                       {"kind":"a","w":false} -> {"w":false,"kind":"a"}

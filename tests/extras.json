@@ -61,7 +61,8 @@
       ],
       "items": {
         "type": "boolean"
-      }
+      },
+      "minItems": 1
     },
     "Patterns": {
       "type": "object",

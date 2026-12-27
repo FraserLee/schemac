@@ -42,6 +42,7 @@ Str  schemac_pascal    (Arena *a, Str s);   // text_content -> TextContent
 Str  schemac_bare      (Ir *ir, Str name);  // strips the prefix
 bool schemac_has_fn    (const Type *t);     // a named composite: gets a
                                             // definition and two functions
+bool schemac_short     (const Type *t);     // a tuple that counts its positions
 void schemac_emit_ref  (Ir *ir, Sb *b, TypeId id, const char *indent);
 bool schemac_c_array   (const Type *t);     // declared T x[N], not as a struct
 bool schemac_overfills (const Type *t);     // its count can exceed its capacity

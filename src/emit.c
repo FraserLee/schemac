@@ -513,6 +513,8 @@ bool schemac_has_fn(const Type *t)
                          t->kind == T_ARRAY);
 }
 
+bool schemac_short(const Type *t) { return t->tup.min_items < t->tup.n; }
+
 // Null pointers mark absent spans; present empty spans have nonnull pointers.
 // Inline structs, and members with no storage, need presence bits.
 const char *schemac_absent_at(Ir *ir, const Field *f)
@@ -881,6 +883,9 @@ static void emit_tuple(E *e, TypeId id)
         emit_decl(e, t->tup.rest, S("*v"), "    ");
         sb_cstr(&e->b, "; uint32_t n; } rest;\n");
     }
+    if (schemac_short(t))
+        sb_fmt(&e->b, "\n    uint%d_t n; // leading positions present\n",
+               (int)count_bits(t->tup.n));
     sb_cstr(&e->b, "};\n\n");
 }
 

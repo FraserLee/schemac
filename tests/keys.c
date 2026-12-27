@@ -1,6 +1,4 @@
-// What a decoder reads otherwise when trusted, both ways: keys no single byte
-// tells apart, undeclared keys that hash like declared ones, integers written
-// with a fraction or an exponent.
+// Test key collisions, integers and short tuples in both decoding modes.
 #define KEYS_IMPLEMENTATION
 #include "keys.h"
 
@@ -123,6 +121,25 @@ static void test_integers_by_value(void)
                       "\"w\":400,\"c\":7}") == 0);
 }
 
+static void test_short_prefix(void)
+{
+    static const char *const text[] = {"[]", "[\"a\"]", "[\"a\",2]", "[\"a\",2,\"k\"]",
+                                       "[\"a\",2,\"k\",4,5]"};
+    for (uint32_t i = 0; i < 5; i++) {
+        LOAD(text[i]);
+        struct KeysPrefix v;
+        memset(&v, 0xbe, sizeof v);
+        keys_decode_prefix(buf, len, &perm, &scratch, &v);
+        CHECK(v.n == (i < 3 ? i : 3));
+        CHECK(i ? strcmp(v._0, "a") == 0 : !v._0);
+        CHECK(v._1 == (i > 1 ? 2 : 0));
+        CHECK(v.rest.n == (i == 4 ? 2 : 0));
+        char   out[64];
+        size_t n = keys_encode_prefix(&v, out, sizeof out);
+        CHECK(n == strlen(text[i]) && memcmp(out, text[i], n) == 0);
+    }
+}
+
 #if SCHEMAC_VALIDATE
 static void test_closed_rejects_lookalikes(void)
 {
@@ -146,6 +163,7 @@ int main(void)
     test_bag_keeps_lookalikes();
     test_routes_keep_lookalikes();
     test_integers_by_value();
+    test_short_prefix();
 #if SCHEMAC_VALIDATE
     test_closed_rejects_lookalikes();
 #endif
