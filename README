@@ -98,7 +98,7 @@ examples/monster.json, abbreviated
         }
     }
 
-Generated types and functions
+Output:
 
     struct Vec3 {
         float x;
@@ -153,9 +153,8 @@ Generated types and functions
 Examples and tests
 ------------------
 
-    make check                    # run the test suite
-    make gallery                  # regenerate and compile example headers
-    make types H=examples/monster.h
+    make check    # run the test suite
+    make gallery  # regenerate examples/
 
 See examples/monster.json for tagged unions and maps, examples/recursive.json
 for recursive types and examples/mcp/client.c for JSON-RPC.
@@ -165,11 +164,9 @@ for recursive types and examples/mcp/client.c for JSON-RPC.
 Performance
 -----------
 
-Apple M4 Pro, best of interleaved runs. Parse times include validation
-and decoding (CPU time). Load covers startup, schema loading, one 60 KB
-decode and exit (wall time). Peak excludes the input buffer.
-
-Apple clang 17.0.0, Node 26.5.0, rustc 1.97.1, CPython 3.14.6, Go 1.26.4.
+Measured on an Apple M4 Pro. Parse times include validation and decoding (CPU
+time). Load covers startup, schema loading, one 60 KB decode and exit (wall
+time). Peak is measured excluding the input buffer (think: streaming).
 
                      load time  222B parse  60KB parse  peak             output
     schemac             1.6 ms    140 ns       34 us    24 KB  schema-typed | C structs
@@ -183,9 +180,3 @@ Apple clang 17.0.0, Node 26.5.0, rustc 1.97.1, CPython 3.14.6, Go 1.26.4.
     jsonschema (Python)  52 ms  48000 ns     2700 us   230 KB       generic | Python dicts
     RapidJSON SAX       6.1 ms   2300 ns      550 us   2.7 KB  n/a (validates only)
 
-Generator versions include quicktype 26.1.0, datamodel-code-generator
-0.116 and go-jsonschema 0.24.1. Quicktype omits properties and required
-from tool inputSchema objects, losing 53% of the response. Ajv and the
-Rust crate take 3-4 us to validate pre-parsed data.
-
-MIT license. See LICENSE.
