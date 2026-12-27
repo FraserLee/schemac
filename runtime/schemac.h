@@ -91,9 +91,10 @@ SCHEMAC__API int schemac__bool(struct Schemac__Dec *d);
 //#opt schemac__null
 SCHEMAC__API void schemac__null(struct Schemac__Dec *d);
 //#end
-//#opt schemac__bytes
-// base64, decoded over its own string: four characters become three bytes.
-SCHEMAC__API struct Bytes schemac__bytes(struct Schemac__Dec *d);
+//#opt schemac__b64
+// A string's base64 text, decoded over itself: four characters become three
+// bytes.
+SCHEMAC__API struct Bytes schemac__b64(struct Str s);
 //#end
 //#opt schemac__raw
 // Return the next value verbatim without modifying its bytes.

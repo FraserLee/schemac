@@ -321,7 +321,7 @@ static void test_numbers(void)
 static void test_base64_in_place(void)
 {
     WITH("\"aGVsbG8=\"", d);
-    struct Bytes b = schemac__bytes(&d);
+    struct Bytes b = schemac__b64(schemac__str(&d));
     CHECK(b.n == 5);
     CHECK(memcmp(b.p, "hello", 5) == 0);
     CHECK((char *)b.p >= input); // decoded over the text it came from
@@ -330,7 +330,7 @@ static void test_base64_in_place(void)
 static void test_base64_may_escape_its_slash(void)
 {
     WITH("\"\\/w==\"", d);
-    struct Bytes b = schemac__bytes(&d);
+    struct Bytes b = schemac__b64(schemac__str(&d));
     CHECK(b.n == 1 && b.p[0] == 0xFF);
 }
 
@@ -457,7 +457,7 @@ static void test_bytes_roundtrip(void)
         out[e.len] = 0;
 
         WITH(out, d);
-        struct Bytes back = schemac__bytes(&d);
+        struct Bytes back = schemac__b64(schemac__str(&d));
         CHECK(back.n == n);
         CHECK(n == 0 || memcmp(back.p, src, n) == 0);
     }
@@ -497,7 +497,7 @@ static void test_keep_covers_base64(void)
     schemac__byte(&d, '{');
     schemac__key(&d);
     schemac__byte(&d, ':');
-    struct Bytes b = schemac__bytes(&d);
+    struct Bytes b = schemac__b64(schemac__str(&d));
     schemac__byte(&d, '}');
     schemac__keep_end(&d);
 

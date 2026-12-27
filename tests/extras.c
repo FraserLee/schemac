@@ -471,6 +471,22 @@ static void test_scalar_bounds(void)
         ex_decode_limits(buf, len, &perm, &scratch, &v);
         CHECK(strlen(v.name) == 10);
     }
+    { // Base64 is bounded by its text, not by the bytes it stands for.
+        LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"blob\":\"aGk=\"}");
+        struct ExLimits v = {0};
+        ex_decode_limits(buf, len, &perm, &scratch, &v);
+        CHECK(v.blob.n == 2 && memcmp(v.blob.p, "hi", 2) == 0);
+    }
+    {
+        LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"blob\":\"aA\"}");
+        struct ExLimits v = {0};
+        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+    }
+    {
+        LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"blob\":\"aGVsbG8gd29y\"}");
+        struct ExLimits v = {0};
+        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+    }
 }
 
 // Member counts and dependentRequired, which both read the object as a whole.

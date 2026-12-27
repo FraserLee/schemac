@@ -181,9 +181,25 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s    %S = s.p;\n%s}\n", ind, lv, ind);
         return;
     }
-    case T_BYTES:
-        sb_fmt(d->b, "%s%S = %S_bytes(d);\n", ind, lv, d->fn);
+    case T_BYTES: {
+        if (t->str.min_len <= 0 && !t->str.has_max_len) {
+            sb_fmt(d->b, "%s%S = %S_b64(%S_str(d));\n", ind, lv, d->fn, d->fn);
+            return;
+        }
+        // Length bounds measure the encoded text, not the bytes it stands for,
+        // and base64 is ASCII: its characters are its code points.
+        sb_fmt(d->b, "%s{\n%s    struct Str s = %S_str(d);\n", ind, ind, d->fn);
+        Sb c = sb_new(d->a);
+        if (t->str.min_len > 0) sb_fmt(&c, "s.n < %l", t->str.min_len);
+        if (t->str.has_max_len)
+            sb_fmt(&c, "%ss.n > %l", c.len ? " || " : "", t->str.max_len);
+        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
+                     "%s    if (%S) %S_FAIL(s.p, %S_ERR_RANGE);\n"
+                     "#endif\n",
+               ind, sb_done(&c, d->a), d->mac, d->screaming);
+        sb_fmt(d->b, "%s    %S = %S_b64(s);\n%s}\n", ind, lv, d->fn, ind);
         return;
+    }
     case T_RAW:
         sb_fmt(d->b, "%s%S = %S_raw(d);\n", ind, lv, d->fn);
         return;

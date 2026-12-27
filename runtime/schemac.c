@@ -796,12 +796,11 @@ SCHEMAC__API struct Raw schemac__keep(struct Schemac__Dec *d) {
 }
 //#end
 
-//#opt schemac__bytes
+//#opt schemac__b64
 // --- base64 ------------------------------------------------------------------
 
-// Decode the JSON string first, as text is, then shrink it in place.
-SCHEMAC__API struct Bytes schemac__bytes(struct Schemac__Dec *d) {
-    struct Str s = schemac__str(d);
+// The JSON string is decoded first, as text is, and then shrunk in place.
+SCHEMAC__API struct Bytes schemac__b64(struct Str s) {
     unsigned char *start = (unsigned char *)s.p, *w = start;
     uint32_t       acc   = 0;
     int            bits  = 0;
