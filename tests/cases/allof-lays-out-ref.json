@@ -1,0 +1,8 @@
+{"type":"object","properties":{
+    "ints":{"type":"array","items":{"type":"integer"}},
+    "few":{"allOf":[{"maxItems":2},{"$ref":"#/properties/ints"}]},
+    "both":{"$ref":"#/properties/ints","allOf":[{"items":{"minimum":1}}]},
+    "color":{"enum":["red","blue"]},
+    "same":{"allOf":[{"$ref":"#/properties/color"}]},
+    "warm":{"allOf":[{"$ref":"#/properties/color"},{"not":{"const":"blue"}}]},
+    "nest":{"type":"array","items":{"allOf":[{"$ref":"#/properties/nest"},{"maxItems":1}]}}}}

@@ -894,6 +894,12 @@ static struct JsSchema *with_type(L *l, const struct JsObject *o, unsigned kinds
     return s;
 }
 
+static bool merges_object(L *l, struct JsSchema *s, Str base)
+{
+    unsigned kinds = member_kinds(l, s, base, 0);
+    return kinds != TOK_ALL && kinds & TOK_OBJ;
+}
+
 // Can the merged object enforce this member without a separate validator? Its
 // type must allow every kind in admits.
 static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned admits)
@@ -2744,8 +2750,9 @@ enum { MAX_HOPS = 64 };
 static bool layout_referenced(L *l, struct JsSchema *node, Str base)
 {
     const struct JsObject *o = keywords(node);
-    if (!constrains(o) || o->const_.p || o->enum_.n || o->allOf.v || o->anyOf.v ||
-        o->oneOf.v || o->properties.v || o->additionalProperties || o->patternProperties.v)
+    if (!constrains(o) || o->const_.p || o->enum_.n || o->anyOf.v || o->oneOf.v ||
+        (o->allOf.v && merges_object(l, node, base)) ||
+        o->properties.v || o->additionalProperties || o->patternProperties.v)
         return false;
 
     bool elements = o->items || o->prefixItems.v;
@@ -2756,8 +2763,7 @@ static bool layout_referenced(L *l, struct JsSchema *node, Str base)
         const struct JsObject *t = keywords(node);
         if (entangled(t, o)) return false;
         if (has_storage(t)) return true;
-        unsigned kinds = member_kinds(l, node, base, 0);
-        if (kinds != TOK_ALL && kinds & TOK_OBJ) return false; // lower_object merges it
+        if (merges_object(l, node, base)) return false;
         if (t->items || t->prefixItems.v) elements = false;
         if (t->type.kind || t->const_.p || t->enum_.n || t->allOf.v || t->anyOf.v ||
             t->oneOf.v || t->prefixItems.v || array_keywords(t))
@@ -2766,10 +2772,51 @@ static bool layout_referenced(L *l, struct JsSchema *node, Str base)
     return false;
 }
 
+// Write the reference among allOf that lays the value out beside the others.
+static struct JsSchema *lift_ref(L *l, struct JsSchema *node, Str base)
+{
+    const struct JsObject *o = keywords(node);
+    if (!o->allOf.n || o->_ref || o->_dynamicRef || o->items || o->prefixItems.v ||
+        merges_object(l, node, base))
+        return node;
+
+    base = refs_base(l->refs, o, base);
+    uint32_t pick = o->allOf.n;
+    bool     rich = false;
+    for (uint32_t i = 0; i < o->allOf.n && !rich; i++) {
+        struct JsSchema *m = &o->allOf.v[i], *t = m;
+        reject_branch_storage(m);
+        if (constrains(keywords(m)) || keywords(m)->_id) continue;
+        Str at = base, ref;
+        for (int hops = 0; hops < MAX_HOPS && (m = one_ref(l, t, &at, &ref)); hops++) t = m;
+        const struct JsObject *k = keywords(t);
+        if (!constrains(k)) continue;
+        rich = k->items || k->prefixItems.v || k->const_.p || k->enum_.n || k->anyOf.v ||
+               k->oneOf.v || k->format;
+        if (rich || pick == o->allOf.n) pick = i;
+    }
+    if (pick == o->allOf.n) return node;
+
+    struct JsSchema *lifted = object_schema(l->a, o);
+    struct JsObject *to     = lifted->object;
+    to->_ref        = keywords(&o->allOf.v[pick])->_ref;
+    to->_dynamicRef = keywords(&o->allOf.v[pick])->_dynamicRef;
+    to->allOf.v     = --to->allOf.n ? New(l->a, struct JsSchema, to->allOf.n) : nullptr;
+    for (uint32_t i = 0, n = 0; i < o->allOf.n; i++)
+        if (i != pick) to->allOf.v[n++] = o->allOf.v[i];
+    return lifted;
+}
+
 // Lay out a use of a reference as a copy of what it names, with the storage keywords
 // and constraints beside it.
 static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
 {
+    struct JsSchema *lifted = lift_ref(l, node, base);
+    if (lifted != node) {
+        TypeId *slot = cache_slot(l, node);
+        return *slot != NO_TYPE ? used(l, *slot, path) : (*slot = lower(l, lifted, path, base));
+    }
+
     const struct JsObject *use  = keywords(node);
     bool                   told = has_storage(use);
     if (!told && !layout_referenced(l, node, base)) return lower_type(l, node, path, base);
@@ -2787,8 +2834,9 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     struct JsSchema *shape = node, *target, *rest = New(l->a, struct JsSchema, MAX_HOPS);
     uint32_t         n_rest = 0;
     Str              ref;
-    for (int hops = 0; !shape->object->allOf.v && !shape->object->properties.v; hops++) {
+    for (int hops = 0; !shape->object->properties.v; hops++) {
         const struct JsObject *by = shape->object;
+        if (by->allOf.v && merges_object(l, shape, base)) break;
         base   = refs_base(l->refs, by, base);
         Str at = base;
         if (!(target = one_ref(l, shape, &base, &ref))) break;
