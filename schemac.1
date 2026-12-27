@@ -225,9 +225,12 @@ A decoder takes an array only if it fills every position of
 An integer has no fraction or exponent: 1.0 is rejected.
 .Pp
 .Ic pattern
-must not use lookaround, backreferences or Unicode property escapes;
+must not use lookaround or backreferences;
 .Nm
 refuses such a schema.
+.Ql \ep{...}
+names the general categories, scripts and binary properties ECMA-262 allows,
+as of Unicode 18.0.0.
 .Pp
 Reference resolution uses RFC 3986 URIs and RFC 6901 pointers.
 .Ic $dynamicRef
