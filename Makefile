@@ -31,9 +31,12 @@ build/schemac: $(SRC) $(RUNTIME) src/js.h | build
 DIALECT := schemas/schemac-dialect.json
 META    := $(wildcard schemas/json-schema-2020-12/*.json)
 
+# Compare with the js.h this schemac was built from, not with git: a fixpoint
+# need not be committed yet.
 bootstrap: build/schemac
+	@cp src/js.h build/js.h.prev
 	./build/schemac -p Js -o src $(addprefix -r ,$(META)) $(DIALECT)
-	@git diff --quiet -- src/js.h \
+	@cmp -s build/js.h.prev src/js.h \
 		&& echo "bootstrap: src/js.h reproduces" \
 		|| { echo "bootstrap: src/js.h was stale, and has been regenerated" >&2; \
 		     exit 1; }
