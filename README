@@ -86,23 +86,21 @@ Generated header:
 Usage
 -----
 
-```c
-#define MCP_IMPLEMENTATION
-#define SCHEMAC_DEFAULTS
-#include "mcp.h"
+    #define MCP_IMPLEMENTATION
+    #define SCHEMAC_DEFAULTS
+    #include "mcp.h"
 
-struct Arena data = heap();
+    struct Arena data = heap();
 
-struct McpTool tool;
-struct Arena scratch = heap();
-mcp_decode_tool(json, strlen(json), &data, &scratch, &tool);
-heap_free(&scratch);
+    struct McpTool tool;
+    struct Arena scratch = heap();
+    mcp_decode_tool(json, strlen(json), &data, &scratch, &tool);
+    heap_free(&scratch);
 
-if (tool.title) use(tool.title);
-if (tool.has.outputSchema) use_schema(tool);
+    if (tool.title) use(tool.title);
+    if (tool.has.outputSchema) use_schema(tool);
 
-size_t n = mcp_encode_tool(&tool, out, sizeof out);
-```
+    size_t n = mcp_encode_tool(&tool, out, sizeof out);
 
 Define MCP_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS supplies
 heap arenas and aborting failure hooks; omit it to supply your own hooks.
@@ -138,46 +136,42 @@ In schemas/examples/override.json the branches differ by one optional member,
 so `{"text": "ok", "note": "n"}` is a Detailed, while `{"text": "ok"}`
 accounts for both equally:
 
-```json
-{
-    "type": "object",
-    "properties": {
-        "result": {"oneOf": [{"$ref": "#/$defs/Plain"}, {"$ref": "#/$defs/Detailed"}]}
-    },
-    "required": ["result"],
-    "additionalProperties": false,
-    "$defs": {
-        "Plain": {
-            "type": "object",
-            "properties": {"text": {"type": "string"}},
-            "additionalProperties": false
+    {
+        "type": "object",
+        "properties": {
+            "result": {"oneOf": [{"$ref": "#/$defs/Plain"}, {"$ref": "#/$defs/Detailed"}]}
         },
-        "Detailed": {
-            "type": "object",
-            "properties": {"text": {"type": "string"}, "note": {"type": "string"}},
-            "additionalProperties": false
+        "required": ["result"],
+        "additionalProperties": false,
+        "$defs": {
+            "Plain": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "additionalProperties": false
+            },
+            "Detailed": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}, "note": {"type": "string"}},
+                "additionalProperties": false
+            }
         }
     }
-}
-```
 
 A caller that knows the answer declares a selector before the header, in the
 implementation unit. It is handed the value's own bytes and the decoder, and
 names a branch:
 
-```c
-struct Schemac__Dec;
-int which(struct Schemac__Dec *d);
-#define OVERRIDE_CHOOSE_RESULT(span, d) which(d)
-#define OVERRIDE_IMPLEMENTATION
-#include "override.h"
+    struct Schemac__Dec;
+    int which(struct Schemac__Dec *d);
+    #define OVERRIDE_CHOOSE_RESULT(span, d) which(d)
+    #define OVERRIDE_IMPLEMENTATION
+    #include "override.h"
 
-int which(struct Schemac__Dec *d)
-{
-    struct Raw id = override_member(d, "id", 2);
-    return awaiting_detail(id) ? RESULT_DETAILED : RESULT_PLAIN;
-}
-```
+    int which(struct Schemac__Dec *d)
+    {
+        struct Raw id = override_member(d, "id", 2);
+        return awaiting_detail(id) ? RESULT_DETAILED : RESULT_PLAIN;
+    }
 
 override_member reads a member of the object the union sits in, found whatever
 order it arrives in. That is how a JSON-RPC client reaches the `id` beside
@@ -187,12 +181,10 @@ To decide from the value's own contents, copy the span and run a branch decoder
 over the copy. Decoding unescapes in place, so it must not be given the live
 buffer:
 
-```c
-char tmp[256];
-memcpy(tmp, span.p, span.n);
-struct Detailed detailed;
-decode_Detailed(tmp, span.n, &perm, &scratch, &detailed);
-```
+    char tmp[256];
+    memcpy(tmp, span.p, span.n);
+    struct Detailed detailed;
+    decode_Detailed(tmp, span.n, &perm, &scratch, &detailed);
 
 Branches declaring exactly the same keys rank equally whatever arrives, and
 nothing in the document separates them. Reaching a decoder with no selector
@@ -211,11 +203,9 @@ Validation is partial. In particular, pattern is not checked. Conditional
 schemas contribute optional fields without enforcing their conditions.
 See schemac.1 for details.
 
-```sh
-make check                  # unit, runtime and generated-code tests
-make gallery                # compile schemas/examples into headers
-make types H=build/mcp.h     # print public types and entry points
-```
+    make check                  # unit, runtime and generated-code tests
+    make gallery                # compile schemas/examples into headers
+    make types H=build/mcp.h     # print public types and entry points
 
 Performance
 -----------
@@ -227,19 +217,17 @@ Peak memory is what that decode allocates on top of the document.
 
 Apple clang 17.0.0; Node 26.5.0; rustc 1.97.1; CPython 3.14.6; Go 1.26.4.
 
-```text
-                 load time  222B parse  60KB parse  peak             output
-schemac             1.6 ms    140 ns       34 us    24 KB  schema-typed | C structs
-datamodel-codegen   110 ms   1800 ns      170 us   320 KB  schema-typed | pydantic models
-go-jsonschema       4.6 ms   7600 ns     2200 us  1100 KB  schema-typed | Go structs
-quicktype           1.7 ms   2000 ns      180 us   190 KB       partial | C (cJSON data)
-Ajv (Node)           53 ms    650 ns      110 us    84 KB       generic | JS objects
-jsonschema (Rust)   3.0 ms    670 ns      130 us   400 KB       generic | serde DOM
-valijson            2.8 ms   2400 ns      260 us   140 KB       generic | RapidJSON DOM
-fastjsonschema       26 ms   3300 ns      270 us   230 KB       generic | Python dicts
-jsonschema (Python)  52 ms  48000 ns     2700 us   230 KB       generic | Python dicts
-RapidJSON SAX       6.1 ms   2300 ns      550 us   2.7 KB  n/a (validates only)
-```
+                     load time  222B parse  60KB parse  peak             output
+    schemac             1.6 ms    140 ns       34 us    24 KB  schema-typed | C structs
+    datamodel-codegen   110 ms   1800 ns      170 us   320 KB  schema-typed | pydantic models
+    go-jsonschema       4.6 ms   7600 ns     2200 us  1100 KB  schema-typed | Go structs
+    quicktype           1.7 ms   2000 ns      180 us   190 KB       partial | C (cJSON data)
+    Ajv (Node)           53 ms    650 ns      110 us    84 KB       generic | JS objects
+    jsonschema (Rust)   3.0 ms    670 ns      130 us   400 KB       generic | serde DOM
+    valijson            2.8 ms   2400 ns      260 us   140 KB       generic | RapidJSON DOM
+    fastjsonschema       26 ms   3300 ns      270 us   230 KB       generic | Python dicts
+    jsonschema (Python)  52 ms  48000 ns     2700 us   230 KB       generic | Python dicts
+    RapidJSON SAX       6.1 ms   2300 ns      550 us   2.7 KB  n/a (validates only)
 
 Ahead-of-time generators: quicktype 26.1.0, datamodel-code-generator 0.116,
 go-jsonschema 0.24.1 and schemac. Ajv and the Rust crate validate already
