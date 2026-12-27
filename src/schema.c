@@ -306,13 +306,13 @@ static Str type_name(enum JsSimpleTypes t)
     // Use designated indices because generated enum numbering reserves zero and may
     // change.
     static const Str names[] = {
-        [JS_SIMPLE_TYPES_ARRAY]   = S("array"),
-        [JS_SIMPLE_TYPES_BOOLEAN] = S("boolean"),
-        [JS_SIMPLE_TYPES_INTEGER] = S("integer"),
-        [JS_SIMPLE_TYPES_NULL]    = S("null"),
-        [JS_SIMPLE_TYPES_NUMBER]  = S("number"),
-        [JS_SIMPLE_TYPES_OBJECT]  = S("object"),
-        [JS_SIMPLE_TYPES_STRING]  = S("string"),
+        [JS_SIMPLE_TYPES_ARRAY]   = S_INIT("array"),
+        [JS_SIMPLE_TYPES_BOOLEAN] = S_INIT("boolean"),
+        [JS_SIMPLE_TYPES_INTEGER] = S_INIT("integer"),
+        [JS_SIMPLE_TYPES_NULL]    = S_INIT("null"),
+        [JS_SIMPLE_TYPES_NUMBER]  = S_INIT("number"),
+        [JS_SIMPLE_TYPES_OBJECT]  = S_INIT("object"),
+        [JS_SIMPLE_TYPES_STRING]  = S_INIT("string"),
     };
     return names[t];
 }

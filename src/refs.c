@@ -123,7 +123,7 @@ typedef struct {
     void *v;
 } Slot;
 
-#define SLOT(key, member, at) {S(key), offsetof(struct JsObject, member), at}
+#define SLOT(key, member, at) {S_INIT(key), offsetof(struct JsObject, member), at}
 
 enum { N_SLOTS = 21 };
 

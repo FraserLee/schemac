@@ -24,7 +24,10 @@ typedef struct {
     ptrdiff_t  n;
 } Str;
 
-#define S(lit) ((Str){(char *)(lit), (ptrdiff_t)sizeof(lit) - 1})
+// S_INIT spells a literal's slice for static initializers, which a compound
+// literal does not portably satisfy.
+#define S_INIT(lit) {(char *)(lit), (ptrdiff_t)sizeof(lit) - 1}
+#define S(lit)      ((Str)S_INIT(lit))
 
 Str       str_from       (const char *cstr);
 bool      str_eq         (Str a, Str b);
