@@ -2279,6 +2279,8 @@ struct Schemac__Enc {
     char  *p;
     size_t cap, len;
     int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
+    bool   bare; // the container just opened holds nothing yet
+    const char *seen, *seen_end; // the longest kept object just written
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
@@ -2391,8 +2393,6 @@ static inline struct Schemac__Mcp20241105ValStr schemac__mcp20241105_val_bytes(
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
-// Find the first quote or backslash, eight bytes at a time when supported.
-// Validation also stops at control and non-ASCII bytes for further checks.
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -2401,29 +2401,26 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
 
-static inline char *schemac__run_end(char *p, char *end) {
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    while (end - p >= 8) {
-        uint64_t v;
-        memcpy(&v, p, 8);
-
+// Count the bytes before a quote, a backslash, or if asked, a control or non-ASCII
+// byte.
+static inline size_t schemac__run(
+    const char *p, const char *end, bool ctl, bool high
+) {
+    const char *q = p;
+    for (uint64_t v; end - q >= 8; q += 8) {
+        memcpy(&v, q, 8);
         uint64_t stop = schemac__has_byte(v, '"') | schemac__has_byte(v, '\\');
-#if SCHEMAC_VALIDATE
-        stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
-        stop |= v & SCHEMAC__HIGHS;
-#endif
-        // Borrow may mark extra bytes above the first match.
-        if (stop) return p + (__builtin_ctzll(stop) >> 3);
-        p += 8;
+        if (ctl) stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
+        if (high) stop |= v & SCHEMAC__HIGHS;
+        if (stop && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+            return (size_t)(q - p) + (size_t)(__builtin_ctzll(stop) >> 3);
+        if (stop) break; // the loop below finds the byte
     }
-#endif
-    while (p < end) {
-        unsigned char c = (unsigned char)*p;
-        if (c == '"' || c == '\\') break;
-        if (SCHEMAC_VALIDATE && (c < 0x20 || c >= 0x80)) break;
-        p++;
+    for (; q < end; q++) {
+        unsigned char c = (unsigned char)*q;
+        if (c == '"' || c == '\\' || (ctl && c < 0x20) || (high && c >= 0x80)) break;
     }
-    return p;
+    return (size_t)(q - p);
 }
 
 static char *schemac__utf8_put(char *w, uint32_t cp) {
@@ -2446,10 +2443,10 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
 
 #ifndef SCHEMAC_PRETTY
 
-[[maybe_unused]] static void schemac__enc_open(struct Schemac__Enc *e, char open)   { schemac__putc(e, open); }
-[[maybe_unused]] static void schemac__enc_close(struct Schemac__Enc *e, char close) { schemac__putc(e, close); }
+[[maybe_unused]] static void schemac__enc_open(struct Schemac__Enc *e, char open)   { schemac__putc(e, open); e->bare = true; }
+[[maybe_unused]] static void schemac__enc_close(struct Schemac__Enc *e, char close) { schemac__putc(e, close); e->bare = false; }
 [[maybe_unused]] static void schemac__enc_colon(struct Schemac__Enc *e)             { schemac__putc(e, ':'); }
-[[maybe_unused]] static void schemac__enc_next(struct Schemac__Enc *e, int first)   { if (!first) schemac__putc(e, ','); }
+[[maybe_unused]] static void schemac__enc_next(struct Schemac__Enc *e)              { if (!e->bare) schemac__putc(e, ','); e->bare = false; }
 
 #else
 
@@ -2467,21 +2464,24 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
     e->depth++;
     schemac__putc(e, open);
     schemac__putc(e, ' ');
+    e->bare = true;
 }
 
-[[maybe_unused]] static void schemac__enc_next(
-    struct Schemac__Enc *e, int first
-) {
-    if (first) return;
-    schemac__newline(e, e->depth - 1);
-    schemac__put(e, ", ", 2);
+[[maybe_unused]] static void schemac__enc_next(struct Schemac__Enc *e) {
+    if (!e->bare) {
+        schemac__newline(e, e->depth - 1);
+        schemac__put(e, ", ", 2);
+    }
+    e->bare = false;
 }
 
 [[maybe_unused]] static void schemac__enc_close(
     struct Schemac__Enc *e, char close
 ) {
-    schemac__newline(e, --e->depth);
+    e->depth--;
+    if (!e->bare) schemac__newline(e, e->depth);
     schemac__putc(e, close);
+    e->bare = false;
 }
 
 [[maybe_unused]] static void schemac__enc_colon(struct Schemac__Enc *e) {
@@ -2492,9 +2492,9 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 
 // Start a member. The key comes quoted and escaped.
 [[maybe_unused]] static void schemac__enc_key(
-    struct Schemac__Enc *e, int first, const char *key, size_t n
+    struct Schemac__Enc *e, const char *key, size_t n
 ) {
-    schemac__enc_next(e, first);
+    schemac__enc_next(e);
     schemac__put(e, key, n);
     schemac__enc_colon(e);
 }
@@ -2512,17 +2512,16 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     struct Schemac__Enc *e, const char *s
 ) {
     schemac__putc(e, '"');
-    for (const char *run = s;; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (c >= 0x20 && c != '"' && c != '\\') continue;
+    for (const char *run = s, *end = s + strlen(s);; s++) {
+        s += schemac__run(s, end, true, false);
         // Pass through the six bytes of \u0000 preserved by decoding.
-        if (c == '\\' && strncmp(s, "\\u0000", 6) == 0) {
+        if (strncmp(s, "\\u0000", 6) == 0) {
             s += 5;
             continue;
         }
         schemac__put(e, run, (size_t)(s - run));
-        if (!c) break;
-        schemac__esc(e, c);
+        if (s == end) break;
+        schemac__esc(e, (unsigned char)*s);
         run = s + 1;
     }
     schemac__putc(e, '"');
@@ -2599,7 +2598,7 @@ static char *schemac__mcp20241105_utf8_end(char *p, char *end) {
 static char *schemac__mcp20241105_str_end(char *p, char *end) {
     if (p >= end || *p != '"') SCHEMAC__MCP20241105_FAIL(p, MCP20241105_ERR_SYNTAX);
     p++;
-    while ((p = schemac__run_end(p, end)) < end) {
+    while ((p += schemac__run(p, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"') return p + 1;
         p = c == '\\' ? schemac__mcp20241105_esc_end(p + 1, end)
@@ -2776,7 +2775,7 @@ static struct Schemac__Count *schemac__mcp20241105_container(
     char *start = d->p, *w = d->p, *r = d->p;
     while (1) {
         char *run = r;
-        while ((r = schemac__run_end(r, end)) < end) {
+        while ((r += schemac__run(r, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) < end) {
             unsigned char c = (unsigned char)*r;
             if (c == '"' || c == '\\') break;
             r = schemac__mcp20241105_utf8_end(r, end);
@@ -3233,13 +3232,15 @@ static const double schemac__mcp20241105_pow10_exact[] = {
 static const char *schemac__mcp20241105_raw_quote(
     const char *p, const char *end
 ) {
-    for (p++; p < end && *p != '"'; p++)
-        if (*p == '\\' && p + 1 < end) p++;
+    for (p++; (p += schemac__run(p, end, false, false)) < end && *p != '"'; p++)
+        if (p + 1 < end) p++;
     return p;
 }
 
-// Check structure and strings only. Assume valid scalar tokens.
-static bool schemac__mcp20241105_raw_ok(const char *p, const char *end) {
+// Check structure and strings only. Assume valid scalar tokens, and what e has seen.
+static bool schemac__mcp20241105_raw_ok(
+    const struct Schemac__Enc *e, const char *p, const char *end
+) {
     char close[SCHEMAC_MAX_DEPTH];
     int  depth = 0;
     for (;;) {
@@ -3253,7 +3254,9 @@ static bool schemac__mcp20241105_raw_ok(const char *p, const char *end) {
             p = schemac__mcp20241105_raw_ws(p + 1, end);
         }
         if (p == end) return false;
-        if (*p == '"') {
+        if (p == e->seen) {
+            p = e->seen_end;
+        } else if (*p == '"') {
             p = schemac__mcp20241105_raw_quote(p, end);
             if (p == end) return false;
             p++;
@@ -3282,16 +3285,23 @@ static bool schemac__mcp20241105_raw_ok(const char *p, const char *end) {
     }
 }
 
-static void schemac__mcp20241105_raw_check(struct Raw r) {
-    if (SCHEMAC_VALIDATE && (!r.n || !schemac__mcp20241105_raw_ok(r.p, r.p + r.n)))
+static void schemac__mcp20241105_raw_check(
+    const struct Schemac__Enc *e, struct Raw r
+) {
+    if (SCHEMAC_VALIDATE && (!r.n || !schemac__mcp20241105_raw_ok(e, r.p, r.p + r.n)))
         SCHEMAC__MCP20241105_ENC_FAIL("a raw span", MCP20241105_ERR_SYNTAX);
 }
 
-// Strip whitespace outside strings to keep each value on one line.
+// Strip whitespace outside strings to keep each value on one line. Omit
+// what other has seen.
 static const char *schemac__mcp20241105_raw_copy(
-    struct Schemac__Enc *e, const char *p, const char *end
+    struct Schemac__Enc *e,
+    const char *p,
+    const char *end,
+    const struct Schemac__Enc *other
 ) {
     for (int depth = 0; p < end; p++) {
+        if (other && p == other->seen && (p = other->seen_end) >= end) break;
         char c = *p;
         if (c == '"') {
             const char *q = schemac__mcp20241105_raw_quote(p, end);
@@ -3312,8 +3322,8 @@ static const char *schemac__mcp20241105_raw_copy(
 [[maybe_unused]] static void schemac__mcp20241105_enc_raw(
     struct Schemac__Enc *e, struct Raw r
 ) {
-    schemac__mcp20241105_raw_check(r);
-    schemac__mcp20241105_raw_copy(e, r.p, r.p + r.n);
+    schemac__mcp20241105_raw_check(e, r);
+    schemac__mcp20241105_raw_copy(e, r.p, r.p + r.n, NULL);
 }
 
 [[maybe_unused]] static bool schemac__mcp20241105_val_is(
@@ -3322,7 +3332,7 @@ static const char *schemac__mcp20241105_raw_copy(
 
 // Merge remaining members after encoding declared fields and bags.
 // Exclude decoded keys in skip. If supplied, routed tests each quoted
-// key as written. Update first for comma placement.
+// key as written.
 [[maybe_unused]] static void schemac__mcp20241105_enc_raw_except(
     struct Schemac__Enc *e,
     struct Raw r,
@@ -3330,11 +3340,10 @@ static const char *schemac__mcp20241105_raw_copy(
     const uint32_t *lens,
     uint32_t n_skip,
     bool (*routed)(const void *, const char *, const char *),
-    const void *self,
-    int *first
+    const void *self
 ) {
     if (!r.n) return;
-    schemac__mcp20241105_raw_check(r);
+    schemac__mcp20241105_raw_check(e, r);
     const char *end = r.p + r.n, *p = schemac__mcp20241105_raw_ws(r.p, end);
     if (p == end || *p != '{') return;
 
@@ -3351,13 +3360,10 @@ static const char *schemac__mcp20241105_raw_copy(
             held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
                          : schemac__mcp20241105_val_is(key, p, skip[i], lens[i]);
         held = held || (routed && routed(self, key, p));
-        if (!held) {
-            schemac__enc_key(e, *first, key, key_n);
-            *first = 0;
-        }
+        if (!held) schemac__enc_key(e, key, key_n);
         p = schemac__mcp20241105_raw_ws(p, end);
         p = schemac__mcp20241105_raw_ws(p + (p < end), end);
-        p = schemac__mcp20241105_raw_copy(held ? &sink : e, p, end);
+        p = schemac__mcp20241105_raw_copy(held ? &sink : e, p, end, held ? e : NULL);
         p = schemac__mcp20241105_raw_ws(p, end);
         if (p == end || *p != ',') return;
         p = schemac__mcp20241105_raw_ws(p + 1, end);
@@ -3422,7 +3428,6 @@ void schemac_mcp20241105_fail_hook(const char *at, enum Mcp20241105Err err) {
             (const void *)at, (int)err);
     abort();
 }
-
 void schemac_mcp20241105_enc_fail_hook(
     const char *what, enum Mcp20241105Err err
 ) {
@@ -7735,13 +7740,11 @@ static void schemac__mcp20241105_enc_Annotations(
     struct Schemac__Enc *e, const struct Mcp20241105Annotations *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->audience.v) {
-        schemac__enc_key(e, 1, "\"audience\"", 10);
-        first = 0;
+        schemac__enc_key(e, "\"audience\"", 10);
         schemac__enc_open(e, '[');
         for (uint32_t i = 0; i < v->audience.n; i++) {
-            schemac__enc_next(e, i == 0);
+            schemac__enc_next(e);
             switch (v->audience.v[i]) {
             case MCP20241105_ROLE_ASSISTANT:
                 schemac__put(e, "\"assistant\"", 11); break;
@@ -7754,7 +7757,7 @@ static void schemac__mcp20241105_enc_Annotations(
         schemac__enc_close(e, ']');
     }
     if (v->has.priority) {
-        schemac__enc_key(e, first, "\"priority\"", 10);
+        schemac__enc_key(e, "\"priority\"", 10);
         schemac__mcp20241105_enc_real(e, v->priority, 64);
     }
     schemac__enc_close(e, '}');
@@ -7765,7 +7768,7 @@ static void schemac__mcp20241105_enc_Annotated(
 ) {
     schemac__enc_open(e, '{');
     if (v->has.annotations) {
-        schemac__enc_key(e, 1, "\"annotations\"", 13);
+        schemac__enc_key(e, "\"annotations\"", 13);
         schemac__mcp20241105_enc_Annotations(e, &v->annotations);
     }
     schemac__enc_close(e, '}');
@@ -7777,15 +7780,15 @@ static void schemac__mcp20241105_enc_BlobResourceContents(
     schemac__enc_open(e, '{');
     if (!v->blob.p)
         SCHEMAC__MCP20241105_ENC_FAIL("BlobResourceContents.blob", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"blob\"", 6);
+    schemac__enc_key(e, "\"blob\"", 6);
     schemac__mcp20241105_enc_bytes(e, v->blob);
     if (v->mimeType) {
-        schemac__enc_key(e, 0, "\"mimeType\"", 10);
+        schemac__enc_key(e, "\"mimeType\"", 10);
         schemac__enc_cstr(e, v->mimeType);
     }
     if (!v->uri)
         SCHEMAC__MCP20241105_ENC_FAIL("BlobResourceContents.uri", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"uri\"", 5);
+    schemac__enc_key(e, "\"uri\"", 5);
     schemac__enc_cstr(e, v->uri);
     schemac__enc_close(e, '}');
 }
@@ -7794,15 +7797,13 @@ static void schemac__mcp20241105_enc_CallToolRequest_Params(
     struct Schemac__Enc *e, const struct Mcp20241105CallToolRequest_Params *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->arguments.p) {
-        schemac__enc_key(e, 1, "\"arguments\"", 11);
-        first = 0;
+        schemac__enc_key(e, "\"arguments\"", 11);
         schemac__mcp20241105_enc_raw(e, v->arguments);
     }
     if (!v->name)
         SCHEMAC__MCP20241105_ENC_FAIL("CallToolRequest_Params.name", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"name\"", 6);
+    schemac__enc_key(e, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
     schemac__enc_close(e, '}');
 }
@@ -7811,9 +7812,9 @@ static void schemac__mcp20241105_enc_CallToolRequest(
     struct Schemac__Enc *e, const struct Mcp20241105CallToolRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"tools/call\"", 12);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__mcp20241105_enc_CallToolRequest_Params(e, &v->params);
     schemac__enc_close(e, '}');
 }
@@ -7822,17 +7823,15 @@ static void schemac__mcp20241105_enc_TextContent(
     struct Schemac__Enc *e, const struct Mcp20241105TextContent *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->has.annotations) {
-        schemac__enc_key(e, 1, "\"annotations\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"annotations\"", 13);
         schemac__mcp20241105_enc_Annotations(e, &v->annotations);
     }
     if (!v->text)
         SCHEMAC__MCP20241105_ENC_FAIL("TextContent.text", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"text\"", 6);
+    schemac__enc_key(e, "\"text\"", 6);
     schemac__enc_cstr(e, v->text);
-    schemac__enc_key(e, 0, "\"type\"", 6);
+    schemac__enc_key(e, "\"type\"", 6);
     schemac__put(e, "\"text\"", 6);
     schemac__enc_close(e, '}');
 }
@@ -7841,21 +7840,19 @@ static void schemac__mcp20241105_enc_ImageContent(
     struct Schemac__Enc *e, const struct Mcp20241105ImageContent *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->has.annotations) {
-        schemac__enc_key(e, 1, "\"annotations\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"annotations\"", 13);
         schemac__mcp20241105_enc_Annotations(e, &v->annotations);
     }
     if (!v->data.p)
         SCHEMAC__MCP20241105_ENC_FAIL("ImageContent.data", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"data\"", 6);
+    schemac__enc_key(e, "\"data\"", 6);
     schemac__mcp20241105_enc_bytes(e, v->data);
     if (!v->mimeType)
         SCHEMAC__MCP20241105_ENC_FAIL("ImageContent.mimeType", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"mimeType\"", 10);
+    schemac__enc_key(e, "\"mimeType\"", 10);
     schemac__enc_cstr(e, v->mimeType);
-    schemac__enc_key(e, 0, "\"type\"", 6);
+    schemac__enc_key(e, "\"type\"", 6);
     schemac__put(e, "\"image\"", 7);
     schemac__enc_close(e, '}');
 }
@@ -7864,19 +7861,17 @@ static void schemac__mcp20241105_enc_TextResourceContents(
     struct Schemac__Enc *e, const struct Mcp20241105TextResourceContents *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->mimeType) {
-        schemac__enc_key(e, 1, "\"mimeType\"", 10);
-        first = 0;
+        schemac__enc_key(e, "\"mimeType\"", 10);
         schemac__enc_cstr(e, v->mimeType);
     }
     if (!v->text)
         SCHEMAC__MCP20241105_ENC_FAIL("TextResourceContents.text", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"text\"", 6);
+    schemac__enc_key(e, "\"text\"", 6);
     schemac__enc_cstr(e, v->text);
     if (!v->uri)
         SCHEMAC__MCP20241105_ENC_FAIL("TextResourceContents.uri", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"uri\"", 5);
+    schemac__enc_key(e, "\"uri\"", 5);
     schemac__enc_cstr(e, v->uri);
     schemac__enc_close(e, '}');
 }
@@ -7900,15 +7895,13 @@ static void schemac__mcp20241105_enc_EmbeddedResource(
     struct Schemac__Enc *e, const struct Mcp20241105EmbeddedResource *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->has.annotations) {
-        schemac__enc_key(e, 1, "\"annotations\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"annotations\"", 13);
         schemac__mcp20241105_enc_Annotations(e, &v->annotations);
     }
-    schemac__enc_key(e, first, "\"resource\"", 10);
+    schemac__enc_key(e, "\"resource\"", 10);
     schemac__mcp20241105_enc_EmbeddedResource_Resource(e, &v->resource);
-    schemac__enc_key(e, 0, "\"type\"", 6);
+    schemac__enc_key(e, "\"type\"", 6);
     schemac__put(e, "\"resource\"", 10);
     schemac__enc_close(e, '}');
 }
@@ -7936,23 +7929,21 @@ static void schemac__mcp20241105_enc_CallToolResult(
     struct Schemac__Enc *e, const struct Mcp20241105CallToolResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     if (!v->content.v)
         SCHEMAC__MCP20241105_ENC_FAIL("CallToolResult.content", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"content\"", 9);
+    schemac__enc_key(e, "\"content\"", 9);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->content.n; i++) {
-        schemac__enc_next(e, i == 0);
+        schemac__enc_next(e);
         schemac__mcp20241105_enc_CallToolResult_Content_Item(e, &v->content.v[i]);
     }
     schemac__enc_close(e, ']');
     if (v->has.isError) {
-        schemac__enc_key(e, 0, "\"isError\"", 9);
+        schemac__enc_key(e, "\"isError\"", 9);
         schemac__put(e, v->isError ? "true" : "false", v->isError ? 4 : 5);
     }
     schemac__enc_close(e, '}');
@@ -7978,13 +7969,11 @@ static void schemac__mcp20241105_enc_CancelledNotification_Params(
     const struct Mcp20241105CancelledNotification_Params *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->reason) {
-        schemac__enc_key(e, 1, "\"reason\"", 8);
-        first = 0;
+        schemac__enc_key(e, "\"reason\"", 8);
         schemac__enc_cstr(e, v->reason);
     }
-    schemac__enc_key(e, first, "\"requestId\"", 11);
+    schemac__enc_key(e, "\"requestId\"", 11);
     schemac__mcp20241105_enc_RequestId(e, &v->requestId);
     schemac__enc_close(e, '}');
 }
@@ -7993,9 +7982,9 @@ static void schemac__mcp20241105_enc_CancelledNotification(
     struct Schemac__Enc *e, const struct Mcp20241105CancelledNotification *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"notifications/cancelled\"", 25);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__mcp20241105_enc_CancelledNotification_Params(e, &v->params);
     schemac__enc_close(e, '}');
 }
@@ -8005,7 +7994,7 @@ static void schemac__mcp20241105_enc_ClientCapabilities_Roots(
 ) {
     schemac__enc_open(e, '{');
     if (v->has.listChanged) {
-        schemac__enc_key(e, 1, "\"listChanged\"", 13);
+        schemac__enc_key(e, "\"listChanged\"", 13);
         schemac__put(e, v->listChanged ? "true" : "false", v->listChanged ? 4 : 5);
     }
     schemac__enc_close(e, '}');
@@ -8015,13 +8004,11 @@ static void schemac__mcp20241105_enc_ClientCapabilities(
     struct Schemac__Enc *e, const struct Mcp20241105ClientCapabilities *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->experimental.v) {
-        schemac__enc_key(e, 1, "\"experimental\"", 14);
-        first = 0;
+        schemac__enc_key(e, "\"experimental\"", 14);
         schemac__enc_open(e, '{');
         for (uint32_t i = 0; i < v->experimental.n; i++) {
-            schemac__enc_next(e, i == 0);
+            schemac__enc_next(e);
             schemac__enc_cstr(e, v->experimental.v[i].k);
             schemac__enc_colon(e);
             schemac__mcp20241105_enc_raw(e, v->experimental.v[i].v);
@@ -8029,12 +8016,11 @@ static void schemac__mcp20241105_enc_ClientCapabilities(
         schemac__enc_close(e, '}');
     }
     if (v->has.roots) {
-        schemac__enc_key(e, first, "\"roots\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"roots\"", 7);
         schemac__mcp20241105_enc_ClientCapabilities_Roots(e, &v->roots);
     }
     if (v->sampling.p) {
-        schemac__enc_key(e, first, "\"sampling\"", 10);
+        schemac__enc_key(e, "\"sampling\"", 10);
         schemac__mcp20241105_enc_raw(e, v->sampling);
     }
     schemac__enc_close(e, '}');
@@ -8045,15 +8031,13 @@ static void schemac__mcp20241105_enc_InitializedNotification_Params(
     const struct Mcp20241105InitializedNotification_Params *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     static const char *const declared[] = {"_meta"};
     static const uint32_t declared_n[] = {5};
-    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0, &first);
+    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0);
     schemac__enc_close(e, '}');
 }
 
@@ -8061,10 +8045,10 @@ static void schemac__mcp20241105_enc_InitializedNotification(
     struct Schemac__Enc *e, const struct Mcp20241105InitializedNotification *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"notifications/initialized\"", 27);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_InitializedNotification_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -8090,12 +8074,12 @@ static void schemac__mcp20241105_enc_ProgressNotification_Params(
     const struct Mcp20241105ProgressNotification_Params *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"progress\"", 10);
+    schemac__enc_key(e, "\"progress\"", 10);
     schemac__mcp20241105_enc_real(e, v->progress, 64);
-    schemac__enc_key(e, 0, "\"progressToken\"", 15);
+    schemac__enc_key(e, "\"progressToken\"", 15);
     schemac__mcp20241105_enc_ProgressToken(e, &v->progressToken);
     if (v->has.total) {
-        schemac__enc_key(e, 0, "\"total\"", 7);
+        schemac__enc_key(e, "\"total\"", 7);
         schemac__mcp20241105_enc_real(e, v->total, 64);
     }
     schemac__enc_close(e, '}');
@@ -8105,9 +8089,9 @@ static void schemac__mcp20241105_enc_ProgressNotification(
     struct Schemac__Enc *e, const struct Mcp20241105ProgressNotification *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"notifications/progress\"", 24);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__mcp20241105_enc_ProgressNotification_Params(e, &v->params);
     schemac__enc_close(e, '}');
 }
@@ -8117,10 +8101,10 @@ static void schemac__mcp20241105_enc_RootsListChangedNotification(
     const struct Mcp20241105RootsListChangedNotification *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"notifications/roots/list_changed\"", 34);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_InitializedNotification_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -8153,11 +8137,11 @@ static void schemac__mcp20241105_enc_Implementation(
     schemac__enc_open(e, '{');
     if (!v->name)
         SCHEMAC__MCP20241105_ENC_FAIL("Implementation.name", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"name\"", 6);
+    schemac__enc_key(e, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
     if (!v->version)
         SCHEMAC__MCP20241105_ENC_FAIL("Implementation.version", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"version\"", 9);
+    schemac__enc_key(e, "\"version\"", 9);
     schemac__enc_cstr(e, v->version);
     schemac__enc_close(e, '}');
 }
@@ -8166,17 +8150,17 @@ static void schemac__mcp20241105_enc_InitializeRequest(
     struct Schemac__Enc *e, const struct Mcp20241105InitializeRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"initialize\"", 12);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"capabilities\"", 14);
+    schemac__enc_key(e, "\"capabilities\"", 14);
     schemac__mcp20241105_enc_ClientCapabilities(e, &v->params.capabilities);
-    schemac__enc_key(e, 0, "\"clientInfo\"", 12);
+    schemac__enc_key(e, "\"clientInfo\"", 12);
     schemac__mcp20241105_enc_Implementation(e, &v->params.clientInfo);
     if (!v->params.protocolVersion)
         SCHEMAC__MCP20241105_ENC_FAIL("protocolVersion", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"protocolVersion\"", 17);
+    schemac__enc_key(e, "\"protocolVersion\"", 17);
     schemac__enc_cstr(e, v->params.protocolVersion);
     schemac__enc_close(e, '}');
     schemac__enc_close(e, '}');
@@ -8187,7 +8171,7 @@ static void schemac__mcp20241105_enc_PingRequest_ParamsMeta(
 ) {
     schemac__enc_open(e, '{');
     if (v->has.progressToken) {
-        schemac__enc_key(e, 1, "\"progressToken\"", 15);
+        schemac__enc_key(e, "\"progressToken\"", 15);
         schemac__mcp20241105_enc_ProgressToken(e, &v->progressToken);
     }
     schemac__enc_close(e, '}');
@@ -8197,15 +8181,13 @@ static void schemac__mcp20241105_enc_PingRequest_Params(
     struct Schemac__Enc *e, const struct Mcp20241105PingRequest_Params *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->has._meta) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_PingRequest_ParamsMeta(e, &v->_meta);
     }
     static const char *const declared[] = {"_meta"};
     static const uint32_t declared_n[] = {5};
-    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0, &first);
+    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0);
     schemac__enc_close(e, '}');
 }
 
@@ -8213,10 +8195,10 @@ static void schemac__mcp20241105_enc_PingRequest(
     struct Schemac__Enc *e, const struct Mcp20241105PingRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"ping\"", 6);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_PingRequest_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -8227,7 +8209,7 @@ static void schemac__mcp20241105_enc_Params(
 ) {
     schemac__enc_open(e, '{');
     if (v->cursor) {
-        schemac__enc_key(e, 1, "\"cursor\"", 8);
+        schemac__enc_key(e, "\"cursor\"", 8);
         schemac__enc_cstr(e, v->cursor);
     }
     schemac__enc_close(e, '}');
@@ -8237,10 +8219,10 @@ static void schemac__mcp20241105_enc_ListResourcesRequest(
     struct Schemac__Enc *e, const struct Mcp20241105ListResourcesRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"resources/list\"", 16);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -8251,10 +8233,10 @@ static void schemac__mcp20241105_enc_ListResourceTemplatesRequest(
     const struct Mcp20241105ListResourceTemplatesRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"resources/templates/list\"", 26);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -8264,13 +8246,13 @@ static void schemac__mcp20241105_enc_ReadResourceRequest(
     struct Schemac__Enc *e, const struct Mcp20241105ReadResourceRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"resources/read\"", 16);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__enc_open(e, '{');
     if (!v->params.uri)
         SCHEMAC__MCP20241105_ENC_FAIL("uri", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"uri\"", 5);
+    schemac__enc_key(e, "\"uri\"", 5);
     schemac__enc_cstr(e, v->params.uri);
     schemac__enc_close(e, '}');
     schemac__enc_close(e, '}');
@@ -8280,13 +8262,13 @@ static void schemac__mcp20241105_enc_SubscribeRequest(
     struct Schemac__Enc *e, const struct Mcp20241105SubscribeRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"resources/subscribe\"", 21);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__enc_open(e, '{');
     if (!v->params.uri)
         SCHEMAC__MCP20241105_ENC_FAIL("uri", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"uri\"", 5);
+    schemac__enc_key(e, "\"uri\"", 5);
     schemac__enc_cstr(e, v->params.uri);
     schemac__enc_close(e, '}');
     schemac__enc_close(e, '}');
@@ -8296,13 +8278,13 @@ static void schemac__mcp20241105_enc_UnsubscribeRequest(
     struct Schemac__Enc *e, const struct Mcp20241105UnsubscribeRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"resources/unsubscribe\"", 23);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__enc_open(e, '{');
     if (!v->params.uri)
         SCHEMAC__MCP20241105_ENC_FAIL("uri", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"uri\"", 5);
+    schemac__enc_key(e, "\"uri\"", 5);
     schemac__enc_cstr(e, v->params.uri);
     schemac__enc_close(e, '}');
     schemac__enc_close(e, '}');
@@ -8312,10 +8294,10 @@ static void schemac__mcp20241105_enc_ListPromptsRequest(
     struct Schemac__Enc *e, const struct Mcp20241105ListPromptsRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"prompts/list\"", 14);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -8325,13 +8307,11 @@ static void schemac__mcp20241105_enc_GetPromptRequest_Params(
     struct Schemac__Enc *e, const struct Mcp20241105GetPromptRequest_Params *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->arguments.v) {
-        schemac__enc_key(e, 1, "\"arguments\"", 11);
-        first = 0;
+        schemac__enc_key(e, "\"arguments\"", 11);
         schemac__enc_open(e, '{');
         for (uint32_t i = 0; i < v->arguments.n; i++) {
-            schemac__enc_next(e, i == 0);
+            schemac__enc_next(e);
             schemac__enc_cstr(e, v->arguments.v[i].k);
             schemac__enc_colon(e);
             schemac__enc_cstr(e, v->arguments.v[i].v);
@@ -8340,7 +8320,7 @@ static void schemac__mcp20241105_enc_GetPromptRequest_Params(
     }
     if (!v->name)
         SCHEMAC__MCP20241105_ENC_FAIL("GetPromptRequest_Params.name", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"name\"", 6);
+    schemac__enc_key(e, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
     schemac__enc_close(e, '}');
 }
@@ -8349,9 +8329,9 @@ static void schemac__mcp20241105_enc_GetPromptRequest(
     struct Schemac__Enc *e, const struct Mcp20241105GetPromptRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"prompts/get\"", 13);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__mcp20241105_enc_GetPromptRequest_Params(e, &v->params);
     schemac__enc_close(e, '}');
 }
@@ -8360,10 +8340,10 @@ static void schemac__mcp20241105_enc_ListToolsRequest(
     struct Schemac__Enc *e, const struct Mcp20241105ListToolsRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"tools/list\"", 12);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -8373,11 +8353,11 @@ static void schemac__mcp20241105_enc_SetLevelRequest(
     struct Schemac__Enc *e, const struct Mcp20241105SetLevelRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"logging/setLevel\"", 18);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"level\"", 7);
+    schemac__enc_key(e, "\"level\"", 7);
     switch (v->params.level) {
     case MCP20241105_LOGGING_LEVEL_ALERT:
         schemac__put(e, "\"alert\"", 7); break;
@@ -8408,9 +8388,9 @@ static void schemac__mcp20241105_enc_PromptReference(
     schemac__enc_open(e, '{');
     if (!v->name)
         SCHEMAC__MCP20241105_ENC_FAIL("PromptReference.name", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"name\"", 6);
+    schemac__enc_key(e, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
-    schemac__enc_key(e, 0, "\"type\"", 6);
+    schemac__enc_key(e, "\"type\"", 6);
     schemac__put(e, "\"ref/prompt\"", 12);
     schemac__enc_close(e, '}');
 }
@@ -8419,11 +8399,11 @@ static void schemac__mcp20241105_enc_ResourceReference(
     struct Schemac__Enc *e, const struct Mcp20241105ResourceReference *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"type\"", 6);
+    schemac__enc_key(e, "\"type\"", 6);
     schemac__put(e, "\"ref/resource\"", 14);
     if (!v->uri)
         SCHEMAC__MCP20241105_ENC_FAIL("ResourceReference.uri", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"uri\"", 5);
+    schemac__enc_key(e, "\"uri\"", 5);
     schemac__enc_cstr(e, v->uri);
     schemac__enc_close(e, '}');
 }
@@ -8447,22 +8427,22 @@ static void schemac__mcp20241105_enc_CompleteRequest(
     struct Schemac__Enc *e, const struct Mcp20241105CompleteRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"completion/complete\"", 21);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"argument\"", 10);
+    schemac__enc_key(e, "\"argument\"", 10);
     schemac__enc_open(e, '{');
     if (!v->params.argument.name)
         SCHEMAC__MCP20241105_ENC_FAIL("name", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"name\"", 6);
+    schemac__enc_key(e, "\"name\"", 6);
     schemac__enc_cstr(e, v->params.argument.name);
     if (!v->params.argument.value)
         SCHEMAC__MCP20241105_ENC_FAIL("value", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"value\"", 7);
+    schemac__enc_key(e, "\"value\"", 7);
     schemac__enc_cstr(e, v->params.argument.value);
     schemac__enc_close(e, '}');
-    schemac__enc_key(e, 0, "\"ref\"", 5);
+    schemac__enc_key(e, "\"ref\"", 5);
     schemac__mcp20241105_enc_CompleteRequest_ParamsRef(e, &v->params.ref);
     schemac__enc_close(e, '}');
     schemac__enc_close(e, '}');
@@ -8520,15 +8500,13 @@ static void schemac__mcp20241105_enc_Result(
     struct Schemac__Enc *e, const struct Mcp20241105Result *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     static const char *const declared[] = {"_meta"};
     static const uint32_t declared_n[] = {5};
-    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0, &first);
+    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0);
     schemac__enc_close(e, '}');
 }
 
@@ -8551,19 +8529,17 @@ static void schemac__mcp20241105_enc_CreateMessageResult(
     struct Schemac__Enc *e, const struct Mcp20241105CreateMessageResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
-    schemac__enc_key(e, first, "\"content\"", 9);
+    schemac__enc_key(e, "\"content\"", 9);
     schemac__mcp20241105_enc_Content(e, &v->content);
     if (!v->model)
         SCHEMAC__MCP20241105_ENC_FAIL("CreateMessageResult.model", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"model\"", 7);
+    schemac__enc_key(e, "\"model\"", 7);
     schemac__enc_cstr(e, v->model);
-    schemac__enc_key(e, 0, "\"role\"", 6);
+    schemac__enc_key(e, "\"role\"", 6);
     switch (v->role) {
     case MCP20241105_ROLE_ASSISTANT:
         schemac__put(e, "\"assistant\"", 11); break;
@@ -8573,7 +8549,7 @@ static void schemac__mcp20241105_enc_CreateMessageResult(
         SCHEMAC__MCP20241105_ENC_FAIL("Role", MCP20241105_ERR_MISSING);
     }
     if (v->stopReason) {
-        schemac__enc_key(e, 0, "\"stopReason\"", 12);
+        schemac__enc_key(e, "\"stopReason\"", 12);
         schemac__enc_cstr(e, v->stopReason);
     }
     schemac__enc_close(e, '}');
@@ -8583,15 +8559,13 @@ static void schemac__mcp20241105_enc_Root(
     struct Schemac__Enc *e, const struct Mcp20241105Root *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->name) {
-        schemac__enc_key(e, 1, "\"name\"", 6);
-        first = 0;
+        schemac__enc_key(e, "\"name\"", 6);
         schemac__enc_cstr(e, v->name);
     }
     if (!v->uri)
         SCHEMAC__MCP20241105_ENC_FAIL("Root.uri", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"uri\"", 5);
+    schemac__enc_key(e, "\"uri\"", 5);
     schemac__enc_cstr(e, v->uri);
     schemac__enc_close(e, '}');
 }
@@ -8600,18 +8574,16 @@ static void schemac__mcp20241105_enc_ListRootsResult(
     struct Schemac__Enc *e, const struct Mcp20241105ListRootsResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     if (!v->roots.v)
         SCHEMAC__MCP20241105_ENC_FAIL("ListRootsResult.roots", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"roots\"", 7);
+    schemac__enc_key(e, "\"roots\"", 7);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->roots.n; i++) {
-        schemac__enc_next(e, i == 0);
+        schemac__enc_next(e);
         schemac__mcp20241105_enc_Root(e, &v->roots.v[i]);
     }
     schemac__enc_close(e, ']');
@@ -8640,23 +8612,20 @@ static void schemac__mcp20241105_enc_CompleteResult_Completion(
     struct Schemac__Enc *e, const struct Mcp20241105CompleteResult_Completion *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->has.hasMore) {
-        schemac__enc_key(e, 1, "\"hasMore\"", 9);
-        first = 0;
+        schemac__enc_key(e, "\"hasMore\"", 9);
         schemac__put(e, v->hasMore ? "true" : "false", v->hasMore ? 4 : 5);
     }
     if (v->has.total) {
-        schemac__enc_key(e, first, "\"total\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"total\"", 7);
         schemac__mcp20241105_enc_i64(e, v->total);
     }
     if (!v->values.v)
         SCHEMAC__MCP20241105_ENC_FAIL("CompleteResult_Completion.values", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"values\"", 8);
+    schemac__enc_key(e, "\"values\"", 8);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->values.n; i++) {
-        schemac__enc_next(e, i == 0);
+        schemac__enc_next(e);
         schemac__enc_cstr(e, v->values.v[i]);
     }
     schemac__enc_close(e, ']');
@@ -8667,13 +8636,11 @@ static void schemac__mcp20241105_enc_CompleteResult(
     struct Schemac__Enc *e, const struct Mcp20241105CompleteResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
-    schemac__enc_key(e, first, "\"completion\"", 12);
+    schemac__enc_key(e, "\"completion\"", 12);
     schemac__mcp20241105_enc_CompleteResult_Completion(e, &v->completion);
     schemac__enc_close(e, '}');
 }
@@ -8682,9 +8649,9 @@ static void schemac__mcp20241105_enc_SamplingMessage(
     struct Schemac__Enc *e, const struct Mcp20241105SamplingMessage *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"content\"", 9);
+    schemac__enc_key(e, "\"content\"", 9);
     schemac__mcp20241105_enc_Content(e, &v->content);
-    schemac__enc_key(e, 0, "\"role\"", 6);
+    schemac__enc_key(e, "\"role\"", 6);
     switch (v->role) {
     case MCP20241105_ROLE_ASSISTANT:
         schemac__put(e, "\"assistant\"", 11); break;
@@ -8701,7 +8668,7 @@ static void schemac__mcp20241105_enc_ModelHint(
 ) {
     schemac__enc_open(e, '{');
     if (v->name) {
-        schemac__enc_key(e, 1, "\"name\"", 6);
+        schemac__enc_key(e, "\"name\"", 6);
         schemac__enc_cstr(e, v->name);
     }
     schemac__enc_close(e, '}');
@@ -8711,29 +8678,25 @@ static void schemac__mcp20241105_enc_ModelPreferences(
     struct Schemac__Enc *e, const struct Mcp20241105ModelPreferences *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->has.costPriority) {
-        schemac__enc_key(e, 1, "\"costPriority\"", 14);
-        first = 0;
+        schemac__enc_key(e, "\"costPriority\"", 14);
         schemac__mcp20241105_enc_real(e, v->costPriority, 64);
     }
     if (v->hints.v) {
-        schemac__enc_key(e, first, "\"hints\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"hints\"", 7);
         schemac__enc_open(e, '[');
         for (uint32_t i = 0; i < v->hints.n; i++) {
-            schemac__enc_next(e, i == 0);
+            schemac__enc_next(e);
             schemac__mcp20241105_enc_ModelHint(e, &v->hints.v[i]);
         }
         schemac__enc_close(e, ']');
     }
     if (v->has.intelligencePriority) {
-        schemac__enc_key(e, first, "\"intelligencePriority\"", 22);
-        first = 0;
+        schemac__enc_key(e, "\"intelligencePriority\"", 22);
         schemac__mcp20241105_enc_real(e, v->intelligencePriority, 64);
     }
     if (v->has.speedPriority) {
-        schemac__enc_key(e, first, "\"speedPriority\"", 15);
+        schemac__enc_key(e, "\"speedPriority\"", 15);
         schemac__mcp20241105_enc_real(e, v->speedPriority, 64);
     }
     schemac__enc_close(e, '}');
@@ -8744,10 +8707,8 @@ static void schemac__mcp20241105_enc_CreateMessageRequest_Params(
     const struct Mcp20241105CreateMessageRequest_Params *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->has.includeContext) {
-        schemac__enc_key(e, 1, "\"includeContext\"", 16);
-        first = 0;
+        schemac__enc_key(e, "\"includeContext\"", 16);
         switch (v->includeContext) {
         case MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS:
             schemac__put(e, "\"allServers\"", 12); break;
@@ -8759,40 +8720,40 @@ static void schemac__mcp20241105_enc_CreateMessageRequest_Params(
             SCHEMAC__MCP20241105_ENC_FAIL("CreateMessageRequest_ParamsIncludeContext", MCP20241105_ERR_MISSING);
         }
     }
-    schemac__enc_key(e, first, "\"maxTokens\"", 11);
+    schemac__enc_key(e, "\"maxTokens\"", 11);
     schemac__mcp20241105_enc_i64(e, v->maxTokens);
     if (!v->messages.v)
         SCHEMAC__MCP20241105_ENC_FAIL("CreateMessageRequest_Params.messages", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"messages\"", 10);
+    schemac__enc_key(e, "\"messages\"", 10);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->messages.n; i++) {
-        schemac__enc_next(e, i == 0);
+        schemac__enc_next(e);
         schemac__mcp20241105_enc_SamplingMessage(e, &v->messages.v[i]);
     }
     schemac__enc_close(e, ']');
     if (v->metadata.p) {
-        schemac__enc_key(e, 0, "\"metadata\"", 10);
+        schemac__enc_key(e, "\"metadata\"", 10);
         schemac__mcp20241105_enc_raw(e, v->metadata);
     }
     if (v->has.modelPreferences) {
-        schemac__enc_key(e, 0, "\"modelPreferences\"", 18);
+        schemac__enc_key(e, "\"modelPreferences\"", 18);
         schemac__mcp20241105_enc_ModelPreferences(e, &v->modelPreferences);
     }
     if (v->stopSequences.v) {
-        schemac__enc_key(e, 0, "\"stopSequences\"", 15);
+        schemac__enc_key(e, "\"stopSequences\"", 15);
         schemac__enc_open(e, '[');
         for (uint32_t i = 0; i < v->stopSequences.n; i++) {
-            schemac__enc_next(e, i == 0);
+            schemac__enc_next(e);
             schemac__enc_cstr(e, v->stopSequences.v[i]);
         }
         schemac__enc_close(e, ']');
     }
     if (v->systemPrompt) {
-        schemac__enc_key(e, 0, "\"systemPrompt\"", 14);
+        schemac__enc_key(e, "\"systemPrompt\"", 14);
         schemac__enc_cstr(e, v->systemPrompt);
     }
     if (v->has.temperature) {
-        schemac__enc_key(e, 0, "\"temperature\"", 13);
+        schemac__enc_key(e, "\"temperature\"", 13);
         schemac__mcp20241105_enc_real(e, v->temperature, 64);
     }
     schemac__enc_close(e, '}');
@@ -8802,9 +8763,9 @@ static void schemac__mcp20241105_enc_CreateMessageRequest(
     struct Schemac__Enc *e, const struct Mcp20241105CreateMessageRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"sampling/createMessage\"", 24);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__mcp20241105_enc_CreateMessageRequest_Params(e, &v->params);
     schemac__enc_close(e, '}');
 }
@@ -8813,9 +8774,9 @@ static void schemac__mcp20241105_enc_PromptMessage(
     struct Schemac__Enc *e, const struct Mcp20241105PromptMessage *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"content\"", 9);
+    schemac__enc_key(e, "\"content\"", 9);
     schemac__mcp20241105_enc_CallToolResult_Content_Item(e, &v->content);
-    schemac__enc_key(e, 0, "\"role\"", 6);
+    schemac__enc_key(e, "\"role\"", 6);
     switch (v->role) {
     case MCP20241105_ROLE_ASSISTANT:
         schemac__put(e, "\"assistant\"", 11); break;
@@ -8831,23 +8792,20 @@ static void schemac__mcp20241105_enc_GetPromptResult(
     struct Schemac__Enc *e, const struct Mcp20241105GetPromptResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     if (v->description) {
-        schemac__enc_key(e, first, "\"description\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"description\"", 13);
         schemac__enc_cstr(e, v->description);
     }
     if (!v->messages.v)
         SCHEMAC__MCP20241105_ENC_FAIL("GetPromptResult.messages", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"messages\"", 10);
+    schemac__enc_key(e, "\"messages\"", 10);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->messages.n; i++) {
-        schemac__enc_next(e, i == 0);
+        schemac__enc_next(e);
         schemac__mcp20241105_enc_PromptMessage(e, &v->messages.v[i]);
     }
     schemac__enc_close(e, ']');
@@ -8860,7 +8818,7 @@ static void schemac__mcp20241105_enc_ServerCapabilities_Prompts(
 ) {
     schemac__enc_open(e, '{');
     if (v->has.listChanged) {
-        schemac__enc_key(e, 1, "\"listChanged\"", 13);
+        schemac__enc_key(e, "\"listChanged\"", 13);
         schemac__put(e, v->listChanged ? "true" : "false", v->listChanged ? 4 : 5);
     }
     schemac__enc_close(e, '}');
@@ -8871,14 +8829,12 @@ static void schemac__mcp20241105_enc_ServerCapabilities_Resources(
     const struct Mcp20241105ServerCapabilities_Resources *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->has.listChanged) {
-        schemac__enc_key(e, 1, "\"listChanged\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"listChanged\"", 13);
         schemac__put(e, v->listChanged ? "true" : "false", v->listChanged ? 4 : 5);
     }
     if (v->has.subscribe) {
-        schemac__enc_key(e, first, "\"subscribe\"", 11);
+        schemac__enc_key(e, "\"subscribe\"", 11);
         schemac__put(e, v->subscribe ? "true" : "false", v->subscribe ? 4 : 5);
     }
     schemac__enc_close(e, '}');
@@ -8889,7 +8845,7 @@ static void schemac__mcp20241105_enc_ServerCapabilities_Tools(
 ) {
     schemac__enc_open(e, '{');
     if (v->has.listChanged) {
-        schemac__enc_key(e, 1, "\"listChanged\"", 13);
+        schemac__enc_key(e, "\"listChanged\"", 13);
         schemac__put(e, v->listChanged ? "true" : "false", v->listChanged ? 4 : 5);
     }
     schemac__enc_close(e, '}');
@@ -8899,13 +8855,11 @@ static void schemac__mcp20241105_enc_ServerCapabilities(
     struct Schemac__Enc *e, const struct Mcp20241105ServerCapabilities *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->experimental.v) {
-        schemac__enc_key(e, 1, "\"experimental\"", 14);
-        first = 0;
+        schemac__enc_key(e, "\"experimental\"", 14);
         schemac__enc_open(e, '{');
         for (uint32_t i = 0; i < v->experimental.n; i++) {
-            schemac__enc_next(e, i == 0);
+            schemac__enc_next(e);
             schemac__enc_cstr(e, v->experimental.v[i].k);
             schemac__enc_colon(e);
             schemac__mcp20241105_enc_raw(e, v->experimental.v[i].v);
@@ -8913,22 +8867,19 @@ static void schemac__mcp20241105_enc_ServerCapabilities(
         schemac__enc_close(e, '}');
     }
     if (v->logging.p) {
-        schemac__enc_key(e, first, "\"logging\"", 9);
-        first = 0;
+        schemac__enc_key(e, "\"logging\"", 9);
         schemac__mcp20241105_enc_raw(e, v->logging);
     }
     if (v->has.prompts) {
-        schemac__enc_key(e, first, "\"prompts\"", 9);
-        first = 0;
+        schemac__enc_key(e, "\"prompts\"", 9);
         schemac__mcp20241105_enc_ServerCapabilities_Prompts(e, &v->prompts);
     }
     if (v->has.resources) {
-        schemac__enc_key(e, first, "\"resources\"", 11);
-        first = 0;
+        schemac__enc_key(e, "\"resources\"", 11);
         schemac__mcp20241105_enc_ServerCapabilities_Resources(e, &v->resources);
     }
     if (v->has.tools) {
-        schemac__enc_key(e, first, "\"tools\"", 7);
+        schemac__enc_key(e, "\"tools\"", 7);
         schemac__mcp20241105_enc_ServerCapabilities_Tools(e, &v->tools);
     }
     schemac__enc_close(e, '}');
@@ -8938,23 +8889,21 @@ static void schemac__mcp20241105_enc_InitializeResult(
     struct Schemac__Enc *e, const struct Mcp20241105InitializeResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
-    schemac__enc_key(e, first, "\"capabilities\"", 14);
+    schemac__enc_key(e, "\"capabilities\"", 14);
     schemac__mcp20241105_enc_ServerCapabilities(e, &v->capabilities);
     if (v->instructions) {
-        schemac__enc_key(e, 0, "\"instructions\"", 14);
+        schemac__enc_key(e, "\"instructions\"", 14);
         schemac__enc_cstr(e, v->instructions);
     }
     if (!v->protocolVersion)
         SCHEMAC__MCP20241105_ENC_FAIL("InitializeResult.protocolVersion", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"protocolVersion\"", 17);
+    schemac__enc_key(e, "\"protocolVersion\"", 17);
     schemac__enc_cstr(e, v->protocolVersion);
-    schemac__enc_key(e, 0, "\"serverInfo\"", 12);
+    schemac__enc_key(e, "\"serverInfo\"", 12);
     schemac__mcp20241105_enc_Implementation(e, &v->serverInfo);
     schemac__enc_close(e, '}');
 }
@@ -8963,15 +8912,15 @@ static void schemac__mcp20241105_enc_JSONRPCError_Error(
     struct Schemac__Enc *e, const struct Mcp20241105JSONRPCError_Error *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"code\"", 6);
+    schemac__enc_key(e, "\"code\"", 6);
     schemac__mcp20241105_enc_i64(e, v->code);
     if (v->data.p) {
-        schemac__enc_key(e, 0, "\"data\"", 6);
+        schemac__enc_key(e, "\"data\"", 6);
         schemac__mcp20241105_enc_raw(e, v->data);
     }
     if (!v->message)
         SCHEMAC__MCP20241105_ENC_FAIL("JSONRPCError_Error.message", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"message\"", 9);
+    schemac__enc_key(e, "\"message\"", 9);
     schemac__enc_cstr(e, v->message);
     schemac__enc_close(e, '}');
 }
@@ -8980,11 +8929,11 @@ static void schemac__mcp20241105_enc_JSONRPCError(
     struct Schemac__Enc *e, const struct Mcp20241105JSONRPCError *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"error\"", 7);
+    schemac__enc_key(e, "\"error\"", 7);
     schemac__mcp20241105_enc_JSONRPCError_Error(e, &v->error);
-    schemac__enc_key(e, 0, "\"id\"", 4);
+    schemac__enc_key(e, "\"id\"", 4);
     schemac__mcp20241105_enc_RequestId(e, &v->id);
-    schemac__enc_key(e, 0, "\"jsonrpc\"", 9);
+    schemac__enc_key(e, "\"jsonrpc\"", 9);
     schemac__put(e, "\"2.0\"", 5);
     schemac__enc_close(e, '}');
 }
@@ -8993,16 +8942,16 @@ static void schemac__mcp20241105_enc_JSONRPCRequest(
     struct Schemac__Enc *e, const struct Mcp20241105JSONRPCRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"id\"", 4);
+    schemac__enc_key(e, "\"id\"", 4);
     schemac__mcp20241105_enc_RequestId(e, &v->id);
-    schemac__enc_key(e, 0, "\"jsonrpc\"", 9);
+    schemac__enc_key(e, "\"jsonrpc\"", 9);
     schemac__put(e, "\"2.0\"", 5);
     if (!v->method)
         SCHEMAC__MCP20241105_ENC_FAIL("JSONRPCRequest.method", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__enc_cstr(e, v->method);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_PingRequest_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -9012,14 +8961,14 @@ static void schemac__mcp20241105_enc_JSONRPCNotification(
     struct Schemac__Enc *e, const struct Mcp20241105JSONRPCNotification *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"jsonrpc\"", 9);
+    schemac__enc_key(e, "\"jsonrpc\"", 9);
     schemac__put(e, "\"2.0\"", 5);
     if (!v->method)
         SCHEMAC__MCP20241105_ENC_FAIL("JSONRPCNotification.method", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__enc_cstr(e, v->method);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_InitializedNotification_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -9029,11 +8978,11 @@ static void schemac__mcp20241105_enc_JSONRPCResponse(
     struct Schemac__Enc *e, const struct Mcp20241105JSONRPCResponse *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"id\"", 4);
+    schemac__enc_key(e, "\"id\"", 4);
     schemac__mcp20241105_enc_RequestId(e, &v->id);
-    schemac__enc_key(e, 0, "\"jsonrpc\"", 9);
+    schemac__enc_key(e, "\"jsonrpc\"", 9);
     schemac__put(e, "\"2.0\"", 5);
-    schemac__enc_key(e, 0, "\"result\"", 8);
+    schemac__enc_key(e, "\"result\"", 8);
     schemac__mcp20241105_enc_Result(e, &v->result);
     schemac__enc_close(e, '}');
 }
@@ -9063,18 +9012,16 @@ static void schemac__mcp20241105_enc_PromptArgument(
     struct Schemac__Enc *e, const struct Mcp20241105PromptArgument *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->description) {
-        schemac__enc_key(e, 1, "\"description\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"description\"", 13);
         schemac__enc_cstr(e, v->description);
     }
     if (!v->name)
         SCHEMAC__MCP20241105_ENC_FAIL("PromptArgument.name", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"name\"", 6);
+    schemac__enc_key(e, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
     if (v->has.required) {
-        schemac__enc_key(e, 0, "\"required\"", 10);
+        schemac__enc_key(e, "\"required\"", 10);
         schemac__put(e, v->required ? "true" : "false", v->required ? 4 : 5);
     }
     schemac__enc_close(e, '}');
@@ -9084,25 +9031,22 @@ static void schemac__mcp20241105_enc_Prompt(
     struct Schemac__Enc *e, const struct Mcp20241105Prompt *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->arguments.v) {
-        schemac__enc_key(e, 1, "\"arguments\"", 11);
-        first = 0;
+        schemac__enc_key(e, "\"arguments\"", 11);
         schemac__enc_open(e, '[');
         for (uint32_t i = 0; i < v->arguments.n; i++) {
-            schemac__enc_next(e, i == 0);
+            schemac__enc_next(e);
             schemac__mcp20241105_enc_PromptArgument(e, &v->arguments.v[i]);
         }
         schemac__enc_close(e, ']');
     }
     if (v->description) {
-        schemac__enc_key(e, first, "\"description\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"description\"", 13);
         schemac__enc_cstr(e, v->description);
     }
     if (!v->name)
         SCHEMAC__MCP20241105_ENC_FAIL("Prompt.name", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"name\"", 6);
+    schemac__enc_key(e, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
     schemac__enc_close(e, '}');
 }
@@ -9111,23 +9055,20 @@ static void schemac__mcp20241105_enc_ListPromptsResult(
     struct Schemac__Enc *e, const struct Mcp20241105ListPromptsResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     if (v->nextCursor) {
-        schemac__enc_key(e, first, "\"nextCursor\"", 12);
-        first = 0;
+        schemac__enc_key(e, "\"nextCursor\"", 12);
         schemac__enc_cstr(e, v->nextCursor);
     }
     if (!v->prompts.v)
         SCHEMAC__MCP20241105_ENC_FAIL("ListPromptsResult.prompts", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"prompts\"", 9);
+    schemac__enc_key(e, "\"prompts\"", 9);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->prompts.n; i++) {
-        schemac__enc_next(e, i == 0);
+        schemac__enc_next(e);
         schemac__mcp20241105_enc_Prompt(e, &v->prompts.v[i]);
     }
     schemac__enc_close(e, ']');
@@ -9138,29 +9079,25 @@ static void schemac__mcp20241105_enc_ResourceTemplate(
     struct Schemac__Enc *e, const struct Mcp20241105ResourceTemplate *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->has.annotations) {
-        schemac__enc_key(e, 1, "\"annotations\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"annotations\"", 13);
         schemac__mcp20241105_enc_Annotations(e, &v->annotations);
     }
     if (v->description) {
-        schemac__enc_key(e, first, "\"description\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"description\"", 13);
         schemac__enc_cstr(e, v->description);
     }
     if (v->mimeType) {
-        schemac__enc_key(e, first, "\"mimeType\"", 10);
-        first = 0;
+        schemac__enc_key(e, "\"mimeType\"", 10);
         schemac__enc_cstr(e, v->mimeType);
     }
     if (!v->name)
         SCHEMAC__MCP20241105_ENC_FAIL("ResourceTemplate.name", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"name\"", 6);
+    schemac__enc_key(e, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
     if (!v->uriTemplate)
         SCHEMAC__MCP20241105_ENC_FAIL("ResourceTemplate.uriTemplate", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"uriTemplate\"", 13);
+    schemac__enc_key(e, "\"uriTemplate\"", 13);
     schemac__enc_cstr(e, v->uriTemplate);
     schemac__enc_close(e, '}');
 }
@@ -9170,23 +9107,20 @@ static void schemac__mcp20241105_enc_ListResourceTemplatesResult(
     const struct Mcp20241105ListResourceTemplatesResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     if (v->nextCursor) {
-        schemac__enc_key(e, first, "\"nextCursor\"", 12);
-        first = 0;
+        schemac__enc_key(e, "\"nextCursor\"", 12);
         schemac__enc_cstr(e, v->nextCursor);
     }
     if (!v->resourceTemplates.v)
         SCHEMAC__MCP20241105_ENC_FAIL("ListResourceTemplatesResult.resourceTemplates", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"resourceTemplates\"", 19);
+    schemac__enc_key(e, "\"resourceTemplates\"", 19);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->resourceTemplates.n; i++) {
-        schemac__enc_next(e, i == 0);
+        schemac__enc_next(e);
         schemac__mcp20241105_enc_ResourceTemplate(e, &v->resourceTemplates.v[i]);
     }
     schemac__enc_close(e, ']');
@@ -9197,33 +9131,29 @@ static void schemac__mcp20241105_enc_Resource(
     struct Schemac__Enc *e, const struct Mcp20241105Resource *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->has.annotations) {
-        schemac__enc_key(e, 1, "\"annotations\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"annotations\"", 13);
         schemac__mcp20241105_enc_Annotations(e, &v->annotations);
     }
     if (v->description) {
-        schemac__enc_key(e, first, "\"description\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"description\"", 13);
         schemac__enc_cstr(e, v->description);
     }
     if (v->mimeType) {
-        schemac__enc_key(e, first, "\"mimeType\"", 10);
-        first = 0;
+        schemac__enc_key(e, "\"mimeType\"", 10);
         schemac__enc_cstr(e, v->mimeType);
     }
     if (!v->name)
         SCHEMAC__MCP20241105_ENC_FAIL("Resource.name", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"name\"", 6);
+    schemac__enc_key(e, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
     if (v->has.size) {
-        schemac__enc_key(e, 0, "\"size\"", 6);
+        schemac__enc_key(e, "\"size\"", 6);
         schemac__mcp20241105_enc_i64(e, v->size);
     }
     if (!v->uri)
         SCHEMAC__MCP20241105_ENC_FAIL("Resource.uri", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"uri\"", 5);
+    schemac__enc_key(e, "\"uri\"", 5);
     schemac__enc_cstr(e, v->uri);
     schemac__enc_close(e, '}');
 }
@@ -9232,23 +9162,20 @@ static void schemac__mcp20241105_enc_ListResourcesResult(
     struct Schemac__Enc *e, const struct Mcp20241105ListResourcesResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     if (v->nextCursor) {
-        schemac__enc_key(e, first, "\"nextCursor\"", 12);
-        first = 0;
+        schemac__enc_key(e, "\"nextCursor\"", 12);
         schemac__enc_cstr(e, v->nextCursor);
     }
     if (!v->resources.v)
         SCHEMAC__MCP20241105_ENC_FAIL("ListResourcesResult.resources", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"resources\"", 11);
+    schemac__enc_key(e, "\"resources\"", 11);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->resources.n; i++) {
-        schemac__enc_next(e, i == 0);
+        schemac__enc_next(e);
         schemac__mcp20241105_enc_Resource(e, &v->resources.v[i]);
     }
     schemac__enc_close(e, ']');
@@ -9259,10 +9186,10 @@ static void schemac__mcp20241105_enc_ListRootsRequest(
     struct Schemac__Enc *e, const struct Mcp20241105ListRootsRequest *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"roots/list\"", 12);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_PingRequest_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -9272,13 +9199,11 @@ static void schemac__mcp20241105_enc_Tool_InputSchema(
     struct Schemac__Enc *e, const struct Mcp20241105Tool_InputSchema *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->properties.v) {
-        schemac__enc_key(e, 1, "\"properties\"", 12);
-        first = 0;
+        schemac__enc_key(e, "\"properties\"", 12);
         schemac__enc_open(e, '{');
         for (uint32_t i = 0; i < v->properties.n; i++) {
-            schemac__enc_next(e, i == 0);
+            schemac__enc_next(e);
             schemac__enc_cstr(e, v->properties.v[i].k);
             schemac__enc_colon(e);
             schemac__mcp20241105_enc_raw(e, v->properties.v[i].v);
@@ -9286,16 +9211,15 @@ static void schemac__mcp20241105_enc_Tool_InputSchema(
         schemac__enc_close(e, '}');
     }
     if (v->required.v) {
-        schemac__enc_key(e, first, "\"required\"", 10);
-        first = 0;
+        schemac__enc_key(e, "\"required\"", 10);
         schemac__enc_open(e, '[');
         for (uint32_t i = 0; i < v->required.n; i++) {
-            schemac__enc_next(e, i == 0);
+            schemac__enc_next(e);
             schemac__enc_cstr(e, v->required.v[i]);
         }
         schemac__enc_close(e, ']');
     }
-    schemac__enc_key(e, first, "\"type\"", 6);
+    schemac__enc_key(e, "\"type\"", 6);
     schemac__put(e, "\"object\"", 8);
     schemac__enc_close(e, '}');
 }
@@ -9304,17 +9228,15 @@ static void schemac__mcp20241105_enc_Tool(
     struct Schemac__Enc *e, const struct Mcp20241105Tool *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->description) {
-        schemac__enc_key(e, 1, "\"description\"", 13);
-        first = 0;
+        schemac__enc_key(e, "\"description\"", 13);
         schemac__enc_cstr(e, v->description);
     }
-    schemac__enc_key(e, first, "\"inputSchema\"", 13);
+    schemac__enc_key(e, "\"inputSchema\"", 13);
     schemac__mcp20241105_enc_Tool_InputSchema(e, &v->inputSchema);
     if (!v->name)
         SCHEMAC__MCP20241105_ENC_FAIL("Tool.name", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 0, "\"name\"", 6);
+    schemac__enc_key(e, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
     schemac__enc_close(e, '}');
 }
@@ -9323,23 +9245,20 @@ static void schemac__mcp20241105_enc_ListToolsResult(
     struct Schemac__Enc *e, const struct Mcp20241105ListToolsResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     if (v->nextCursor) {
-        schemac__enc_key(e, first, "\"nextCursor\"", 12);
-        first = 0;
+        schemac__enc_key(e, "\"nextCursor\"", 12);
         schemac__enc_cstr(e, v->nextCursor);
     }
     if (!v->tools.v)
         SCHEMAC__MCP20241105_ENC_FAIL("ListToolsResult.tools", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"tools\"", 7);
+    schemac__enc_key(e, "\"tools\"", 7);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->tools.n; i++) {
-        schemac__enc_next(e, i == 0);
+        schemac__enc_next(e);
         schemac__mcp20241105_enc_Tool(e, &v->tools.v[i]);
     }
     schemac__enc_close(e, ']');
@@ -9353,9 +9272,9 @@ static void schemac__mcp20241105_enc_LoggingMessageNotification_Params(
     schemac__enc_open(e, '{');
     if (!v->data.p)
         SCHEMAC__MCP20241105_ENC_FAIL("LoggingMessageNotification_Params.data", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"data\"", 6);
+    schemac__enc_key(e, "\"data\"", 6);
     schemac__mcp20241105_enc_raw(e, v->data);
-    schemac__enc_key(e, 0, "\"level\"", 7);
+    schemac__enc_key(e, "\"level\"", 7);
     switch (v->level) {
     case MCP20241105_LOGGING_LEVEL_ALERT:
         schemac__put(e, "\"alert\"", 7); break;
@@ -9377,7 +9296,7 @@ static void schemac__mcp20241105_enc_LoggingMessageNotification_Params(
         SCHEMAC__MCP20241105_ENC_FAIL("LoggingLevel", MCP20241105_ERR_MISSING);
     }
     if (v->logger) {
-        schemac__enc_key(e, 0, "\"logger\"", 8);
+        schemac__enc_key(e, "\"logger\"", 8);
         schemac__enc_cstr(e, v->logger);
     }
     schemac__enc_close(e, '}');
@@ -9388,9 +9307,9 @@ static void schemac__mcp20241105_enc_LoggingMessageNotification(
     const struct Mcp20241105LoggingMessageNotification *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"notifications/message\"", 23);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__mcp20241105_enc_LoggingMessageNotification_Params(e, &v->params);
     schemac__enc_close(e, '}');
 }
@@ -9401,10 +9320,10 @@ static void schemac__mcp20241105_enc_Notification(
     schemac__enc_open(e, '{');
     if (!v->method)
         SCHEMAC__MCP20241105_ENC_FAIL("Notification.method", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__enc_cstr(e, v->method);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_InitializedNotification_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -9416,10 +9335,10 @@ static void schemac__mcp20241105_enc_PaginatedRequest(
     schemac__enc_open(e, '{');
     if (!v->method)
         SCHEMAC__MCP20241105_ENC_FAIL("PaginatedRequest.method", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__enc_cstr(e, v->method);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -9429,14 +9348,12 @@ static void schemac__mcp20241105_enc_PaginatedResult(
     struct Schemac__Enc *e, const struct Mcp20241105PaginatedResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     if (v->nextCursor) {
-        schemac__enc_key(e, first, "\"nextCursor\"", 12);
+        schemac__enc_key(e, "\"nextCursor\"", 12);
         schemac__enc_cstr(e, v->nextCursor);
     }
     schemac__enc_close(e, '}');
@@ -9447,10 +9364,10 @@ static void schemac__mcp20241105_enc_PromptListChangedNotification(
     const struct Mcp20241105PromptListChangedNotification *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"notifications/prompts/list_changed\"", 36);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_InitializedNotification_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -9460,18 +9377,16 @@ static void schemac__mcp20241105_enc_ReadResourceResult(
     struct Schemac__Enc *e, const struct Mcp20241105ReadResourceResult *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->_meta.p) {
-        schemac__enc_key(e, 1, "\"_meta\"", 7);
-        first = 0;
+        schemac__enc_key(e, "\"_meta\"", 7);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     if (!v->contents.v)
         SCHEMAC__MCP20241105_ENC_FAIL("ReadResourceResult.contents", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"contents\"", 10);
+    schemac__enc_key(e, "\"contents\"", 10);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->contents.n; i++) {
-        schemac__enc_next(e, i == 0);
+        schemac__enc_next(e);
         schemac__mcp20241105_enc_EmbeddedResource_Resource(e, &v->contents.v[i]);
     }
     schemac__enc_close(e, ']');
@@ -9484,10 +9399,10 @@ static void schemac__mcp20241105_enc_Request(
     schemac__enc_open(e, '{');
     if (!v->method)
         SCHEMAC__MCP20241105_ENC_FAIL("Request.method", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__enc_cstr(e, v->method);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_PingRequest_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -9497,15 +9412,13 @@ static void schemac__mcp20241105_enc_ResourceContents(
     struct Schemac__Enc *e, const struct Mcp20241105ResourceContents *v
 ) {
     schemac__enc_open(e, '{');
-    int first = 1;
     if (v->mimeType) {
-        schemac__enc_key(e, 1, "\"mimeType\"", 10);
-        first = 0;
+        schemac__enc_key(e, "\"mimeType\"", 10);
         schemac__enc_cstr(e, v->mimeType);
     }
     if (!v->uri)
         SCHEMAC__MCP20241105_ENC_FAIL("ResourceContents.uri", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, first, "\"uri\"", 5);
+    schemac__enc_key(e, "\"uri\"", 5);
     schemac__enc_cstr(e, v->uri);
     schemac__enc_close(e, '}');
 }
@@ -9515,10 +9428,10 @@ static void schemac__mcp20241105_enc_ResourceListChangedNotification(
     const struct Mcp20241105ResourceListChangedNotification *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"notifications/resources/list_changed\"", 38);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_InitializedNotification_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
@@ -9529,13 +9442,13 @@ static void schemac__mcp20241105_enc_ResourceUpdatedNotification(
     const struct Mcp20241105ResourceUpdatedNotification *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"notifications/resources/updated\"", 33);
-    schemac__enc_key(e, 0, "\"params\"", 8);
+    schemac__enc_key(e, "\"params\"", 8);
     schemac__enc_open(e, '{');
     if (!v->params.uri)
         SCHEMAC__MCP20241105_ENC_FAIL("uri", MCP20241105_ERR_MISSING);
-    schemac__enc_key(e, 1, "\"uri\"", 5);
+    schemac__enc_key(e, "\"uri\"", 5);
     schemac__enc_cstr(e, v->params.uri);
     schemac__enc_close(e, '}');
     schemac__enc_close(e, '}');
@@ -9546,10 +9459,10 @@ static void schemac__mcp20241105_enc_ToolListChangedNotification(
     const struct Mcp20241105ToolListChangedNotification *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_key(e, 1, "\"method\"", 8);
+    schemac__enc_key(e, "\"method\"", 8);
     schemac__put(e, "\"notifications/tools/list_changed\"", 34);
     if (v->has.params) {
-        schemac__enc_key(e, 0, "\"params\"", 8);
+        schemac__enc_key(e, "\"params\"", 8);
         schemac__mcp20241105_enc_InitializedNotification_Params(e, &v->params);
     }
     schemac__enc_close(e, '}');
