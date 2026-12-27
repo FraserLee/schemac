@@ -1,0 +1,4 @@
+{"properties":{"u":{"anyOf":[
+    {"type":"object","properties":{"k":{"const":"a/b"}},"required":["k"]},
+    {"type":"object","properties":{"k":{"const":"b"},"x":{"type":"integer"}},"required":["k"]}
+]}}}

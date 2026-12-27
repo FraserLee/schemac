@@ -682,27 +682,29 @@ SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t
 }
 //#end
 
-// Read a key and its colon. Keys may lack a NUL terminator, and have their
-// length in d->len. Escaped keys use scratch.
+// Decode a string, quotes included, but leave the input be. It may lack a NUL
+// terminator, and has its length in d->len.
+static inline char *schemac__text(struct Schemac__Dec *d, char *p, const char *end) {
+    uint32_t n = (uint32_t)(end - p);
+    d->len = n - 2;
+    if (!memchr(p, '\\', n)) return p + 1;
+
+    struct Schemac__Dec tmp = *d;
+    tmp.p   = (char *)memcpy(SCHEMAC__NEW(d->scratch, char, n), p, n);
+    tmp.end = tmp.p + n;
+    p       = schemac__str(&tmp);
+    d->len  = tmp.len;
+    return p;
+}
+
+// Read a key and its colon.
 SCHEMAC__API char *schemac__key(struct Schemac__Dec *d) {
     schemac__ws(d);
-    char *start = d->p;
-    d->p = schemac__str_end(start, d->end);
-    uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    char *start = d->p, *end = schemac__str_end(start, d->end);
+    d->p = end;
     schemac__ws(d);
     schemac__byte(d, ':');
-    d->len = n - 2;
-    if (!memchr(start, '\\', n)) return start + 1;
-
-    // Unescape in scratch to preserve the input.
-    char *copy = SCHEMAC__NEW(d->scratch, char, n);
-    memcpy(copy, start, n);
-    struct Schemac__Dec tmp = *d;
-    tmp.p   = copy;
-    tmp.end = copy + n;
-    copy    = schemac__str(&tmp);
-    d->len  = tmp.len;
-    return copy;
+    return schemac__text(d, start, end);
 }
 
 //#opt schemac__first_key
@@ -745,12 +747,12 @@ SCHEMAC__API const char *schemac__peek_tag(
         schemac__ws(d);
         if (d->len == key_n && memcmp(k, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
-            tag = d->p + 1;
+            tag = schemac__text(d, d->p, schemac__str_end(d->p, d->end));
             break;
         }
         schemac__skip(d);
     }
-    d->len = tag ? (uint32_t)(schemac__str_end(d->p, d->end) - tag - 1) : 0;
+    if (!tag) d->len = 0;
     schemac__release(d, m);
     return tag;
 }

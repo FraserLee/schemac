@@ -307,6 +307,8 @@ bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x"
 rt          anyof-discriminable-by-required   {"bar":2} -> {"bar":2}
 rt          anyof-ranked-by-declared-keys     {"kind":"a","extra":"b"} -> {"kind":"a","extra":"b"}
 rt          anyof-ranked-by-declared-keys     {"kind":"a"} -> !AMBIGUOUS
+rt          anyof-tag-escaped                 {"u":{"k":"a\/b"}} -> {"u":{"k":"a/b"}}
+rt          anyof-tag-escaped                 {"u":{"k":"\u0062","x":1}} -> {"u":{"k":"b","x":1}}
 # Identical key sets always tie.
 clean       anyof-alike-branches
 noident     anyof-alike-branches              undecided
