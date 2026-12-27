@@ -177,12 +177,13 @@ implementation unit. It is handed the value's own bytes and the decoder, and
 names a branch:
 
 ```c
-int which(struct Schemac__OverrideDec *d);
+struct Schemac__Dec;
+int which(struct Schemac__Dec *d);
 #define OVERRIDE_CHOOSE_RESULT(span, d) which(d)
 #define OVERRIDE_IMPLEMENTATION
 #include "override.h"
 
-int which(struct Schemac__OverrideDec *d)
+int which(struct Schemac__Dec *d)
 {
     struct Raw id = override_member(d, "id", 2);
     return awaiting_detail(id) ? RESULT_DETAILED : RESULT_PLAIN;
