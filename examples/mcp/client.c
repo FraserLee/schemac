@@ -10,7 +10,7 @@
 
 #define MCP_IMPLEMENTATION
 #define SCHEMAC_DEFAULTS
-#include "draft/mcp.h"
+#include "2026-07-28/mcp.h"
 
 #include <assert.h>
 #include <stdio.h>

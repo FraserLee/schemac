@@ -67,7 +67,7 @@ build/test_runtime: tests/test_runtime.c runtime/schemac.c | build
 	$(TESTCC) -Iruntime -o $@ $^
 
 # The MCP headers the examples and tests use.
-MCP      := examples/mcp/draft/mcp.h
+MCP      := examples/mcp/2026-07-28/mcp.h
 MCP_2025 := examples/mcp/2025-06-18/mcp20250618.h
 
 # Define before check expands its prerequisites; run via tests/examples.sh.
@@ -78,8 +78,7 @@ build/ex_%: examples/mcp/%.c $(MCP)
 
 # A header beside each example schema, tracked like src/js.h.
 GALLERY := $(patsubst %.json,%.h,$(wildcard examples/*.json)) \
-           examples/mcp/2024-11-05/mcp20241105.h $(MCP_2025) \
-           examples/mcp/2026-07-28/mcp20260728.h $(MCP)
+           examples/mcp/2024-11-05/mcp20241105.h $(MCP_2025) $(MCP)
 
 .PHONY: gallery
 gallery: $(GALLERY)
@@ -103,13 +102,10 @@ examples/mcp/2024-11-05/mcp20241105.h: examples/mcp/2024-11-05/schema.json build
 $(MCP_2025): examples/mcp/2025-06-18/schema.json build/schemac
 	./build/schemac -p Mcp20250618 -o $(@D) $<
 
-examples/mcp/2026-07-28/mcp20260728.h: examples/mcp/2026-07-28/schema.json build/schemac
-	./build/schemac -p Mcp20260728 -o $(@D) $<
-
-$(MCP): examples/mcp/draft/schema.json build/schemac
+$(MCP): examples/mcp/2026-07-28/schema.json build/schemac
 	./build/schemac -p Mcp -o $(@D) $<
 
-# Print generated types. Use H=examples/mcp/draft/mcp.h for MCP.
+# Print generated types. Use H=examples/mcp/2026-07-28/mcp.h for MCP.
 H ?= examples/point.h
 .PHONY: types
 types: $(H)
