@@ -49,23 +49,20 @@ Initialize values built for encoding with
 .Sh OPTIONS
 .Bl -tag -width "--dump-ir"
 .It Fl p Ar prefix
-Prefix generated identifiers and derive the header name from this prefix.
-Use distinct prefixes for headers included together.
-The runtime types and functions no schema changes, such as
+Prefix generated identifiers and name the header after the prefix.
+Headers included together need distinct prefixes.
+Runtime names such as
 .Vt struct Arena
 and
-.Fn heap ,
-take no prefix and are shared between them.
-The prefix must be a C identifier starting with a letter.
+.Fn heap
+take no prefix; the headers share them.
 .It Fl o Ar dir
-Write to this existing directory; default is the current directory.
+Write the header here; default is the current directory.
 .It Fl r Ar file
-Load a reference document locally.
-May be repeated up to 64 times.
-Documents resolve through their
+Load another document, which references find by its
 .Ic $id
-or, without one, their file path.
-No network requests are made.
+or else its file path.
+Nothing is fetched.
 .It Fl -dump-ir
 Print the lowered type table without writing a header.
 .El
@@ -73,7 +70,6 @@ Print the lowered type table without writing a header.
 Without
 .Fl p ,
 the schema filename supplies the module name and schema types are unprefixed.
-Header names use snake case, macros use upper snake case.
 For example,
 .Fl p Ar Mcp
 produces

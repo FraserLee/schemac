@@ -8,16 +8,7 @@ make
 ./build/schemac schemas/mcp/schema.json
 ```
 
-Options:
-
-```text
--p <prefix>   prefix for all generated names. Use distinct prefixes when
-              including multiple generated headers in one TU.
-
--r <file>     load a referenced schema from another file; can be repeated
--o <dir>      output (default: current directory)
---dump-ir     print the lowered type table without generating a C header
-```
+`schemac -h` lists the options; schemac.1 describes them (`man ./schemac.1`).
 
 
 Schema to types

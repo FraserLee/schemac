@@ -12,11 +12,10 @@ static void usage(void)
 {
     fputs("usage: schemac [options] <schema.json>\n"
           "\n"
-          "  -o <dir>       write <schema>.h here (default .)\n"
-          "  -p <prefix>    prefix the generated names, and name the header\n"
-          "                 after the prefix: what lets two of them share a\n"
-          "                 translation unit\n"
-          "  -r <file>      load another schema document, for its $id\n"
+          "  -o <dir>       write the header here (default .)\n"
+          "  -p <prefix>    prefix the generated names and name the header after\n"
+          "                 it; headers included together need distinct prefixes\n"
+          "  -r <file>      load another document for references to find\n"
           "  --dump-ir      print the lowered type table, generate nothing\n",
           stderr);
     exit(2);
