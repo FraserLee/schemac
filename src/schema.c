@@ -813,7 +813,7 @@ static bool array_keywords(const struct JsObject *o)
            o->uniqueItems || o->unevaluatedItems;
 }
 
-enum { TOK_FRAC = 1 << 16 };
+enum { TOK_FRAC = 1 << 16, TOK_ALL = TOK_ANY | TOK_FRAC };
 
 static unsigned simple_kinds(enum JsSimpleTypes t)
 {
@@ -831,6 +831,8 @@ static unsigned simple_kinds(enum JsSimpleTypes t)
 
 static unsigned type_kinds(const struct JsObject *o)
 {
+    if (!o->type.kind) return TOK_ALL;
+    if (o->type.kind == JS_OBJECT_TYPE_SIMPLE_TYPES) return simple_kinds(o->type.simple_types);
     unsigned k = 0;
     for (uint32_t i = 0; i < o->type.array.n; i++) k |= simple_kinds(o->type.array.v[i]);
     return k;
@@ -844,24 +846,52 @@ static bool constrains(const struct JsObject *o)
            string_keywords(o) || number_keywords(o);
 }
 
-static bool composes_object(L *l, struct JsSchema *s, Str base, int depth)
+static bool describes_object(const struct JsObject *o)
+{
+    return o->properties.v || o->additionalProperties ||
+           (o->type.kind ? type_kinds(o) == TOK_OBJ : object_keywords(o));
+}
+
+static unsigned member_kinds(L *l, struct JsSchema *s, Str base, int depth)
 {
     if (depth > 64) die("subschemas nested too deep");
-    if (s->kind != JS_SCHEMA_OBJECT) return false;
+    if (s->kind != JS_SCHEMA_OBJECT) return TOK_ALL;
     const struct JsObject *o = s->object;
-    if (o->properties.v || type_is(o, JS_SIMPLE_TYPES_OBJECT) || o->additionalProperties ||
-        (!o->type.kind && object_keywords(o)))
-        return true;
+    unsigned               k = type_kinds(o);
+    if (!o->type.kind && describes_object(o)) k = TOK_OBJ;
     base = refs_base(l->refs, o, base);
     Str ref = str_of(o->_ref);
     if (ref.n) {
         Str inner;
         struct JsSchema *t = refs_find(l->refs, ref, base, &inner);
-        if (composes_object(l, t, inner.n ? inner : base, depth + 1)) return true;
+        k &= member_kinds(l, t, inner.n ? inner : base, depth + 1);
     }
     for (uint32_t i = 0; i < o->allOf.n; i++)
-        if (composes_object(l, &o->allOf.v[i], base, depth + 1)) return true;
-    return false;
+        k &= member_kinds(l, &o->allOf.v[i], base, depth + 1);
+    return k;
+}
+
+static struct JsSchema *with_type(L *l, const struct JsObject *o, unsigned kinds)
+{
+    enum JsSimpleTypes *v = New(l->a, enum JsSimpleTypes, N_KINDS);
+    uint32_t            n = 0;
+    for (enum JsSimpleTypes t = JS_SIMPLE_TYPES_ARRAY; t <= JS_SIMPLE_TYPES_STRING; t++)
+        if (!(simple_kinds(t) & ~kinds) &&
+            !(t == JS_SIMPLE_TYPES_INTEGER && kinds & TOK_FRAC))
+            v[n++] = t;
+
+    struct JsSchema *s     = object_schema(l->a, o);
+    struct JsObject *typed = s->object;
+    typed->has.type        = true;
+    if (n == 1) {
+        typed->type.kind         = JS_OBJECT_TYPE_SIMPLE_TYPES;
+        typed->type.simple_types = v[0];
+    } else {
+        typed->type.kind    = JS_OBJECT_TYPE_ARRAY;
+        typed->type.array.v = v;
+        typed->type.array.n = n;
+    }
+    return s;
 }
 
 // Can the merged object enforce this member without a separate validator? Its
@@ -871,11 +901,7 @@ static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned ad
     if (depth > 64) die("subschemas nested too deep");
     if (s->kind == JS_SCHEMA_BOOLEAN) return s->boolean;
     const struct JsObject *o = s->object;
-    if (o->type.kind) {
-        unsigned k = o->type.kind == JS_OBJECT_TYPE_ARRAY ? type_kinds(o)
-                   : simple_kinds(o->type.simple_types);
-        if ((k & admits) != admits) return false;
-    }
+    if ((type_kinds(o) & admits) != admits) return false;
     if (o->const_.p || o->enum_.v || o->anyOf.v || o->oneOf.v || o->not_ || o->if_ ||
         o->patternProperties.v || o->propertyNames || o->dependentSchemas.v ||
         o->unevaluatedProperties || array_keywords(o) || o->prefixItems.v ||
@@ -891,33 +917,6 @@ static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned ad
     for (uint32_t i = 0; i < o->allOf.n; i++)
         if (!mergeable(l, &o->allOf.v[i], base, depth + 1, admits)) return false;
     return true;
-}
-
-// Find a common type, treating integer as a subset of number. Zero means no
-// common type.
-static void member_type(L *l, struct JsSchema *s, Str base, int depth,
-                        enum JsSimpleTypes *t, bool *clash)
-{
-    if (depth > 64) die("subschemas nested too deep");
-    if (s->kind != JS_SCHEMA_OBJECT) return;
-    const struct JsObject *o = s->object;
-    if (o->type.kind == JS_OBJECT_TYPE_SIMPLE_TYPES) {
-        enum JsSimpleTypes k = o->type.simple_types;
-        bool num = (k == JS_SIMPLE_TYPES_INTEGER || k == JS_SIMPLE_TYPES_NUMBER) &&
-                   (*t == JS_SIMPLE_TYPES_INTEGER || *t == JS_SIMPLE_TYPES_NUMBER);
-        if (!*t || *t == k) *t = k;
-        else if (num) *t = JS_SIMPLE_TYPES_INTEGER;
-        else *clash = true;
-    }
-    base = refs_base(l->refs, o, base);
-    Str ref = str_of(o->_ref);
-    if (ref.n) {
-        Str inner;
-        struct JsSchema *r = refs_find(l->refs, ref, base, &inner);
-        member_type(l, r, inner.n ? inner : base, depth + 1, t, clash);
-    }
-    for (uint32_t i = 0; i < o->allOf.n; i++)
-        member_type(l, &o->allOf.v[i], base, depth + 1, t, clash);
 }
 
 static TypeId lower_kind(L *l, const struct JsObject *o, enum JsSimpleTypes k,
@@ -1155,8 +1154,7 @@ static bool only_type(L *l, struct JsSchema *s, Str base, unsigned shape, int de
     rest.type = (struct JsObject_Type){0};
     if (constrains(&rest) || o->_dynamicRef) return false;
     if (o->type.kind) {
-        unsigned k = o->type.kind == JS_OBJECT_TYPE_ARRAY ? type_kinds(o)
-                   : simple_kinds(o->type.simple_types);
+        unsigned k = type_kinds(o);
         if (o->nullable) k |= TOK_NULL;
         if (!shape || (shape & k) != shape) return false;
     }
@@ -2663,29 +2661,20 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         return false;
     }
 
+    if (!o->type.kind && !describes_object(o) && (o->allOf.v || o->_ref || o->_dynamicRef)) {
+        unsigned kinds = member_kinds(l, node, base, 0);
+        if (kinds && kinds != TOK_ALL) {
+            node    = with_type(l, o, kinds);
+            l->node = o = node->object;
+        }
+    }
+
     if (o->type.kind == JS_OBJECT_TYPE_ARRAY) {
         return lower_type_array(l, id, node, path, base);
     }
-
-    bool composed = o->allOf.v || o->_ref || o->_dynamicRef;
-    if (o->properties.v || type_is(o, JS_SIMPLE_TYPES_OBJECT) || o->additionalProperties ||
-        (!o->type.kind && object_keywords(o)) ||
-        (composed && composes_object(l, node, base, 0))) {
+    if (describes_object(o)) {
         lower_object(l, id, node, path, base);
         return true;
-    }
-    if (composed && !o->type.kind) {
-        enum JsSimpleTypes k     = 0;
-        bool               clash = false;
-        member_type(l, node, base, 0, &k, &clash);
-        if (k && !clash) {
-            struct JsObject *typed = New(l->a, struct JsObject, 1);
-            *typed          = *o;
-            typed->type     = (struct JsObject_Type){.kind = JS_OBJECT_TYPE_SIMPLE_TYPES,
-                                                     .simple_types = k};
-            typed->has.type = true;
-            o               = typed;
-        }
     }
 
     if (type_is(o, JS_SIMPLE_TYPES_ARRAY) || o->prefixItems.v ||
@@ -2748,7 +2737,8 @@ static bool layout_referenced(L *l, struct JsSchema *node, Str base)
         const struct JsObject *t = keywords(node);
         if (entangled(t, o)) return false;
         if (has_storage(t)) return true;
-        if (composes_object(l, node, base, 0)) return false; // lower_object merges it
+        unsigned kinds = member_kinds(l, node, base, 0);
+        if (kinds != TOK_ALL && kinds & TOK_OBJ) return false; // lower_object merges it
         if (t->items || t->prefixItems.v) elements = false;
         if (t->type.kind || t->const_.p || t->enum_.n || t->allOf.v || t->anyOf.v ||
             t->oneOf.v || t->prefixItems.v || array_keywords(t))

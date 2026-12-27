@@ -1,0 +1,4 @@
+{"type":"object","properties":{
+    "o":{"allOf":[{"type":["object","null"],"properties":{"a":{"type":"integer"}}},{"type":["object","null"],"properties":{"b":{"type":"integer"}},"required":["b"]}]},
+    "s":{"allOf":[{"type":["object","string"],"minLength":2}]},
+    "n":{"allOf":[{"type":["integer","string","null"]},{"type":["number","null"]}]}}}
