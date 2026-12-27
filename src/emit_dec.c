@@ -307,16 +307,24 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 
 // --- objects -----------------------------------------------------------------
 
+// Trusted input may still hold keys the schema admits without declaring, which
+// only the whole key tells from a declared one of the same hash.
+static bool admits_undeclared(const Type *t) { return !t->st.closed; }
+
 // Decode field j, once the key's hash has narrowed it to that one. Validation
-// confirms the whole key and rejects duplicates using the presence mask.
+// confirms the whole key and rejects duplicates using the presence mask; trusted
+// input confirms the key only where an undeclared one could share the hash.
 static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
                     const char *in, bool fresh)
 {
     Field *f = &t->st.fields[j];
-    sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
-                 "%sif (memcmp(k.p, \"%Q\", %d) != 0) goto %S;\n"
-                 "%s%S_ONCE(seen, %d, %d, k.p);\n#endif\n",
-           in, f->json, (int)f->json.n, unknown, in, d->mac, j / 64, j % 64);
+    bool   confirm = admits_undeclared(t);
+    if (!confirm) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+    sb_fmt(d->b, "%sif (memcmp(k.p, \"%Q\", %d) != 0) goto %S;\n",
+           in, f->json, (int)f->json.n, unknown);
+    if (confirm) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+    sb_fmt(d->b, "%s%S_ONCE(seen, %d, %d, k.p);\n#endif\n",
+           in, d->mac, j / 64, j % 64);
 
     Str target = fmt(d, "$@", m, f->cname);
     if (f->nullable) {
@@ -449,12 +457,13 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         key_split(d, t, m, unknown, same, n_same, body, false);
     }
     if (t->st.n) sb_fmt(d->b, "%s    default:\n", ind);
-    // Only validation finds a key misspelt.
-    if (t->st.n) sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    %S:\n", ind, unknown);
+    // Arms jump here unless they assume declared keys, which validation alone
+    // then checks.
+    if (t->st.n && !admits_undeclared(t)) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+    if (t->st.n) sb_fmt(d->b, "%s    %S:\n", ind, unknown);
 
     // Skip unknown keys; omitted additionalProperties permits them.
     if (t->st.extra != NO_TYPE) {
-        if (t->st.n) sb_cstr(d->b, "#endif\n");
         // schemac_key leaves input unchanged for union probing; terminate keys retained
         // here.
         sb_fmt(d->b, "%s%Sextra.v[%Sextra.n].k = %S_key_cstr(d, k);\n",
@@ -467,7 +476,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                body, d->mac, d->screaming);
         sb_fmt(d->b, "%s%S_skip(d);\n", body, d->fn);
     } else {
-        if (t->st.n) sb_cstr(d->b, "#endif\n");
         sb_fmt(d->b, "%s%S_skip(d);\n", body, d->fn);
     }
     if (t->st.n) sb_fmt(d->b, "%s    }\n", ind);

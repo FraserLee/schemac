@@ -203,12 +203,32 @@ static void test_unknown_keys_are_skipped(void)
     CHECK(strcmp(tool.name, "t") == 0);
 }
 
-// Trusted dispatch assumes valid keys; validation rejects near matches.
+// Undeclared keys of a declared key's length, some sharing its first byte too,
+// with values of other types. Trusted decoding must skip them as validation
+// does, and keep its place for the members after them.
+static void test_unknown_keys_like_declared_ones(void)
+{
+    const char *msg =
+        "{\"nome\":{\"a\":[1,{\"b\":2}]},\"tiles\":[1,2,3],\"icoms\":\"x\","
+        "\"dxxxxxxxxxx\":5,\"_mexa\":null,\"inputSchema\":{\"type\":\"object\"},"
+        "\"name\":\"t\"}";
+    LOAD(msg);
+
+    struct McpTool tool = {0};
+    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    CHECK(strcmp(tool.name, "t") == 0);
+    CHECK(tool.inputSchema.type == MCP_TOOL_INPUT_SCHEMA_TYPE_OBJECT);
+    CHECK(!tool.title);
+    CHECK(!tool.icons.v);
+    CHECK(!tool.description);
+    CHECK(!tool._meta.p);
+}
+
 #if SCHEMAC_VALIDATE
 static void test_near_miss_key_is_unknown(void)
 {
-    // Trusted dispatch matches "nQme" to "name" by length and first byte.
-    // Validation skips it, then reports the missing required name.
+    // "nQme" is not "name", only as long. It is skipped, and validation then
+    // reports the missing required name.
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
@@ -610,6 +630,8 @@ int main(void)
     test_base64_blob();
     current_test = "test_unknown_keys_are_skipped";
     test_unknown_keys_are_skipped();
+    current_test = "test_unknown_keys_like_declared_ones";
+    test_unknown_keys_like_declared_ones();
 #if SCHEMAC_VALIDATE
     current_test = "test_near_miss_key_is_unknown";
     test_near_miss_key_is_unknown();
