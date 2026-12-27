@@ -1200,9 +1200,24 @@ static bool declares(const Acc *acc, Str name)
     return false;
 }
 
+// Whether the object asks for members by name.
+static bool names_members(const Acc *acc)
+{
+    return acc->nreq || acc->ndeps;
+}
+
+// Whether it asks anything of its members beyond their types.
 static bool constrained(const Acc *acc)
 {
-    return acc->nreq || acc->has_min_props || acc->has_max_props || acc->ndeps;
+    return names_members(acc) || acc->has_min_props || acc->has_max_props;
+}
+
+static void set_map(Type *t, TypeId val, const Acc *acc)
+{
+    t->kind          = T_MAP;
+    t->map.val       = val;
+    t->map.min_props = acc->has_min_props ? acc->min_props : 0;
+    t->map.max_props = acc->has_max_props ? acc->max_props : -1;
 }
 
 static void set_rules(L *l, Type *t, const Acc *acc)
@@ -1547,18 +1562,15 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         return;
     }
 
-    if (acc.nprops == 0 && acc.npats == 0 && extra != NO_TYPE && !constrained(&acc)) {
-        Type *t    = ir_at(l->ir, id);
-        t->kind    = T_MAP;
-        t->map.val = extra;
+    if (acc.nprops == 0 && acc.npats == 0 && extra != NO_TYPE && !names_members(&acc)) {
+        set_map(ir_at(l->ir, id), extra, &acc);
         l->scratch = saved;
         return;
     }
     if (acc.nprops == 0 && acc.npats == 1 && extra == NO_TYPE && !keep_raw &&
-        !constrained(&acc)) {
+        !names_members(&acc)) {
         Type *t       = ir_at(l->ir, id);
-        t->kind       = T_MAP;
-        t->map.val    = routes[0].type;
+        set_map(t, routes[0].type, &acc);
         t->map.key    = routes[0].pattern;
         t->map.closed = closed;
         l->scratch    = saved;

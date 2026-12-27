@@ -732,6 +732,7 @@ void ir_dump(Ir *ir, Sb *b)
             dump_ref(ir, b, t->map.val);
             if (t->map.key.n) sb_fmt(b, "  keys /%S/", t->map.key);
             if (t->map.closed) sb_cstr(b, " only");
+            if (t->map.max_props >= 0) sb_fmt(b, "  max=%l", t->map.max_props);
             sb_ch(b, '\n');
             break;
         case T_ENUM:

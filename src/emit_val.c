@@ -284,6 +284,16 @@ static void emit_raw(V *v, TypeId id)
 
 // --- containers --------------------------------------------------------------
 
+// Hold the count n to its bounds, hi < 0 for none.
+static void emit_count(V *v, int64_t lo, int64_t hi)
+{
+    if (lo <= 0 && hi < 0) return;
+    sb_cstr(v->b, "    if (");
+    if (lo > 0) sb_fmt(v->b, "n < %l", lo);
+    if (hi >= 0) sb_fmt(v->b, "%sn > %l", lo > 0 ? " || " : "", hi);
+    sb_cstr(v->b, ") return NULL;\n");
+}
+
 static void emit_array(V *v, TypeId id)
 {
     Type *t = ir_at(v->ir, id);
@@ -308,17 +318,7 @@ static void emit_array(V *v, TypeId id)
                   " // a trailing comma\n");
     sb_cstr(v->b, "    }\n");
     sb_cstr(v->b, "    if (p == end || *p != ']') return NULL;\n");
-    if (count) {
-        Sb  c   = sb_new(v->a);
-        int any = 0;
-        if (t->arr.min_items > 0) {
-            sb_fmt(&c, "n < %l", t->arr.min_items);
-            any++;
-        }
-        if (t->arr.max_items >= 0)
-            sb_fmt(&c, "%sn > %l", any++ ? " || " : "", t->arr.max_items);
-        sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
-    }
+    emit_count(v, t->arr.min_items, t->arr.max_items);
     sb_cstr(v->b, "    return p + 1;\n");
 }
 
@@ -383,9 +383,11 @@ static void emit_tuple(V *v, TypeId id)
 static void emit_map(V *v, TypeId id)
 {
     Type *t = ir_at(v->ir, id);
+    bool  count = t->map.min_props > 0 || t->map.max_props >= 0;
 
     sb_cstr(v->b, "    if (p == end || *p != '{') return NULL;\n");
     sb_cstr(v->b, "    if (depth >= SCHEMAC_MAX_DEPTH) return NULL;\n");
+    if (count) sb_cstr(v->b, "    uint32_t n = 0;\n");
     sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);
     sb_cstr(v->b, "    while (p < end && *p != '}') {\n");
     sb_fmt(v->b, "        const char *%s = %S_val_str_end(p, end);\n",
@@ -406,6 +408,7 @@ static void emit_map(V *v, TypeId id)
                v->fn, schemac_matcher(v->rx, t->map.key), fn_of(v, t->map.val),
                v->fn);
     sb_cstr(v->b, "        if (!p) return NULL;\n");
+    if (count) sb_cstr(v->b, "        n++;\n");
     sb_fmt(v->b, "        p = %S_val_ws(p, end);\n", v->fn);
     sb_cstr(v->b, "        if (p == end || *p != ',') break;\n");
     sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
@@ -413,6 +416,7 @@ static void emit_map(V *v, TypeId id)
                   " // a trailing comma\n");
     sb_cstr(v->b, "    }\n");
     sb_cstr(v->b, "    if (p == end || *p != '}') return NULL;\n");
+    emit_count(v, t->map.min_props, t->map.max_props);
     sb_cstr(v->b, "    return p + 1;\n");
 }
 

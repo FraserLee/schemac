@@ -333,6 +333,23 @@ static void check_capacity(D *d, const Type *t, const char *ind)
                d->mac, d->screaming);
 }
 
+// Hold the count n to the schema's bounds, hi < 0 for none, less what the
+// capacity has checked.
+static void check_bounds(D *d, int64_t lo, int64_t hi, int64_t cap, const char *ind)
+{
+    if (cap && hi == cap) hi = -1;
+    if (lo <= 0 && hi < 0) return;
+    sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (", ind);
+    if (lo == hi) {
+        sb_fmt(d->b, "n != %l", lo);
+    } else {
+        if (lo > 0)            sb_fmt(d->b, "n < %l", lo);
+        if (lo > 0 && hi >= 0) sb_cstr(d->b, " || ");
+        if (hi >= 0)           sb_fmt(d->b, "n > %l", hi);
+    }
+    sb_fmt(d->b, ") %S_FAIL(d->p, %S_ERR_RANGE);\n#endif\n", d->mac, d->screaming);
+}
+
 // The elements, once their count is known and there is room for them.
 static void decode_elements(D *d, const Type *t, Str v, Str count, const char *ind)
 {
@@ -368,19 +385,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
 
     sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
     check_capacity(d, t, ind);
-    int64_t lo = t->arr.min_items, hi = t->arr.max_items;
-    if (t->cap && hi == t->cap) hi = -1; // checked already
-    if (lo > 0 || hi >= 0) {
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (", ind);
-        if (lo == hi) {
-            sb_fmt(d->b, "n != %l", lo);
-        } else {
-            if (lo > 0)            sb_fmt(d->b, "n < %l", lo);
-            if (lo > 0 && hi >= 0) sb_cstr(d->b, " || ");
-            if (hi >= 0)           sb_fmt(d->b, "n > %l", hi);
-        }
-        sb_fmt(d->b, ") %S_FAIL(d->p, %S_ERR_RANGE);\n#endif\n", d->mac, d->screaming);
-    }
+    check_bounds(d, t->arr.min_items, t->arr.max_items, t->cap, ind);
     // Checked over the raw elements, before any of them is unescaped.
     if (t->arr.unique)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (!%S_unique_items(d))\n"
@@ -468,6 +473,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 
     sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
     check_capacity(d, t, ind);
+    check_bounds(d, t->map.min_props, t->map.max_props, t->cap, ind);
     sb_fmt(d->b, "%s%Sn = %s;\n", ind, m, sieve ? "0" : "n");
     if (!t->cap)
         sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, __typeof__(*%Sv), n);\n",

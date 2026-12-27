@@ -206,6 +206,7 @@ typedef struct {
 
         struct { // T_MAP
             TypeId   val;
+            int64_t  min_props, max_props; // max_props < 0 when unbounded
             // Empty matches all keys. Skip unmatched keys unless closed.
             Str      key;
             bool     closed;

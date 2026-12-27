@@ -61,6 +61,11 @@ rt          prefix-open                       {"t":["x"]} -> {"t":["x"]}
 rt          prefix-open                       {"t":["x",1]} -> !SCHEMA
 rt          prefix-open                       {"t":["y",1,{}]} -> {"t":["y"]}
 rt          prefix-open                       {"c":["a",1]} -> !RANGE
+# A dictionary that counts its members is still one, not a struct of its bag.
+noident     map-counted                       extra
+rt          map-counted                       {"a":1,"b":2} -> {"a":1,"b":2}
+rt          map-counted                       {} -> !RANGE
+rt          map-counted                       {"a":1,"b":2,"c":3} -> !RANGE
 ident       nullable-enum                     SC_E_A
 rt          nullable-enum                     {"e":null,"f":"a","l":["x",null]} -> {"e":null,"f":"a","l":["x",null]}
 rt          nullable-enum                     {"e":"c"} -> !ENUM
