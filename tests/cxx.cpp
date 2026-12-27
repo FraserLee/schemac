@@ -1,5 +1,6 @@
 // Compile two implementations as C++17 and C++20. Exercise arrays, maps and
 // union tags, including the different nested-enum scoping rules.
+#include "in.h" // declares struct Str, which the next header's runtime uses
 #define MCP_IMPLEMENTATION
 #define SCHEMAC_DEFAULTS
 #include "mcp.h"
@@ -43,7 +44,7 @@ int main()
     McpRequestIdKind kind = rid.kind;
     CHECK(kind == rid.kind);
 
-    // Storage in place, and a span, whose struct Str the first header defined.
+    // Storage in place, and a span.
     char held[] = "{\"text\":\"a\\u0000\",\"body\":{\"x\":1}}";
     InHeld h = {};
     in_decode_held(held, sizeof held - 1, &perm, &scratch, &h);

@@ -1195,14 +1195,6 @@ Str emit_header(Ir *ir, Arena *a)
     Str protos = sb_done(&e.b, a);
     e.b = outer;
 
-    // A Str among the types must be declared with them. Otherwise it is private, and
-    // the runtime defines it unguarded.
-    bool str = false;
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) str |= ir->types[id].span;
-    for (int32_t i = 0; i < n_opt; i++)
-        if (str_eq(opts[i].sym, S("Str")) || str_eq(opts[i].sym, S("SCHEMAC__STR")))
-            opts[i].want = str;
-
     bool want[MAX_OPT], mid[MAX_OPT], below[MAX_OPT];
     for (int32_t i = 0; i < n_val; i++) {
         Str s = opt_emitted(a, &sp, opts[i].sym);
