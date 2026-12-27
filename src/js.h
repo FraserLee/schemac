@@ -209,7 +209,7 @@ struct JsObject_Dependencies_2 {
 
 // Expose nested enum tags for C++.
 #ifdef __cplusplus
-#  if __cplusplus >= 202002L
+#  if 202002L <= __cplusplus
 using enum JsSchema::JsSchemaKind;
 using enum JsObject_Type::JsObject_TypeKind;
 using enum JsObject_Dependencies_2::JsObject_Dependencies_2Kind;

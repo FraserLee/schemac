@@ -728,7 +728,7 @@ static void emit_cxx_tags(E *e)
     sb_cstr(&e->b,
         "\n// Expose nested enum tags for C++.\n"
         "#ifdef __cplusplus\n"
-        "#  if __cplusplus >= 202002L\n");
+        "#  if 202002L <= __cplusplus\n");
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (t->kind != T_UNION || !t->name.n) continue;
