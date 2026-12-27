@@ -1109,18 +1109,14 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         }
     }
 
-    // Name root types from the final $id segment, less its extension. A root
-    // that holds only definitions accepts any value and is left unnamed.
+    // Name root types from the stem of the final $id segment. A root that holds
+    // only definitions accepts any value and is left unnamed.
     TypeId id = lower(&l, root, S("#"), base);
     Type  *t  = ir_at(ir, id);
     if (t->kind != T_RAW || o->type.kind) {
         t->is_def = true;
         if (t->name.n == 0) {
-            ptrdiff_t cut = base.n;
-            while (cut > 0 && base.p[cut - 1] != '/' && base.p[cut - 1] != ':') cut--;
-            Str leaf = str_cut(base, cut);
-            for (ptrdiff_t i = leaf.n; i-- > 0;)
-                if (leaf.p[i] == '.') { leaf.n = i; break; }
+            Str leaf = str_stem(base);
             t->name = leaf.n ? def_cname(a, ir->prefix, leaf)
                              : str_cat(a, ir->prefix, S("Root"));
         }

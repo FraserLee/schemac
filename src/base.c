@@ -44,6 +44,20 @@ Str str_cut(Str s, ptrdiff_t from)
     return (Str){s.p + from, s.n - from};
 }
 
+// The last segment of a path or URI, less its extension and the ".schema" that
+// json-schema.org's examples put before it.
+Str str_stem(Str path)
+{
+    ptrdiff_t cut = path.n;
+    while (cut > 0 && path.p[cut - 1] != '/' && path.p[cut - 1] != ':') cut--;
+    Str s = str_cut(path, cut);
+    for (ptrdiff_t i = s.n; i-- > 0;)
+        if (s.p[i] == '.') { s.n = i; break; }
+    Str tail = S(".schema");
+    if (s.n > tail.n && str_eq(str_cut(s, s.n - tail.n), tail)) s.n -= tail.n;
+    return s;
+}
+
 Str str_cat(Arena *a, Str x, Str y)
 {
     char *p = New(a, char, x.n + y.n);

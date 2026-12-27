@@ -36,14 +36,7 @@ static Str module_of(Arena *a, const char *prefix, const char *path)
 {
     if (prefix) return str_from(prefix);
 
-    Str       base = str_from(path);
-    ptrdiff_t cut  = base.n;
-    while (cut > 0 && base.p[cut - 1] != '/') cut--;
-    base = str_cut(base, cut);
-    for (ptrdiff_t i = base.n; i-- > 0;)
-        if (base.p[i] == '.') { base.n = i; break; } // the extension
-
-    Str name = schemac_pascal(a, base);
+    Str name = schemac_pascal(a, str_stem(str_from(path)));
     if (!name.n || (name.p[0] >= '0' && name.p[0] <= '9'))
         die("cannot name a header after %s: pass -p <prefix>", path);
     return name;

@@ -306,7 +306,9 @@ static void test_root_names(Arena *a)
     Ir ir = lower_at(a, obj, S("file:schemas/reply.json"));
     CHECK(by_name(&ir, "TReply") != NO_TYPE);
     ir = lower_at(a, obj, S("https://example.com/tool.schema.json"));
-    CHECK(by_name(&ir, "TToolSchema") != NO_TYPE);
+    CHECK(by_name(&ir, "TTool") != NO_TYPE);
+    ir = lower_at(a, obj, S("file:schemas/schema.json"));
+    CHECK(by_name(&ir, "TSchema") != NO_TYPE);
     ir = lower_at(a, obj, S("https://example.com/shape"));
     CHECK(by_name(&ir, "TShape") != NO_TYPE);
     ir = lower_at(a, obj, S("file:.json"));
