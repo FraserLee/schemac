@@ -18,6 +18,7 @@
 // twin, so `?` is parsed and otherwise ignored.
 #include "rx.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1280,26 +1281,13 @@ static int32_t exits(const Em *e, int32_t h, int32_t *out)
     return n;
 }
 
-static void sb_hex(Sb *b, uint32_t v)
-{
-    sb_cstr(b, "0x");
-    bool lead = true;
-    for (int shift = 28; shift >= 0; shift -= 4) {
-        unsigned d = (v >> shift) & 15;
-        if (lead && d == 0 && shift) continue;
-        lead = false;
-        sb_ch(b, (char)(d < 10 ? '0' + d : 'a' + d - 10));
-    }
-    sb_ch(b, 'u');
-}
-
 // Printable ASCII reads better as a character literal; anything else as hex, which
 // also keeps byte comparisons unsigned.
 static void gen_cp(Sb *b, uint32_t c)
 {
-    char ch = (char)c;
-    if (c >= 0x20 && c < 0x7F) sb_fmt(b, "'%Q'", (Str){&ch, 1});
-    else                       sb_hex(b, c);
+    char t[16];
+    if (c >= 0x20 && c < 0x7F) { t[0] = (char)c; sb_fmt(b, "'%Q'", (Str){t, 1}); }
+    else { snprintf(t, sizeof t, "0x%xu", (unsigned)c); sb_cstr(b, t); }
 }
 
 static void gen_range_test(Sb *b, const Range *r, int32_t n, uint32_t top)
