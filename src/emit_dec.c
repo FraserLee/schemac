@@ -478,7 +478,8 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
     Str   m     = dot(d, lv);
     Str   deep  = fmt(d, "$    ", str_from(ind), (Str){0});
     bool  sieve = t->map.key.n && !t->map.closed;
-    Str   at    = fmt(d, sieve ? "$v[@n]" : "$v[i]", m, m);
+    Str   i     = loop_index(d);
+    Str   at    = fmt(d, sieve ? "$v[@n]" : "$v[@]", m, sieve ? m : i);
 
     sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
     if (!sieve) check_capacity(d, t, ind);
@@ -489,8 +490,8 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
                ind, m, d->mac, m);
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s%S_byte(d, '{');\n", ind, d->fn);
-    sb_fmt(d->b, "%sfor (uint32_t i = 0; i < n; i++) {\n", ind);
-    sb_fmt(d->b, "%s    if (i) %S_byte(d, ',');\n", ind, d->fn);
+    sb_fmt(d->b, "%sfor (uint32_t %S = 0; %S < n; %S++) {\n", ind, i, i, i);
+    sb_fmt(d->b, "%s    if (%S) %S_byte(d, ',');\n", ind, i, d->fn);
     if (!t->map.key.n) {
         sb_fmt(d->b, "%s    %S.k = %S_str(d).p;\n", ind, at, d->fn);
     } else {

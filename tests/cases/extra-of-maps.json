@@ -1,0 +1,1 @@
+{"$id":"extra","type":"object","properties":{"n":{"type":"integer"}},"additionalProperties":{"type":"object","additionalProperties":{"type":"integer"}}}

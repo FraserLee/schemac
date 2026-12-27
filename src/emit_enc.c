@@ -191,15 +191,16 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
     Type *t    = ir_at(n->ir, id);
     Str   m    = dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
+    Str   i    = loop_index(n);
 
     check_count(n, t, m, ind);
     sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
-    sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sn; i++) {\n", ind, m);
-    sb_fmt(n->b, "%s    schemac__enc_next(e, i == 0);\n", ind);
-    sb_fmt(n->b, "%s    schemac__enc_cstr(e, %Sv[i].k);\n", ind, m);
+    sb_fmt(n->b, "%sfor (uint32_t %S = 0; %S < %Sn; %S++) {\n", ind, i, i, m, i);
+    sb_fmt(n->b, "%s    schemac__enc_next(e, %S == 0);\n", ind, i);
+    sb_fmt(n->b, "%s    schemac__enc_cstr(e, %Sv[%S].k);\n", ind, m, i);
     sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
     n->loops++;
-    encode_value(n, t->map.val, join(n, "$v[i].v", m, (Str){0}), deep.p);
+    encode_value(n, t->map.val, join(n, "$v[@].v", m, i), deep.p);
     n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
     sb_fmt(n->b, "%sschemac__enc_close(e, '}');\n", ind);
