@@ -55,11 +55,8 @@ SCHEMAC__API uint32_t schemac__count(struct Schemac__Dec *d);
 SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d);
 
 static inline void schemac__byte(struct Schemac__Dec *d, char c) {
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p != c) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
-#else
-    (void)c;
-#endif
+    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
     d->p++;
 }
 

@@ -25,7 +25,7 @@ static uint32_t schemac__hex4(const char *p) {
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -46,13 +46,10 @@ static char *schemac__esc_end(char *p, char *end) {
     default:
         SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
     }
-#else
-    return p + (*p == 'u' ? 5 : 1);
-#endif
 }
 
 static char *schemac__utf8_end(char *p, char *end) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + 1;
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -72,10 +69,6 @@ static char *schemac__utf8_end(char *p, char *end) {
         (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
     return p + extra + 1;
-#else
-    (void)end;
-    return p + 1;
-#endif
 }
 
 static char *schemac__str_end(char *p, char *end) {
@@ -125,13 +118,8 @@ static char *schemac__num_end(char *p, char *end) {
 }
 
 static char *schemac__lit_end(char *p, char *end, const char *lit, size_t n) {
-#if SCHEMAC_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
+    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-#else
-    (void)lit;
-    (void)end;
-#endif
     return p + n;
 }
 
@@ -237,12 +225,8 @@ SCHEMAC__API uint32_t schemac__count(struct Schemac__Dec *d) {
 //#end
 
 SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
     schemac__ws(d);
-    if (d->p != d->end) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
+    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
 }
 
 //#opt schemac__keep
@@ -390,15 +374,11 @@ SCHEMAC__API void schemac__str_into(struct Str s, char *out, size_t size) {
 
 //#opt schemac__number_head
 static inline void schemac__number_head(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return;
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__FAIL(d->p, SCHEMAC_ERR_TYPE);
-    else if (d->p[0] == '0' && d->end - d->p >= 2 &&
-             d->p[1] >= '0' && d->p[1] <= '9')
+    if (d->p[0] == '0' && d->end - d->p >= 2 && d->p[1] >= '0' && d->p[1] <= '9')
         SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
 }
 //#end
 
@@ -413,9 +393,7 @@ static uint64_t schemac__digits(struct Schemac__Dec *d) {
         over |= u > (UINT64_MAX - digit) / 10;
         u     = over ? UINT64_MAX : u * 10 + digit;
     }
-#if SCHEMAC_VALIDATE
-    if (over) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-#endif
+    if (SCHEMAC_VALIDATE && over) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
     return u;
 }
 //#end
@@ -429,11 +407,8 @@ SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d) {
 
     // The magnitude of INT64_MIN only fits in an unsigned 64-bit integer.
     uint64_t limit = (uint64_t)INT64_MAX + neg;
-#if SCHEMAC_VALIDATE
-    if (u > limit) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-#else
+    if (SCHEMAC_VALIDATE && u > limit) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
     if (u > limit) u = limit;
-#endif
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 //#end
@@ -474,10 +449,8 @@ SCHEMAC__API double schemac__f64(struct Schemac__Dec *d) {
     }
     if (d->p < d->end && *d->p == '.') {
         d->p++;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
-#endif
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (digits < SCHEMAC__MANTISSA_EXACT_DIGITS) {
                 mant = mant * 10 + (uint64_t)(*d->p - '0');
@@ -492,10 +465,8 @@ SCHEMAC__API double schemac__f64(struct Schemac__Dec *d) {
         int esign = 1;
         if (d->p < d->end && (*d->p == '+' || *d->p == '-'))
             esign = (*d->p++ == '-') ? -1 : 1;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
-#endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (e < 100000) e = e * 10 + (*d->p - '0');
@@ -524,10 +495,8 @@ SCHEMAC__API int schemac__bool(struct Schemac__Dec *d) {
         d->p += 4;
         return 1;
     }
-#if SCHEMAC_VALIDATE
-    if (d->end - d->p < 5 || memcmp(d->p, "false", 5) != 0)
+    if (SCHEMAC_VALIDATE && (d->end - d->p < 5 || memcmp(d->p, "false", 5) != 0))
         SCHEMAC__FAIL(d->p, SCHEMAC_ERR_TYPE);
-#endif
     d->p += 5;
     return 0;
 }
@@ -536,10 +505,8 @@ SCHEMAC__API int schemac__bool(struct Schemac__Dec *d) {
 //#opt schemac__null
 SCHEMAC__API void schemac__null(struct Schemac__Dec *d) {
     schemac__ws(d);
-#if SCHEMAC_VALIDATE
-    if (d->end - d->p < 4 || memcmp(d->p, "null", 4) != 0)
+    if (SCHEMAC_VALIDATE && (d->end - d->p < 4 || memcmp(d->p, "null", 4) != 0))
         SCHEMAC__FAIL(d->p, SCHEMAC_ERR_TYPE);
-#endif
     d->p += 4;
 }
 //#end
@@ -1110,9 +1077,7 @@ SCHEMAC__API struct Bytes schemac__b64(struct Str s) {
         else if (c == '+') v = 62;
         else if (c == '/') v = 63;
         else {
-#if SCHEMAC_VALIDATE
-            if (c != '=') SCHEMAC__FAIL(r, SCHEMAC_ERR_TYPE);
-#endif
+            if (SCHEMAC_VALIDATE && c != '=') SCHEMAC__FAIL(r, SCHEMAC_ERR_TYPE);
             continue;
         }
         acc = (acc << 6) | (uint32_t)v;
@@ -1231,7 +1196,6 @@ static const char *schemac__raw_quote(const char *p, const char *end) {
     return p;
 }
 
-#if SCHEMAC_VALIDATE
 // Check structure and strings only. Assume valid scalar tokens.
 static bool schemac__raw_ok(const char *p, const char *end) {
     char close[SCHEMAC_MAX_DEPTH];
@@ -1275,15 +1239,10 @@ static bool schemac__raw_ok(const char *p, const char *end) {
         p++;
     }
 }
-#endif
 
 static void schemac__raw_check(struct Raw r) {
-#if SCHEMAC_VALIDATE
-    if (!r.n || !schemac__raw_ok(r.p, r.p + r.n))
+    if (SCHEMAC_VALIDATE && (!r.n || !schemac__raw_ok(r.p, r.p + r.n)))
         SCHEMAC__ENC_FAIL("a raw span", SCHEMAC_ERR_SYNTAX);
-#else
-    (void)r;
-#endif
 }
 
 // Strip whitespace outside strings to keep each value on one line.
