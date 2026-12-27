@@ -540,20 +540,25 @@ static TypeId lower_any(L *l, Str path)
 
 static bool has_storage(const struct JsObject *o)
 {
-    return o->has.schemac_inline || o->has.schemac_inline_size;
+    return o->has.schemac_inline || o->has.schemac_inline_size ||
+           o->has.schemac_store_as;
 }
 
 static Str storage_key(const struct JsObject *o)
 {
-    return o->has.schemac_inline ? S("schemac-inline") : S("schemac-inline-size");
+    return o->has.schemac_inline        ? S("schemac-inline")
+           : o->has.schemac_inline_size ? S("schemac-inline-size")
+                                        : S("schemac-store-as");
 }
 
 static void set_storage(struct JsObject *to, const struct JsObject *from)
 {
     to->schemac_inline          = from->schemac_inline;
     to->schemac_inline_size     = from->schemac_inline_size;
+    to->schemac_store_as        = from->schemac_store_as;
     to->has.schemac_inline      = from->has.schemac_inline;
     to->has.schemac_inline_size = from->has.schemac_inline_size;
+    to->has.schemac_store_as    = from->has.schemac_store_as;
 }
 
 static struct JsSchema *object_schema(Arena *a, const struct JsObject *o)
@@ -619,6 +624,19 @@ static Type *stored_type(L *l, const Stored *s)
     return ir_at(l->ir, bare ? bare : s->id);
 }
 
+static void store_span(L *l, const Stored *s)
+{
+    Type *t = stored_type(l, s);
+    if (t->kind != T_STR) {
+        Sb m = diag_msg();
+        sb_cstr(&m, "only a string can be stored as a span");
+        keyword_die(s->node, S("schemac-store-as"), &m,
+                    t->kind == T_BYTES ? S("base64 already is one, a struct Bytes")
+                                       : (Str){0});
+    }
+    t->span = true;
+}
+
 // Report storage keywords where they would decide nothing.
 static void reject_storage(const struct JsSchema *s, const char *why, Str note)
 {
@@ -637,7 +655,7 @@ static void reject_branch_storage(const struct JsSchema *branch)
 
 // Size a value stored in place. Decoding cannot fit more than its capacity, so the
 // schema may not admit more.
-static void size_inline(L *l, const Stored *s)
+static void store_inline(L *l, const Stored *s)
 {
     const struct JsObject *o    = s->o;
     Type                  *t    = stored_type(l, s);
@@ -1634,7 +1652,7 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
     if (!m) use[m++] = use[k - 1];
     int32_t top = m - 1;
     TypeId  lay = lower(l, use[top]->schema, path, use[top]->base);
-    while (top && ir_at(l->ir, lay)->kind == T_RAW) {
+    while (top && ir_at(l->ir, lay)->kind == T_RAW && !ir_at(l->ir, lay)->raw.of) {
         top--;
         lay = lower(l, use[top]->schema, path, use[top]->base);
     }
@@ -1802,6 +1820,9 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             .default_json = (Str){(char *)so->default_.p, so->default_.n},
         };
 
+        Type *ft = ir_at(l->ir, fields[i].type);
+        if (ft->kind == T_RAW && ft->raw.of) fields[i].nullable = false; // its bytes say
+
         TypeId bare = without_null(l, fields[i].type);
         if (bare != NO_TYPE) {
             fields[i].type     = bare;
@@ -1880,7 +1901,7 @@ static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, 
         if (want == NO_TYPE) continue;
         for (int32_t v = 0; v < t->un.n; v++) {
             Variant *var = &t->un.variants[v];
-            if (var->type != want) continue;
+            if (ir_shape(l->ir, var->type) != ir_shape(l->ir, want)) continue;
             // Several mapping keys may name one branch.
             Str *vals = New(l->a, Str, var->n_disc + 1);
             for (int32_t k = 0; k < var->n_disc; k++) vals[k] = var->disc_values[k];
@@ -2236,6 +2257,24 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
     return false;
 }
 
+// Keep a value's bytes in place of what the rest of its schema decodes to.
+static TypeId lower_raw(L *l, struct JsSchema *node, TypeId *slot, Str path, Str base)
+{
+    TypeId id = ir_add(l->ir, T_RAW);
+    *slot     = id;
+    Type *t   = ir_at(l->ir, id);
+    t->path   = path;
+    t->uses   = !l->checking;
+    t->doc    = doc_of(node);
+
+    struct JsSchema *decoded = object_schema(l->a, node->object);
+    set_storage(decoded->object, &empty);
+    TypeId of = lower_checked(l, decoded, path, base);
+    // References that only lead back here say nothing of the bytes.
+    if (ir_shape(l->ir, of) != id) ir_at(l->ir, id)->raw.of = of;
+    return id;
+}
+
 // Storage keywords beside a reference speak for that use alone, so lower a copy of
 // what it names with them in place of the target's own.
 static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
@@ -2252,6 +2291,15 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         sb_cstr(&m, "false, though schemac-inline-size implies it");
         keyword_die(node, S("schemac-inline"), &m, (Str){0});
     }
+
+    bool in_place = use->schemac_inline || use->has.schemac_inline_size;
+    if (in_place && use->has.schemac_store_as) {
+        Sb m = diag_msg();
+        sb_cstr(&m, "a value stored inline is not stored any other way");
+        keyword_die(node, S("schemac-store-as"), &m, (Str){0});
+    }
+    if (use->has.schemac_store_as && use->schemac_store_as == JS_OBJECT_SCHEMAC_STORE_AS_RAW)
+        return lower_raw(l, node, slot, path, base);
 
     enum { MAX_HOPS = 64 };
     struct JsSchema *shape = node, *target, **rest = New(l->a, struct JsSchema *, MAX_HOPS);
@@ -2286,7 +2334,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
 
     TypeId id = lower_type(l, shape, path, base);
     *slot     = id;
-    if (use->schemac_inline || use->has.schemac_inline_size) store(l, id, shape->object, node);
+    if (in_place || use->has.schemac_store_as) store(l, id, shape->object, node);
     return id;
 }
 
@@ -2324,6 +2372,14 @@ static Str def_cname(Arena *a, Str prefix, Str name)
     return str_cat(a, prefix, bare);
 }
 
+// The type a definition names. One stored raw where it is used still names what its
+// bytes decode as, so that they can be decoded later.
+static TypeId defined(Ir *ir, TypeId id)
+{
+    TypeId shape = ir_shape(ir, id);
+    return ir_at(ir, shape)->kind >= T_ENUM ? shape : id;
+}
+
 void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
 {
     Arena *a = ir->a;
@@ -2343,7 +2399,7 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         for (uint32_t i = 0; i < defs->n; i++) {
             Str   name = str_of(defs->v[i].k);
             Str   path = str_cat(a, pass ? S("#/definitions/") : S("#/$defs/"), name);
-            TypeId id  = lower(&l, defs->v[i].v, path, base);
+            TypeId id  = defined(ir, lower(&l, defs->v[i].v, path, base));
             Type  *t   = ir_at(ir, id);
             t->is_def  = true;
 
@@ -2363,7 +2419,7 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         }
     }
 
-    TypeId id = lower(&l, root, S("#"), base);
+    TypeId id = defined(ir, lower(&l, root, S("#"), base));
     Type  *t  = ir_at(ir, id);
     if (t->kind != T_RAW || o->type.kind) {
         t->is_def = true;
@@ -2374,7 +2430,8 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         }
     }
 
-    for (const Stored *s = l.stored; s; s = s->prev) size_inline(&l, s);
+    for (const Stored *s = l.stored; s; s = s->prev)
+        (s->o->has.schemac_store_as ? store_span : store_inline)(&l, s);
 
     ir_mark_cycles(ir);
     ir_assign_names(ir);
