@@ -2800,8 +2800,8 @@ struct Schemac__Dec {
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Preserve input while nonzero.
-    uint32_t keep_depth;
+    uint32_t keep_depth; // preserve input while nonzero
+    uint32_t nuls;       // \u0000 kept in the last string
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -2843,6 +2843,7 @@ static inline bool schemac__spells(const char *p, const char *name, size_t n) {
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
+    int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
@@ -2887,7 +2888,7 @@ static inline void *schemac__mcp20250618_alloc(
     if (n && want / n != size) SCHEMAC__MCP20250618_FAIL(a->beg, MCP20250618_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (want + pad > (size_t)(a->end - a->beg)) {
+    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
         if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__MCP20250618_FAIL(a->beg, MCP20250618_ERR_SPACE);
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
@@ -2941,7 +2942,7 @@ static inline void schemac__mcp20250618_keep_end(struct Schemac__Dec *d) {
 
 struct Schemac__Mcp20250618ValStr {
     const char   *p, *end;
-    unsigned char buf[6]; // one code point or the literal escape \u0000
+    unsigned char buf[4]; // one code point
     uint32_t      n, at;
 };
 
@@ -3330,7 +3331,9 @@ static struct Schemac__Count *schemac__mcp20250618_container(
         tmp.p = (char *)memcpy(SCHEMAC__MCP20250618_NEW(d->perm, char, n), start, n);
         tmp.end        = tmp.p + n;
         tmp.keep_depth = 0;
-        return schemac__mcp20250618_str(&tmp);
+        struct Str s = schemac__mcp20250618_str(&tmp);
+        d->nuls = tmp.nuls;
+        return s;
     }
     schemac__mcp20250618_byte(d, '"');
 
@@ -3404,9 +3407,10 @@ static inline void schemac__mcp20250618_number_head(struct Schemac__Dec *d) {
         SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_SYNTAX);
 }
 
-// The magnitude of the integer a number's text stands for, or an error code.
+// The magnitude of the integer that a number's text, times 10^shift, stands for, modulo
+// mod unless 0. Returns an error code for a fraction, or past 64 bits, saturated.
 static int schemac__mcp20250618_whole(
-    const char *p, const char *end, uint64_t *mag
+    const char *p, const char *end, int shift, uint64_t mod, uint64_t *mag
 ) {
     const char *dot = p, *e;
     while (dot < end && *dot >= '0' && *dot <= '9') dot++;
@@ -3414,7 +3418,7 @@ static int schemac__mcp20250618_whole(
     int64_t exp = 0;
     for (const char *q = e; q < end; q++)
         if (*q >= '0' && *q <= '9' && exp < INT64_C(1) << 40) exp = exp * 10 + (*q - '0');
-    int64_t places = dot - p + (end - e > 1 && e[1] == '-' ? -exp : exp);
+    int64_t places = dot - p + shift + (end - e > 1 && e[1] == '-' ? -exp : exp);
     bool    over   = false;
     *mag = 0;
     for (int zeros = 64; p < e || (places > 0 && zeros--); places--) {
@@ -3424,6 +3428,7 @@ static int schemac__mcp20250618_whole(
         if (places <= 0) continue;
         over |= *mag > (UINT64_MAX - digit) / 10;
         *mag  = over ? UINT64_MAX : *mag * 10 + digit;
+        if (mod) *mag %= mod;
     }
     return over ? MCP20250618_ERR_RANGE : 0;
 }
@@ -3442,7 +3447,7 @@ static uint64_t schemac__mcp20250618_integer(
     for (; p < d->end && *p >= '0' && *p <= '9'; p++) u = u * 10 + (uint64_t)(*p - '0');
     if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
         p   = schemac__mcp20250618_num_end(d->p, d->end);
-        err = schemac__mcp20250618_whole(d->p, p, &u);
+        err = schemac__mcp20250618_whole(d->p, p, 0, 0, &u);
     }
     uint64_t limit = neg ? below : above;
     if (u > limit && err != MCP20250618_ERR_TYPE) err = MCP20250618_ERR_RANGE, u = limit;
@@ -3464,9 +3469,10 @@ static const double schemac__mcp20250618_pow10_exact[] = {
 };
 
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding.
-[[maybe_unused]] static double schemac__mcp20250618_f64(
-    struct Schemac__Dec *d
+// Other values may differ by a few ulp due to repeated rounding. A number must fit
+// a double, or a float for 32 bits, but is not rounded to one. 0 admits infinities.
+[[maybe_unused]] static double schemac__mcp20250618_real(
+    struct Schemac__Dec *d, int bits
 ) {
     enum { SCHEMAC__MCP20250618_POW10_EXACT_MAX = 22, SCHEMAC__MCP20250618_MANTISSA_EXACT_DIGITS = 19 };
 
@@ -3524,6 +3530,8 @@ static const double schemac__mcp20250618_pow10_exact[] = {
         v = step > 0 ? v * schemac__mcp20250618_pow10_exact[step] : v / schemac__mcp20250618_pow10_exact[-step];
         exp -= step;
     }
+    double max = bits == 32 ? 0x1.fffffefffffffp127 : DBL_MAX; // rounds to FLT_MAX
+    if (SCHEMAC_VALIDATE && bits && v > max) SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_RANGE);
     return neg ? -v : v;
 }
 
@@ -3785,6 +3793,11 @@ static const char *schemac__mcp20250618_span_value(
     uint32_t       acc   = 0;
     int            bits  = 0;
 
+    // Padding may be left out, but where there is any it completes a group of four.
+    if (s.n && s.n % 4 == 0)
+        for (int i = 0; i < 2 && s.p[s.n - 1] == '='; i++) s.n--;
+    if (SCHEMAC_VALIDATE && s.n % 4 == 1) SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_TYPE);
+
     for (const char *r = s.p; r < s.p + s.n; r++) {
         char c = *r;
         int  v;
@@ -3794,7 +3807,7 @@ static const char *schemac__mcp20250618_span_value(
         else if (c == '+') v = 62;
         else if (c == '/') v = 63;
         else {
-            if (SCHEMAC_VALIDATE && c != '=') SCHEMAC__MCP20250618_FAIL(r, MCP20250618_ERR_TYPE);
+            if (SCHEMAC_VALIDATE) SCHEMAC__MCP20250618_FAIL(r, MCP20250618_ERR_TYPE);
             continue;
         }
         acc = (acc << 6) | (uint32_t)v;
@@ -3823,17 +3836,18 @@ static const char *schemac__mcp20250618_span_value(
     schemac__mcp20250618_enc_u64(e, v < 0 ? -(uint64_t)v : (uint64_t)v);
 }
 
-// The shortest of 15, 16 or 17 significant digits that reads back exactly.
-[[maybe_unused]] static void schemac__mcp20250618_enc_f64(
-    struct Schemac__Enc *e, double v
+// The shortest text that reads back as the same double, or float for 32 bits.
+[[maybe_unused]] static void schemac__mcp20250618_enc_real(
+    struct Schemac__Enc *e, double v, int bits
 ) {
     if (!(v >= -DBL_MAX && v <= DBL_MAX))
         SCHEMAC__MCP20250618_ENC_FAIL("an infinity or a NaN", MCP20250618_ERR_RANGE);
     char buf[32];
     int  n = 0;
-    for (int digits = 15; digits <= 17; digits++) {
+    for (int digits = bits == 32 ? 6 : 15; digits <= 17; digits++) {
         n = snprintf(buf, sizeof buf, "%.*g", digits, v);
-        if (strtod(buf, NULL) == v) break;
+        double back = strtod(buf, NULL);
+        if (bits == 32 ? (float)back == (float)v : back == v) break;
     }
     // JSON requires a decimal point even in locales that use a comma.
     for (int i = 0; i < n; i++) if (buf[i] == ',') buf[i] = '.';
@@ -4027,14 +4041,6 @@ static const char *schemac__mcp20250618_raw_copy(
     }
 
     uint32_t cp = schemac__mcp20250618_hex4(s->p);
-    // Match the decoder by preserving all six bytes of \u0000.
-    if (cp == 0) {
-        memcpy(s->buf, s->p - 2, 6);
-        s->p += 4;
-        s->n  = 6;
-        s->at = 1;
-        return s->buf[0];
-    }
     s->p += 4;
     if (cp >= 0xD800 && cp <= 0xDBFF) {
         cp = 0x10000 + ((cp - 0xD800) << 10) +
@@ -4050,9 +4056,15 @@ static const char *schemac__mcp20250618_raw_copy(
     const char *p, const char *end, const char *lit, uint32_t n
 ) {
     struct Schemac__Mcp20250618ValStr s = schemac__mcp20250618_val_bytes(p, end);
-    for (uint32_t i = 0; i < n; i++)
-        if (schemac__mcp20250618_val_next(&s) != (int32_t)(unsigned char)lit[i])
+    for (uint32_t i = 0; i < n; i++) {
+        int32_t c = schemac__mcp20250618_val_next(&s);
+        if (c == 0) { // spelled \u0000 in lit
+            if (n - i < 6 || memcmp(lit + i, "\\u0000", 6) != 0) return false;
+            i += 5;
+        } else if (c != (int32_t)(unsigned char)lit[i]) {
             return false;
+        }
+    }
     return schemac__mcp20250618_val_next(&s) < 0;
 }
 
@@ -4066,7 +4078,7 @@ void schemac_mcp20250618_fail_hook(const char *at, enum Mcp20250618Err err) {
 void schemac_mcp20250618_enc_fail_hook(
     const char *what, enum Mcp20250618Err err
 ) {
-    const char *why = "nothing set";
+    const char *why = err == MCP20250618_ERR_DEPTH ? "nested too deep" : "nothing set";
     if (err == MCP20250618_ERR_SYNTAX)    why = "not well-formed JSON";
     if (err == MCP20250618_ERR_RANGE)     why = "JSON cannot spell it";
     if (err == MCP20250618_ERR_DUPLICATE) why = "would be written twice";
@@ -4109,7 +4121,7 @@ static void schemac__mcp20250618_dec_Annotations(
             }
             if (memcmp(k.p, "priority", 8) != 0) goto unknown;
             SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->priority = schemac__mcp20250618_f64(d);
+            out->priority = schemac__mcp20250618_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->priority < 0 || out->priority > 1))
                 SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_RANGE);
             out->has.priority = true;
@@ -4966,7 +4978,7 @@ static void schemac__mcp20250618_dec_ProgressNotification_Params(
         case 8:
             if (memcmp(k.p, "progress", 8) != 0) goto unknown;
             SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->progress = schemac__mcp20250618_f64(d);
+            out->progress = schemac__mcp20250618_real(d, 64);
             break;
         case 13:
             if (memcmp(k.p, "progressToken", 13) != 0) goto unknown;
@@ -4976,7 +4988,7 @@ static void schemac__mcp20250618_dec_ProgressNotification_Params(
         case 5:
             if (memcmp(k.p, "total", 5) != 0) goto unknown;
             SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->total = schemac__mcp20250618_f64(d);
+            out->total = schemac__mcp20250618_real(d, 64);
             out->has.total = true;
             break;
         default:
@@ -6429,7 +6441,7 @@ static void schemac__mcp20250618_dec_ModelPreferences(
         case 12:
             if (memcmp(k.p, "costPriority", 12) != 0) goto unknown;
             SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->costPriority = schemac__mcp20250618_f64(d);
+            out->costPriority = schemac__mcp20250618_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->costPriority < 0 || out->costPriority > 1))
                 SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_RANGE);
             out->has.costPriority = true;
@@ -6454,7 +6466,7 @@ static void schemac__mcp20250618_dec_ModelPreferences(
         case 20:
             if (memcmp(k.p, "intelligencePriority", 20) != 0) goto unknown;
             SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->intelligencePriority = schemac__mcp20250618_f64(d);
+            out->intelligencePriority = schemac__mcp20250618_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->intelligencePriority < 0 || out->intelligencePriority > 1))
                 SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_RANGE);
             out->has.intelligencePriority = true;
@@ -6462,7 +6474,7 @@ static void schemac__mcp20250618_dec_ModelPreferences(
         case 13:
             if (memcmp(k.p, "speedPriority", 13) != 0) goto unknown;
             SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->speedPriority = schemac__mcp20250618_f64(d);
+            out->speedPriority = schemac__mcp20250618_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->speedPriority < 0 || out->speedPriority > 1))
                 SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_RANGE);
             out->has.speedPriority = true;
@@ -6559,7 +6571,7 @@ static void schemac__mcp20250618_dec_CreateMessageRequest_Params(
         case 11:
             if (memcmp(k.p, "temperature", 11) != 0) goto unknown;
             SCHEMAC__MCP20250618_ONCE(seen, 0, 7, k.p);
-            out->temperature = schemac__mcp20250618_f64(d);
+            out->temperature = schemac__mcp20250618_real(d, 64);
             out->has.temperature = true;
             break;
         default:
@@ -6688,13 +6700,13 @@ static void schemac__mcp20250618_dec_NumberSchema(
             if (k.p[1] == 'a') {
                 if (memcmp(k.p, "maximum", 7) != 0) goto unknown;
                 SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-                out->maximum = schemac__mcp20250618_f64(d);
+                out->maximum = schemac__mcp20250618_real(d, 64);
                 out->has.maximum = true;
                 break;
             }
             if (memcmp(k.p, "minimum", 7) != 0) goto unknown;
             SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->minimum = schemac__mcp20250618_f64(d);
+            out->minimum = schemac__mcp20250618_real(d, 64);
             out->has.minimum = true;
             break;
         case 5:
@@ -9748,7 +9760,7 @@ static void schemac__mcp20250618_enc_Annotations(
     }
     if (v->has.priority) {
         schemac__enc_key(e, first, "\"priority\"", 10);
-        schemac__mcp20250618_enc_f64(e, v->priority);
+        schemac__mcp20250618_enc_real(e, v->priority, 64);
     }
     schemac__enc_close(e, '}');
 }
@@ -10232,12 +10244,12 @@ static void schemac__mcp20250618_enc_ProgressNotification_Params(
         schemac__enc_cstr(e, v->message);
     }
     schemac__enc_key(e, first, "\"progress\"", 10);
-    schemac__mcp20250618_enc_f64(e, v->progress);
+    schemac__mcp20250618_enc_real(e, v->progress, 64);
     schemac__enc_key(e, 0, "\"progressToken\"", 15);
     schemac__mcp20250618_enc_ProgressToken(e, &v->progressToken);
     if (v->has.total) {
         schemac__enc_key(e, 0, "\"total\"", 7);
-        schemac__mcp20250618_enc_f64(e, v->total);
+        schemac__mcp20250618_enc_real(e, v->total, 64);
     }
     schemac__enc_close(e, '}');
 }
@@ -10946,7 +10958,7 @@ static void schemac__mcp20250618_enc_ModelPreferences(
     if (v->has.costPriority) {
         schemac__enc_key(e, 1, "\"costPriority\"", 14);
         first = 0;
-        schemac__mcp20250618_enc_f64(e, v->costPriority);
+        schemac__mcp20250618_enc_real(e, v->costPriority, 64);
     }
     if (v->hints.v) {
         schemac__enc_key(e, first, "\"hints\"", 7);
@@ -10961,11 +10973,11 @@ static void schemac__mcp20250618_enc_ModelPreferences(
     if (v->has.intelligencePriority) {
         schemac__enc_key(e, first, "\"intelligencePriority\"", 22);
         first = 0;
-        schemac__mcp20250618_enc_f64(e, v->intelligencePriority);
+        schemac__mcp20250618_enc_real(e, v->intelligencePriority, 64);
     }
     if (v->has.speedPriority) {
         schemac__enc_key(e, first, "\"speedPriority\"", 15);
-        schemac__mcp20250618_enc_f64(e, v->speedPriority);
+        schemac__mcp20250618_enc_real(e, v->speedPriority, 64);
     }
     schemac__enc_close(e, '}');
 }
@@ -11024,7 +11036,7 @@ static void schemac__mcp20250618_enc_CreateMessageRequest_Params(
     }
     if (v->has.temperature) {
         schemac__enc_key(e, 0, "\"temperature\"", 13);
-        schemac__mcp20250618_enc_f64(e, v->temperature);
+        schemac__mcp20250618_enc_real(e, v->temperature, 64);
     }
     schemac__enc_close(e, '}');
 }
@@ -11099,12 +11111,12 @@ static void schemac__mcp20250618_enc_NumberSchema(
     if (v->has.maximum) {
         schemac__enc_key(e, first, "\"maximum\"", 9);
         first = 0;
-        schemac__mcp20250618_enc_f64(e, v->maximum);
+        schemac__mcp20250618_enc_real(e, v->maximum, 64);
     }
     if (v->has.minimum) {
         schemac__enc_key(e, first, "\"minimum\"", 9);
         first = 0;
-        schemac__mcp20250618_enc_f64(e, v->minimum);
+        schemac__mcp20250618_enc_real(e, v->minimum, 64);
     }
     if (v->title) {
         schemac__enc_key(e, first, "\"title\"", 7);

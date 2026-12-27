@@ -179,8 +179,8 @@ struct Schemac__Dec {
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Preserve input while nonzero.
-    uint32_t keep_depth;
+    uint32_t keep_depth; // preserve input while nonzero
+    uint32_t nuls;       // \u0000 kept in the last string
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -222,6 +222,7 @@ static inline bool schemac__spells(const char *p, const char *name, size_t n) {
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
+    int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
@@ -266,7 +267,7 @@ static inline void *schemac__recursive_alloc(
     if (n && want / n != size) SCHEMAC__RECURSIVE_FAIL(a->beg, RECURSIVE_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (want + pad > (size_t)(a->end - a->beg)) {
+    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
         if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__RECURSIVE_FAIL(a->beg, RECURSIVE_ERR_SPACE);
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
@@ -805,7 +806,7 @@ void schemac_recursive_fail_hook(const char *at, enum Err err) {
 }
 
 void schemac_recursive_enc_fail_hook(const char *what, enum Err err) {
-    const char *why = "nothing set";
+    const char *why = err == RECURSIVE_ERR_DEPTH ? "nested too deep" : "nothing set";
     if (err == RECURSIVE_ERR_SYNTAX)    why = "not well-formed JSON";
     if (err == RECURSIVE_ERR_DUPLICATE) why = "would be written twice";
     fprintf(stderr, "recursive: cannot encode %s: %s\n", what, why);
@@ -817,6 +818,7 @@ static void schemac__recursive_dec_Recursive(
     struct Schemac__Dec *d, struct Recursive *out
 ) {
     memset(out, 0, sizeof *out);
+    schemac__recursive_count(d); // no deeper than SCHEMAC_MAX_DEPTH
     uint64_t seen[1] = {0};
     for (struct Str k = schemac__recursive_first_key(d); k.p; k = schemac__recursive_next_key(d)) {
         switch (k.n) {
@@ -866,6 +868,8 @@ void decode_Recursive(char *buf,
 static void schemac__recursive_enc_Recursive(
     struct Schemac__Enc *e, const struct Recursive *v
 ) {
+    if (++e->nest > SCHEMAC_MAX_DEPTH)
+        SCHEMAC__RECURSIVE_ENC_FAIL("Recursive", RECURSIVE_ERR_DEPTH);
     schemac__enc_open(e, '{');
     if (!v->name)
         SCHEMAC__RECURSIVE_ENC_FAIL("Recursive.name", RECURSIVE_ERR_MISSING);
@@ -881,6 +885,7 @@ static void schemac__recursive_enc_Recursive(
         schemac__enc_close(e, ']');
     }
     schemac__enc_close(e, '}');
+    e->nest--;
 }
 
 size_t encode_Recursive(const struct Recursive *v, char *out, size_t cap) {

@@ -240,8 +240,8 @@ struct Schemac__Dec {
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Preserve input while nonzero.
-    uint32_t keep_depth;
+    uint32_t keep_depth; // preserve input while nonzero
+    uint32_t nuls;       // \u0000 kept in the last string
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -283,6 +283,7 @@ static inline bool schemac__spells(const char *p, const char *name, size_t n) {
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
+    int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
@@ -327,7 +328,7 @@ static inline void *schemac__tagged_alloc(
     if (n && want / n != size) SCHEMAC__TAGGED_FAIL(a->beg, TAGGED_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (want + pad > (size_t)(a->end - a->beg)) {
+    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
         if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__TAGGED_FAIL(a->beg, TAGGED_ERR_SPACE);
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
@@ -811,9 +812,10 @@ static inline void schemac__tagged_number_head(struct Schemac__Dec *d) {
         SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
 }
 
-// The magnitude of the integer a number's text stands for, or an error code.
+// The magnitude of the integer that a number's text, times 10^shift, stands for, modulo
+// mod unless 0. Returns an error code for a fraction, or past 64 bits, saturated.
 static int schemac__tagged_whole(
-    const char *p, const char *end, uint64_t *mag
+    const char *p, const char *end, int shift, uint64_t mod, uint64_t *mag
 ) {
     const char *dot = p, *e;
     while (dot < end && *dot >= '0' && *dot <= '9') dot++;
@@ -821,7 +823,7 @@ static int schemac__tagged_whole(
     int64_t exp = 0;
     for (const char *q = e; q < end; q++)
         if (*q >= '0' && *q <= '9' && exp < INT64_C(1) << 40) exp = exp * 10 + (*q - '0');
-    int64_t places = dot - p + (end - e > 1 && e[1] == '-' ? -exp : exp);
+    int64_t places = dot - p + shift + (end - e > 1 && e[1] == '-' ? -exp : exp);
     bool    over   = false;
     *mag = 0;
     for (int zeros = 64; p < e || (places > 0 && zeros--); places--) {
@@ -831,6 +833,7 @@ static int schemac__tagged_whole(
         if (places <= 0) continue;
         over |= *mag > (UINT64_MAX - digit) / 10;
         *mag  = over ? UINT64_MAX : *mag * 10 + digit;
+        if (mod) *mag %= mod;
     }
     return over ? TAGGED_ERR_RANGE : 0;
 }
@@ -849,7 +852,7 @@ static uint64_t schemac__tagged_integer(
     for (; p < d->end && *p >= '0' && *p <= '9'; p++) u = u * 10 + (uint64_t)(*p - '0');
     if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
         p   = schemac__tagged_num_end(d->p, d->end);
-        err = schemac__tagged_whole(d->p, p, &u);
+        err = schemac__tagged_whole(d->p, p, 0, 0, &u);
     }
     uint64_t limit = neg ? below : above;
     if (u > limit && err != TAGGED_ERR_TYPE) err = TAGGED_ERR_RANGE, u = limit;
@@ -988,7 +991,7 @@ void schemac_tagged_fail_hook(const char *at, enum Err err) {
 }
 
 void schemac_tagged_enc_fail_hook(const char *what, enum Err err) {
-    const char *why = "nothing set";
+    const char *why = err == TAGGED_ERR_DEPTH ? "nested too deep" : "nothing set";
     if (err == TAGGED_ERR_SYNTAX)    why = "not well-formed JSON";
     if (err == TAGGED_ERR_RANGE)     why = "JSON cannot spell it";
     if (err == TAGGED_ERR_DUPLICATE) why = "would be written twice";

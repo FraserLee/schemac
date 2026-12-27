@@ -181,8 +181,8 @@ struct Schemac__Dec {
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Preserve input while nonzero.
-    uint32_t keep_depth;
+    uint32_t keep_depth; // preserve input while nonzero
+    uint32_t nuls;       // \u0000 kept in the last string
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -224,6 +224,7 @@ static inline bool schemac__spells(const char *p, const char *name, size_t n) {
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
+    int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
@@ -268,7 +269,7 @@ static inline void *schemac__open_alloc(
     if (n && want / n != size) SCHEMAC__OPEN_FAIL(a->beg, OPEN_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (want + pad > (size_t)(a->end - a->beg)) {
+    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
         if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__OPEN_FAIL(a->beg, OPEN_ERR_SPACE);
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
@@ -322,7 +323,7 @@ static inline void schemac__open_keep_end(struct Schemac__Dec *d) {
 
 struct Schemac__OpenValStr {
     const char   *p, *end;
-    unsigned char buf[6]; // one code point or the literal escape \u0000
+    unsigned char buf[4]; // one code point
     uint32_t      n, at;
 };
 
@@ -697,7 +698,9 @@ static struct Schemac__Count *schemac__open_container(struct Schemac__Dec *d) {
         tmp.p = (char *)memcpy(SCHEMAC__OPEN_NEW(d->perm, char, n), start, n);
         tmp.end        = tmp.p + n;
         tmp.keep_depth = 0;
-        return schemac__open_str(&tmp);
+        struct Str s = schemac__open_str(&tmp);
+        d->nuls = tmp.nuls;
+        return s;
     }
     schemac__open_byte(d, '"');
 
@@ -1013,14 +1016,6 @@ static const char *schemac__open_raw_copy(
     }
 
     uint32_t cp = schemac__open_hex4(s->p);
-    // Match the decoder by preserving all six bytes of \u0000.
-    if (cp == 0) {
-        memcpy(s->buf, s->p - 2, 6);
-        s->p += 4;
-        s->n  = 6;
-        s->at = 1;
-        return s->buf[0];
-    }
     s->p += 4;
     if (cp >= 0xD800 && cp <= 0xDBFF) {
         cp = 0x10000 + ((cp - 0xD800) << 10) +
@@ -1036,9 +1031,15 @@ static const char *schemac__open_raw_copy(
     const char *p, const char *end, const char *lit, uint32_t n
 ) {
     struct Schemac__OpenValStr s = schemac__open_val_bytes(p, end);
-    for (uint32_t i = 0; i < n; i++)
-        if (schemac__open_val_next(&s) != (int32_t)(unsigned char)lit[i])
+    for (uint32_t i = 0; i < n; i++) {
+        int32_t c = schemac__open_val_next(&s);
+        if (c == 0) { // spelled \u0000 in lit
+            if (n - i < 6 || memcmp(lit + i, "\\u0000", 6) != 0) return false;
+            i += 5;
+        } else if (c != (int32_t)(unsigned char)lit[i]) {
             return false;
+        }
+    }
     return schemac__open_val_next(&s) < 0;
 }
 
@@ -1050,7 +1051,7 @@ void schemac_open_fail_hook(const char *at, enum Err err) {
 }
 
 void schemac_open_enc_fail_hook(const char *what, enum Err err) {
-    const char *why = "nothing set";
+    const char *why = err == OPEN_ERR_DEPTH ? "nested too deep" : "nothing set";
     if (err == OPEN_ERR_SYNTAX)    why = "not well-formed JSON";
     if (err == OPEN_ERR_DUPLICATE) why = "would be written twice";
     fprintf(stderr, "open: cannot encode %s: %s\n", what, why);

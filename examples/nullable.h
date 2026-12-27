@@ -184,8 +184,8 @@ struct Schemac__Dec {
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Preserve input while nonzero.
-    uint32_t keep_depth;
+    uint32_t keep_depth; // preserve input while nonzero
+    uint32_t nuls;       // \u0000 kept in the last string
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -227,6 +227,7 @@ static inline bool schemac__spells(const char *p, const char *name, size_t n) {
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
+    int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
@@ -271,7 +272,7 @@ static inline void *schemac__nullable_alloc(
     if (n && want / n != size) SCHEMAC__NULLABLE_FAIL(a->beg, NULLABLE_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (want + pad > (size_t)(a->end - a->beg)) {
+    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
         if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__NULLABLE_FAIL(a->beg, NULLABLE_ERR_SPACE);
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
@@ -750,8 +751,11 @@ static const double schemac__nullable_pow10_exact[] = {
 };
 
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding.
-[[maybe_unused]] static double schemac__nullable_f64(struct Schemac__Dec *d) {
+// Other values may differ by a few ulp due to repeated rounding. A number must fit
+// a double, or a float for 32 bits, but is not rounded to one. 0 admits infinities.
+[[maybe_unused]] static double schemac__nullable_real(
+    struct Schemac__Dec *d, int bits
+) {
     enum { SCHEMAC__NULLABLE_POW10_EXACT_MAX = 22, SCHEMAC__NULLABLE_MANTISSA_EXACT_DIGITS = 19 };
 
     schemac__ws(d);
@@ -808,6 +812,8 @@ static const double schemac__nullable_pow10_exact[] = {
         v = step > 0 ? v * schemac__nullable_pow10_exact[step] : v / schemac__nullable_pow10_exact[-step];
         exp -= step;
     }
+    double max = bits == 32 ? 0x1.fffffefffffffp127 : DBL_MAX; // rounds to FLT_MAX
+    if (SCHEMAC_VALIDATE && bits && v > max) SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_RANGE);
     return neg ? -v : v;
 }
 
@@ -879,17 +885,18 @@ static const double schemac__nullable_pow10_exact[] = {
     return none;
 }
 
-// The shortest of 15, 16 or 17 significant digits that reads back exactly.
-[[maybe_unused]] static void schemac__nullable_enc_f64(
-    struct Schemac__Enc *e, double v
+// The shortest text that reads back as the same double, or float for 32 bits.
+[[maybe_unused]] static void schemac__nullable_enc_real(
+    struct Schemac__Enc *e, double v, int bits
 ) {
     if (!(v >= -DBL_MAX && v <= DBL_MAX))
         SCHEMAC__NULLABLE_ENC_FAIL("an infinity or a NaN", NULLABLE_ERR_RANGE);
     char buf[32];
     int  n = 0;
-    for (int digits = 15; digits <= 17; digits++) {
+    for (int digits = bits == 32 ? 6 : 15; digits <= 17; digits++) {
         n = snprintf(buf, sizeof buf, "%.*g", digits, v);
-        if (strtod(buf, NULL) == v) break;
+        double back = strtod(buf, NULL);
+        if (bits == 32 ? (float)back == (float)v : back == v) break;
     }
     // JSON requires a decimal point even in locales that use a comma.
     for (int i = 0; i < n; i++) if (buf[i] == ',') buf[i] = '.';
@@ -904,7 +911,7 @@ void schemac_nullable_fail_hook(const char *at, enum Err err) {
 }
 
 void schemac_nullable_enc_fail_hook(const char *what, enum Err err) {
-    const char *why = "nothing set";
+    const char *why = err == NULLABLE_ERR_DEPTH ? "nested too deep" : "nothing set";
     if (err == NULLABLE_ERR_SYNTAX)    why = "not well-formed JSON";
     if (err == NULLABLE_ERR_RANGE)     why = "JSON cannot spell it";
     if (err == NULLABLE_ERR_DUPLICATE) why = "would be written twice";
@@ -928,18 +935,16 @@ static void schemac__nullable_dec_Nullable(
         case 7:
             if (!schemac__spells(k.p, "celsius", 7)) goto unknown;
             SCHEMAC__NULLABLE_ONCE(seen, 0, 1, k.p);
-            if (schemac__nullable_is_null(d)) {
-                out->is_null.celsius = true;
-            } else {
-                out->celsius = schemac__nullable_f64(d);
+            out->is_null.celsius = schemac__nullable_is_null(d);
+            if (!out->is_null.celsius) {
+                out->celsius = schemac__nullable_real(d, 64);
             }
             break;
         case 4:
             if (!schemac__spells(k.p, "note", 4)) goto unknown;
             SCHEMAC__NULLABLE_ONCE(seen, 0, 2, k.p);
-            if (schemac__nullable_is_null(d)) {
-                out->is_null.note = true;
-            } else {
+            out->is_null.note = schemac__nullable_is_null(d);
+            if (!out->is_null.note) {
                 out->note = schemac__nullable_str(d).p;
             }
             break;
@@ -976,7 +981,7 @@ static void schemac__nullable_enc_Nullable(
     if (v->is_null.celsius) {
         schemac__put(e, "null", 4);
     } else {
-        schemac__nullable_enc_f64(e, v->celsius);
+        schemac__nullable_enc_real(e, v->celsius, 64);
     }
     if (v->note || v->is_null.note) {
         schemac__enc_key(e, 0, "\"note\"", 6);

@@ -192,8 +192,8 @@ struct Schemac__Dec {
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Preserve input while nonzero.
-    uint32_t keep_depth;
+    uint32_t keep_depth; // preserve input while nonzero
+    uint32_t nuls;       // \u0000 kept in the last string
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -235,6 +235,7 @@ static inline bool schemac__spells(const char *p, const char *name, size_t n) {
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
+    int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
@@ -279,7 +280,7 @@ static inline void *schemac__task_alloc(
     if (n && want / n != size) SCHEMAC__TASK_FAIL(a->beg, TASK_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (want + pad > (size_t)(a->end - a->beg)) {
+    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
         if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__TASK_FAIL(a->beg, TASK_ERR_SPACE);
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
@@ -803,7 +804,7 @@ void schemac_task_fail_hook(const char *at, enum Err err) {
 }
 
 void schemac_task_enc_fail_hook(const char *what, enum Err err) {
-    const char *why = "nothing set";
+    const char *why = err == TASK_ERR_DEPTH ? "nested too deep" : "nothing set";
     if (err == TASK_ERR_SYNTAX)    why = "not well-formed JSON";
     if (err == TASK_ERR_DUPLICATE) why = "would be written twice";
     fprintf(stderr, "task: cannot encode %s: %s\n", what, why);

@@ -228,8 +228,8 @@ struct Schemac__Dec {
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Preserve input while nonzero.
-    uint32_t keep_depth;
+    uint32_t keep_depth; // preserve input while nonzero
+    uint32_t nuls;       // \u0000 kept in the last string
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -271,6 +271,7 @@ static inline bool schemac__spells(const char *p, const char *name, size_t n) {
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
+    int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
@@ -315,7 +316,7 @@ static inline void *schemac__shape_alloc(
     if (n && want / n != size) SCHEMAC__SHAPE_FAIL(a->beg, SHAPE_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (want + pad > (size_t)(a->end - a->beg)) {
+    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
         if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__SHAPE_FAIL(a->beg, SHAPE_ERR_SPACE);
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
@@ -803,8 +804,11 @@ static const double schemac__shape_pow10_exact[] = {
 };
 
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding.
-[[maybe_unused]] static double schemac__shape_f64(struct Schemac__Dec *d) {
+// Other values may differ by a few ulp due to repeated rounding. A number must fit
+// a double, or a float for 32 bits, but is not rounded to one. 0 admits infinities.
+[[maybe_unused]] static double schemac__shape_real(
+    struct Schemac__Dec *d, int bits
+) {
     enum { SCHEMAC__SHAPE_POW10_EXACT_MAX = 22, SCHEMAC__SHAPE_MANTISSA_EXACT_DIGITS = 19 };
 
     schemac__ws(d);
@@ -861,6 +865,8 @@ static const double schemac__shape_pow10_exact[] = {
         v = step > 0 ? v * schemac__shape_pow10_exact[step] : v / schemac__shape_pow10_exact[-step];
         exp -= step;
     }
+    double max = bits == 32 ? 0x1.fffffefffffffp127 : DBL_MAX; // rounds to FLT_MAX
+    if (SCHEMAC_VALIDATE && bits && v > max) SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_RANGE);
     return neg ? -v : v;
 }
 
@@ -956,17 +962,18 @@ static const double schemac__shape_pow10_exact[] = {
     return seen;
 }
 
-// The shortest of 15, 16 or 17 significant digits that reads back exactly.
-[[maybe_unused]] static void schemac__shape_enc_f64(
-    struct Schemac__Enc *e, double v
+// The shortest text that reads back as the same double, or float for 32 bits.
+[[maybe_unused]] static void schemac__shape_enc_real(
+    struct Schemac__Enc *e, double v, int bits
 ) {
     if (!(v >= -DBL_MAX && v <= DBL_MAX))
         SCHEMAC__SHAPE_ENC_FAIL("an infinity or a NaN", SHAPE_ERR_RANGE);
     char buf[32];
     int  n = 0;
-    for (int digits = 15; digits <= 17; digits++) {
+    for (int digits = bits == 32 ? 6 : 15; digits <= 17; digits++) {
         n = snprintf(buf, sizeof buf, "%.*g", digits, v);
-        if (strtod(buf, NULL) == v) break;
+        double back = strtod(buf, NULL);
+        if (bits == 32 ? (float)back == (float)v : back == v) break;
     }
     // JSON requires a decimal point even in locales that use a comma.
     for (int i = 0; i < n; i++) if (buf[i] == ',') buf[i] = '.';
@@ -981,7 +988,7 @@ void schemac_shape_fail_hook(const char *at, enum Err err) {
 }
 
 void schemac_shape_enc_fail_hook(const char *what, enum Err err) {
-    const char *why = "nothing set";
+    const char *why = err == SHAPE_ERR_DEPTH ? "nested too deep" : "nothing set";
     if (err == SHAPE_ERR_SYNTAX)    why = "not well-formed JSON";
     if (err == SHAPE_ERR_RANGE)     why = "JSON cannot spell it";
     if (err == SHAPE_ERR_DUPLICATE) why = "would be written twice";
@@ -1000,7 +1007,7 @@ static void schemac__shape_dec_Circle(
         case 6:
             if (!schemac__spells(k.p, "radius", 6)) goto unknown;
             SCHEMAC__SHAPE_ONCE(seen, 0, 0, k.p);
-            out->radius = schemac__shape_f64(d);
+            out->radius = schemac__shape_real(d, 64);
             break;
         default:
         unknown:
@@ -1022,12 +1029,12 @@ static void schemac__shape_dec_Rect(struct Schemac__Dec *d, struct Rect *out) {
             if (k.p[0] == 'w') {
                 if (!schemac__spells(k.p, "w", 1)) goto unknown;
                 SCHEMAC__SHAPE_ONCE(seen, 0, 0, k.p);
-                out->w = schemac__shape_f64(d);
+                out->w = schemac__shape_real(d, 64);
                 break;
             }
             if (!schemac__spells(k.p, "h", 1)) goto unknown;
             SCHEMAC__SHAPE_ONCE(seen, 0, 1, k.p);
-            out->h = schemac__shape_f64(d);
+            out->h = schemac__shape_real(d, 64);
             break;
         default:
         unknown:
@@ -1131,7 +1138,7 @@ static void schemac__shape_enc_Circle(
 ) {
     schemac__enc_open(e, '{');
     schemac__enc_key(e, 1, "\"radius\"", 8);
-    schemac__shape_enc_f64(e, v->radius);
+    schemac__shape_enc_real(e, v->radius, 64);
     schemac__enc_close(e, '}');
 }
 
@@ -1140,9 +1147,9 @@ static void schemac__shape_enc_Rect(
 ) {
     schemac__enc_open(e, '{');
     schemac__enc_key(e, 1, "\"w\"", 3);
-    schemac__shape_enc_f64(e, v->w);
+    schemac__shape_enc_real(e, v->w, 64);
     schemac__enc_key(e, 0, "\"h\"", 3);
-    schemac__shape_enc_f64(e, v->h);
+    schemac__shape_enc_real(e, v->h, 64);
     schemac__enc_close(e, '}');
 }
 

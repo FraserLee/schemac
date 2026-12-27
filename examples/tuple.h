@@ -194,8 +194,8 @@ struct Schemac__Dec {
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Preserve input while nonzero.
-    uint32_t keep_depth;
+    uint32_t keep_depth; // preserve input while nonzero
+    uint32_t nuls;       // \u0000 kept in the last string
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -237,6 +237,7 @@ static inline bool schemac__spells(const char *p, const char *name, size_t n) {
 struct Schemac__Enc {
     char  *p;
     size_t cap, len;
+    int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
@@ -281,7 +282,7 @@ static inline void *schemac__tuple_alloc(
     if (n && want / n != size) SCHEMAC__TUPLE_FAIL(a->beg, TUPLE_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (want + pad > (size_t)(a->end - a->beg)) {
+    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
         if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__TUPLE_FAIL(a->beg, TUPLE_ERR_SPACE);
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
@@ -745,15 +746,18 @@ static inline void schemac__tuple_number_head(struct Schemac__Dec *d) {
         SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_SYNTAX);
 }
 
-// The magnitude of the integer a number's text stands for, or an error code.
-static int schemac__tuple_whole(const char *p, const char *end, uint64_t *mag) {
+// The magnitude of the integer that a number's text, times 10^shift, stands for, modulo
+// mod unless 0. Returns an error code for a fraction, or past 64 bits, saturated.
+static int schemac__tuple_whole(
+    const char *p, const char *end, int shift, uint64_t mod, uint64_t *mag
+) {
     const char *dot = p, *e;
     while (dot < end && *dot >= '0' && *dot <= '9') dot++;
     for (e = dot; e < end && *e != 'e' && *e != 'E';) e++;
     int64_t exp = 0;
     for (const char *q = e; q < end; q++)
         if (*q >= '0' && *q <= '9' && exp < INT64_C(1) << 40) exp = exp * 10 + (*q - '0');
-    int64_t places = dot - p + (end - e > 1 && e[1] == '-' ? -exp : exp);
+    int64_t places = dot - p + shift + (end - e > 1 && e[1] == '-' ? -exp : exp);
     bool    over   = false;
     *mag = 0;
     for (int zeros = 64; p < e || (places > 0 && zeros--); places--) {
@@ -763,6 +767,7 @@ static int schemac__tuple_whole(const char *p, const char *end, uint64_t *mag) {
         if (places <= 0) continue;
         over |= *mag > (UINT64_MAX - digit) / 10;
         *mag  = over ? UINT64_MAX : *mag * 10 + digit;
+        if (mod) *mag %= mod;
     }
     return over ? TUPLE_ERR_RANGE : 0;
 }
@@ -781,7 +786,7 @@ static uint64_t schemac__tuple_integer(
     for (; p < d->end && *p >= '0' && *p <= '9'; p++) u = u * 10 + (uint64_t)(*p - '0');
     if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
         p   = schemac__tuple_num_end(d->p, d->end);
-        err = schemac__tuple_whole(d->p, p, &u);
+        err = schemac__tuple_whole(d->p, p, 0, 0, &u);
     }
     uint64_t limit = neg ? below : above;
     if (u > limit && err != TUPLE_ERR_TYPE) err = TUPLE_ERR_RANGE, u = limit;
@@ -801,8 +806,11 @@ static const double schemac__tuple_pow10_exact[] = {
 };
 
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding.
-[[maybe_unused]] static double schemac__tuple_f64(struct Schemac__Dec *d) {
+// Other values may differ by a few ulp due to repeated rounding. A number must fit
+// a double, or a float for 32 bits, but is not rounded to one. 0 admits infinities.
+[[maybe_unused]] static double schemac__tuple_real(
+    struct Schemac__Dec *d, int bits
+) {
     enum { SCHEMAC__TUPLE_POW10_EXACT_MAX = 22, SCHEMAC__TUPLE_MANTISSA_EXACT_DIGITS = 19 };
 
     schemac__ws(d);
@@ -859,6 +867,8 @@ static const double schemac__tuple_pow10_exact[] = {
         v = step > 0 ? v * schemac__tuple_pow10_exact[step] : v / schemac__tuple_pow10_exact[-step];
         exp -= step;
     }
+    double max = bits == 32 ? 0x1.fffffefffffffp127 : DBL_MAX; // rounds to FLT_MAX
+    if (SCHEMAC_VALIDATE && bits && v > max) SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_RANGE);
     return neg ? -v : v;
 }
 
@@ -955,17 +965,18 @@ static const double schemac__tuple_pow10_exact[] = {
     schemac__tuple_enc_u64(e, v < 0 ? -(uint64_t)v : (uint64_t)v);
 }
 
-// The shortest of 15, 16 or 17 significant digits that reads back exactly.
-[[maybe_unused]] static void schemac__tuple_enc_f64(
-    struct Schemac__Enc *e, double v
+// The shortest text that reads back as the same double, or float for 32 bits.
+[[maybe_unused]] static void schemac__tuple_enc_real(
+    struct Schemac__Enc *e, double v, int bits
 ) {
     if (!(v >= -DBL_MAX && v <= DBL_MAX))
         SCHEMAC__TUPLE_ENC_FAIL("an infinity or a NaN", TUPLE_ERR_RANGE);
     char buf[32];
     int  n = 0;
-    for (int digits = 15; digits <= 17; digits++) {
+    for (int digits = bits == 32 ? 6 : 15; digits <= 17; digits++) {
         n = snprintf(buf, sizeof buf, "%.*g", digits, v);
-        if (strtod(buf, NULL) == v) break;
+        double back = strtod(buf, NULL);
+        if (bits == 32 ? (float)back == (float)v : back == v) break;
     }
     // JSON requires a decimal point even in locales that use a comma.
     for (int i = 0; i < n; i++) if (buf[i] == ',') buf[i] = '.';
@@ -980,7 +991,7 @@ void schemac_tuple_fail_hook(const char *at, enum Err err) {
 }
 
 void schemac_tuple_enc_fail_hook(const char *what, enum Err err) {
-    const char *why = "nothing set";
+    const char *why = err == TUPLE_ERR_DEPTH ? "nested too deep" : "nothing set";
     if (err == TUPLE_ERR_SYNTAX)    why = "not well-formed JSON";
     if (err == TUPLE_ERR_RANGE)     why = "JSON cannot spell it";
     if (err == TUPLE_ERR_DUPLICATE) why = "would be written twice";
@@ -1022,7 +1033,7 @@ static void schemac__tuple_dec_Named(
     }
     if (n > 1) {
         schemac__tuple_byte(d, ',');
-        out->_1 = schemac__tuple_f64(d);
+        out->_1 = schemac__tuple_real(d, 64);
         schemac__ws(d);
     }
     if (n > 2) {
@@ -1101,7 +1112,7 @@ static void schemac__tuple_enc_Named(
     }
     if (v->n > 1) {
         schemac__enc_next(e, 0);
-        schemac__tuple_enc_f64(e, v->_1);
+        schemac__tuple_enc_real(e, v->_1, 64);
     }
     if (v->n > 2) {
         schemac__enc_next(e, 0);
