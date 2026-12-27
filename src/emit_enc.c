@@ -237,12 +237,10 @@ static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type, bool la
 {
     Str at = join(n, "$@", m, bag);
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, at);
-    if (t->st.n) sb_cstr(n->b, "#if SCHEMAC_VALIDATE\n");
     for (int32_t f = 0; f < t->st.n; f++)
-        sb_fmt(n->b, "%s    if (strcmp(%S.v[i].k, \"%Q\") == 0)\n"
+        sb_fmt(n->b, "%s    if (SCHEMAC_VALIDATE && strcmp(%S.v[i].k, \"%Q\") == 0)\n"
                      "%s        %S_ENC_FAIL(%S.v[i].k, %S_ERR_DUPLICATE);\n",
                ind, at, t->st.fields[f].json, ind, n->mac, at, n->screaming);
-    if (t->st.n) sb_cstr(n->b, "#endif\n");
     if (later) {
         sb_fmt(n->b, "%s    schemac__putc(e, ',');\n", ind);
     } else {

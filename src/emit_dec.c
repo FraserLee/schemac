@@ -76,6 +76,16 @@ static Str addr(D *d, Str lv)
     return p.n ? p : fmt(d, "&$", lv, (Str){0});
 }
 
+// Fail at `at` unless validation is off or `bad` is false.
+static void check(D *d, const char *ind, Str bad, Str at, const char *err)
+{
+    bool any = false; // of several tests
+    for (ptrdiff_t i = 0; i + 1 < bad.n; i++)
+        any |= bad.p[i] == '|' && bad.p[i + 1] == '|';
+    sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE && %s%S%s)\n%s    %S_FAIL(%S, %S_ERR_%s);\n",
+           ind, any ? "(" : "", bad, any ? ")" : "", ind, d->mac, at, d->screaming, err);
+}
+
 // --- scalars -----------------------------------------------------------------
 
 // Read through a wider local, since the bounds must be checked before the cast.
@@ -107,11 +117,8 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     case T_BOOL:
         sb_fmt(d->b, "%s%S = %S_bool(d);\n", ind, lv, d->fn);
         if (t->boo.has_only)
-            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
-                         "%s    if (%S != %s) %S_FAIL(d->p, %S_ERR_ENUM);\n"
-                         "#endif\n",
-                   ind, lv, t->boo.only ? "true" : "false", d->mac,
-                   d->screaming);
+            check(d, ind, fmt(d, t->boo.only ? "!$" : "$", lv, (Str){0}), S("d->p"),
+                  "ENUM");
         return;
     case T_INT:
     case T_NUM: {
@@ -151,10 +158,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         if (t->num.has_mult)
             sb_fmt(&c, "%s!%S_multiple_of((double)%S, %f)", c.len ? " || " : "",
                    d->fn, at, t->num.mult);
-        if (c.len)
-            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (%S) %S_FAIL(d->p, %S_ERR_RANGE);\n"
-                         "#endif\n",
-                   ind, sb_done(&c, d->a), d->mac, d->screaming);
+        if (c.len) check(d, ind, sb_done(&c, d->a), S("d->p"), "RANGE");
 
         if (narrow(t)) {
             sb_fmt(d->b, "%s%S = (", ind, lv);
@@ -162,14 +166,10 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             sb_cstr(d->b, ")wide;\n");
         }
         if (t->num.n_allowed) {
-            sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-            sb_fmt(d->b, "%sif (", ind);
+            c = sb_new(d->a);
             for (int32_t i = 0; i < t->num.n_allowed; i++)
-                sb_fmt(d->b, "%s%S != %f", i ? " && " : "", lv,
-                       t->num.allowed[i]);
-            sb_fmt(d->b, ") %S_FAIL(d->p, %S_ERR_ENUM);\n", d->mac,
-                   d->screaming);
-            sb_cstr(d->b, "#endif\n");
+                sb_fmt(&c, "%s%S != %f", i ? " && " : "", lv, t->num.allowed[i]);
+            check(d, ind, sb_done(&c, d->a), S("d->p"), "ENUM");
         }
         return;
     }
@@ -183,7 +183,8 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             return;
         }
         // Byte count bounds code point count.
-        sb_fmt(d->b, "%s{\n%s    struct Str s = %S;\n", ind, ind, read);
+        const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
+        sb_fmt(d->b, "%s{\n%sstruct Str s = %S;\n", ind, in, read);
         Sb c = sb_new(d->a);
         if (t->str.min_len > 0)
             sb_fmt(&c, "s.n < %l || %S_cp_count(s.p, s.n, %l) < %l",
@@ -192,18 +193,11 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(&c, "%s(s.n > %l && %S_cp_count(s.p, s.n, %l) > %l)",
                    t->str.min_len > 0 ? " || " : "", t->str.max_len, d->fn,
                    t->str.max_len + 1, t->str.max_len);
-        Str cond = sb_done(&c, d->a);
-        if (cond.n)
-            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
-                         "%s    if (%S) %S_FAIL(s.p, %S_ERR_RANGE);\n"
-                         "#endif\n",
-                   ind, cond, d->mac, d->screaming);
+        if (c.len) check(d, in, sb_done(&c, d->a), S("s.p"), "RANGE");
         if (t->str.pattern.n)
-            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
-                         "%s    if (!%S(s.p, s.n)) %S_FAIL(s.p, %S_ERR_PATTERN);\n"
-                         "#endif\n",
-                   ind, schemac_matcher(d->rx, t->str.pattern), d->mac, d->screaming);
-        store_text(d, t, lv, S("s"), fmt(d, "$    ", str_from(ind), (Str){0}).p);
+            check(d, in, fmt(d, "!$(s.p, s.n)", schemac_matcher(d->rx, t->str.pattern),
+                             (Str){0}), S("s.p"), "PATTERN");
+        store_text(d, t, lv, S("s"), in);
         sb_fmt(d->b, "%s}\n", ind);
         return;
     }
@@ -213,35 +207,29 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             return;
         }
         // Apply constraints before decoding base64.
-        sb_fmt(d->b, "%s{\n%s    struct Str s = %S_str(d);\n", ind, ind, d->fn);
-        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+        const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
+        sb_fmt(d->b, "%s{\n%sstruct Str s = %S_str(d);\n", ind, in, d->fn);
         Sb c = sb_new(d->a);
         if (t->str.min_len > 0) sb_fmt(&c, "s.n < %l", t->str.min_len);
         if (t->str.has_max_len)
             sb_fmt(&c, "%ss.n > %l", c.len ? " || " : "", t->str.max_len);
-        if (c.len)
-            sb_fmt(d->b, "%s    if (%S) %S_FAIL(s.p, %S_ERR_RANGE);\n",
-                   ind, sb_done(&c, d->a), d->mac, d->screaming);
+        if (c.len) check(d, in, sb_done(&c, d->a), S("s.p"), "RANGE");
         if (t->str.pattern.n)
-            sb_fmt(d->b, "%s    if (!%S(s.p, s.n)) %S_FAIL(s.p, %S_ERR_PATTERN);\n",
-                   ind, schemac_matcher(d->rx, t->str.pattern), d->mac, d->screaming);
-        sb_cstr(d->b, "#endif\n");
-        store_text(d, t, lv, S("s"), fmt(d, "$    ", str_from(ind), (Str){0}).p);
+            check(d, in, fmt(d, "!$(s.p, s.n)", schemac_matcher(d->rx, t->str.pattern),
+                             (Str){0}), S("s.p"), "PATTERN");
+        store_text(d, t, lv, S("s"), in);
         sb_fmt(d->b, "%s}\n", ind);
         return;
     }
     case T_RAW:
         sb_fmt(d->b, "%s%S = %S_raw(d);\n", ind, lv, d->fn);
         if (t->raw.n_allowed) {
-            sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-            sb_fmt(d->b, "%sif (", ind);
+            Sb c = sb_new(d->a);
             for (int32_t i = 0; i < t->raw.n_allowed; i++)
-                sb_fmt(d->b, "%s!%S_json_eq(%S.p, %S.n, \"%Q\", %d)",
+                sb_fmt(&c, "%s!%S_json_eq(%S.p, %S.n, \"%Q\", %d)",
                        i ? " && " : "", d->fn, lv, lv, t->raw.allowed[i],
                        (int)t->raw.allowed[i].n);
-            sb_fmt(d->b, ") %S_FAIL(d->p, %S_ERR_ENUM);\n", d->mac,
-                   d->screaming);
-            sb_cstr(d->b, "#endif\n");
+            check(d, ind, sb_done(&c, d->a), S("d->p"), "ENUM");
         }
         if (t->raw.kinds) {
             static const char *const is[N_KINDS] = {
@@ -257,15 +245,13 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             for (int32_t k = 0; k < N_KINDS; k++)
                 if (t->raw.kinds & (1u << k))
                     sb_fmt(&c, "%s%S", c.len ? " || " : "", fmt(d, is[k], c0, (Str){0}));
-            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (!(%S)) %S_FAIL(%S.p, %S_ERR_TYPE);\n"
-                         "#endif\n",
-                   ind, sb_done(&c, d->a), d->mac, lv, d->screaming);
+            check(d, ind, fmt(d, "!($)", sb_done(&c, d->a), (Str){0}),
+                  fmt(d, "$.p", lv, (Str){0}), "TYPE");
         }
         if (schemac_raw_checked(d->ir, t))
-            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (!%S(%S.p, %S.n, d->scratch))"
-                         " %S_FAIL(%S.p, %S_ERR_SCHEMA);\n#endif\n",
-                   ind, schemac_validator(d->a, d->fn, id), lv, lv, d->mac, lv,
-                   d->screaming);
+            check(d, ind, fmt(d, "!$(@.p, @.n, d->scratch)",
+                              schemac_validator(d->a, d->fn, id), lv),
+                  fmt(d, "$.p", lv, (Str){0}), "SCHEMA");
         return;
     case T_NULL:
         sb_fmt(d->b, "%s%S_null(d);\n", ind, d->fn);
@@ -278,24 +264,16 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
 static void spells(D *d, const char *s, const Str *vs, int32_t n, int8_t byte,
                    const char *ind)
 {
-    const char *open = n > 1 ? "(" : "";
-    bool        line = false; // the last test ended its line
     for (int32_t i = 0; i < n; i++) {
         Str v = vs[i];
-        if (i) sb_cstr(d->b, " || ");
-        sb_fmt(d->b, "%s%s.n == %d", open, s, (int)v.n);
-        line = byte != -2;
-        if (!line) {
-            sb_fmt(d->b, " && memcmp(%s.p, \"%Q\", %d) == 0%s", s, v, (int)v.n,
-                   n > 1 ? ")" : "");
-            continue;
-        }
+        if (i) sb_fmt(d->b, " ||\n%s    ", ind);
+        sb_fmt(d->b, "%s%s.n == %d", n > 1 ? "(" : "", s, (int)v.n);
         if (byte >= 0) sb_fmt(d->b, " && %s.p[%d] == '%Q'", s, (int)byte, (Str){&v.p[byte], 1});
-        sb_fmt(d->b, "\n#if SCHEMAC_VALIDATE\n%s    %s&& memcmp(%s.p, \"%Q\", %d) == 0\n"
-                     "#endif\n", ind, n > 1 ? " " : "", s, v, (int)v.n);
-        if (n > 1) sb_fmt(d->b, "%s    )", ind);
+        sb_fmt(d->b, byte == -2 ? " && memcmp(%s.p, \"%Q\", %d) == 0"
+                                : " && schemac__spells(%s.p, \"%Q\", %d)", s, v, (int)v.n);
+        if (n > 1) sb_ch(d->b, ')');
     }
-    sb_fmt(d->b, line && n == 1 ? "%s   )" : "%s)", line && n == 1 ? ind : "");
+    sb_ch(d->b, ')');
 }
 
 static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
@@ -311,9 +289,10 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
         Str v = t->en.values[i];
         sb_fmt(d->b, "%s%sif (", ind, i ? "else " : "");
         spells(d, "s", &v, 1, byte, ind);
-        sb_fmt(d->b, " %S = %S%S_%S;\n", lv, d->tag, up, t->en.names[i]);
+        sb_fmt(d->b, "\n%s    %S = %S%S_%S;\n", ind, lv, d->tag, up, t->en.names[i]);
     }
-    sb_fmt(d->b, "%selse %S_FAIL(s.p, %S_ERR_ENUM);\n", ind, d->mac, d->screaming);
+    sb_fmt(d->b, "%selse\n%s    %S_FAIL(s.p, %S_ERR_ENUM);\n", ind, ind, d->mac,
+           d->screaming);
 }
 
 // --- containers --------------------------------------------------------------
@@ -342,24 +321,23 @@ static void check_bounds(D *d, int64_t lo, int64_t hi, int64_t cap, const char *
 {
     if (cap && hi == cap) hi = -1;
     if (lo <= 0 && hi < 0) return;
-    sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (", ind);
+    Sb c = sb_new(d->a);
     if (lo == hi) {
-        sb_fmt(d->b, "n != %l", lo);
+        sb_fmt(&c, "n != %l", lo);
     } else {
-        if (lo > 0)            sb_fmt(d->b, "n < %l", lo);
-        if (lo > 0 && hi >= 0) sb_cstr(d->b, " || ");
-        if (hi >= 0)           sb_fmt(d->b, "n > %l", hi);
+        if (lo > 0)            sb_fmt(&c, "n < %l", lo);
+        if (lo > 0 && hi >= 0) sb_cstr(&c, " || ");
+        if (hi >= 0)           sb_fmt(&c, "n > %l", hi);
     }
-    sb_fmt(d->b, ") %S_FAIL(d->p, %S_ERR_RANGE);\n#endif\n", d->mac, d->screaming);
+    check(d, ind, sb_done(&c, d->a), S("d->p"), "RANGE");
 }
 
 // Compare the raw elements, before any of them is unescaped.
 static void check_unique(D *d, const Type *t, const char *ind)
 {
     if (t->arr.unique)
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (!%S_unique_items(d))\n"
-                     "%s    %S_FAIL(d->p, %S_ERR_DUPLICATE);\n#endif\n",
-               ind, d->fn, ind, d->mac, d->screaming);
+        check(d, ind, fmt(d, "!$_unique_items(d)", d->fn, (Str){0}), S("d->p"),
+              "DUPLICATE");
 }
 
 // The elements, once their count is known and there is room for them.
@@ -508,10 +486,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
                 sb_fmt(d->b, "%s    if (%Sn == %l) %S_FAIL(k.p, %S_ERR_RANGE);\n", ind, m,
                        t->cap, d->mac, d->screaming);
         } else {
-            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
-                         "%s    if (!%S(k.p, k.n)) %S_FAIL(k.p, %S_ERR_UNKNOWN);\n"
-                         "#endif\n",
-                   ind, re, d->mac, d->screaming);
+            check(d, deep.p, fmt(d, "!$(k.p, k.n)", re, (Str){0}), S("k.p"), "UNKNOWN");
         }
         sb_fmt(d->b, "%s    %S.k = k.p;\n", ind, at);
     }
@@ -537,13 +512,6 @@ static bool admits_undeclared(const Type *t)
     return !t->st.closed || t->st.n_routes;
 }
 
-static bool held_from(D *d, const Type *t, int32_t from)
-{
-    for (int32_t j = from; j < t->st.n_routes; j++)
-        if (schemac_held(d->ir, d->a, t, j)) return true;
-    return false;
-}
-
 // Check every matching pattern before decoding overwrites the value.
 static void decode_held(D *d, const Type *t, int32_t from, Str name, const char *ind)
 {
@@ -551,8 +519,8 @@ static void decode_held(D *d, const Type *t, int32_t from, Str name, const char 
         Route *r = &t->st.routes[j];
         if (!schemac_held(d->ir, d->a, t, j)) continue;
         if (name.p && !rx_matches(d->a, r->pattern, name)) continue;
-        if (name.p) sb_fmt(d->b, "%s{\n", ind);
-        else        sb_fmt(d->b, "%sif (%S(k.p, k.n)) {\n", ind,
+        if (name.p) sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE) {\n", ind);
+        else        sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE && %S(k.p, k.n)) {\n", ind,
                            schemac_matcher(d->rx, r->pattern));
         sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
         sb_fmt(d->b, "%s    struct Raw span = %S_raw(d);\n", ind, d->fn);
@@ -568,14 +536,12 @@ static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
                     const char *in, bool fresh)
 {
     Field *f = &t->st.fields[j];
-    bool   confirm = admits_undeclared(t);
-    if (!confirm) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-    sb_fmt(d->b, "%sif (memcmp(k.p, \"%Q\", %d) != 0) goto %S;\n",
+    sb_fmt(d->b, admits_undeclared(t)
+                     ? "%sif (memcmp(k.p, \"%Q\", %d) != 0) goto %S;\n"
+                     : "%sif (!schemac__spells(k.p, \"%Q\", %d)) goto %S;\n",
            in, f->json, (int)f->json.n, unknown);
-    if (confirm) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
     sb_fmt(d->b, "%s%S_ONCE(seen, %d, %d, k.p);\n", in, d->mac, j / 64, j % 64);
     decode_held(d, t, 0, f->json, in);
-    sb_cstr(d->b, "#endif\n");
 
     Str target = fmt(d, "$@", m, f->cname);
     if (f->nullable) {
@@ -676,14 +642,12 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     for (int32_t i = 0; i < t->st.n_routes; i++) bag_new(d, m, t->st.routes[i].cname, ind);
     if (t->st.extra != NO_TYPE) bag_new(d, m, S("extra"), ind);
     if (t->st.n)
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%suint64_t seen[%d] = {0};\n#endif\n",
-               ind, seen_words);
+        sb_fmt(d->b, "%suint64_t seen[%d] = {0};\n", ind, seen_words);
     Str    *dep_names   = NULL;
     int32_t n_dep_names = schemac_watched(d->a, t, &dep_names);
-    if (n_dep_names)
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%suint64_t dep_seen = 0;\n#endif\n", ind);
+    if (n_dep_names) sb_fmt(d->b, "%suint64_t dep_seen = 0;\n", ind);
     if (t->st.has_min_props || t->st.has_max_props)
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%suint32_t n_props = 0;\n#endif\n", ind);
+        sb_fmt(d->b, "%suint32_t n_props = 0;\n", ind);
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     // Save the enclosing object for union choosers.
     if (d->choosers) {
@@ -696,25 +660,19 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // Read keys even without declared fields if dependencies reference them.
     bool keyless = !t->st.n && !t->st.n_routes && t->st.extra == NO_TYPE;
     if (keyless && t->st.closed)
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    %S_FAIL(d->p, %S_ERR_UNKNOWN);\n#endif\n",
+        sb_fmt(d->b, "%s    if (SCHEMAC_VALIDATE) %S_FAIL(d->p, %S_ERR_UNKNOWN);\n",
                ind, d->mac, d->screaming);
     if (keyless && !n_dep_names)
         sb_fmt(d->b, "%s    %S_key(d);\n", ind, d->fn);
-    else if (keyless) // only the guarded check below reads it
-        sb_fmt(d->b, "%s    [[maybe_unused]] struct Str k = %S_key(d);\n", ind, d->fn);
     else
         sb_fmt(d->b, "%s    struct Str k = %S_key(d);\n", ind, d->fn);
     if (t->st.has_min_props || t->st.has_max_props)
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    n_props++;\n#endif\n", ind);
-    if (n_dep_names) {
-        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-        for (int32_t i = 0; i < n_dep_names; i++)
-            sb_fmt(d->b, "%s    if (k.n == %d && memcmp(k.p, \"%Q\", %d) == 0)"
-                         " dep_seen |= %S;\n",
-                   ind, (int)dep_names[i].n, dep_names[i], (int)dep_names[i].n,
-                   hex64(d, UINT64_C(1) << i));
-        sb_cstr(d->b, "#endif\n");
-    }
+        sb_fmt(d->b, "%s    n_props++;\n", ind);
+    for (int32_t i = 0; i < n_dep_names; i++)
+        sb_fmt(d->b, "%s    if (SCHEMAC_VALIDATE && k.n == %d && memcmp(k.p, \"%Q\", %d) == 0)\n"
+                     "%s        dep_seen |= %S;\n",
+               ind, (int)dep_names[i].n, dep_names[i], (int)dep_names[i].n, ind,
+               hex64(d, UINT64_C(1) << i));
     sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
 
@@ -736,8 +694,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         key_split(d, t, m, unknown, same, n_same, body, false);
     }
     if (t->st.n) sb_fmt(d->b, "%s    default:\n", ind);
-    bool guarded = t->st.n && !admits_undeclared(t);
-    if (guarded) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
     if (t->st.n) sb_fmt(d->b, "%s    %S:\n", ind, unknown);
 
     // Store in the first matching pattern bag, then fall back to
@@ -749,11 +705,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             Route *r = &t->st.routes[i];
             sb_fmt(d->b, "%s%sif (%S(k.p, k.n)) {\n", body, i ? "} else " : "",
                    schemac_matcher(d->rx, r->pattern));
-            if (held_from(d, t, i + 1)) {
-                sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-                decode_held(d, t, i + 1, (Str){0}, tail);
-                sb_cstr(d->b, "#endif\n");
-            }
+            decode_held(d, t, i + 1, (Str){0}, tail);
             bag_put(d, r->type, m, r->cname, tail, true);
         }
         sb_fmt(d->b, "%s} else {\n", body);
@@ -761,8 +713,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     if (t->st.extra != NO_TYPE) {
         bag_put(d, t->st.extra, m, S("extra"), tail, t->st.n_routes || !t->st.n);
     } else if (t->st.closed && !keyless) {
-        if (!guarded) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-        sb_fmt(d->b, "%s%S_FAIL(k.p, %S_ERR_UNKNOWN);\n#endif\n",
+        sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE) %S_FAIL(k.p, %S_ERR_UNKNOWN);\n",
                tail, d->mac, d->screaming);
         sb_fmt(d->b, "%s%S_skip(d);\n", tail, d->fn);
     } else {
@@ -776,11 +727,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    d->p++;\n", ind);
     sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
     // Reject trailing commas before the closing brace.
-    sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
-                 "%s    if (d->p < d->end && *d->p == '}')\n"
-                 "%s        %S_FAIL(d->p, %S_ERR_SYNTAX);\n"
-                 "#endif\n",
-           ind, ind, d->mac, d->screaming);
+    check(d, fmt(d, "$    ", str_from(ind), (Str){0}).p,
+          S("d->p < d->end && *d->p == '}'"), S("d->p"), "SYNTAX");
     sb_fmt(d->b, "%s}\n", ind);
     sb_fmt(d->b, "%s%S_byte(d, '}');\n", ind, d->fn);
 
@@ -790,7 +738,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         for (int32_t i = 0; i < t->st.n; i++)
             if (t->st.fields[i].required) want[i / 64] |= UINT64_C(1) << (i % 64);
 
-        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
         sb_fmt(d->b, "%s//", ind);
         for (int32_t i = 0; i < t->st.n; i++) {
             if (!t->st.fields[i].required) continue;
@@ -800,12 +747,10 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_ch(d->b, '\n');
         for (int32_t w = 0; w < seen_words; w++) {
             if (!want[w]) continue;
-            Str mask = hex64(d, want[w]);
-            sb_fmt(d->b, "%sif ((seen[%d] & %S) != %S)"
-                         " %S_FAIL(d->p, %S_ERR_MISSING);\n",
-                   ind, w, mask, mask, d->mac, d->screaming);
+            Sb c = sb_new(d->a);
+            sb_fmt(&c, "(seen[%d] & %S) != %S", w, hex64(d, want[w]), hex64(d, want[w]));
+            check(d, ind, sb_done(&c, d->a), S("d->p"), "MISSING");
         }
-        sb_cstr(d->b, "#endif\n");
     }
     if (t->st.has_min_props || t->st.has_max_props) {
         Sb c = sb_new(d->a);
@@ -813,10 +758,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         if (t->st.has_max_props)
             sb_fmt(&c, "%sn_props > %l", t->st.has_min_props ? " || " : "",
                    t->st.max_props);
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
-                     "%sif (%S) %S_FAIL(d->p, %S_ERR_RANGE);\n"
-                     "#endif\n",
-               ind, sb_done(&c, d->a), d->mac, d->screaming);
+        check(d, ind, sb_done(&c, d->a), S("d->p"), "RANGE");
     }
 
     for (int32_t i = 0; i < t->st.n_deps; i++) {
@@ -848,7 +790,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         }
         Str on_bit = sb_done(&b, d->a);
 
-        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
         sb_fmt(d->b, "%s// ", ind);
         schemac_comment(d->b, dep->on);
         sb_cstr(d->b, " needs");
@@ -857,7 +798,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             schemac_comment(d->b, dep->need[j]);
         }
         sb_ch(d->b, '\n');
-        sb_fmt(d->b, "%sif (%S) {\n", ind, on_bit);
+        sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE && %S) {\n", ind, on_bit);
         for (int32_t w = 0; w < seen_words; w++) {
             if (!want[w]) continue;
             Str mask = hex64(d, want[w]);
@@ -872,13 +813,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                    ind, mask, mask, d->mac, d->screaming);
         }
         sb_fmt(d->b, "%s}\n", ind);
-        sb_cstr(d->b, "#endif\n");
     }
 
     // Required names no property declares, seen only as keys went by.
     if (t->st.n_need) {
         uint64_t need = 0;
-        sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
         sb_fmt(d->b, "%s//", ind);
         for (int32_t i = 0; i < t->st.n_need; i++) {
             for (int32_t k = 0; k < n_dep_names; k++)
@@ -886,10 +825,9 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             sb_ch(d->b, ' ');
             schemac_comment(d->b, t->st.need[i]);
         }
-        Str mask = hex64(d, need);
-        sb_fmt(d->b, "\n%sif ((dep_seen & %S) != %S) %S_FAIL(d->p, %S_ERR_MISSING);\n"
-                     "#endif\n",
-               ind, mask, mask, d->mac, d->screaming);
+        sb_ch(d->b, '\n');
+        check(d, ind, fmt(d, "(dep_seen & $) != $", hex64(d, need), (Str){0}), S("d->p"),
+              "MISSING");
     }
 
     if (t->st.keep_raw) sb_fmt(d->b, "%s%S_keep_end(d);\n", ind, d->fn);
@@ -1207,7 +1145,7 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
 static void decode_asserts(D *d, TypeId id, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
-    sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s{\n", ind);
+    sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE) {\n", ind);
     sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
     sb_fmt(d->b, "%s    struct Raw span = %S_raw(d);\n", ind, d->fn);
     sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
@@ -1267,7 +1205,7 @@ static void decode_asserts(D *d, TypeId id, const char *ind)
             break;
         }
     }
-    sb_fmt(d->b, "%s}\n#endif\n", ind);
+    sb_fmt(d->b, "%s}\n", ind);
 }
 
 static void decode_body(D *d, TypeId id, Str lv, const char *ind)
@@ -1312,7 +1250,7 @@ static bool has_locals(const D *d, const Type *t)
     }
 }
 
-static void decode_pinned(D *d, TypeId id, const char *ind, bool fresh)
+static void decode_pinned(D *d, TypeId id, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
     if (t->n_asserts) decode_asserts(d, id, ind);
@@ -1320,15 +1258,12 @@ static void decode_pinned(D *d, TypeId id, const char *ind, bool fresh)
         decode_scalar(d, id, (Str){0}, ind);
         return;
     }
-    bool        block = !fresh && t->kind != T_INT && t->kind != T_NUM &&
-                        has_locals(d, t);
-    const char *in    = block ? fmt(d, "$    ", str_from(ind), (Str){0}).p : ind;
-    sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-    if (block) sb_fmt(d->b, "%s{\n", ind);
+    const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
+    sb_fmt(d->b, "%sif (!SCHEMAC_VALIDATE) {\n%s%S_skip(d);\n%s} else ", ind, in, d->fn, ind);
     switch (t->kind) {
     case T_ENUM: {
         Str v = t->en.values[0];
-        sb_fmt(d->b, "%sstruct Str s = %S_str(d);\n", in, d->fn);
+        sb_fmt(d->b, "{\n%sstruct Str s = %S_str(d);\n", in, d->fn);
         sb_fmt(d->b, "%sif (s.n != %d || memcmp(s.p, \"%Q\", %d) != 0)\n"
                      "%s    %S_FAIL(s.p, %S_ERR_ENUM);\n",
                in, (int)v.n, v, (int)v.n, in, d->mac, d->screaming);
@@ -1337,31 +1272,32 @@ static void decode_pinned(D *d, TypeId id, const char *ind, bool fresh)
     case T_INT:
     case T_NUM: {
         bool is_u = t->num.repr == NUM_U32 || t->num.repr == NUM_U64;
-        sb_fmt(d->b, "%sif (%S_%s(d) != %f) %S_FAIL(d->p, %S_ERR_RANGE);\n", in,
+        sb_fmt(d->b, "if (%S_%s(d) != %f) {\n%s%S_FAIL(d->p, %S_ERR_RANGE);\n",
                d->fn, t->kind == T_NUM ? "f64" : is_u ? "u64" : "i64",
-               t->num.n_allowed ? t->num.allowed[0] : t->num.min, d->mac, d->screaming);
+               t->num.n_allowed ? t->num.allowed[0] : t->num.min, in, d->mac,
+               d->screaming);
         break;
     }
     case T_BOOL:
-        sb_fmt(d->b, "%sif (%S_bool(d) != %s) %S_FAIL(d->p, %S_ERR_ENUM);\n", in, d->fn,
-               t->boo.only ? "true" : "false", d->mac, d->screaming);
+        sb_fmt(d->b, "if (%S_bool(d) != %s) {\n%s%S_FAIL(d->p, %S_ERR_ENUM);\n", d->fn,
+               t->boo.only ? "true" : "false", in, d->mac, d->screaming);
         break;
     case T_RAW: {
         Str v = t->raw.allowed[0];
-        sb_fmt(d->b, "%s{\n%s    struct Raw r = %S_raw(d);\n"
-                     "%s    if (!%S_json_eq(r.p, r.n, \"%Q\", %d))"
-                     " %S_FAIL(r.p, %S_ERR_ENUM);\n%s}\n",
-               in, in, d->fn, in, d->fn, v, (int)v.n, d->mac, d->screaming, in);
+        sb_fmt(d->b, "{\n%sstruct Raw r = %S_raw(d);\n"
+                     "%sif (!%S_json_eq(r.p, r.n, \"%Q\", %d))"
+                     " %S_FAIL(r.p, %S_ERR_ENUM);\n",
+               in, d->fn, in, d->fn, v, (int)v.n, d->mac, d->screaming);
         break;
     }
     case T_STRUCT:
+        sb_cstr(d->b, "{\n");
         decode_struct_body(d, id, (Str){0}, in);
         break;
     default:
         die("no pinned decoder for %.*s", (int)t->path.n, t->path.p);
     }
-    if (block) sb_fmt(d->b, "%s}\n", ind);
-    sb_fmt(d->b, "#else\n%s%S_skip(d);\n#endif\n", ind, d->fn);
+    sb_fmt(d->b, "%s}\n", ind);
 }
 
 // Scope locals to avoid name collisions and case labels that bypass
@@ -1370,7 +1306,7 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind, bool fresh)
 {
     Type *t = ir_at(d->ir, id);
     if (!ir_stores(d->ir, id)) {
-        decode_pinned(d, id, ind, fresh);
+        decode_pinned(d, id, ind);
         return;
     }
 

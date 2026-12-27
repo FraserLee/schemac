@@ -41,7 +41,7 @@ static inline void *schemac__alloc(
 
 //#opt SCHEMAC__ONCE
 #define SCHEMAC__ONCE(seen, w, b, at) do { \
-        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
             SCHEMAC__FAIL((at), SCHEMAC_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
