@@ -4,7 +4,9 @@
 #include "refs.h"
 #include "schema.h"
 
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "check.h"
 
@@ -448,6 +450,38 @@ static void test_pattern_routes(Arena *a)
     CHECK(kept->kind == T_STRUCT && kept->st.keep_raw && kept->st.n_routes == 1);
 }
 
+// Lower text with stderr captured into out, so a CHECK failure stays visible.
+static void lower_heard(Arena *a, const char *text, char *out, size_t cap)
+{
+    int   saved = dup(2);
+    FILE *sink  = tmpfile();
+    fflush(stderr);
+    dup2(fileno(sink), 2);
+    lower_text(a, text);
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    rewind(sink);
+    out[fread(out, 1, cap - 1, sink)] = 0;
+    fclose(sink);
+}
+
+// additionalProperties beside allOf counts a member's property as additional,
+// which schemac warns of, unless a pattern beside it matches the name.
+static void test_closure_warning(Arena *a)
+{
+    char out[1024];
+    lower_heard(a,
+        "{\"allOf\":[{\"properties\":{\"x-id\":{}}}],\"additionalProperties\":false}",
+        out, sizeof out);
+    CHECK(strstr(out, "warning: additionalProperties rejects x-id") != nullptr);
+    lower_heard(a,
+        "{\"allOf\":[{\"properties\":{\"x-id\":{}}}],"
+        "\"patternProperties\":{\"^x-\":{}},\"additionalProperties\":false}",
+        out, sizeof out);
+    CHECK(!out[0]);
+}
+
 int main(void)
 {
     Arena a = arena_new((size_t)1 << 29);
@@ -465,6 +499,7 @@ int main(void)
     test_root_names(&a);
     test_discriminator(&a);
     test_pattern_routes(&a);
+    test_closure_warning(&a);
 
     return check_report();
 }

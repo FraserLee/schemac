@@ -4,6 +4,7 @@
 #include "schema.h"
 
 #include "diag.h"
+#include "rx.h"
 
 #include <assert.h>
 #include <stdlib.h>
@@ -853,7 +854,9 @@ typedef struct {
     int32_t    nreq, reqcap;
 
     struct JsSchema  *additional; // last additionalProperties seen
-    const struct JsProperties *additional_own; // the properties beside it
+    // the properties and patterns beside it, which it does not count additional
+    const struct JsProperties               *additional_own;
+    const struct JsObject_PatternProperties *additional_pats;
 
     int64_t    min_props, max_props;
     bool       has_min_props, has_max_props;
@@ -958,7 +961,8 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
 
     if (o->additionalProperties) {
         acc->additional     = o->additionalProperties;
-        acc->additional_own = o->properties;
+        acc->additional_own  = o->properties;
+        acc->additional_pats = o->patternProperties;
     }
 
     // Compositions intersect, so the tightest bound of any member governs.
@@ -1293,24 +1297,30 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     }
     bool keep_raw = open_bag || keywords(schema)->x_kubernetes_preserve_unknown_fields;
 
-    // additionalProperties sees only the properties beside it, so the spec says
-    // a member's property is additional to it. Authors mean the merged closure,
-    // and keep it; say where the readings part, once.
+    // additionalProperties sees only the properties and patterns beside it, so
+    // the spec says a member's property is additional to it. Authors mean the
+    // merged closure, and keep it; say where the readings part, once. A pattern
+    // src/rx.c refuses matches nothing here: emitting it stops the build.
     struct JsSchema *ap = acc.additional;
     if (ap && (ap->kind == JS_SCHEMA_BOOLEAN ? !ap->boolean : !no_keywords(ap->object)))
         for (int32_t i = 0; i < acc.nprops; i++) {
-            const struct JsProperties *own = acc.additional_own;
+            Str  name   = acc.prop_name[i];
             bool beside = false;
+            const struct JsProperties *own = acc.additional_own;
             for (uint32_t k = 0; own && k < own->n; k++)
-                beside |= str_eq(str_of(own->v[k].k), acc.prop_name[i]);
+                beside |= str_eq(str_of(own->v[k].k), name);
+            const struct JsObject_PatternProperties *pats = acc.additional_pats;
+            for (uint32_t k = 0; pats && k < pats->n && !beside; k++) {
+                Str p  = str_of(pats->v[k].k);
+                beside = !rx_check(l->a, p) && rx_matches(l->a, p, name);
+            }
             if (beside) continue;
             Sb m = diag_msg();
-            sb_fmt(&m, "%S is declared by another schema of this object, not beside "
-                       "its additionalProperties, so the spec rejects it as additional; "
-                       "schemac admits it, as merging them surely means, and "
-                       "unevaluatedProperties would say so to every validator",
-                   acc.prop_name[i]);
-            diag_warn(diag_at(acc.prop_name[i].p), &m, (Str){0});
+            sb_fmt(&m, "additionalProperties rejects %S, declared only by another "
+                       "subschema; schemac admits it, as merging surely means, and "
+                       "unevaluatedProperties says so to every validator",
+                   name);
+            diag_warn(diag_at(name.p), &m, (Str){0});
             break;
         }
 
