@@ -204,11 +204,16 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch);
+static inline struct Schemac__Dec schemac__dec(
+    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+) {
+    struct Schemac__Dec d = {};
+    d.p = d.base = buf;
+    d.end        = buf + n;
+    d.perm       = perm;
+    d.scratch    = scratch;
+    return d;
+}
 
 static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)
@@ -218,6 +223,12 @@ static inline char *schemac__ws_end(char *p, char *end) {
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
+}
+
+// Whether a name picked out by its length and at most one byte is the whole of
+// it, which only untrusted input can fail.
+static inline bool schemac__spells(const char *p, const char *name, size_t n) {
+    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
 }
 
 // Count all output bytes even after the buffer fills.
@@ -258,9 +269,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
     e->len++;
 }
 
-[[maybe_unused]] static void schemac__enc_cstr(
-    struct Schemac__Enc *e, const char *s
-);
 #endif
 
 #include <stdlib.h>
@@ -295,38 +303,22 @@ static inline void *schemac__mutual_alloc(
 // members of open objects retain duplicates.
 
 #define SCHEMAC__MUTUAL_ONCE(seen, w, b, at) do { \
-        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
             SCHEMAC__MUTUAL_FAIL((at), MUTUAL_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-[[maybe_unused]] static uint32_t schemac__mutual_count(struct Schemac__Dec *d);
-
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__mutual_dec_finish(struct Schemac__Dec *d);
-
 static inline void schemac__mutual_byte(struct Schemac__Dec *d, char c) {
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p != c) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_SYNTAX);
-#else
-    (void)c;
-#endif
+    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+        SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_SYNTAX);
     d->p++;
 }
-
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__mutual_str(struct Schemac__Dec *d);
-[[maybe_unused]] static void schemac__mutual_skip(struct Schemac__Dec *d);
-
-// Keys may lack a NUL terminator. Escaped keys use scratch.
-[[maybe_unused]] static struct Str schemac__mutual_key(struct Schemac__Dec *d);
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
 // Find the first quote or backslash, eight bytes at a time when supported.
 // Validation also stops at control and non-ASCII bytes for further checks.
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -334,7 +326,6 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
-#endif
 
 static inline char *schemac__run_end(char *p, char *end) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -377,19 +368,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
         *w++ = (char)(0x80 | (cp & 0x3F));
     }
     return w;
-}
-
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch) {
-    struct Schemac__Dec empty = {};
-    *d = empty;
-    d->p       = d->base = buf;
-    d->end     = buf + n;
-    d->perm    = perm;
-    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -437,6 +415,15 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 #endif
+
+// Start a member. The key comes quoted and escaped.
+[[maybe_unused]] static void schemac__enc_key(
+    struct Schemac__Enc *e, int first, const char *key, size_t n
+) {
+    schemac__enc_next(e, first);
+    schemac__put(e, key, n);
+    schemac__enc_colon(e);
+}
 
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
@@ -488,7 +475,7 @@ static uint32_t schemac__mutual_hex4(const char *p) {
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__mutual_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__MUTUAL_FAIL(p, MUTUAL_ERR_SYNTAX);
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -509,13 +496,10 @@ static char *schemac__mutual_esc_end(char *p, char *end) {
     default:
         SCHEMAC__MUTUAL_FAIL(p, MUTUAL_ERR_SYNTAX);
     }
-#else
-    return p + (*p == 'u' ? 5 : 1);
-#endif
 }
 
 static char *schemac__mutual_utf8_end(char *p, char *end) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + 1;
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -535,10 +519,6 @@ static char *schemac__mutual_utf8_end(char *p, char *end) {
         (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__MUTUAL_FAIL(p, MUTUAL_ERR_UTF8);
     return p + extra + 1;
-#else
-    (void)end;
-    return p + 1;
-#endif
 }
 
 static char *schemac__mutual_str_end(char *p, char *end) {
@@ -553,50 +533,36 @@ static char *schemac__mutual_str_end(char *p, char *end) {
     SCHEMAC__MUTUAL_FAIL(p, MUTUAL_ERR_SYNTAX);
 }
 
+// Step past a run of digits, which must have at least one.
+static char *schemac__mutual_digits_end(char *p, char *end) {
+    if (p >= end || *p < '0' || *p > '9') SCHEMAC__MUTUAL_FAIL(p, MUTUAL_ERR_SYNTAX);
+    while (p < end && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
 static char *schemac__mutual_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if SCHEMAC_VALIDATE
-    if (p >= end) SCHEMAC__MUTUAL_FAIL(p, MUTUAL_ERR_SYNTAX);
-    if (*p == '0') {
-        p++;
-    } else {
-        if (*p < '1' || *p > '9') SCHEMAC__MUTUAL_FAIL(p, MUTUAL_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+    if (!SCHEMAC_VALIDATE) {
+        for (; p < end; p++)
+            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
+                *p != '+' && *p != '-') break;
+        return p;
     }
-    if (p < end && *p == '.') {
-        p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__MUTUAL_FAIL(p, MUTUAL_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
-    }
+    p = p < end && *p == '0' ? p + 1 : schemac__mutual_digits_end(p, end);
+    if (p < end && *p == '.') p = schemac__mutual_digits_end(p + 1, end);
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__MUTUAL_FAIL(p, MUTUAL_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = schemac__mutual_digits_end(p, end);
     }
-#else
-    while (p < end) {
-        char c = *p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        p++;
-    }
-#endif
     return p;
 }
 
 static char *schemac__mutual_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
-#if SCHEMAC_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
+    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__MUTUAL_FAIL(p, MUTUAL_ERR_SYNTAX);
-#else
-    (void)lit;
-    (void)end;
-#endif
     return p + n;
 }
 
@@ -701,17 +667,15 @@ static struct Schemac__Count *schemac__mutual_container(
     return schemac__mutual_container(d)->n;
 }
 
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__mutual_dec_finish(
     struct Schemac__Dec *d
 ) {
-#if SCHEMAC_VALIDATE
     schemac__ws(d);
-    if (d->p != d->end) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
+    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_SYNTAX);
 }
 
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__mutual_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__mutual_byte(d, '"');
@@ -794,11 +758,15 @@ static struct Schemac__Count *schemac__mutual_container(
     }
 }
 
+// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
+// scratch.
 [[maybe_unused]] static struct Str schemac__mutual_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__mutual_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    schemac__ws(d);
+    schemac__mutual_byte(d, ':');
     if (!memchr(start, '\\', n)) {
         struct Str s = {start + 1, n - 2};
         return s;
@@ -811,6 +779,33 @@ static struct Schemac__Count *schemac__mutual_container(
     tmp.p   = copy;
     tmp.end = copy + n;
     return schemac__mutual_str(&tmp);
+}
+
+// Walk an object by its keys, each leaving the cursor at the member's value.
+// Past the last member, step over the brace and return a null key.
+[[maybe_unused]] static struct Str schemac__mutual_first_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    schemac__mutual_byte(d, '{');
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '}') return schemac__mutual_key(d);
+    d->p++;
+    struct Str none = {};
+    return none;
+}
+
+[[maybe_unused]] static struct Str schemac__mutual_next_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    if (d->p < d->end && *d->p == ',') {
+        d->p++;
+        return schemac__mutual_key(d);
+    }
+    schemac__mutual_byte(d, '}');
+    struct Str none = {};
+    return none;
 }
 
 #ifdef SCHEMAC_DEFAULTS
@@ -839,7 +834,6 @@ static void schemac__mutual_dec_Entries(
     uint32_t n = schemac__mutual_count(d);
     out->n = n;
     out->v = SCHEMAC__MUTUAL_NEW(d->perm, struct Entry *, n);
-    schemac__ws(d);
     schemac__mutual_byte(d, '[');
     for (uint32_t i = 0; i < n; i++) {
         if (i) schemac__mutual_byte(d, ',');
@@ -855,106 +849,58 @@ static void schemac__mutual_dec_Mutual(
     struct Schemac__Dec *d, struct Mutual *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__mutual_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__mutual_key(d);
-        schemac__ws(d);
-        schemac__mutual_byte(d, ':');
+    for (struct Str k = schemac__mutual_first_key(d); k.p; k = schemac__mutual_next_key(d)) {
         switch (k.n) {
         case 4:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
+            if (!schemac__spells(k.p, "name", 4)) goto unknown;
             SCHEMAC__MUTUAL_ONCE(seen, 0, 0, k.p);
-#endif
             out->name = schemac__mutual_str(d).p;
             break;
         case 7:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "entries", 7) != 0) goto unknown;
+            if (!schemac__spells(k.p, "entries", 7)) goto unknown;
             SCHEMAC__MUTUAL_ONCE(seen, 0, 1, k.p);
-#endif
             out->entries = SCHEMAC__MUTUAL_NEW(d->perm, struct Entries, 1);
             schemac__mutual_dec_Entries(d, out->entries);
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__MUTUAL_FAIL(k.p, MUTUAL_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__MUTUAL_FAIL(k.p, MUTUAL_ERR_UNKNOWN);
             schemac__mutual_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_SYNTAX);
-#endif
     }
-    schemac__mutual_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // name
-    if ((seen[0] & 0x1) != 0x1) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+        SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_MISSING);
 }
 
 static void schemac__mutual_dec_Entry(
     struct Schemac__Dec *d, struct Entry *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__mutual_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__mutual_key(d);
-        schemac__ws(d);
-        schemac__mutual_byte(d, ':');
+    for (struct Str k = schemac__mutual_first_key(d); k.p; k = schemac__mutual_next_key(d)) {
         switch (k.n) {
         case 5:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "label", 5) != 0) goto unknown;
+            if (!schemac__spells(k.p, "label", 5)) goto unknown;
             SCHEMAC__MUTUAL_ONCE(seen, 0, 0, k.p);
-#endif
             out->label = schemac__mutual_str(d).p;
             break;
         case 6:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "folder", 6) != 0) goto unknown;
+            if (!schemac__spells(k.p, "folder", 6)) goto unknown;
             SCHEMAC__MUTUAL_ONCE(seen, 0, 1, k.p);
-#endif
             out->folder = SCHEMAC__MUTUAL_NEW(d->perm, struct Mutual, 1);
             schemac__mutual_dec_Mutual(d, out->folder);
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__MUTUAL_FAIL(k.p, MUTUAL_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__MUTUAL_FAIL(k.p, MUTUAL_ERR_UNKNOWN);
             schemac__mutual_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_SYNTAX);
-#endif
     }
-    schemac__mutual_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // label
-    if ((seen[0] & 0x1) != 0x1) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+        SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_MISSING);
 }
 
 void decode_Entry(char *buf,
@@ -962,8 +908,7 @@ void decode_Entry(char *buf,
                   struct Arena *perm,
                   struct Arena *scratch,
                   struct Entry *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__mutual_dec_Entry(&d, out);
     schemac__mutual_dec_finish(&d);
 }
@@ -973,8 +918,7 @@ void decode_Mutual(char *buf,
                    struct Arena *perm,
                    struct Arena *scratch,
                    struct Mutual *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__mutual_dec_Mutual(&d, out);
     schemac__mutual_dec_finish(&d);
 }
@@ -1000,14 +944,10 @@ static void schemac__mutual_enc_Mutual(
     schemac__enc_open(e, '{');
     if (!v->name)
         SCHEMAC__MUTUAL_ENC_FAIL("Mutual.name", MUTUAL_ERR_MISSING);
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"name\"", 6);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
     if (v->entries) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"entries\"", 9);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"entries\"", 9);
         schemac__mutual_enc_Entries(e, v->entries);
     }
     schemac__enc_close(e, '}');
@@ -1019,14 +959,10 @@ static void schemac__mutual_enc_Entry(
     schemac__enc_open(e, '{');
     if (!v->label)
         SCHEMAC__MUTUAL_ENC_FAIL("Entry.label", MUTUAL_ERR_MISSING);
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"label\"", 7);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"label\"", 7);
     schemac__enc_cstr(e, v->label);
     if (v->folder) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"folder\"", 8);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"folder\"", 8);
         schemac__mutual_enc_Mutual(e, v->folder);
     }
     schemac__enc_close(e, '}');

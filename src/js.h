@@ -399,11 +399,16 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch);
+static inline struct Schemac__Dec schemac__dec(
+    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+) {
+    struct Schemac__Dec d = {};
+    d.p = d.base = buf;
+    d.end        = buf + n;
+    d.perm       = perm;
+    d.scratch    = scratch;
+    return d;
+}
 
 static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)
@@ -413,6 +418,12 @@ static inline char *schemac__ws_end(char *p, char *end) {
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
+}
+
+// Whether a name picked out by its length and at most one byte is the whole of
+// it, which only untrusted input can fail.
+static inline bool schemac__spells(const char *p, const char *name, size_t n) {
+    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
 }
 
 // Count all output bytes even after the buffer fills.
@@ -453,9 +464,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
     e->len++;
 }
 
-[[maybe_unused]] static void schemac__enc_cstr(
-    struct Schemac__Enc *e, const char *s
-);
 #endif
 
 #include <stdlib.h>
@@ -490,37 +498,16 @@ static inline void *schemac__js_alloc(
 // members of open objects retain duplicates.
 
 #define SCHEMAC__JS_ONCE(seen, w, b, at) do { \
-        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
             SCHEMAC__JS_FAIL((at), JS_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-[[maybe_unused]] static uint32_t schemac__js_count(struct Schemac__Dec *d);
-
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__js_dec_finish(struct Schemac__Dec *d);
-
 static inline void schemac__js_byte(struct Schemac__Dec *d, char c) {
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p != c) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-#else
-    (void)c;
-#endif
+    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+        SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
     d->p++;
 }
-
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__js_str(struct Schemac__Dec *d);
-[[maybe_unused]] static int64_t schemac__js_i64(struct Schemac__Dec *d);
-// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding.
-[[maybe_unused]] static double schemac__js_f64(struct Schemac__Dec *d);
-[[maybe_unused]] static int schemac__js_bool(struct Schemac__Dec *d);
-[[maybe_unused]] static struct Raw schemac__js_raw(struct Schemac__Dec *d);
-[[maybe_unused]] static void schemac__js_skip(struct Schemac__Dec *d);
-
-// Keys may lack a NUL terminator. Escaped keys use scratch.
-[[maybe_unused]] static struct Str schemac__js_key(struct Schemac__Dec *d);
 
 // Saved parse and count cursors for rereading a value.
 struct Schemac__JsMark { char *p; uint32_t count_at; };
@@ -537,34 +524,11 @@ static inline void schemac__js_release(
     d->count_at = m.count_at;
 }
 
-// Compare JSON values without modifying either span. Ignore object key
-// order, number formatting, escape spelling and whitespace between tokens.
-[[maybe_unused]] static bool schemac__js_json_eq(
-    const char *a, uint32_t an, const char *b, uint32_t bn
-);
-// Check uniqueItems without advancing the cursor.
-[[maybe_unused]] static bool schemac__js_unique_items(struct Schemac__Dec *d);
-
-[[maybe_unused]] static void schemac__js_enc_u64(
-    struct Schemac__Enc *e, uint64_t v
-);
-[[maybe_unused]] static void schemac__js_enc_i64(
-    struct Schemac__Enc *e, int64_t v
-);
-[[maybe_unused]] static void schemac__js_enc_f64(
-    struct Schemac__Enc *e, double v
-);
-// Strip insignificant whitespace. Validate the span if enabled.
-[[maybe_unused]] static void schemac__js_enc_raw(
-    struct Schemac__Enc *e, struct Raw r
-);
-
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
 // Find the first quote or backslash, eight bytes at a time when supported.
 // Validation also stops at control and non-ASCII bytes for further checks.
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -572,7 +536,6 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
-#endif
 
 static inline char *schemac__run_end(char *p, char *end) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -615,19 +578,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
         *w++ = (char)(0x80 | (cp & 0x3F));
     }
     return w;
-}
-
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch) {
-    struct Schemac__Dec empty = {};
-    *d = empty;
-    d->p       = d->base = buf;
-    d->end     = buf + n;
-    d->perm    = perm;
-    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -676,6 +626,15 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 
 #endif
 
+// Start a member. The key comes quoted and escaped.
+[[maybe_unused]] static void schemac__enc_key(
+    struct Schemac__Enc *e, int first, const char *key, size_t n
+) {
+    schemac__enc_next(e, first);
+    schemac__put(e, key, n);
+    schemac__enc_colon(e);
+}
+
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
     static const char hex[]  = "0123456789abcdef";
@@ -707,7 +666,6 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 #endif
 
 #include <stdio.h>
-
 #include <float.h>
 
 // Caller guarantees four bytes.
@@ -728,7 +686,7 @@ static uint32_t schemac__js_hex4(const char *p) {
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__js_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -749,13 +707,10 @@ static char *schemac__js_esc_end(char *p, char *end) {
     default:
         SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
     }
-#else
-    return p + (*p == 'u' ? 5 : 1);
-#endif
 }
 
 static char *schemac__js_utf8_end(char *p, char *end) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + 1;
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -775,10 +730,6 @@ static char *schemac__js_utf8_end(char *p, char *end) {
         (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
     return p + extra + 1;
-#else
-    (void)end;
-    return p + 1;
-#endif
 }
 
 static char *schemac__js_str_end(char *p, char *end) {
@@ -793,50 +744,36 @@ static char *schemac__js_str_end(char *p, char *end) {
     SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
 }
 
+// Step past a run of digits, which must have at least one.
+static char *schemac__js_digits_end(char *p, char *end) {
+    if (p >= end || *p < '0' || *p > '9') SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
+    while (p < end && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
 static char *schemac__js_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if SCHEMAC_VALIDATE
-    if (p >= end) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-    if (*p == '0') {
-        p++;
-    } else {
-        if (*p < '1' || *p > '9') SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+    if (!SCHEMAC_VALIDATE) {
+        for (; p < end; p++)
+            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
+                *p != '+' && *p != '-') break;
+        return p;
     }
-    if (p < end && *p == '.') {
-        p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
-    }
+    p = p < end && *p == '0' ? p + 1 : schemac__js_digits_end(p, end);
+    if (p < end && *p == '.') p = schemac__js_digits_end(p + 1, end);
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = schemac__js_digits_end(p, end);
     }
-#else
-    while (p < end) {
-        char c = *p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        p++;
-    }
-#endif
     return p;
 }
 
 static char *schemac__js_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
-#if SCHEMAC_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
+    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-#else
-    (void)lit;
-    (void)end;
-#endif
     return p + n;
 }
 
@@ -939,15 +876,13 @@ static struct Schemac__Count *schemac__js_container(struct Schemac__Dec *d) {
     return schemac__js_container(d)->n;
 }
 
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__js_dec_finish(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
     schemac__ws(d);
-    if (d->p != d->end) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
+    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
 }
 
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__js_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__js_byte(d, '"');
@@ -1015,15 +950,11 @@ static struct Schemac__Count *schemac__js_container(struct Schemac__Dec *d) {
 }
 
 static inline void schemac__js_number_head(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return;
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__JS_FAIL(d->p, JS_ERR_TYPE);
-    else if (d->p[0] == '0' && d->end - d->p >= 2 &&
-             d->p[1] >= '0' && d->p[1] <= '9')
+    if (d->p[0] == '0' && d->end - d->p >= 2 && d->p[1] >= '0' && d->p[1] <= '9')
         SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
 }
 
 // Overflow saturates at UINT64_MAX unless validation rejects it.
@@ -1036,9 +967,7 @@ static uint64_t schemac__js_digits(struct Schemac__Dec *d) {
         over |= u > (UINT64_MAX - digit) / 10;
         u     = over ? UINT64_MAX : u * 10 + digit;
     }
-#if SCHEMAC_VALIDATE
-    if (over) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+    if (SCHEMAC_VALIDATE && over) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
     return u;
 }
 
@@ -1050,11 +979,8 @@ static uint64_t schemac__js_digits(struct Schemac__Dec *d) {
 
     // The magnitude of INT64_MIN only fits in an unsigned 64-bit integer.
     uint64_t limit = (uint64_t)INT64_MAX + neg;
-#if SCHEMAC_VALIDATE
-    if (u > limit) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#else
+    if (SCHEMAC_VALIDATE && u > limit) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
     if (u > limit) u = limit;
-#endif
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
@@ -1064,13 +990,12 @@ static const double schemac__js_pow10_exact[] = {
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
+// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
+// Other values may differ by a few ulp due to repeated rounding.
 [[maybe_unused]] static double schemac__js_f64(struct Schemac__Dec *d) {
     enum { SCHEMAC__JS_POW10_EXACT_MAX = 22, SCHEMAC__JS_MANTISSA_EXACT_DIGITS = 19 };
 
     schemac__ws(d);
-    const char *start = d->p;
-    (void)start;
-
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
 
@@ -1089,10 +1014,8 @@ static const double schemac__js_pow10_exact[] = {
     }
     if (d->p < d->end && *d->p == '.') {
         d->p++;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-#endif
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (digits < SCHEMAC__JS_MANTISSA_EXACT_DIGITS) {
                 mant = mant * 10 + (uint64_t)(*d->p - '0');
@@ -1102,19 +1025,13 @@ static const double schemac__js_pow10_exact[] = {
             d->p++;
         }
     }
-#if SCHEMAC_VALIDATE
-    if (digits == 0 && mant == 0 && d->p == start + neg)
-        SCHEMAC__JS_FAIL(start, JS_ERR_TYPE);
-#endif
     if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
         d->p++;
         int esign = 1;
         if (d->p < d->end && (*d->p == '+' || *d->p == '-'))
             esign = (*d->p++ == '-') ? -1 : 1;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-#endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (e < 100000) e = e * 10 + (*d->p - '0');
@@ -1123,31 +1040,14 @@ static const double schemac__js_pow10_exact[] = {
         exp += esign * e;
     }
 
-    if (mant == 0) return neg ? -0.0 : 0.0;
-
-    double v;
-    if (exp >= -SCHEMAC__JS_POW10_EXACT_MAX && exp <= SCHEMAC__JS_POW10_EXACT_MAX &&
-        mant <= (UINT64_C(1) << 53)) {
-        v = exp >= 0 ? (double)mant * schemac__js_pow10_exact[exp]
-                     : (double)mant / schemac__js_pow10_exact[-exp];
-    } else if (exp > 308 + SCHEMAC__JS_MANTISSA_EXACT_DIGITS) {
-        v = DBL_MAX * 2;
-    } else if (exp < -340 - SCHEMAC__JS_MANTISSA_EXACT_DIGITS) {
-        v = 0.0;
-    } else {
-        // Scale in exact-power steps to limit rounding error.
-        v = (double)mant;
-        int e = exp;
-        while (e > 0) {
-            int step = e > SCHEMAC__JS_POW10_EXACT_MAX ? SCHEMAC__JS_POW10_EXACT_MAX : e;
-            v *= schemac__js_pow10_exact[step];
-            e -= step;
-        }
-        while (e < 0) {
-            int step = -e > SCHEMAC__JS_POW10_EXACT_MAX ? SCHEMAC__JS_POW10_EXACT_MAX : -e;
-            v /= schemac__js_pow10_exact[step];
-            e += step;
-        }
+    // Scale in exact-power steps to limit rounding error, stopping at 0 or infinity.
+    double v = (double)mant;
+    while (exp && v > 0 && v <= DBL_MAX) {
+        int step = exp > SCHEMAC__JS_POW10_EXACT_MAX    ? SCHEMAC__JS_POW10_EXACT_MAX
+                   : exp < -SCHEMAC__JS_POW10_EXACT_MAX ? -SCHEMAC__JS_POW10_EXACT_MAX
+                                                     : exp;
+        v = step > 0 ? v * schemac__js_pow10_exact[step] : v / schemac__js_pow10_exact[-step];
+        exp -= step;
     }
     return neg ? -v : v;
 }
@@ -1158,10 +1058,8 @@ static const double schemac__js_pow10_exact[] = {
         d->p += 4;
         return 1;
     }
-#if SCHEMAC_VALIDATE
-    if (d->end - d->p < 5 || memcmp(d->p, "false", 5) != 0)
+    if (SCHEMAC_VALIDATE && (d->end - d->p < 5 || memcmp(d->p, "false", 5) != 0))
         SCHEMAC__JS_FAIL(d->p, JS_ERR_TYPE);
-#endif
     d->p += 5;
     return 0;
 }
@@ -1182,11 +1080,15 @@ static const double schemac__js_pow10_exact[] = {
     }
 }
 
+// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
+// scratch.
 [[maybe_unused]] static struct Str schemac__js_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__js_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    schemac__ws(d);
+    schemac__js_byte(d, ':');
     if (!memchr(start, '\\', n)) {
         struct Str s = {start + 1, n - 2};
         return s;
@@ -1199,6 +1101,33 @@ static const double schemac__js_pow10_exact[] = {
     tmp.p   = copy;
     tmp.end = copy + n;
     return schemac__js_str(&tmp);
+}
+
+// Walk an object by its keys, each leaving the cursor at the member's value.
+// Past the last member, step over the brace and return a null key.
+[[maybe_unused]] static struct Str schemac__js_first_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    schemac__js_byte(d, '{');
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '}') return schemac__js_key(d);
+    d->p++;
+    struct Str none = {};
+    return none;
+}
+
+[[maybe_unused]] static struct Str schemac__js_next_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    if (d->p < d->end && *d->p == ',') {
+        d->p++;
+        return schemac__js_key(d);
+    }
+    schemac__js_byte(d, '}');
+    struct Str none = {};
+    return none;
 }
 
 // uniqueItems runs before decoding, so comparisons must preserve the input.
@@ -1438,12 +1367,15 @@ static bool schemac__js_eq(
     }
 }
 
+// Compare JSON values without modifying either span. Ignore object key
+// order, number formatting, escape spelling and whitespace between tokens.
 [[maybe_unused]] static bool schemac__js_json_eq(
     const char *a, uint32_t an, const char *b, uint32_t bn
 ) {
     return schemac__js_eq(a, a + an, b, b + bn);
 }
 
+// Check uniqueItems without advancing the cursor.
 [[maybe_unused]] static bool schemac__js_unique_items(struct Schemac__Dec *d) {
     schemac__ws(d);
     uint32_t n = schemac__js_count(d);
@@ -1532,7 +1464,6 @@ static const char *schemac__js_raw_quote(const char *p, const char *end) {
     return p;
 }
 
-#if SCHEMAC_VALIDATE
 // Check structure and strings only. Assume valid scalar tokens.
 static bool schemac__js_raw_ok(const char *p, const char *end) {
     char close[SCHEMAC_MAX_DEPTH];
@@ -1576,15 +1507,10 @@ static bool schemac__js_raw_ok(const char *p, const char *end) {
         p++;
     }
 }
-#endif
 
 static void schemac__js_raw_check(struct Raw r) {
-#if SCHEMAC_VALIDATE
-    if (!r.n || !schemac__js_raw_ok(r.p, r.p + r.n))
+    if (SCHEMAC_VALIDATE && (!r.n || !schemac__js_raw_ok(r.p, r.p + r.n)))
         SCHEMAC__JS_ENC_FAIL("a raw span", JS_ERR_SYNTAX);
-#else
-    (void)r;
-#endif
 }
 
 // Strip whitespace outside strings to keep each value on one line.
@@ -1608,6 +1534,7 @@ static const char *schemac__js_raw_copy(
     return p;
 }
 
+// Strip insignificant whitespace. Validate the span if enabled.
 [[maybe_unused]] static void schemac__js_enc_raw(
     struct Schemac__Enc *e, struct Raw r
 ) {
@@ -1691,7 +1618,6 @@ static void schemac__js_dec_Object_Defs(
     uint32_t n = schemac__js_count(d);
     out->n = n;
     out->v = SCHEMAC__JS_NEW(d->perm, __typeof__(*out->v), n);
-    schemac__ws(d);
     schemac__js_byte(d, '{');
     for (uint32_t i = 0; i < n; i++) {
         if (i) schemac__js_byte(d, ',');
@@ -1710,12 +1636,10 @@ static void schemac__js_dec_SchemaArray(
     struct Schemac__Dec *d, struct JsSchemaArray *out
 ) {
     uint32_t n = schemac__js_count(d);
-#if SCHEMAC_VALIDATE
-    if (n < 1) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+    if (SCHEMAC_VALIDATE && n < 1)
+        SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
     out->n = n;
     out->v = SCHEMAC__JS_NEW(d->perm, struct JsSchema *, n);
-    schemac__ws(d);
     schemac__js_byte(d, '[');
     for (uint32_t i = 0; i < n; i++) {
         if (i) schemac__js_byte(d, ',');
@@ -1733,7 +1657,6 @@ static void schemac__js_dec_Properties(
     uint32_t n = schemac__js_count(d);
     out->n = n;
     out->v = SCHEMAC__JS_NEW(d->perm, __typeof__(*out->v), n);
-    schemac__ws(d);
     schemac__js_byte(d, '{');
     for (uint32_t i = 0; i < n; i++) {
         if (i) schemac__js_byte(d, ',');
@@ -1754,7 +1677,6 @@ static void schemac__js_dec_Object_PatternProperties(
     uint32_t n = schemac__js_count(d);
     out->n = n;
     out->v = SCHEMAC__JS_NEW(d->perm, __typeof__(*out->v), n);
-    schemac__ws(d);
     schemac__js_byte(d, '{');
     for (uint32_t i = 0; i < n; i++) {
         if (i) schemac__js_byte(d, ',');
@@ -1778,98 +1700,54 @@ static void schemac__js_dec_Object_Type(
         out->kind = JS_OBJECT_TYPE_SIMPLE_TYPES;
         {
             struct Str s = schemac__js_str(d);
-            if (s.n == 5 && s.p[0] == 'a'
-#if SCHEMAC_VALIDATE
-                && memcmp(s.p, "array", 5) == 0
-#endif
-               ) out->simple_types = JS_SIMPLE_TYPES_ARRAY;
-            else if (s.n == 7 && s.p[0] == 'b'
-#if SCHEMAC_VALIDATE
-                && memcmp(s.p, "boolean", 7) == 0
-#endif
-               ) out->simple_types = JS_SIMPLE_TYPES_BOOLEAN;
-            else if (s.n == 7 && s.p[0] == 'i'
-#if SCHEMAC_VALIDATE
-                && memcmp(s.p, "integer", 7) == 0
-#endif
-               ) out->simple_types = JS_SIMPLE_TYPES_INTEGER;
-            else if (s.n == 4 && s.p[0] == 'n'
-#if SCHEMAC_VALIDATE
-                && memcmp(s.p, "null", 4) == 0
-#endif
-               ) out->simple_types = JS_SIMPLE_TYPES_NULL;
-            else if (s.n == 6 && s.p[0] == 'n'
-#if SCHEMAC_VALIDATE
-                && memcmp(s.p, "number", 6) == 0
-#endif
-               ) out->simple_types = JS_SIMPLE_TYPES_NUMBER;
-            else if (s.n == 6 && s.p[0] == 'o'
-#if SCHEMAC_VALIDATE
-                && memcmp(s.p, "object", 6) == 0
-#endif
-               ) out->simple_types = JS_SIMPLE_TYPES_OBJECT;
-            else if (s.n == 6 && s.p[0] == 's'
-#if SCHEMAC_VALIDATE
-                && memcmp(s.p, "string", 6) == 0
-#endif
-               ) out->simple_types = JS_SIMPLE_TYPES_STRING;
-            else SCHEMAC__JS_FAIL(s.p, JS_ERR_ENUM);
+            if (s.n == 5 && s.p[0] == 'a' && schemac__spells(s.p, "array", 5))
+                out->simple_types = JS_SIMPLE_TYPES_ARRAY;
+            else if (s.n == 7 && s.p[0] == 'b' && schemac__spells(s.p, "boolean", 7))
+                out->simple_types = JS_SIMPLE_TYPES_BOOLEAN;
+            else if (s.n == 7 && s.p[0] == 'i' && schemac__spells(s.p, "integer", 7))
+                out->simple_types = JS_SIMPLE_TYPES_INTEGER;
+            else if (s.n == 4 && s.p[0] == 'n' && schemac__spells(s.p, "null", 4))
+                out->simple_types = JS_SIMPLE_TYPES_NULL;
+            else if (s.n == 6 && s.p[0] == 'n' && schemac__spells(s.p, "number", 6))
+                out->simple_types = JS_SIMPLE_TYPES_NUMBER;
+            else if (s.n == 6 && s.p[0] == 'o' && schemac__spells(s.p, "object", 6))
+                out->simple_types = JS_SIMPLE_TYPES_OBJECT;
+            else if (s.n == 6 && s.p[0] == 's' && schemac__spells(s.p, "string", 6))
+                out->simple_types = JS_SIMPLE_TYPES_STRING;
+            else
+                SCHEMAC__JS_FAIL(s.p, JS_ERR_ENUM);
         }
         break;
     case '[':
         out->kind = JS_OBJECT_TYPE_ARRAY;
         {
             uint32_t n = schemac__js_count(d);
-#if SCHEMAC_VALIDATE
-            if (n < 1) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
-#if SCHEMAC_VALIDATE
-            if (!schemac__js_unique_items(d))
+            if (SCHEMAC_VALIDATE && n < 1)
+                SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
+            if (SCHEMAC_VALIDATE && !schemac__js_unique_items(d))
                 SCHEMAC__JS_FAIL(d->p, JS_ERR_DUPLICATE);
-#endif
             out->array.n = n;
             out->array.v = SCHEMAC__JS_NEW(d->perm, enum JsSimpleTypes, n);
-            schemac__ws(d);
             schemac__js_byte(d, '[');
             for (uint32_t i = 0; i < n; i++) {
                 if (i) schemac__js_byte(d, ',');
                 struct Str s = schemac__js_str(d);
-                if (s.n == 5 && s.p[0] == 'a'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "array", 5) == 0
-#endif
-                   ) out->array.v[i] = JS_SIMPLE_TYPES_ARRAY;
-                else if (s.n == 7 && s.p[0] == 'b'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "boolean", 7) == 0
-#endif
-                   ) out->array.v[i] = JS_SIMPLE_TYPES_BOOLEAN;
-                else if (s.n == 7 && s.p[0] == 'i'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "integer", 7) == 0
-#endif
-                   ) out->array.v[i] = JS_SIMPLE_TYPES_INTEGER;
-                else if (s.n == 4 && s.p[0] == 'n'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "null", 4) == 0
-#endif
-                   ) out->array.v[i] = JS_SIMPLE_TYPES_NULL;
-                else if (s.n == 6 && s.p[0] == 'n'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "number", 6) == 0
-#endif
-                   ) out->array.v[i] = JS_SIMPLE_TYPES_NUMBER;
-                else if (s.n == 6 && s.p[0] == 'o'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "object", 6) == 0
-#endif
-                   ) out->array.v[i] = JS_SIMPLE_TYPES_OBJECT;
-                else if (s.n == 6 && s.p[0] == 's'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "string", 6) == 0
-#endif
-                   ) out->array.v[i] = JS_SIMPLE_TYPES_STRING;
-                else SCHEMAC__JS_FAIL(s.p, JS_ERR_ENUM);
+                if (s.n == 5 && s.p[0] == 'a' && schemac__spells(s.p, "array", 5))
+                    out->array.v[i] = JS_SIMPLE_TYPES_ARRAY;
+                else if (s.n == 7 && s.p[0] == 'b' && schemac__spells(s.p, "boolean", 7))
+                    out->array.v[i] = JS_SIMPLE_TYPES_BOOLEAN;
+                else if (s.n == 7 && s.p[0] == 'i' && schemac__spells(s.p, "integer", 7))
+                    out->array.v[i] = JS_SIMPLE_TYPES_INTEGER;
+                else if (s.n == 4 && s.p[0] == 'n' && schemac__spells(s.p, "null", 4))
+                    out->array.v[i] = JS_SIMPLE_TYPES_NULL;
+                else if (s.n == 6 && s.p[0] == 'n' && schemac__spells(s.p, "number", 6))
+                    out->array.v[i] = JS_SIMPLE_TYPES_NUMBER;
+                else if (s.n == 6 && s.p[0] == 'o' && schemac__spells(s.p, "object", 6))
+                    out->array.v[i] = JS_SIMPLE_TYPES_OBJECT;
+                else if (s.n == 6 && s.p[0] == 's' && schemac__spells(s.p, "string", 6))
+                    out->array.v[i] = JS_SIMPLE_TYPES_STRING;
+                else
+                    SCHEMAC__JS_FAIL(s.p, JS_ERR_ENUM);
                 schemac__ws(d);
             }
             schemac__ws(d);
@@ -1884,13 +1762,10 @@ static void schemac__js_dec_StringArray(
     struct Schemac__Dec *d, struct JsStringArray *out
 ) {
     uint32_t n = schemac__js_count(d);
-#if SCHEMAC_VALIDATE
-    if (!schemac__js_unique_items(d))
+    if (SCHEMAC_VALIDATE && !schemac__js_unique_items(d))
         SCHEMAC__JS_FAIL(d->p, JS_ERR_DUPLICATE);
-#endif
     out->n = n;
     out->v = SCHEMAC__JS_NEW(d->perm, const char *, n);
-    schemac__ws(d);
     schemac__js_byte(d, '[');
     for (uint32_t i = 0; i < n; i++) {
         if (i) schemac__js_byte(d, ',');
@@ -1907,7 +1782,6 @@ static void schemac__js_dec_Object_Definitions(
     uint32_t n = schemac__js_count(d);
     out->n = n;
     out->v = SCHEMAC__JS_NEW(d->perm, __typeof__(*out->v), n);
-    schemac__ws(d);
     schemac__js_byte(d, '{');
     for (uint32_t i = 0; i < n; i++) {
         if (i) schemac__js_byte(d, ',');
@@ -1946,7 +1820,6 @@ static void schemac__js_dec_Object_Dependencies(
     uint32_t n = schemac__js_count(d);
     out->n = n;
     out->v = SCHEMAC__JS_NEW(d->perm, __typeof__(*out->v), n);
-    schemac__ws(d);
     schemac__js_byte(d, '{');
     for (uint32_t i = 0; i < n; i++) {
         if (i) schemac__js_byte(d, ',');
@@ -1965,34 +1838,21 @@ static void schemac__js_dec_Object_Discriminator_Alt(
     struct Schemac__Dec *d, struct JsObject_Discriminator_Alt *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__js_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__js_key(d);
-        schemac__ws(d);
-        schemac__js_byte(d, ':');
+    for (struct Str k = schemac__js_first_key(d); k.p; k = schemac__js_next_key(d)) {
         switch (k.n) {
         case 12:
             if (memcmp(k.p, "propertyName", 12) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 0, k.p);
-#endif
             out->propertyName = schemac__js_str(d).p;
             break;
         case 7:
             if (memcmp(k.p, "mapping", 7) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 1, k.p);
-#endif
             {
                 uint32_t n = schemac__js_count(d);
                 out->mapping.n = n;
                 out->mapping.v = SCHEMAC__JS_NEW(d->perm, __typeof__(*out->mapping.v), n);
-                schemac__ws(d);
                 schemac__js_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__js_byte(d, ',');
@@ -2010,20 +1870,10 @@ static void schemac__js_dec_Object_Discriminator_Alt(
         unknown:
             schemac__js_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-#endif
     }
-    schemac__js_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // propertyName
-    if ((seen[0] & 0x1) != 0x1) SCHEMAC__JS_FAIL(d->p, JS_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+        SCHEMAC__JS_FAIL(d->p, JS_ERR_MISSING);
 }
 
 static void schemac__js_dec_Object_Discriminator(
@@ -2045,139 +1895,102 @@ static void schemac__js_dec_Object(
     struct Schemac__Dec *d, struct JsObject *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[2] = {0};
-#endif
-    schemac__ws(d);
-    schemac__js_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__js_key(d);
-        schemac__ws(d);
-        schemac__js_byte(d, ':');
+    for (struct Str k = schemac__js_first_key(d); k.p; k = schemac__js_next_key(d)) {
         switch (k.n) {
         case 3:
             if (k.p[0] == '$') {
                 if (memcmp(k.p, "$id", 3) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 0, k.p);
-#endif
                 {
                     struct Str s = schemac__js_str(d);
-#if SCHEMAC_VALIDATE
-                    if (!schemac__js_re_0(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
-#endif
+                    if (SCHEMAC_VALIDATE && !schemac__js_re_0(s.p, s.n))
+                        SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
                     out->_id = s.p;
                 }
                 break;
             }
             if (memcmp(k.p, "not", 3) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 23, k.p);
-#endif
             out->not_ = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
             schemac__js_dec_Schema(d, out->not_);
             break;
         case 7:
             if (k.p[2] == 'c') {
                 if (memcmp(k.p, "$schema", 7) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 1, k.p);
-#endif
                 out->_schema = schemac__js_str(d).p;
                 break;
             }
             if (k.p[2] == 'n') {
                 if (k.p[0] == '$') {
                     if (memcmp(k.p, "$anchor", 7) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 3, k.p);
-#endif
                     {
                         struct Str s = schemac__js_str(d);
-#if SCHEMAC_VALIDATE
-                        if (!schemac__js_re_1(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
-#endif
+                        if (SCHEMAC_VALIDATE && !schemac__js_re_1(s.p, s.n))
+                            SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
                         out->_anchor = s.p;
                     }
                     break;
                 }
                 if (memcmp(k.p, "minimum", 7) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 32, k.p);
-#endif
                 out->minimum = schemac__js_f64(d);
                 out->has.minimum = true;
                 break;
             }
             if (k.p[2] == 'x') {
                 if (memcmp(k.p, "maximum", 7) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 30, k.p);
-#endif
                 out->maximum = schemac__js_f64(d);
                 out->has.maximum = true;
                 break;
             }
             if (k.p[2] == 't') {
                 if (memcmp(k.p, "pattern", 7) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 36, k.p);
-#endif
                 out->pattern = schemac__js_str(d).p;
                 break;
             }
             if (memcmp(k.p, "default", 7) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 48, k.p);
-#endif
             out->default_ = schemac__js_raw(d);
             break;
         case 4:
             if (k.p[1] == 'r') {
                 if (memcmp(k.p, "$ref", 4) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 2, k.p);
-#endif
                 out->_ref = schemac__js_str(d).p;
                 break;
             }
             if (k.p[1] == 'h') {
                 if (memcmp(k.p, "then", 4) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 18, k.p);
-#endif
                 out->then = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
                 schemac__js_dec_Schema(d, out->then);
                 break;
             }
             if (k.p[1] == 'l') {
                 if (memcmp(k.p, "else", 4) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 19, k.p);
-#endif
                 out->else_ = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
                 schemac__js_dec_Schema(d, out->else_);
                 break;
             }
             if (k.p[1] == 'y') {
                 if (memcmp(k.p, "type", 4) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 26, k.p);
-#endif
                 schemac__js_dec_Object_Type(d, &out->type);
                 out->has.type = true;
                 break;
             }
             if (memcmp(k.p, "enum", 4) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 28, k.p);
-#endif
             {
                 uint32_t n = schemac__js_count(d);
                 out->enum_.n = n;
                 out->enum_.v = SCHEMAC__JS_NEW(d->perm, struct Raw, n);
-                schemac__ws(d);
                 schemac__js_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__js_byte(d, ',');
@@ -2191,21 +2004,16 @@ static void schemac__js_dec_Object(
         case 11:
             if (k.p[2] == 'y') {
                 if (memcmp(k.p, "$dynamicRef", 11) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 4, k.p);
-#endif
                 out->_dynamicRef = schemac__js_str(d).p;
                 break;
             }
             if (k.p[2] == 'o') {
                 if (memcmp(k.p, "$vocabulary", 11) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 6, k.p);
-#endif
                 uint32_t n = schemac__js_count(d);
                 out->_vocabulary.n = n;
                 out->_vocabulary.v = SCHEMAC__JS_NEW(d->perm, __typeof__(*out->_vocabulary.v), n);
-                schemac__ws(d);
                 schemac__js_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__js_byte(d, ',');
@@ -2221,151 +2029,115 @@ static void schemac__js_dec_Object(
             }
             if (k.p[2] == 'e') {
                 if (memcmp(k.p, "prefixItems", 11) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 9, k.p);
-#endif
                 out->prefixItems = SCHEMAC__JS_NEW(d->perm, struct JsSchemaArray, 1);
                 schemac__js_dec_SchemaArray(d, out->prefixItems);
                 break;
             }
             if (k.p[2] == 'i') {
                 if (memcmp(k.p, "uniqueItems", 11) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 39, k.p);
-#endif
                 out->uniqueItems = schemac__js_bool(d);
                 out->has.uniqueItems = true;
                 break;
             }
             if (k.p[2] == 'x') {
                 if (memcmp(k.p, "maxContains", 11) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 40, k.p);
-#endif
                 out->maxContains = schemac__js_i64(d);
-#if SCHEMAC_VALIDATE
-                if (out->maxContains < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+                if (SCHEMAC_VALIDATE && out->maxContains < 0)
+                    SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
                 out->has.maxContains = true;
                 break;
             }
             if (k.p[2] == 'n') {
                 if (memcmp(k.p, "minContains", 11) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 41, k.p);
-#endif
                 out->minContains = schemac__js_i64(d);
-#if SCHEMAC_VALIDATE
-                if (out->minContains < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+                if (SCHEMAC_VALIDATE && out->minContains < 0)
+                    SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
                 out->has.minContains = true;
                 break;
             }
             if (k.p[2] == 's') {
                 if (memcmp(k.p, "description", 11) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 47, k.p);
-#endif
                 out->description = schemac__js_str(d).p;
                 break;
             }
             if (memcmp(k.p, "definitions", 11) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 57, k.p);
-#endif
             out->definitions = SCHEMAC__JS_NEW(d->perm, struct JsObject_Definitions, 1);
             schemac__js_dec_Object_Definitions(d, out->definitions);
             break;
         case 14:
             if (k.p[0] == '$') {
                 if (memcmp(k.p, "$dynamicAnchor", 14) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 5, k.p);
-#endif
                 {
                     struct Str s = schemac__js_str(d);
-#if SCHEMAC_VALIDATE
-                    if (!schemac__js_re_1(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
-#endif
+                    if (SCHEMAC_VALIDATE && !schemac__js_re_1(s.p, s.n))
+                        SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
                     out->_dynamicAnchor = s.p;
                 }
                 break;
             }
             if (memcmp(k.p, "schemac-inline", 14) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 1, 1, k.p);
-#endif
             out->schemac_inline = schemac__js_bool(d);
             out->has.schemac_inline = true;
             break;
         case 8:
             if (k.p[1] == 'c') {
                 if (memcmp(k.p, "$comment", 8) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 7, k.p);
-#endif
                 out->_comment = schemac__js_str(d).p;
                 break;
             }
             if (k.p[1] == 'o') {
                 if (memcmp(k.p, "contains", 8) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 11, k.p);
-#endif
                 out->contains = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
                 schemac__js_dec_Schema(d, out->contains);
                 break;
             }
             if (k.p[1] == 'a') {
                 if (memcmp(k.p, "maxItems", 8) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 37, k.p);
-#endif
                 out->maxItems = schemac__js_i64(d);
-#if SCHEMAC_VALIDATE
-                if (out->maxItems < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+                if (SCHEMAC_VALIDATE && out->maxItems < 0)
+                    SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
                 out->has.maxItems = true;
                 break;
             }
             if (k.p[1] == 'i') {
                 if (memcmp(k.p, "minItems", 8) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 38, k.p);
-#endif
                 out->minItems = schemac__js_i64(d);
-#if SCHEMAC_VALIDATE
-                if (out->minItems < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+                if (SCHEMAC_VALIDATE && out->minItems < 0)
+                    SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
                 out->has.minItems = true;
                 break;
             }
             if (k.p[1] == 'e') {
                 if (k.p[2] == 'q') {
                     if (memcmp(k.p, "required", 8) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 44, k.p);
-#endif
                     schemac__js_dec_StringArray(d, &out->required);
                     break;
                 }
                 if (memcmp(k.p, "readOnly", 8) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 50, k.p);
-#endif
                 out->readOnly = schemac__js_bool(d);
                 out->has.readOnly = true;
                 break;
             }
             if (k.p[1] == 'x') {
                 if (memcmp(k.p, "examples", 8) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 52, k.p);
-#endif
                 uint32_t n = schemac__js_count(d);
                 out->examples.n = n;
                 out->examples.v = SCHEMAC__JS_NEW(d->perm, struct Raw, n);
-                schemac__ws(d);
                 schemac__js_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__js_byte(d, ',');
@@ -2377,27 +2149,21 @@ static void schemac__js_dec_Object(
                 break;
             }
             if (memcmp(k.p, "nullable", 8) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 61, k.p);
-#endif
             out->nullable = schemac__js_bool(d);
             out->has.nullable = true;
             break;
         case 5:
             if (k.p[0] == '$') {
                 if (memcmp(k.p, "$defs", 5) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 8, k.p);
-#endif
                 out->_defs = SCHEMAC__JS_NEW(d->perm, struct JsObject_Defs, 1);
                 schemac__js_dec_Object_Defs(d, out->_defs);
                 break;
             }
             if (k.p[0] == 'i') {
                 if (memcmp(k.p, "items", 5) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 10, k.p);
-#endif
                 out->items = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
                 schemac__js_dec_Schema(d, out->items);
                 break;
@@ -2405,100 +2171,76 @@ static void schemac__js_dec_Object(
             if (k.p[0] == 'a') {
                 if (k.p[1] == 'l') {
                     if (memcmp(k.p, "allOf", 5) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 20, k.p);
-#endif
                     out->allOf = SCHEMAC__JS_NEW(d->perm, struct JsSchemaArray, 1);
                     schemac__js_dec_SchemaArray(d, out->allOf);
                     break;
                 }
                 if (memcmp(k.p, "anyOf", 5) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 21, k.p);
-#endif
                 out->anyOf = SCHEMAC__JS_NEW(d->perm, struct JsSchemaArray, 1);
                 schemac__js_dec_SchemaArray(d, out->anyOf);
                 break;
             }
             if (k.p[0] == 'o') {
                 if (memcmp(k.p, "oneOf", 5) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 22, k.p);
-#endif
                 out->oneOf = SCHEMAC__JS_NEW(d->perm, struct JsSchemaArray, 1);
                 schemac__js_dec_SchemaArray(d, out->oneOf);
                 break;
             }
             if (k.p[0] == 'c') {
                 if (memcmp(k.p, "const", 5) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 27, k.p);
-#endif
                 out->const_ = schemac__js_raw(d);
                 break;
             }
             if (memcmp(k.p, "title", 5) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 46, k.p);
-#endif
             out->title = schemac__js_str(d).p;
             break;
         case 20:
             if (memcmp(k.p, "additionalProperties", 20) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 12, k.p);
-#endif
             out->additionalProperties = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
             schemac__js_dec_Schema(d, out->additionalProperties);
             break;
         case 10:
             if (k.p[0] == 'p') {
                 if (memcmp(k.p, "properties", 10) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 13, k.p);
-#endif
                 out->properties = SCHEMAC__JS_NEW(d->perm, struct JsProperties, 1);
                 schemac__js_dec_Properties(d, out->properties);
                 break;
             }
             if (k.p[0] == 'm') {
                 if (memcmp(k.p, "multipleOf", 10) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 29, k.p);
-#endif
                 out->multipleOf = schemac__js_f64(d);
-#if SCHEMAC_VALIDATE
-                if (out->multipleOf <= 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+                if (SCHEMAC_VALIDATE && out->multipleOf <= 0)
+                    SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
                 out->has.multipleOf = true;
                 break;
             }
             if (memcmp(k.p, "deprecated", 10) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 49, k.p);
-#endif
             out->deprecated = schemac__js_bool(d);
             out->has.deprecated = true;
             break;
         case 17:
             if (k.p[0] == 'p') {
                 if (memcmp(k.p, "patternProperties", 17) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 14, k.p);
-#endif
                 out->patternProperties = SCHEMAC__JS_NEW(d->perm, struct JsObject_PatternProperties, 1);
                 schemac__js_dec_Object_PatternProperties(d, out->patternProperties);
                 break;
             }
             if (memcmp(k.p, "dependentRequired", 17) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 45, k.p);
-#endif
             {
                 uint32_t n = schemac__js_count(d);
                 out->dependentRequired.n = n;
                 out->dependentRequired.v = SCHEMAC__JS_NEW(d->perm, __typeof__(*out->dependentRequired.v), n);
-                schemac__ws(d);
                 schemac__js_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__js_byte(d, ',');
@@ -2515,18 +2257,14 @@ static void schemac__js_dec_Object(
         case 16:
             if (k.p[0] == 'd') {
                 if (memcmp(k.p, "dependentSchemas", 16) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 15, k.p);
-#endif
                 out->dependentSchemas = SCHEMAC__JS_NEW(d->perm, struct JsProperties, 1);
                 schemac__js_dec_Properties(d, out->dependentSchemas);
                 break;
             }
             if (k.p[0] == 'u') {
                 if (memcmp(k.p, "unevaluatedItems", 16) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 24, k.p);
-#endif
                 out->unevaluatedItems = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
                 schemac__js_dec_Schema(d, out->unevaluatedItems);
                 break;
@@ -2534,69 +2272,51 @@ static void schemac__js_dec_Object(
             if (k.p[0] == 'e') {
                 if (k.p[10] == 'a') {
                     if (memcmp(k.p, "exclusiveMaximum", 16) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 31, k.p);
-#endif
                     out->exclusiveMaximum = schemac__js_f64(d);
                     out->has.exclusiveMaximum = true;
                     break;
                 }
                 if (memcmp(k.p, "exclusiveMinimum", 16) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 33, k.p);
-#endif
                 out->exclusiveMinimum = schemac__js_f64(d);
                 out->has.exclusiveMinimum = true;
                 break;
             }
             if (k.p[0] == 'c') {
                 if (memcmp(k.p, "contentMediaType", 16) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 55, k.p);
-#endif
                 out->contentMediaType = schemac__js_str(d).p;
                 break;
             }
             if (k.p[0] == '$') {
                 if (memcmp(k.p, "$recursiveAnchor", 16) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 59, k.p);
-#endif
                 {
                     struct Str s = schemac__js_str(d);
-#if SCHEMAC_VALIDATE
-                    if (!schemac__js_re_1(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
-#endif
+                    if (SCHEMAC_VALIDATE && !schemac__js_re_1(s.p, s.n))
+                        SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
                     out->_recursiveAnchor = s.p;
                 }
                 break;
             }
             if (memcmp(k.p, "schemac-store-as", 16) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 1, 3, k.p);
-#endif
             {
                 struct Str s = schemac__js_str(d);
-                if (s.n == 3
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "raw", 3) == 0
-#endif
-                   ) out->schemac_store_as = JS_OBJECT_SCHEMAC_STORE_AS_RAW;
-                else if (s.n == 4
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "span", 4) == 0
-#endif
-                   ) out->schemac_store_as = JS_OBJECT_SCHEMAC_STORE_AS_SPAN;
-                else SCHEMAC__JS_FAIL(s.p, JS_ERR_ENUM);
+                if (s.n == 3 && schemac__spells(s.p, "raw", 3))
+                    out->schemac_store_as = JS_OBJECT_SCHEMAC_STORE_AS_RAW;
+                else if (s.n == 4 && schemac__spells(s.p, "span", 4))
+                    out->schemac_store_as = JS_OBJECT_SCHEMAC_STORE_AS_SPAN;
+                else
+                    SCHEMAC__JS_FAIL(s.p, JS_ERR_ENUM);
             }
             out->has.schemac_store_as = true;
             break;
         case 13:
             if (k.p[0] == 'p') {
                 if (memcmp(k.p, "propertyNames", 13) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 16, k.p);
-#endif
                 out->propertyNames = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
                 schemac__js_dec_Schema(d, out->propertyNames);
                 break;
@@ -2604,162 +2324,116 @@ static void schemac__js_dec_Object(
             if (k.p[0] == 'm') {
                 if (k.p[1] == 'a') {
                     if (memcmp(k.p, "maxProperties", 13) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 42, k.p);
-#endif
                     out->maxProperties = schemac__js_i64(d);
-#if SCHEMAC_VALIDATE
-                    if (out->maxProperties < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+                    if (SCHEMAC_VALIDATE && out->maxProperties < 0)
+                        SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
                     out->has.maxProperties = true;
                     break;
                 }
                 if (memcmp(k.p, "minProperties", 13) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 43, k.p);
-#endif
                 out->minProperties = schemac__js_i64(d);
-#if SCHEMAC_VALIDATE
-                if (out->minProperties < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+                if (SCHEMAC_VALIDATE && out->minProperties < 0)
+                    SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
                 out->has.minProperties = true;
                 break;
             }
             if (k.p[0] == 'c') {
                 if (memcmp(k.p, "contentSchema", 13) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 56, k.p);
-#endif
                 out->contentSchema = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
                 schemac__js_dec_Schema(d, out->contentSchema);
                 break;
             }
             if (k.p[0] == '$') {
                 if (memcmp(k.p, "$recursiveRef", 13) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 60, k.p);
-#endif
                 out->_recursiveRef = schemac__js_str(d).p;
                 break;
             }
             if (memcmp(k.p, "discriminator", 13) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 62, k.p);
-#endif
             schemac__js_dec_Object_Discriminator(d, &out->discriminator);
             out->has.discriminator = true;
             break;
         case 2:
             if (memcmp(k.p, "if", 2) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 17, k.p);
-#endif
             out->if_ = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
             schemac__js_dec_Schema(d, out->if_);
             break;
         case 21:
             if (memcmp(k.p, "unevaluatedProperties", 21) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 25, k.p);
-#endif
             out->unevaluatedProperties = SCHEMAC__JS_NEW(d->perm, struct JsSchema, 1);
             schemac__js_dec_Schema(d, out->unevaluatedProperties);
             break;
         case 9:
             if (k.p[1] == 'a') {
                 if (memcmp(k.p, "maxLength", 9) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 34, k.p);
-#endif
                 out->maxLength = schemac__js_i64(d);
-#if SCHEMAC_VALIDATE
-                if (out->maxLength < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+                if (SCHEMAC_VALIDATE && out->maxLength < 0)
+                    SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
                 out->has.maxLength = true;
                 break;
             }
             if (k.p[1] == 'i') {
                 if (memcmp(k.p, "minLength", 9) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 35, k.p);
-#endif
                 out->minLength = schemac__js_i64(d);
-#if SCHEMAC_VALIDATE
-                if (out->minLength < 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+                if (SCHEMAC_VALIDATE && out->minLength < 0)
+                    SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
                 out->has.minLength = true;
                 break;
             }
             if (memcmp(k.p, "writeOnly", 9) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 51, k.p);
-#endif
             out->writeOnly = schemac__js_bool(d);
             out->has.writeOnly = true;
             break;
         case 6:
             if (memcmp(k.p, "format", 6) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 53, k.p);
-#endif
             out->format = schemac__js_str(d).p;
             break;
         case 15:
             if (memcmp(k.p, "contentEncoding", 15) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 54, k.p);
-#endif
             out->contentEncoding = schemac__js_str(d).p;
             break;
         case 12:
             if (memcmp(k.p, "dependencies", 12) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 58, k.p);
-#endif
             out->dependencies = SCHEMAC__JS_NEW(d->perm, struct JsObject_Dependencies, 1);
             schemac__js_dec_Object_Dependencies(d, out->dependencies);
             break;
         case 26:
             if (memcmp(k.p, "x-kubernetes-int-or-string", 26) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 63, k.p);
-#endif
             out->x_kubernetes_int_or_string = schemac__js_bool(d);
             out->has.x_kubernetes_int_or_string = true;
             break;
         case 36:
             if (memcmp(k.p, "x-kubernetes-preserve-unknown-fields", 36) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 1, 0, k.p);
-#endif
             out->x_kubernetes_preserve_unknown_fields = schemac__js_bool(d);
             out->has.x_kubernetes_preserve_unknown_fields = true;
             break;
         case 19:
             if (memcmp(k.p, "schemac-inline-size", 19) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 1, 2, k.p);
-#endif
             out->schemac_inline_size = schemac__js_i64(d);
-#if SCHEMAC_VALIDATE
-            if (out->schemac_inline_size < 1) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
-#endif
+            if (SCHEMAC_VALIDATE && out->schemac_inline_size < 1)
+                SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
             out->has.schemac_inline_size = true;
             break;
         default:
         unknown:
             schemac__js_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
-#endif
     }
-    schemac__js_byte(d, '}');
 }
 
 static void schemac__js_dec_Schema(
@@ -2783,8 +2457,7 @@ void js_decode_schema(char *buf,
                       struct Arena *perm,
                       struct Arena *scratch,
                       struct JsSchema *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__js_dec_Schema(&d, out);
     schemac__js_dec_finish(&d);
 }
@@ -2947,14 +2620,10 @@ static void schemac__js_enc_Object_Discriminator_Alt(
     schemac__enc_open(e, '{');
     if (!v->propertyName)
         SCHEMAC__JS_ENC_FAIL("Object_Discriminator_Alt.propertyName", JS_ERR_MISSING);
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"propertyName\"", 14);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"propertyName\"", 14);
     schemac__enc_cstr(e, v->propertyName);
     if (v->mapping.v) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"mapping\"", 9);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"mapping\"", 9);
         schemac__enc_open(e, '{');
         for (uint32_t i = 0; i < v->mapping.n; i++) {
             schemac__enc_next(e, i == 0);
@@ -2988,52 +2657,38 @@ static void schemac__js_enc_Object(
     schemac__enc_open(e, '{');
     int first = 1;
     if (v->_id) {
-        schemac__enc_next(e, 1);
+        schemac__enc_key(e, 1, "\"$id\"", 5);
         first = 0;
-        schemac__put(e, "\"$id\"", 5);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->_id);
     }
     if (v->_schema) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"$schema\"", 9);
         first = 0;
-        schemac__put(e, "\"$schema\"", 9);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->_schema);
     }
     if (v->_ref) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"$ref\"", 6);
         first = 0;
-        schemac__put(e, "\"$ref\"", 6);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->_ref);
     }
     if (v->_anchor) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"$anchor\"", 9);
         first = 0;
-        schemac__put(e, "\"$anchor\"", 9);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->_anchor);
     }
     if (v->_dynamicRef) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"$dynamicRef\"", 13);
         first = 0;
-        schemac__put(e, "\"$dynamicRef\"", 13);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->_dynamicRef);
     }
     if (v->_dynamicAnchor) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"$dynamicAnchor\"", 16);
         first = 0;
-        schemac__put(e, "\"$dynamicAnchor\"", 16);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->_dynamicAnchor);
     }
     if (v->_vocabulary.v) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"$vocabulary\"", 13);
         first = 0;
-        schemac__put(e, "\"$vocabulary\"", 13);
-        schemac__enc_colon(e);
         schemac__enc_open(e, '{');
         for (uint32_t i = 0; i < v->_vocabulary.n; i++) {
             schemac__enc_next(e, i == 0);
@@ -3044,157 +2699,113 @@ static void schemac__js_enc_Object(
         schemac__enc_close(e, '}');
     }
     if (v->_comment) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"$comment\"", 10);
         first = 0;
-        schemac__put(e, "\"$comment\"", 10);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->_comment);
     }
     if (v->_defs) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"$defs\"", 7);
         first = 0;
-        schemac__put(e, "\"$defs\"", 7);
-        schemac__enc_colon(e);
         schemac__js_enc_Object_Defs(e, v->_defs);
     }
     if (v->prefixItems) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"prefixItems\"", 13);
         first = 0;
-        schemac__put(e, "\"prefixItems\"", 13);
-        schemac__enc_colon(e);
         schemac__js_enc_SchemaArray(e, v->prefixItems);
     }
     if (v->items) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"items\"", 7);
         first = 0;
-        schemac__put(e, "\"items\"", 7);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->items);
     }
     if (v->contains) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"contains\"", 10);
         first = 0;
-        schemac__put(e, "\"contains\"", 10);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->contains);
     }
     if (v->additionalProperties) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"additionalProperties\"", 22);
         first = 0;
-        schemac__put(e, "\"additionalProperties\"", 22);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->additionalProperties);
     }
     if (v->properties) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"properties\"", 12);
         first = 0;
-        schemac__put(e, "\"properties\"", 12);
-        schemac__enc_colon(e);
         schemac__js_enc_Properties(e, v->properties);
     }
     if (v->patternProperties) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"patternProperties\"", 19);
         first = 0;
-        schemac__put(e, "\"patternProperties\"", 19);
-        schemac__enc_colon(e);
         schemac__js_enc_Object_PatternProperties(e, v->patternProperties);
     }
     if (v->dependentSchemas) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"dependentSchemas\"", 18);
         first = 0;
-        schemac__put(e, "\"dependentSchemas\"", 18);
-        schemac__enc_colon(e);
         schemac__js_enc_Properties(e, v->dependentSchemas);
     }
     if (v->propertyNames) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"propertyNames\"", 15);
         first = 0;
-        schemac__put(e, "\"propertyNames\"", 15);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->propertyNames);
     }
     if (v->if_) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"if\"", 4);
         first = 0;
-        schemac__put(e, "\"if\"", 4);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->if_);
     }
     if (v->then) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"then\"", 6);
         first = 0;
-        schemac__put(e, "\"then\"", 6);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->then);
     }
     if (v->else_) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"else\"", 6);
         first = 0;
-        schemac__put(e, "\"else\"", 6);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->else_);
     }
     if (v->allOf) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"allOf\"", 7);
         first = 0;
-        schemac__put(e, "\"allOf\"", 7);
-        schemac__enc_colon(e);
         schemac__js_enc_SchemaArray(e, v->allOf);
     }
     if (v->anyOf) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"anyOf\"", 7);
         first = 0;
-        schemac__put(e, "\"anyOf\"", 7);
-        schemac__enc_colon(e);
         schemac__js_enc_SchemaArray(e, v->anyOf);
     }
     if (v->oneOf) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"oneOf\"", 7);
         first = 0;
-        schemac__put(e, "\"oneOf\"", 7);
-        schemac__enc_colon(e);
         schemac__js_enc_SchemaArray(e, v->oneOf);
     }
     if (v->not_) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"not\"", 5);
         first = 0;
-        schemac__put(e, "\"not\"", 5);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->not_);
     }
     if (v->unevaluatedItems) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"unevaluatedItems\"", 18);
         first = 0;
-        schemac__put(e, "\"unevaluatedItems\"", 18);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->unevaluatedItems);
     }
     if (v->unevaluatedProperties) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"unevaluatedProperties\"", 23);
         first = 0;
-        schemac__put(e, "\"unevaluatedProperties\"", 23);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->unevaluatedProperties);
     }
     if (v->has.type) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"type\"", 6);
         first = 0;
-        schemac__put(e, "\"type\"", 6);
-        schemac__enc_colon(e);
         schemac__js_enc_Object_Type(e, &v->type);
     }
     if (v->const_.p) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"const\"", 7);
         first = 0;
-        schemac__put(e, "\"const\"", 7);
-        schemac__enc_colon(e);
         schemac__js_enc_raw(e, v->const_);
     }
     if (v->enum_.v) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"enum\"", 6);
         first = 0;
-        schemac__put(e, "\"enum\"", 6);
-        schemac__enc_colon(e);
         schemac__enc_open(e, '[');
         for (uint32_t i = 0; i < v->enum_.n; i++) {
             schemac__enc_next(e, i == 0);
@@ -3203,122 +2814,88 @@ static void schemac__js_enc_Object(
         schemac__enc_close(e, ']');
     }
     if (v->has.multipleOf) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"multipleOf\"", 12);
         first = 0;
-        schemac__put(e, "\"multipleOf\"", 12);
-        schemac__enc_colon(e);
         schemac__js_enc_f64(e, v->multipleOf);
     }
     if (v->has.maximum) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"maximum\"", 9);
         first = 0;
-        schemac__put(e, "\"maximum\"", 9);
-        schemac__enc_colon(e);
         schemac__js_enc_f64(e, v->maximum);
     }
     if (v->has.exclusiveMaximum) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"exclusiveMaximum\"", 18);
         first = 0;
-        schemac__put(e, "\"exclusiveMaximum\"", 18);
-        schemac__enc_colon(e);
         schemac__js_enc_f64(e, v->exclusiveMaximum);
     }
     if (v->has.minimum) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"minimum\"", 9);
         first = 0;
-        schemac__put(e, "\"minimum\"", 9);
-        schemac__enc_colon(e);
         schemac__js_enc_f64(e, v->minimum);
     }
     if (v->has.exclusiveMinimum) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"exclusiveMinimum\"", 18);
         first = 0;
-        schemac__put(e, "\"exclusiveMinimum\"", 18);
-        schemac__enc_colon(e);
         schemac__js_enc_f64(e, v->exclusiveMinimum);
     }
     if (v->has.maxLength) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"maxLength\"", 11);
         first = 0;
-        schemac__put(e, "\"maxLength\"", 11);
-        schemac__enc_colon(e);
         schemac__js_enc_i64(e, v->maxLength);
     }
     if (v->has.minLength) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"minLength\"", 11);
         first = 0;
-        schemac__put(e, "\"minLength\"", 11);
-        schemac__enc_colon(e);
         schemac__js_enc_i64(e, v->minLength);
     }
     if (v->pattern) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"pattern\"", 9);
         first = 0;
-        schemac__put(e, "\"pattern\"", 9);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->pattern);
     }
     if (v->has.maxItems) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"maxItems\"", 10);
         first = 0;
-        schemac__put(e, "\"maxItems\"", 10);
-        schemac__enc_colon(e);
         schemac__js_enc_i64(e, v->maxItems);
     }
     if (v->has.minItems) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"minItems\"", 10);
         first = 0;
-        schemac__put(e, "\"minItems\"", 10);
-        schemac__enc_colon(e);
         schemac__js_enc_i64(e, v->minItems);
     }
     if (v->has.uniqueItems) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"uniqueItems\"", 13);
         first = 0;
-        schemac__put(e, "\"uniqueItems\"", 13);
-        schemac__enc_colon(e);
         schemac__put(e, v->uniqueItems ? "true" : "false", v->uniqueItems ? 4 : 5);
     }
     if (v->has.maxContains) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"maxContains\"", 13);
         first = 0;
-        schemac__put(e, "\"maxContains\"", 13);
-        schemac__enc_colon(e);
         schemac__js_enc_i64(e, v->maxContains);
     }
     if (v->has.minContains) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"minContains\"", 13);
         first = 0;
-        schemac__put(e, "\"minContains\"", 13);
-        schemac__enc_colon(e);
         schemac__js_enc_i64(e, v->minContains);
     }
     if (v->has.maxProperties) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"maxProperties\"", 15);
         first = 0;
-        schemac__put(e, "\"maxProperties\"", 15);
-        schemac__enc_colon(e);
         schemac__js_enc_i64(e, v->maxProperties);
     }
     if (v->has.minProperties) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"minProperties\"", 15);
         first = 0;
-        schemac__put(e, "\"minProperties\"", 15);
-        schemac__enc_colon(e);
         schemac__js_enc_i64(e, v->minProperties);
     }
     if (v->required.v) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"required\"", 10);
         first = 0;
-        schemac__put(e, "\"required\"", 10);
-        schemac__enc_colon(e);
         schemac__js_enc_StringArray(e, &v->required);
     }
     if (v->dependentRequired.v) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"dependentRequired\"", 19);
         first = 0;
-        schemac__put(e, "\"dependentRequired\"", 19);
-        schemac__enc_colon(e);
         schemac__enc_open(e, '{');
         for (uint32_t i = 0; i < v->dependentRequired.n; i++) {
             schemac__enc_next(e, i == 0);
@@ -3329,52 +2906,38 @@ static void schemac__js_enc_Object(
         schemac__enc_close(e, '}');
     }
     if (v->title) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"title\"", 7);
         first = 0;
-        schemac__put(e, "\"title\"", 7);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->title);
     }
     if (v->description) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"description\"", 13);
         first = 0;
-        schemac__put(e, "\"description\"", 13);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->description);
     }
     if (v->default_.p) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"default\"", 9);
         first = 0;
-        schemac__put(e, "\"default\"", 9);
-        schemac__enc_colon(e);
         schemac__js_enc_raw(e, v->default_);
     }
     if (v->has.deprecated) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"deprecated\"", 12);
         first = 0;
-        schemac__put(e, "\"deprecated\"", 12);
-        schemac__enc_colon(e);
         schemac__put(e, v->deprecated ? "true" : "false", v->deprecated ? 4 : 5);
     }
     if (v->has.readOnly) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"readOnly\"", 10);
         first = 0;
-        schemac__put(e, "\"readOnly\"", 10);
-        schemac__enc_colon(e);
         schemac__put(e, v->readOnly ? "true" : "false", v->readOnly ? 4 : 5);
     }
     if (v->has.writeOnly) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"writeOnly\"", 11);
         first = 0;
-        schemac__put(e, "\"writeOnly\"", 11);
-        schemac__enc_colon(e);
         schemac__put(e, v->writeOnly ? "true" : "false", v->writeOnly ? 4 : 5);
     }
     if (v->examples.v) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"examples\"", 10);
         first = 0;
-        schemac__put(e, "\"examples\"", 10);
-        schemac__enc_colon(e);
         schemac__enc_open(e, '[');
         for (uint32_t i = 0; i < v->examples.n; i++) {
             schemac__enc_next(e, i == 0);
@@ -3383,107 +2946,77 @@ static void schemac__js_enc_Object(
         schemac__enc_close(e, ']');
     }
     if (v->format) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"format\"", 8);
         first = 0;
-        schemac__put(e, "\"format\"", 8);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->format);
     }
     if (v->contentEncoding) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"contentEncoding\"", 17);
         first = 0;
-        schemac__put(e, "\"contentEncoding\"", 17);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->contentEncoding);
     }
     if (v->contentMediaType) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"contentMediaType\"", 18);
         first = 0;
-        schemac__put(e, "\"contentMediaType\"", 18);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->contentMediaType);
     }
     if (v->contentSchema) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"contentSchema\"", 15);
         first = 0;
-        schemac__put(e, "\"contentSchema\"", 15);
-        schemac__enc_colon(e);
         schemac__js_enc_Schema(e, v->contentSchema);
     }
     if (v->definitions) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"definitions\"", 13);
         first = 0;
-        schemac__put(e, "\"definitions\"", 13);
-        schemac__enc_colon(e);
         schemac__js_enc_Object_Definitions(e, v->definitions);
     }
     if (v->dependencies) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"dependencies\"", 14);
         first = 0;
-        schemac__put(e, "\"dependencies\"", 14);
-        schemac__enc_colon(e);
         schemac__js_enc_Object_Dependencies(e, v->dependencies);
     }
     if (v->_recursiveAnchor) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"$recursiveAnchor\"", 18);
         first = 0;
-        schemac__put(e, "\"$recursiveAnchor\"", 18);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->_recursiveAnchor);
     }
     if (v->_recursiveRef) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"$recursiveRef\"", 15);
         first = 0;
-        schemac__put(e, "\"$recursiveRef\"", 15);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->_recursiveRef);
     }
     if (v->has.nullable) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"nullable\"", 10);
         first = 0;
-        schemac__put(e, "\"nullable\"", 10);
-        schemac__enc_colon(e);
         schemac__put(e, v->nullable ? "true" : "false", v->nullable ? 4 : 5);
     }
     if (v->has.discriminator) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"discriminator\"", 15);
         first = 0;
-        schemac__put(e, "\"discriminator\"", 15);
-        schemac__enc_colon(e);
         schemac__js_enc_Object_Discriminator(e, &v->discriminator);
     }
     if (v->has.x_kubernetes_int_or_string) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"x-kubernetes-int-or-string\"", 28);
         first = 0;
-        schemac__put(e, "\"x-kubernetes-int-or-string\"", 28);
-        schemac__enc_colon(e);
         schemac__put(e, v->x_kubernetes_int_or_string ? "true" : "false", v->x_kubernetes_int_or_string ? 4 : 5);
     }
     if (v->has.x_kubernetes_preserve_unknown_fields) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"x-kubernetes-preserve-unknown-fields\"", 38);
         first = 0;
-        schemac__put(e, "\"x-kubernetes-preserve-unknown-fields\"", 38);
-        schemac__enc_colon(e);
         schemac__put(e, v->x_kubernetes_preserve_unknown_fields ? "true" : "false", v->x_kubernetes_preserve_unknown_fields ? 4 : 5);
     }
     if (v->has.schemac_inline) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"schemac-inline\"", 16);
         first = 0;
-        schemac__put(e, "\"schemac-inline\"", 16);
-        schemac__enc_colon(e);
         schemac__put(e, v->schemac_inline ? "true" : "false", v->schemac_inline ? 4 : 5);
     }
     if (v->has.schemac_inline_size) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"schemac-inline-size\"", 21);
         first = 0;
-        schemac__put(e, "\"schemac-inline-size\"", 21);
-        schemac__enc_colon(e);
         schemac__js_enc_i64(e, v->schemac_inline_size);
     }
     if (v->has.schemac_store_as) {
-        schemac__enc_next(e, first);
-        schemac__put(e, "\"schemac-store-as\"", 18);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, first, "\"schemac-store-as\"", 18);
         switch (v->schemac_store_as) {
         case JS_OBJECT_SCHEMAC_STORE_AS_RAW:
             schemac__put(e, "\"raw\"", 5); break;

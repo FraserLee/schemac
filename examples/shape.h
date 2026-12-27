@@ -239,11 +239,16 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch);
+static inline struct Schemac__Dec schemac__dec(
+    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+) {
+    struct Schemac__Dec d = {};
+    d.p = d.base = buf;
+    d.end        = buf + n;
+    d.perm       = perm;
+    d.scratch    = scratch;
+    return d;
+}
 
 static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)
@@ -253,6 +258,12 @@ static inline char *schemac__ws_end(char *p, char *end) {
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
+}
+
+// Whether a name picked out by its length and at most one byte is the whole of
+// it, which only untrusted input can fail.
+static inline bool schemac__spells(const char *p, const char *name, size_t n) {
+    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
 }
 
 // Count all output bytes even after the buffer fills.
@@ -293,9 +304,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
     e->len++;
 }
 
-[[maybe_unused]] static void schemac__enc_cstr(
-    struct Schemac__Enc *e, const char *s
-);
 #endif
 
 #include <stdlib.h>
@@ -330,34 +338,16 @@ static inline void *schemac__shape_alloc(
 // members of open objects retain duplicates.
 
 #define SCHEMAC__SHAPE_ONCE(seen, w, b, at) do { \
-        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
             SCHEMAC__SHAPE_FAIL((at), SHAPE_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-[[maybe_unused]] static uint32_t schemac__shape_count(struct Schemac__Dec *d);
-
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__shape_dec_finish(struct Schemac__Dec *d);
-
 static inline void schemac__shape_byte(struct Schemac__Dec *d, char c) {
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p != c) SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_SYNTAX);
-#else
-    (void)c;
-#endif
+    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+        SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_SYNTAX);
     d->p++;
 }
-
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__shape_str(struct Schemac__Dec *d);
-// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding.
-[[maybe_unused]] static double schemac__shape_f64(struct Schemac__Dec *d);
-[[maybe_unused]] static void schemac__shape_skip(struct Schemac__Dec *d);
-
-// Keys may lack a NUL terminator. Escaped keys use scratch.
-[[maybe_unused]] static struct Str schemac__shape_key(struct Schemac__Dec *d);
 
 // Saved parse and count cursors for rereading a value.
 struct Schemac__ShapeMark { char *p; uint32_t count_at; };
@@ -376,24 +366,11 @@ static inline void schemac__shape_release(
     d->count_at = m.count_at;
 }
 
-// Return a bit per matching key without advancing the cursor.
-[[maybe_unused]] static uint64_t schemac__shape_peek_keys(
-    struct Schemac__Dec *d,
-    const char *const *keys,
-    const uint32_t *lens,
-    uint32_t n
-);
-
-[[maybe_unused]] static void schemac__shape_enc_f64(
-    struct Schemac__Enc *e, double v
-);
-
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
 // Find the first quote or backslash, eight bytes at a time when supported.
 // Validation also stops at control and non-ASCII bytes for further checks.
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -401,7 +378,6 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
-#endif
 
 static inline char *schemac__run_end(char *p, char *end) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -444,19 +420,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
         *w++ = (char)(0x80 | (cp & 0x3F));
     }
     return w;
-}
-
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch) {
-    struct Schemac__Dec empty = {};
-    *d = empty;
-    d->p       = d->base = buf;
-    d->end     = buf + n;
-    d->perm    = perm;
-    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -505,6 +468,15 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 
 #endif
 
+// Start a member. The key comes quoted and escaped.
+[[maybe_unused]] static void schemac__enc_key(
+    struct Schemac__Enc *e, int first, const char *key, size_t n
+) {
+    schemac__enc_next(e, first);
+    schemac__put(e, key, n);
+    schemac__enc_colon(e);
+}
+
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
     static const char hex[]  = "0123456789abcdef";
@@ -536,7 +508,6 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 #endif
 
 #include <stdio.h>
-
 #include <float.h>
 
 // Caller guarantees four bytes.
@@ -557,7 +528,7 @@ static uint32_t schemac__shape_hex4(const char *p) {
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__shape_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__SHAPE_FAIL(p, SHAPE_ERR_SYNTAX);
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -578,13 +549,10 @@ static char *schemac__shape_esc_end(char *p, char *end) {
     default:
         SCHEMAC__SHAPE_FAIL(p, SHAPE_ERR_SYNTAX);
     }
-#else
-    return p + (*p == 'u' ? 5 : 1);
-#endif
 }
 
 static char *schemac__shape_utf8_end(char *p, char *end) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + 1;
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -604,10 +572,6 @@ static char *schemac__shape_utf8_end(char *p, char *end) {
         (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__SHAPE_FAIL(p, SHAPE_ERR_UTF8);
     return p + extra + 1;
-#else
-    (void)end;
-    return p + 1;
-#endif
 }
 
 static char *schemac__shape_str_end(char *p, char *end) {
@@ -622,50 +586,36 @@ static char *schemac__shape_str_end(char *p, char *end) {
     SCHEMAC__SHAPE_FAIL(p, SHAPE_ERR_SYNTAX);
 }
 
+// Step past a run of digits, which must have at least one.
+static char *schemac__shape_digits_end(char *p, char *end) {
+    if (p >= end || *p < '0' || *p > '9') SCHEMAC__SHAPE_FAIL(p, SHAPE_ERR_SYNTAX);
+    while (p < end && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
 static char *schemac__shape_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if SCHEMAC_VALIDATE
-    if (p >= end) SCHEMAC__SHAPE_FAIL(p, SHAPE_ERR_SYNTAX);
-    if (*p == '0') {
-        p++;
-    } else {
-        if (*p < '1' || *p > '9') SCHEMAC__SHAPE_FAIL(p, SHAPE_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+    if (!SCHEMAC_VALIDATE) {
+        for (; p < end; p++)
+            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
+                *p != '+' && *p != '-') break;
+        return p;
     }
-    if (p < end && *p == '.') {
-        p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__SHAPE_FAIL(p, SHAPE_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
-    }
+    p = p < end && *p == '0' ? p + 1 : schemac__shape_digits_end(p, end);
+    if (p < end && *p == '.') p = schemac__shape_digits_end(p + 1, end);
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__SHAPE_FAIL(p, SHAPE_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = schemac__shape_digits_end(p, end);
     }
-#else
-    while (p < end) {
-        char c = *p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        p++;
-    }
-#endif
     return p;
 }
 
 static char *schemac__shape_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
-#if SCHEMAC_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
+    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__SHAPE_FAIL(p, SHAPE_ERR_SYNTAX);
-#else
-    (void)lit;
-    (void)end;
-#endif
     return p + n;
 }
 
@@ -768,15 +718,13 @@ static struct Schemac__Count *schemac__shape_container(struct Schemac__Dec *d) {
     return schemac__shape_container(d)->n;
 }
 
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__shape_dec_finish(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
     schemac__ws(d);
-    if (d->p != d->end) SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
+    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_SYNTAX);
 }
 
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__shape_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__shape_byte(d, '"');
@@ -844,15 +792,11 @@ static struct Schemac__Count *schemac__shape_container(struct Schemac__Dec *d) {
 }
 
 static inline void schemac__shape_number_head(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return;
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_TYPE);
-    else if (d->p[0] == '0' && d->end - d->p >= 2 &&
-             d->p[1] >= '0' && d->p[1] <= '9')
+    if (d->p[0] == '0' && d->end - d->p >= 2 && d->p[1] >= '0' && d->p[1] <= '9')
         SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
 }
 
 // Exact powers of ten for single-rounding conversion.
@@ -861,13 +805,12 @@ static const double schemac__shape_pow10_exact[] = {
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
+// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
+// Other values may differ by a few ulp due to repeated rounding.
 [[maybe_unused]] static double schemac__shape_f64(struct Schemac__Dec *d) {
     enum { SCHEMAC__SHAPE_POW10_EXACT_MAX = 22, SCHEMAC__SHAPE_MANTISSA_EXACT_DIGITS = 19 };
 
     schemac__ws(d);
-    const char *start = d->p;
-    (void)start;
-
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
 
@@ -886,10 +829,8 @@ static const double schemac__shape_pow10_exact[] = {
     }
     if (d->p < d->end && *d->p == '.') {
         d->p++;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_SYNTAX);
-#endif
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (digits < SCHEMAC__SHAPE_MANTISSA_EXACT_DIGITS) {
                 mant = mant * 10 + (uint64_t)(*d->p - '0');
@@ -899,19 +840,13 @@ static const double schemac__shape_pow10_exact[] = {
             d->p++;
         }
     }
-#if SCHEMAC_VALIDATE
-    if (digits == 0 && mant == 0 && d->p == start + neg)
-        SCHEMAC__SHAPE_FAIL(start, SHAPE_ERR_TYPE);
-#endif
     if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
         d->p++;
         int esign = 1;
         if (d->p < d->end && (*d->p == '+' || *d->p == '-'))
             esign = (*d->p++ == '-') ? -1 : 1;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_SYNTAX);
-#endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (e < 100000) e = e * 10 + (*d->p - '0');
@@ -920,31 +855,14 @@ static const double schemac__shape_pow10_exact[] = {
         exp += esign * e;
     }
 
-    if (mant == 0) return neg ? -0.0 : 0.0;
-
-    double v;
-    if (exp >= -SCHEMAC__SHAPE_POW10_EXACT_MAX && exp <= SCHEMAC__SHAPE_POW10_EXACT_MAX &&
-        mant <= (UINT64_C(1) << 53)) {
-        v = exp >= 0 ? (double)mant * schemac__shape_pow10_exact[exp]
-                     : (double)mant / schemac__shape_pow10_exact[-exp];
-    } else if (exp > 308 + SCHEMAC__SHAPE_MANTISSA_EXACT_DIGITS) {
-        v = DBL_MAX * 2;
-    } else if (exp < -340 - SCHEMAC__SHAPE_MANTISSA_EXACT_DIGITS) {
-        v = 0.0;
-    } else {
-        // Scale in exact-power steps to limit rounding error.
-        v = (double)mant;
-        int e = exp;
-        while (e > 0) {
-            int step = e > SCHEMAC__SHAPE_POW10_EXACT_MAX ? SCHEMAC__SHAPE_POW10_EXACT_MAX : e;
-            v *= schemac__shape_pow10_exact[step];
-            e -= step;
-        }
-        while (e < 0) {
-            int step = -e > SCHEMAC__SHAPE_POW10_EXACT_MAX ? SCHEMAC__SHAPE_POW10_EXACT_MAX : -e;
-            v /= schemac__shape_pow10_exact[step];
-            e += step;
-        }
+    // Scale in exact-power steps to limit rounding error, stopping at 0 or infinity.
+    double v = (double)mant;
+    while (exp && v > 0 && v <= DBL_MAX) {
+        int step = exp > SCHEMAC__SHAPE_POW10_EXACT_MAX    ? SCHEMAC__SHAPE_POW10_EXACT_MAX
+                   : exp < -SCHEMAC__SHAPE_POW10_EXACT_MAX ? -SCHEMAC__SHAPE_POW10_EXACT_MAX
+                                                     : exp;
+        v = step > 0 ? v * schemac__shape_pow10_exact[step] : v / schemac__shape_pow10_exact[-step];
+        exp -= step;
     }
     return neg ? -v : v;
 }
@@ -965,11 +883,15 @@ static const double schemac__shape_pow10_exact[] = {
     }
 }
 
+// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
+// scratch.
 [[maybe_unused]] static struct Str schemac__shape_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__shape_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    schemac__ws(d);
+    schemac__shape_byte(d, ':');
     if (!memchr(start, '\\', n)) {
         struct Str s = {start + 1, n - 2};
         return s;
@@ -984,6 +906,34 @@ static const double schemac__shape_pow10_exact[] = {
     return schemac__shape_str(&tmp);
 }
 
+// Walk an object by its keys, each leaving the cursor at the member's value.
+// Past the last member, step over the brace and return a null key.
+[[maybe_unused]] static struct Str schemac__shape_first_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    schemac__shape_byte(d, '{');
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '}') return schemac__shape_key(d);
+    d->p++;
+    struct Str none = {};
+    return none;
+}
+
+[[maybe_unused]] static struct Str schemac__shape_next_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    if (d->p < d->end && *d->p == ',') {
+        d->p++;
+        return schemac__shape_key(d);
+    }
+    schemac__shape_byte(d, '}');
+    struct Str none = {};
+    return none;
+}
+
+// Return a bit per matching key without advancing the cursor.
 [[maybe_unused]] static uint64_t schemac__shape_peek_keys(
     struct Schemac__Dec *d,
     const char *const *keys,
@@ -997,20 +947,13 @@ static const double schemac__shape_pow10_exact[] = {
     uint64_t seen = 0;
 
     struct Schemac__ShapeMark m = schemac__shape_mark(d);
-    uint32_t n = schemac__shape_count(d);
-    d->p++;
-    for (uint32_t i = 0; i < n; i++) {
-        schemac__ws(d);
-        struct Str k = schemac__shape_key(d);
-        schemac__ws(d);
-        schemac__shape_byte(d, ':');
+    schemac__shape_count(d); // so that skipping scans nothing again
+    for (struct Str k = schemac__shape_first_key(d); k.p; k = schemac__shape_next_key(d)) {
         for (uint32_t j = 0; j < n_keys; j++)
             if (k.n == lens[j] && memcmp(k.p, keys[j], k.n) == 0)
                 seen |= UINT64_C(1) << j;
-        schemac__shape_skip(d);
-        schemac__ws(d);
         if (seen == all) break;
-        if (i + 1 < n) schemac__shape_byte(d, ',');
+        schemac__shape_skip(d);
     }
     schemac__shape_release(d, m);
     return seen;
@@ -1054,96 +997,50 @@ static void schemac__shape_dec_Circle(
     struct Schemac__Dec *d, struct Circle *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__shape_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__shape_key(d);
-        schemac__ws(d);
-        schemac__shape_byte(d, ':');
+    for (struct Str k = schemac__shape_first_key(d); k.p; k = schemac__shape_next_key(d)) {
         switch (k.n) {
         case 6:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "radius", 6) != 0) goto unknown;
+            if (!schemac__spells(k.p, "radius", 6)) goto unknown;
             SCHEMAC__SHAPE_ONCE(seen, 0, 0, k.p);
-#endif
             out->radius = schemac__shape_f64(d);
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__SHAPE_FAIL(k.p, SHAPE_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__SHAPE_FAIL(k.p, SHAPE_ERR_UNKNOWN);
             schemac__shape_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_SYNTAX);
-#endif
     }
-    schemac__shape_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // radius
-    if ((seen[0] & 0x1) != 0x1) SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+        SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_MISSING);
 }
 
 static void schemac__shape_dec_Rect(struct Schemac__Dec *d, struct Rect *out) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__shape_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__shape_key(d);
-        schemac__ws(d);
-        schemac__shape_byte(d, ':');
+    for (struct Str k = schemac__shape_first_key(d); k.p; k = schemac__shape_next_key(d)) {
         switch (k.n) {
         case 1:
             if (k.p[0] == 'w') {
-#if SCHEMAC_VALIDATE
-                if (memcmp(k.p, "w", 1) != 0) goto unknown;
+                if (!schemac__spells(k.p, "w", 1)) goto unknown;
                 SCHEMAC__SHAPE_ONCE(seen, 0, 0, k.p);
-#endif
                 out->w = schemac__shape_f64(d);
                 break;
             }
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "h", 1) != 0) goto unknown;
+            if (!schemac__spells(k.p, "h", 1)) goto unknown;
             SCHEMAC__SHAPE_ONCE(seen, 0, 1, k.p);
-#endif
             out->h = schemac__shape_f64(d);
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__SHAPE_FAIL(k.p, SHAPE_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__SHAPE_FAIL(k.p, SHAPE_ERR_UNKNOWN);
             schemac__shape_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_SYNTAX);
-#endif
     }
-    schemac__shape_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // w h
-    if ((seen[0] & 0x3) != 0x3) SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+        SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_MISSING);
 }
 
 static void schemac__shape_dec_Geometry(
@@ -1178,52 +1075,28 @@ static void schemac__shape_dec_Shape(
     struct Schemac__Dec *d, struct Shape *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__shape_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__shape_key(d);
-        schemac__ws(d);
-        schemac__shape_byte(d, ':');
+    for (struct Str k = schemac__shape_first_key(d); k.p; k = schemac__shape_next_key(d)) {
         switch (k.n) {
         case 4:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
+            if (!schemac__spells(k.p, "name", 4)) goto unknown;
             SCHEMAC__SHAPE_ONCE(seen, 0, 0, k.p);
-#endif
             out->name = schemac__shape_str(d).p;
             break;
         case 8:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "geometry", 8) != 0) goto unknown;
+            if (!schemac__spells(k.p, "geometry", 8)) goto unknown;
             SCHEMAC__SHAPE_ONCE(seen, 0, 1, k.p);
-#endif
             schemac__shape_dec_Geometry(d, &out->geometry);
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__SHAPE_FAIL(k.p, SHAPE_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__SHAPE_FAIL(k.p, SHAPE_ERR_UNKNOWN);
             schemac__shape_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_SYNTAX);
-#endif
     }
-    schemac__shape_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // geometry
-    if ((seen[0] & 0x2) != 0x2) SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x2) != 0x2)
+        SCHEMAC__SHAPE_FAIL(d->p, SHAPE_ERR_MISSING);
 }
 
 void decode_Circle(char *buf,
@@ -1231,8 +1104,7 @@ void decode_Circle(char *buf,
                    struct Arena *perm,
                    struct Arena *scratch,
                    struct Circle *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__shape_dec_Circle(&d, out);
     schemac__shape_dec_finish(&d);
 }
@@ -1242,8 +1114,7 @@ void decode_Rect(char *buf,
                  struct Arena *perm,
                  struct Arena *scratch,
                  struct Rect *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__shape_dec_Rect(&d, out);
     schemac__shape_dec_finish(&d);
 }
@@ -1253,8 +1124,7 @@ void decode_Shape(char *buf,
                   struct Arena *perm,
                   struct Arena *scratch,
                   struct Shape *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__shape_dec_Shape(&d, out);
     schemac__shape_dec_finish(&d);
 }
@@ -1263,9 +1133,7 @@ static void schemac__shape_enc_Circle(
     struct Schemac__Enc *e, const struct Circle *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"radius\"", 8);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"radius\"", 8);
     schemac__shape_enc_f64(e, v->radius);
     schemac__enc_close(e, '}');
 }
@@ -1274,13 +1142,9 @@ static void schemac__shape_enc_Rect(
     struct Schemac__Enc *e, const struct Rect *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"w\"", 3);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"w\"", 3);
     schemac__shape_enc_f64(e, v->w);
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"h\"", 3);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"h\"", 3);
     schemac__shape_enc_f64(e, v->h);
     schemac__enc_close(e, '}');
 }
@@ -1309,15 +1173,11 @@ static void schemac__shape_enc_Shape(
     schemac__enc_open(e, '{');
     int first = 1;
     if (v->name) {
-        schemac__enc_next(e, 1);
+        schemac__enc_key(e, 1, "\"name\"", 6);
         first = 0;
-        schemac__put(e, "\"name\"", 6);
-        schemac__enc_colon(e);
         schemac__enc_cstr(e, v->name);
     }
-    schemac__enc_next(e, first);
-    schemac__put(e, "\"geometry\"", 10);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, first, "\"geometry\"", 10);
     schemac__shape_enc_Geometry(e, &v->geometry);
     schemac__enc_close(e, '}');
 }

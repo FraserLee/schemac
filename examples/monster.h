@@ -263,11 +263,16 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch);
+static inline struct Schemac__Dec schemac__dec(
+    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+) {
+    struct Schemac__Dec d = {};
+    d.p = d.base = buf;
+    d.end        = buf + n;
+    d.perm       = perm;
+    d.scratch    = scratch;
+    return d;
+}
 
 static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)
@@ -277,6 +282,12 @@ static inline char *schemac__ws_end(char *p, char *end) {
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
+}
+
+// Whether a name picked out by its length and at most one byte is the whole of
+// it, which only untrusted input can fail.
+static inline bool schemac__spells(const char *p, const char *name, size_t n) {
+    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
 }
 
 // Count all output bytes even after the buffer fills.
@@ -317,9 +328,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
     e->len++;
 }
 
-[[maybe_unused]] static void schemac__enc_cstr(
-    struct Schemac__Enc *e, const char *s
-);
 #endif
 
 #include <stdlib.h>
@@ -354,37 +362,16 @@ static inline void *schemac__monster_alloc(
 // members of open objects retain duplicates.
 
 #define SCHEMAC__MONSTER_ONCE(seen, w, b, at) do { \
-        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
             SCHEMAC__MONSTER_FAIL((at), MONSTER_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-[[maybe_unused]] static uint32_t schemac__monster_count(struct Schemac__Dec *d);
-
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__monster_dec_finish(
-    struct Schemac__Dec *d
-);
-
 static inline void schemac__monster_byte(struct Schemac__Dec *d, char c) {
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p != c) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
-#else
-    (void)c;
-#endif
+    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+        SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
     d->p++;
 }
-
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__monster_str(struct Schemac__Dec *d);
-[[maybe_unused]] static uint64_t schemac__monster_u64(struct Schemac__Dec *d);
-// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding.
-[[maybe_unused]] static double schemac__monster_f64(struct Schemac__Dec *d);
-[[maybe_unused]] static void schemac__monster_skip(struct Schemac__Dec *d);
-
-// Keys may lack a NUL terminator. Escaped keys use scratch.
-[[maybe_unused]] static struct Str schemac__monster_key(struct Schemac__Dec *d);
 
 // Saved parse and count cursors for rereading a value.
 struct Schemac__MonsterMark { char *p; uint32_t count_at; };
@@ -403,24 +390,11 @@ static inline void schemac__monster_release(
     d->count_at = m.count_at;
 }
 
-// Read an object's string tag without modifying input or advancing the cursor.
-[[maybe_unused]] static struct Str schemac__monster_peek_tag(
-    struct Schemac__Dec *d, const char *key, uint32_t key_n
-);
-
-[[maybe_unused]] static void schemac__monster_enc_u64(
-    struct Schemac__Enc *e, uint64_t v
-);
-[[maybe_unused]] static void schemac__monster_enc_f64(
-    struct Schemac__Enc *e, double v
-);
-
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
 // Find the first quote or backslash, eight bytes at a time when supported.
 // Validation also stops at control and non-ASCII bytes for further checks.
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -428,7 +402,6 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
-#endif
 
 static inline char *schemac__run_end(char *p, char *end) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -471,19 +444,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
         *w++ = (char)(0x80 | (cp & 0x3F));
     }
     return w;
-}
-
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch) {
-    struct Schemac__Dec empty = {};
-    *d = empty;
-    d->p       = d->base = buf;
-    d->end     = buf + n;
-    d->perm    = perm;
-    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -532,6 +492,15 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 
 #endif
 
+// Start a member. The key comes quoted and escaped.
+[[maybe_unused]] static void schemac__enc_key(
+    struct Schemac__Enc *e, int first, const char *key, size_t n
+) {
+    schemac__enc_next(e, first);
+    schemac__put(e, key, n);
+    schemac__enc_colon(e);
+}
+
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
     static const char hex[]  = "0123456789abcdef";
@@ -563,7 +532,6 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 #endif
 
 #include <stdio.h>
-
 #include <float.h>
 
 // Caller guarantees four bytes.
@@ -584,7 +552,7 @@ static uint32_t schemac__monster_hex4(const char *p) {
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__monster_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -605,13 +573,10 @@ static char *schemac__monster_esc_end(char *p, char *end) {
     default:
         SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
     }
-#else
-    return p + (*p == 'u' ? 5 : 1);
-#endif
 }
 
 static char *schemac__monster_utf8_end(char *p, char *end) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + 1;
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -631,10 +596,6 @@ static char *schemac__monster_utf8_end(char *p, char *end) {
         (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_UTF8);
     return p + extra + 1;
-#else
-    (void)end;
-    return p + 1;
-#endif
 }
 
 static char *schemac__monster_str_end(char *p, char *end) {
@@ -649,50 +610,36 @@ static char *schemac__monster_str_end(char *p, char *end) {
     SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
 }
 
+// Step past a run of digits, which must have at least one.
+static char *schemac__monster_digits_end(char *p, char *end) {
+    if (p >= end || *p < '0' || *p > '9') SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
+    while (p < end && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
 static char *schemac__monster_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if SCHEMAC_VALIDATE
-    if (p >= end) SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
-    if (*p == '0') {
-        p++;
-    } else {
-        if (*p < '1' || *p > '9') SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+    if (!SCHEMAC_VALIDATE) {
+        for (; p < end; p++)
+            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
+                *p != '+' && *p != '-') break;
+        return p;
     }
-    if (p < end && *p == '.') {
-        p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
-    }
+    p = p < end && *p == '0' ? p + 1 : schemac__monster_digits_end(p, end);
+    if (p < end && *p == '.') p = schemac__monster_digits_end(p + 1, end);
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = schemac__monster_digits_end(p, end);
     }
-#else
-    while (p < end) {
-        char c = *p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        p++;
-    }
-#endif
     return p;
 }
 
 static char *schemac__monster_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
-#if SCHEMAC_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
+    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
-#else
-    (void)lit;
-    (void)end;
-#endif
     return p + n;
 }
 
@@ -799,17 +746,15 @@ static struct Schemac__Count *schemac__monster_container(
     return schemac__monster_container(d)->n;
 }
 
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__monster_dec_finish(
     struct Schemac__Dec *d
 ) {
-#if SCHEMAC_VALIDATE
     schemac__ws(d);
-    if (d->p != d->end) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
+    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
 }
 
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__monster_str(
     struct Schemac__Dec *d
 ) {
@@ -879,15 +824,11 @@ static struct Schemac__Count *schemac__monster_container(
 }
 
 static inline void schemac__monster_number_head(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return;
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_TYPE);
-    else if (d->p[0] == '0' && d->end - d->p >= 2 &&
-             d->p[1] >= '0' && d->p[1] <= '9')
+    if (d->p[0] == '0' && d->end - d->p >= 2 && d->p[1] >= '0' && d->p[1] <= '9')
         SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
 }
 
 // Overflow saturates at UINT64_MAX unless validation rejects it.
@@ -900,9 +841,7 @@ static uint64_t schemac__monster_digits(struct Schemac__Dec *d) {
         over |= u > (UINT64_MAX - digit) / 10;
         u     = over ? UINT64_MAX : u * 10 + digit;
     }
-#if SCHEMAC_VALIDATE
-    if (over) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
-#endif
+    if (SCHEMAC_VALIDATE && over) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
     return u;
 }
 
@@ -911,19 +850,24 @@ static uint64_t schemac__monster_digits(struct Schemac__Dec *d) {
     return schemac__monster_digits(d);
 }
 
+[[maybe_unused]] static uint32_t schemac__monster_u32(struct Schemac__Dec *d) {
+    uint64_t v = schemac__monster_u64(d);
+    if (SCHEMAC_VALIDATE && v > UINT32_MAX) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
+    return (uint32_t)v;
+}
+
 // Exact powers of ten for single-rounding conversion.
 static const double schemac__monster_pow10_exact[] = {
     1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
+// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
+// Other values may differ by a few ulp due to repeated rounding.
 [[maybe_unused]] static double schemac__monster_f64(struct Schemac__Dec *d) {
     enum { SCHEMAC__MONSTER_POW10_EXACT_MAX = 22, SCHEMAC__MONSTER_MANTISSA_EXACT_DIGITS = 19 };
 
     schemac__ws(d);
-    const char *start = d->p;
-    (void)start;
-
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
 
@@ -942,10 +886,8 @@ static const double schemac__monster_pow10_exact[] = {
     }
     if (d->p < d->end && *d->p == '.') {
         d->p++;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
-#endif
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (digits < SCHEMAC__MONSTER_MANTISSA_EXACT_DIGITS) {
                 mant = mant * 10 + (uint64_t)(*d->p - '0');
@@ -955,19 +897,13 @@ static const double schemac__monster_pow10_exact[] = {
             d->p++;
         }
     }
-#if SCHEMAC_VALIDATE
-    if (digits == 0 && mant == 0 && d->p == start + neg)
-        SCHEMAC__MONSTER_FAIL(start, MONSTER_ERR_TYPE);
-#endif
     if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
         d->p++;
         int esign = 1;
         if (d->p < d->end && (*d->p == '+' || *d->p == '-'))
             esign = (*d->p++ == '-') ? -1 : 1;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
-#endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (e < 100000) e = e * 10 + (*d->p - '0');
@@ -976,31 +912,14 @@ static const double schemac__monster_pow10_exact[] = {
         exp += esign * e;
     }
 
-    if (mant == 0) return neg ? -0.0 : 0.0;
-
-    double v;
-    if (exp >= -SCHEMAC__MONSTER_POW10_EXACT_MAX && exp <= SCHEMAC__MONSTER_POW10_EXACT_MAX &&
-        mant <= (UINT64_C(1) << 53)) {
-        v = exp >= 0 ? (double)mant * schemac__monster_pow10_exact[exp]
-                     : (double)mant / schemac__monster_pow10_exact[-exp];
-    } else if (exp > 308 + SCHEMAC__MONSTER_MANTISSA_EXACT_DIGITS) {
-        v = DBL_MAX * 2;
-    } else if (exp < -340 - SCHEMAC__MONSTER_MANTISSA_EXACT_DIGITS) {
-        v = 0.0;
-    } else {
-        // Scale in exact-power steps to limit rounding error.
-        v = (double)mant;
-        int e = exp;
-        while (e > 0) {
-            int step = e > SCHEMAC__MONSTER_POW10_EXACT_MAX ? SCHEMAC__MONSTER_POW10_EXACT_MAX : e;
-            v *= schemac__monster_pow10_exact[step];
-            e -= step;
-        }
-        while (e < 0) {
-            int step = -e > SCHEMAC__MONSTER_POW10_EXACT_MAX ? SCHEMAC__MONSTER_POW10_EXACT_MAX : -e;
-            v /= schemac__monster_pow10_exact[step];
-            e += step;
-        }
+    // Scale in exact-power steps to limit rounding error, stopping at 0 or infinity.
+    double v = (double)mant;
+    while (exp && v > 0 && v <= DBL_MAX) {
+        int step = exp > SCHEMAC__MONSTER_POW10_EXACT_MAX    ? SCHEMAC__MONSTER_POW10_EXACT_MAX
+                   : exp < -SCHEMAC__MONSTER_POW10_EXACT_MAX ? -SCHEMAC__MONSTER_POW10_EXACT_MAX
+                                                     : exp;
+        v = step > 0 ? v * schemac__monster_pow10_exact[step] : v / schemac__monster_pow10_exact[-step];
+        exp -= step;
     }
     return neg ? -v : v;
 }
@@ -1021,6 +940,20 @@ static const double schemac__monster_pow10_exact[] = {
     }
 }
 
+// Read a string that can only be s, or skip it when validation is off.
+[[maybe_unused]] static void schemac__monster_const(
+    struct Schemac__Dec *d, const char *s, uint32_t n
+) {
+    if (!SCHEMAC_VALIDATE) {
+        schemac__monster_skip(d);
+        return;
+    }
+    struct Str got = schemac__monster_str(d);
+    if (got.n != n || memcmp(got.p, s, n) != 0) SCHEMAC__MONSTER_FAIL(got.p, MONSTER_ERR_ENUM);
+}
+
+// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
+// scratch.
 [[maybe_unused]] static struct Str schemac__monster_key(
     struct Schemac__Dec *d
 ) {
@@ -1028,6 +961,8 @@ static const double schemac__monster_pow10_exact[] = {
     char *start = d->p;
     d->p = schemac__monster_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    schemac__ws(d);
+    schemac__monster_byte(d, ':');
     if (!memchr(start, '\\', n)) {
         struct Str s = {start + 1, n - 2};
         return s;
@@ -1042,6 +977,34 @@ static const double schemac__monster_pow10_exact[] = {
     return schemac__monster_str(&tmp);
 }
 
+// Walk an object by its keys, each leaving the cursor at the member's value.
+// Past the last member, step over the brace and return a null key.
+[[maybe_unused]] static struct Str schemac__monster_first_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    schemac__monster_byte(d, '{');
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '}') return schemac__monster_key(d);
+    d->p++;
+    struct Str none = {};
+    return none;
+}
+
+[[maybe_unused]] static struct Str schemac__monster_next_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    if (d->p < d->end && *d->p == ',') {
+        d->p++;
+        return schemac__monster_key(d);
+    }
+    schemac__monster_byte(d, '}');
+    struct Str none = {};
+    return none;
+}
+
+// Read an object's string tag without modifying input or advancing the cursor.
 [[maybe_unused]] static struct Str schemac__monster_peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
@@ -1050,13 +1013,8 @@ static const double schemac__monster_pow10_exact[] = {
     if (d->p >= d->end || *d->p != '{') return found;
 
     struct Schemac__MonsterMark m = schemac__monster_mark(d);
-    uint32_t n = schemac__monster_count(d);
-    d->p++;
-    for (uint32_t i = 0; i < n; i++) {
-        schemac__ws(d);
-        struct Str k = schemac__monster_key(d);
-        schemac__ws(d);
-        schemac__monster_byte(d, ':');
+    schemac__monster_count(d); // so that skipping scans nothing again
+    for (struct Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
         schemac__ws(d);
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
@@ -1066,8 +1024,6 @@ static const double schemac__monster_pow10_exact[] = {
             break;
         }
         schemac__monster_skip(d);
-        schemac__ws(d);
-        if (i + 1 < n) schemac__monster_byte(d, ',');
     }
     schemac__monster_release(d, m);
     return found;
@@ -1119,197 +1075,99 @@ static void schemac__monster_dec_Vec3(
     struct Schemac__Dec *d, struct Vec3 *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__monster_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__monster_key(d);
-        schemac__ws(d);
-        schemac__monster_byte(d, ':');
+    for (struct Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
         switch (k.n) {
         case 1:
             if (k.p[0] == 'x') {
                 if (memcmp(k.p, "x", 1) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
-#endif
                 out->x = (float)schemac__monster_f64(d);
                 break;
             }
             if (k.p[0] == 'y') {
                 if (memcmp(k.p, "y", 1) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
                 SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
-#endif
                 out->y = (float)schemac__monster_f64(d);
                 break;
             }
             if (memcmp(k.p, "z", 1) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 2, k.p);
-#endif
             out->z = (float)schemac__monster_f64(d);
             break;
         default:
         unknown:
             schemac__monster_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
-#endif
     }
-    schemac__monster_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // x y z
-    if ((seen[0] & 0x7) != 0x7) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+        SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
 }
 
 static void schemac__monster_dec_Slime(
     struct Schemac__Dec *d, struct Slime *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__monster_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__monster_key(d);
-        schemac__ws(d);
-        schemac__monster_byte(d, ':');
+    for (struct Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
         switch (k.n) {
         case 4:
             if (memcmp(k.p, "kind", 4) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
-#endif
-#if SCHEMAC_VALIDATE
-            {
-                struct Str s = schemac__monster_str(d);
-                if (s.n != 5 || memcmp(s.p, "slime", 5) != 0)
-                    SCHEMAC__MONSTER_FAIL(s.p, MONSTER_ERR_ENUM);
-            }
-#else
-            schemac__monster_skip(d);
-#endif
+            schemac__monster_const(d, "slime", 5);
             break;
         case 10:
             if (memcmp(k.p, "splitsInto", 10) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
-#endif
-            {
-                uint64_t wide = schemac__monster_u64(d);
-#if SCHEMAC_VALIDATE
-                if (wide > UINT32_MAX) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
-#endif
-                out->splitsInto = (uint32_t)wide;
-            }
+            out->splitsInto = schemac__monster_u32(d);
             out->has.splitsInto = true;
             break;
         default:
         unknown:
             schemac__monster_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
-#endif
     }
-    schemac__monster_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // kind
-    if ((seen[0] & 0x1) != 0x1) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+        SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
 }
 
 static void schemac__monster_dec_Skeleton(
     struct Schemac__Dec *d, struct Skeleton *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__monster_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__monster_key(d);
-        schemac__ws(d);
-        schemac__monster_byte(d, ':');
+    for (struct Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
         switch (k.n) {
         case 4:
             if (memcmp(k.p, "kind", 4) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
-#endif
-#if SCHEMAC_VALIDATE
-            {
-                struct Str s = schemac__monster_str(d);
-                if (s.n != 8 || memcmp(s.p, "skeleton", 8) != 0)
-                    SCHEMAC__MONSTER_FAIL(s.p, MONSTER_ERR_ENUM);
-            }
-#else
-            schemac__monster_skip(d);
-#endif
+            schemac__monster_const(d, "skeleton", 8);
             break;
         case 6:
             if (memcmp(k.p, "weapon", 6) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
-#endif
             {
                 struct Str s = schemac__monster_str(d);
-                if (s.n == 5 && s.p[1] == 'w'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "sword", 5) == 0
-#endif
-                   ) out->weapon = SKELETON_WEAPON_SWORD;
-                else if (s.n == 3 && s.p[1] == 'o'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "bow", 3) == 0
-#endif
-                   ) out->weapon = SKELETON_WEAPON_BOW;
-                else if (s.n == 5 && s.p[1] == 't'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "staff", 5) == 0
-#endif
-                   ) out->weapon = SKELETON_WEAPON_STAFF;
-                else SCHEMAC__MONSTER_FAIL(s.p, MONSTER_ERR_ENUM);
+                if (s.n == 5 && s.p[1] == 'w' && schemac__spells(s.p, "sword", 5))
+                    out->weapon = SKELETON_WEAPON_SWORD;
+                else if (s.n == 3 && s.p[1] == 'o' && schemac__spells(s.p, "bow", 3))
+                    out->weapon = SKELETON_WEAPON_BOW;
+                else if (s.n == 5 && s.p[1] == 't' && schemac__spells(s.p, "staff", 5))
+                    out->weapon = SKELETON_WEAPON_STAFF;
+                else
+                    SCHEMAC__MONSTER_FAIL(s.p, MONSTER_ERR_ENUM);
             }
             break;
         default:
         unknown:
             schemac__monster_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
-#endif
     }
-    schemac__monster_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // kind weapon
-    if ((seen[0] & 0x3) != 0x3) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+        SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
 }
 
 static void schemac__monster_dec_Species(
@@ -1317,76 +1175,36 @@ static void schemac__monster_dec_Species(
 ) {
     schemac__ws(d);
     struct Str tag = schemac__monster_peek_tag(d, "kind", 4);
-    if (tag.n == 5
-#if SCHEMAC_VALIDATE
-        && memcmp(tag.p, "slime", 5) == 0
-#endif
-       ) {
+    if (tag.n == 5 && schemac__spells(tag.p, "slime", 5)) {
         out->kind = SPECIES_SLIME;
         schemac__monster_dec_Slime(d, &out->slime);
         return;
     }
-    if (tag.n == 6
-#if SCHEMAC_VALIDATE
-        && memcmp(tag.p, "goblin", 6) == 0
-#endif
-       ) {
+    if (tag.n == 6 && schemac__spells(tag.p, "goblin", 6)) {
         out->kind = SPECIES_GOBLIN;
-#if SCHEMAC_VALIDATE
-#if SCHEMAC_VALIDATE
-        uint64_t seen[1] = {0};
-#endif
-        schemac__ws(d);
-        schemac__monster_byte(d, '{');
-        schemac__ws(d);
-        while (d->p < d->end && *d->p != '}') {
-            struct Str k = schemac__monster_key(d);
-            schemac__ws(d);
-            schemac__monster_byte(d, ':');
-            switch (k.n) {
-            case 4:
-                if (memcmp(k.p, "kind", 4) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
-                SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
-#endif
-#if SCHEMAC_VALIDATE
-                {
-                    struct Str s = schemac__monster_str(d);
-                    if (s.n != 6 || memcmp(s.p, "goblin", 6) != 0)
-                        SCHEMAC__MONSTER_FAIL(s.p, MONSTER_ERR_ENUM);
+        if (!SCHEMAC_VALIDATE) {
+            schemac__monster_skip(d);
+        } else {
+            uint64_t seen[1] = {0};
+            for (struct Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
+                switch (k.n) {
+                case 4:
+                    if (memcmp(k.p, "kind", 4) != 0) goto unknown;
+                    SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
+                    schemac__monster_const(d, "goblin", 6);
+                    break;
+                default:
+                unknown:
+                    schemac__monster_skip(d);
                 }
-#else
-                schemac__monster_skip(d);
-#endif
-                break;
-            default:
-            unknown:
-                schemac__monster_skip(d);
             }
-            schemac__ws(d);
-            if (d->p >= d->end || *d->p != ',') break;
-            d->p++;
-            schemac__ws(d);
-#if SCHEMAC_VALIDATE
-            if (d->p < d->end && *d->p == '}')
-                SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
-#endif
+            // kind
+            if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+                SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
         }
-        schemac__monster_byte(d, '}');
-#if SCHEMAC_VALIDATE
-        // kind
-        if ((seen[0] & 0x1) != 0x1) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
-#endif
-#else
-        schemac__monster_skip(d);
-#endif
         return;
     }
-    if (tag.n == 8
-#if SCHEMAC_VALIDATE
-        && memcmp(tag.p, "skeleton", 8) == 0
-#endif
-       ) {
+    if (tag.n == 8 && schemac__spells(tag.p, "skeleton", 8)) {
         out->kind = SPECIES_SKELETON;
         schemac__monster_dec_Skeleton(d, &out->skeleton);
         return;
@@ -1398,69 +1216,38 @@ static void schemac__monster_dec_Monster(
     struct Schemac__Dec *d, struct Monster *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__monster_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__monster_key(d);
-        schemac__ws(d);
-        schemac__monster_byte(d, ':');
+    for (struct Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
         switch (k.n) {
         case 4:
             if (memcmp(k.p, "name", 4) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
-#endif
             out->name = schemac__monster_str(d).p;
             break;
         case 6:
             if (memcmp(k.p, "health", 6) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
-#endif
-            {
-                uint64_t wide = schemac__monster_u64(d);
-#if SCHEMAC_VALIDATE
-                if (wide > UINT32_MAX) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
-#endif
-                out->health = (uint32_t)wide;
-            }
+            out->health = schemac__monster_u32(d);
             break;
         case 5:
             if (memcmp(k.p, "level", 5) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 2, k.p);
-#endif
-            {
-                uint64_t wide = schemac__monster_u64(d);
-#if SCHEMAC_VALIDATE
-                if (wide > UINT32_MAX) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
-#endif
-                out->level = (uint32_t)wide;
-            }
+            out->level = schemac__monster_u32(d);
             out->has.level = true;
             break;
         case 8:
             if (memcmp(k.p, "position", 8) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 3, k.p);
-#endif
             schemac__monster_dec_Vec3(d, &out->position);
             out->has.position = true;
             break;
         case 11:
             if (memcmp(k.p, "resistances", 11) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 4, k.p);
-#endif
             {
                 uint32_t n = schemac__monster_count(d);
                 out->resistances.n = n;
                 out->resistances.v = SCHEMAC__MONSTER_NEW(d->perm, __typeof__(*out->resistances.v), n);
-                schemac__ws(d);
                 schemac__monster_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__monster_byte(d, ',');
@@ -1476,29 +1263,17 @@ static void schemac__monster_dec_Monster(
             break;
         case 7:
             if (memcmp(k.p, "species", 7) != 0) goto unknown;
-#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 5, k.p);
-#endif
             schemac__monster_dec_Species(d, &out->species);
             break;
         default:
         unknown:
             schemac__monster_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
-#endif
     }
-    schemac__monster_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // name health species
-    if ((seen[0] & 0x23) != 0x23) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x23) != 0x23)
+        SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
 }
 
 void decode_Vec3(char *buf,
@@ -1506,8 +1281,7 @@ void decode_Vec3(char *buf,
                  struct Arena *perm,
                  struct Arena *scratch,
                  struct Vec3 *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__monster_dec_Vec3(&d, out);
     schemac__monster_dec_finish(&d);
 }
@@ -1517,8 +1291,7 @@ void decode_Slime(char *buf,
                   struct Arena *perm,
                   struct Arena *scratch,
                   struct Slime *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__monster_dec_Slime(&d, out);
     schemac__monster_dec_finish(&d);
 }
@@ -1528,8 +1301,7 @@ void decode_Skeleton(char *buf,
                      struct Arena *perm,
                      struct Arena *scratch,
                      struct Skeleton *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__monster_dec_Skeleton(&d, out);
     schemac__monster_dec_finish(&d);
 }
@@ -1539,8 +1311,7 @@ void decode_Monster(char *buf,
                     struct Arena *perm,
                     struct Arena *scratch,
                     struct Monster *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__monster_dec_Monster(&d, out);
     schemac__monster_dec_finish(&d);
 }
@@ -1549,17 +1320,11 @@ static void schemac__monster_enc_Vec3(
     struct Schemac__Enc *e, const struct Vec3 *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"x\"", 3);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"x\"", 3);
     schemac__monster_enc_f64(e, v->x);
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"y\"", 3);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"y\"", 3);
     schemac__monster_enc_f64(e, v->y);
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"z\"", 3);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"z\"", 3);
     schemac__monster_enc_f64(e, v->z);
     schemac__enc_close(e, '}');
 }
@@ -1568,14 +1333,10 @@ static void schemac__monster_enc_Slime(
     struct Schemac__Enc *e, const struct Slime *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"kind\"", 6);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"kind\"", 6);
     schemac__put(e, "\"slime\"", 7);
     if (v->has.splitsInto) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"splitsInto\"", 12);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"splitsInto\"", 12);
         schemac__monster_enc_u64(e, v->splitsInto);
     }
     schemac__enc_close(e, '}');
@@ -1585,13 +1346,9 @@ static void schemac__monster_enc_Skeleton(
     struct Schemac__Enc *e, const struct Skeleton *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"kind\"", 6);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"kind\"", 6);
     schemac__put(e, "\"skeleton\"", 10);
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"weapon\"", 8);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"weapon\"", 8);
     switch (v->weapon) {
     case SKELETON_WEAPON_SWORD: schemac__put(e, "\"sword\"", 7); break;
     case SKELETON_WEAPON_BOW:   schemac__put(e, "\"bow\"", 5); break;
@@ -1610,9 +1367,7 @@ static void schemac__monster_enc_Species(
         break;
     case SPECIES_GOBLIN:
         schemac__enc_open(e, '{');
-        schemac__enc_next(e, 1);
-        schemac__put(e, "\"kind\"", 6);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 1, "\"kind\"", 6);
         schemac__put(e, "\"goblin\"", 8);
         schemac__enc_close(e, '}');
         break;
@@ -1630,30 +1385,20 @@ static void schemac__monster_enc_Monster(
     schemac__enc_open(e, '{');
     if (!v->name)
         SCHEMAC__MONSTER_ENC_FAIL("Monster.name", MONSTER_ERR_MISSING);
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"name\"", 6);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"health\"", 8);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"health\"", 8);
     schemac__monster_enc_u64(e, v->health);
     if (v->has.level) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"level\"", 7);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"level\"", 7);
         schemac__monster_enc_u64(e, v->level);
     }
     if (v->has.position) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"position\"", 10);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"position\"", 10);
         schemac__monster_enc_Vec3(e, &v->position);
     }
     if (v->resistances.v) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"resistances\"", 13);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"resistances\"", 13);
         schemac__enc_open(e, '{');
         for (uint32_t i = 0; i < v->resistances.n; i++) {
             schemac__enc_next(e, i == 0);
@@ -1663,9 +1408,7 @@ static void schemac__monster_enc_Monster(
         }
         schemac__enc_close(e, '}');
     }
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"species\"", 9);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"species\"", 9);
     schemac__monster_enc_Species(e, &v->species);
     schemac__enc_close(e, '}');
 }

@@ -196,11 +196,16 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch);
+static inline struct Schemac__Dec schemac__dec(
+    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+) {
+    struct Schemac__Dec d = {};
+    d.p = d.base = buf;
+    d.end        = buf + n;
+    d.perm       = perm;
+    d.scratch    = scratch;
+    return d;
+}
 
 static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)
@@ -210,6 +215,12 @@ static inline char *schemac__ws_end(char *p, char *end) {
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
+}
+
+// Whether a name picked out by its length and at most one byte is the whole of
+// it, which only untrusted input can fail.
+static inline bool schemac__spells(const char *p, const char *name, size_t n) {
+    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
 }
 
 // Count all output bytes even after the buffer fills.
@@ -250,9 +261,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
     e->len++;
 }
 
-[[maybe_unused]] static void schemac__enc_cstr(
-    struct Schemac__Enc *e, const char *s
-);
 #endif
 
 #include <stdlib.h>
@@ -287,46 +295,22 @@ static inline void *schemac__nested_alloc(
 // members of open objects retain duplicates.
 
 #define SCHEMAC__NESTED_ONCE(seen, w, b, at) do { \
-        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
             SCHEMAC__NESTED_FAIL((at), NESTED_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-[[maybe_unused]] static uint32_t schemac__nested_count(struct Schemac__Dec *d);
-
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__nested_dec_finish(struct Schemac__Dec *d);
-
 static inline void schemac__nested_byte(struct Schemac__Dec *d, char c) {
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p != c) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
-#else
-    (void)c;
-#endif
+    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+        SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
     d->p++;
 }
-
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__nested_str(struct Schemac__Dec *d);
-[[maybe_unused]] static int64_t schemac__nested_i64(struct Schemac__Dec *d);
-[[maybe_unused]] static void schemac__nested_skip(struct Schemac__Dec *d);
-
-// Keys may lack a NUL terminator. Escaped keys use scratch.
-[[maybe_unused]] static struct Str schemac__nested_key(struct Schemac__Dec *d);
-
-[[maybe_unused]] static void schemac__nested_enc_u64(
-    struct Schemac__Enc *e, uint64_t v
-);
-[[maybe_unused]] static void schemac__nested_enc_i64(
-    struct Schemac__Enc *e, int64_t v
-);
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
 // Find the first quote or backslash, eight bytes at a time when supported.
 // Validation also stops at control and non-ASCII bytes for further checks.
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -334,7 +318,6 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
-#endif
 
 static inline char *schemac__run_end(char *p, char *end) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -377,19 +360,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
         *w++ = (char)(0x80 | (cp & 0x3F));
     }
     return w;
-}
-
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch) {
-    struct Schemac__Dec empty = {};
-    *d = empty;
-    d->p       = d->base = buf;
-    d->end     = buf + n;
-    d->perm    = perm;
-    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -437,6 +407,15 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 #endif
+
+// Start a member. The key comes quoted and escaped.
+[[maybe_unused]] static void schemac__enc_key(
+    struct Schemac__Enc *e, int first, const char *key, size_t n
+) {
+    schemac__enc_next(e, first);
+    schemac__put(e, key, n);
+    schemac__enc_colon(e);
+}
 
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
@@ -488,7 +467,7 @@ static uint32_t schemac__nested_hex4(const char *p) {
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__nested_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -509,13 +488,10 @@ static char *schemac__nested_esc_end(char *p, char *end) {
     default:
         SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
     }
-#else
-    return p + (*p == 'u' ? 5 : 1);
-#endif
 }
 
 static char *schemac__nested_utf8_end(char *p, char *end) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + 1;
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -535,10 +511,6 @@ static char *schemac__nested_utf8_end(char *p, char *end) {
         (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__NESTED_FAIL(p, NESTED_ERR_UTF8);
     return p + extra + 1;
-#else
-    (void)end;
-    return p + 1;
-#endif
 }
 
 static char *schemac__nested_str_end(char *p, char *end) {
@@ -553,50 +525,36 @@ static char *schemac__nested_str_end(char *p, char *end) {
     SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
 }
 
+// Step past a run of digits, which must have at least one.
+static char *schemac__nested_digits_end(char *p, char *end) {
+    if (p >= end || *p < '0' || *p > '9') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
+    while (p < end && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
 static char *schemac__nested_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if SCHEMAC_VALIDATE
-    if (p >= end) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
-    if (*p == '0') {
-        p++;
-    } else {
-        if (*p < '1' || *p > '9') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+    if (!SCHEMAC_VALIDATE) {
+        for (; p < end; p++)
+            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
+                *p != '+' && *p != '-') break;
+        return p;
     }
-    if (p < end && *p == '.') {
-        p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
-    }
+    p = p < end && *p == '0' ? p + 1 : schemac__nested_digits_end(p, end);
+    if (p < end && *p == '.') p = schemac__nested_digits_end(p + 1, end);
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = schemac__nested_digits_end(p, end);
     }
-#else
-    while (p < end) {
-        char c = *p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        p++;
-    }
-#endif
     return p;
 }
 
 static char *schemac__nested_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
-#if SCHEMAC_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
+    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
-#else
-    (void)lit;
-    (void)end;
-#endif
     return p + n;
 }
 
@@ -701,17 +659,15 @@ static struct Schemac__Count *schemac__nested_container(
     return schemac__nested_container(d)->n;
 }
 
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__nested_dec_finish(
     struct Schemac__Dec *d
 ) {
-#if SCHEMAC_VALIDATE
     schemac__ws(d);
-    if (d->p != d->end) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
+    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
 }
 
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__nested_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__nested_byte(d, '"');
@@ -779,15 +735,11 @@ static struct Schemac__Count *schemac__nested_container(
 }
 
 static inline void schemac__nested_number_head(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return;
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_TYPE);
-    else if (d->p[0] == '0' && d->end - d->p >= 2 &&
-             d->p[1] >= '0' && d->p[1] <= '9')
+    if (d->p[0] == '0' && d->end - d->p >= 2 && d->p[1] >= '0' && d->p[1] <= '9')
         SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
 }
 
 // Overflow saturates at UINT64_MAX unless validation rejects it.
@@ -800,9 +752,7 @@ static uint64_t schemac__nested_digits(struct Schemac__Dec *d) {
         over |= u > (UINT64_MAX - digit) / 10;
         u     = over ? UINT64_MAX : u * 10 + digit;
     }
-#if SCHEMAC_VALIDATE
-    if (over) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_RANGE);
-#endif
+    if (SCHEMAC_VALIDATE && over) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_RANGE);
     return u;
 }
 
@@ -814,11 +764,8 @@ static uint64_t schemac__nested_digits(struct Schemac__Dec *d) {
 
     // The magnitude of INT64_MIN only fits in an unsigned 64-bit integer.
     uint64_t limit = (uint64_t)INT64_MAX + neg;
-#if SCHEMAC_VALIDATE
-    if (u > limit) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_RANGE);
-#else
+    if (SCHEMAC_VALIDATE && u > limit) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_RANGE);
     if (u > limit) u = limit;
-#endif
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
@@ -838,11 +785,15 @@ static uint64_t schemac__nested_digits(struct Schemac__Dec *d) {
     }
 }
 
+// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
+// scratch.
 [[maybe_unused]] static struct Str schemac__nested_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__nested_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    schemac__ws(d);
+    schemac__nested_byte(d, ':');
     if (!memchr(start, '\\', n)) {
         struct Str s = {start + 1, n - 2};
         return s;
@@ -855,6 +806,33 @@ static uint64_t schemac__nested_digits(struct Schemac__Dec *d) {
     tmp.p   = copy;
     tmp.end = copy + n;
     return schemac__nested_str(&tmp);
+}
+
+// Walk an object by its keys, each leaving the cursor at the member's value.
+// Past the last member, step over the brace and return a null key.
+[[maybe_unused]] static struct Str schemac__nested_first_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    schemac__nested_byte(d, '{');
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '}') return schemac__nested_key(d);
+    d->p++;
+    struct Str none = {};
+    return none;
+}
+
+[[maybe_unused]] static struct Str schemac__nested_next_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    if (d->p < d->end && *d->p == ',') {
+        d->p++;
+        return schemac__nested_key(d);
+    }
+    schemac__nested_byte(d, '}');
+    struct Str none = {};
+    return none;
 }
 
 [[maybe_unused]] static void schemac__nested_enc_u64(
@@ -893,42 +871,27 @@ static void schemac__nested_dec_Lines_Item(
     struct Schemac__Dec *d, struct Lines_Item *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__nested_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__nested_key(d);
-        schemac__ws(d);
-        schemac__nested_byte(d, ':');
+    for (struct Str k = schemac__nested_first_key(d); k.p; k = schemac__nested_next_key(d)) {
         switch (k.n) {
         case 3:
             if (k.p[0] == 's') {
-#if SCHEMAC_VALIDATE
-                if (memcmp(k.p, "sku", 3) != 0) goto unknown;
+                if (!schemac__spells(k.p, "sku", 3)) goto unknown;
                 SCHEMAC__NESTED_ONCE(seen, 0, 0, k.p);
-#endif
                 out->sku = schemac__nested_str(d).p;
                 break;
             }
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "qty", 3) != 0) goto unknown;
+            if (!schemac__spells(k.p, "qty", 3)) goto unknown;
             SCHEMAC__NESTED_ONCE(seen, 0, 1, k.p);
-#endif
             out->qty = schemac__nested_i64(d);
             break;
         case 4:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "tags", 4) != 0) goto unknown;
+            if (!schemac__spells(k.p, "tags", 4)) goto unknown;
             SCHEMAC__NESTED_ONCE(seen, 0, 2, k.p);
-#endif
             {
                 uint32_t n = schemac__nested_count(d);
                 out->tags.n = n;
                 out->tags.v = SCHEMAC__NESTED_NEW(d->perm, const char *, n);
-                schemac__ws(d);
                 schemac__nested_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__nested_byte(d, ',');
@@ -940,60 +903,35 @@ static void schemac__nested_dec_Lines_Item(
             }
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__NESTED_FAIL(k.p, NESTED_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__NESTED_FAIL(k.p, NESTED_ERR_UNKNOWN);
             schemac__nested_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
-#endif
     }
-    schemac__nested_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // sku qty
-    if ((seen[0] & 0x3) != 0x3) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+        SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_MISSING);
 }
 
 static void schemac__nested_dec_Nested(
     struct Schemac__Dec *d, struct Nested *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__nested_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__nested_key(d);
-        schemac__ws(d);
-        schemac__nested_byte(d, ':');
+    for (struct Str k = schemac__nested_first_key(d); k.p; k = schemac__nested_next_key(d)) {
         switch (k.n) {
         case 2:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "id", 2) != 0) goto unknown;
+            if (!schemac__spells(k.p, "id", 2)) goto unknown;
             SCHEMAC__NESTED_ONCE(seen, 0, 0, k.p);
-#endif
             out->id = schemac__nested_str(d).p;
             break;
         case 5:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "lines", 5) != 0) goto unknown;
+            if (!schemac__spells(k.p, "lines", 5)) goto unknown;
             SCHEMAC__NESTED_ONCE(seen, 0, 1, k.p);
-#endif
             {
                 uint32_t n = schemac__nested_count(d);
                 out->lines.n = n;
                 out->lines.v = SCHEMAC__NESTED_NEW(d->perm, struct Lines_Item, n);
-                schemac__ws(d);
                 schemac__nested_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__nested_byte(d, ',');
@@ -1005,26 +943,14 @@ static void schemac__nested_dec_Nested(
             }
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__NESTED_FAIL(k.p, NESTED_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__NESTED_FAIL(k.p, NESTED_ERR_UNKNOWN);
             schemac__nested_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
-#endif
     }
-    schemac__nested_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // id lines
-    if ((seen[0] & 0x3) != 0x3) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+        SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_MISSING);
 }
 
 void decode_Nested(char *buf,
@@ -1032,8 +958,7 @@ void decode_Nested(char *buf,
                    struct Arena *perm,
                    struct Arena *scratch,
                    struct Nested *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__nested_dec_Nested(&d, out);
     schemac__nested_dec_finish(&d);
 }
@@ -1044,18 +969,12 @@ static void schemac__nested_enc_Lines_Item(
     schemac__enc_open(e, '{');
     if (!v->sku)
         SCHEMAC__NESTED_ENC_FAIL("Lines_Item.sku", NESTED_ERR_MISSING);
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"sku\"", 5);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"sku\"", 5);
     schemac__enc_cstr(e, v->sku);
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"qty\"", 5);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"qty\"", 5);
     schemac__nested_enc_i64(e, v->qty);
     if (v->tags.v) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"tags\"", 6);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"tags\"", 6);
         schemac__enc_open(e, '[');
         for (uint32_t i = 0; i < v->tags.n; i++) {
             schemac__enc_next(e, i == 0);
@@ -1072,15 +991,11 @@ static void schemac__nested_enc_Nested(
     schemac__enc_open(e, '{');
     if (!v->id)
         SCHEMAC__NESTED_ENC_FAIL("Nested.id", NESTED_ERR_MISSING);
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"id\"", 4);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"id\"", 4);
     schemac__enc_cstr(e, v->id);
     if (!v->lines.v)
         SCHEMAC__NESTED_ENC_FAIL("Nested.lines", NESTED_ERR_MISSING);
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"lines\"", 7);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"lines\"", 7);
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->lines.n; i++) {
         schemac__enc_next(e, i == 0);

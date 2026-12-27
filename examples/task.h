@@ -203,11 +203,16 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch);
+static inline struct Schemac__Dec schemac__dec(
+    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+) {
+    struct Schemac__Dec d = {};
+    d.p = d.base = buf;
+    d.end        = buf + n;
+    d.perm       = perm;
+    d.scratch    = scratch;
+    return d;
+}
 
 static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)
@@ -217,6 +222,12 @@ static inline char *schemac__ws_end(char *p, char *end) {
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
+}
+
+// Whether a name picked out by its length and at most one byte is the whole of
+// it, which only untrusted input can fail.
+static inline bool schemac__spells(const char *p, const char *name, size_t n) {
+    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
 }
 
 // Count all output bytes even after the buffer fills.
@@ -257,9 +268,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
     e->len++;
 }
 
-[[maybe_unused]] static void schemac__enc_cstr(
-    struct Schemac__Enc *e, const char *s
-);
 #endif
 
 #include <stdlib.h>
@@ -294,36 +302,22 @@ static inline void *schemac__task_alloc(
 // members of open objects retain duplicates.
 
 #define SCHEMAC__TASK_ONCE(seen, w, b, at) do { \
-        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
             SCHEMAC__TASK_FAIL((at), TASK_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__task_dec_finish(struct Schemac__Dec *d);
-
 static inline void schemac__task_byte(struct Schemac__Dec *d, char c) {
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p != c) SCHEMAC__TASK_FAIL(d->p, TASK_ERR_SYNTAX);
-#else
-    (void)c;
-#endif
+    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+        SCHEMAC__TASK_FAIL(d->p, TASK_ERR_SYNTAX);
     d->p++;
 }
-
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__task_str(struct Schemac__Dec *d);
-[[maybe_unused]] static void schemac__task_skip(struct Schemac__Dec *d);
-
-// Keys may lack a NUL terminator. Escaped keys use scratch.
-[[maybe_unused]] static struct Str schemac__task_key(struct Schemac__Dec *d);
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
 // Find the first quote or backslash, eight bytes at a time when supported.
 // Validation also stops at control and non-ASCII bytes for further checks.
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -331,7 +325,6 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
-#endif
 
 static inline char *schemac__run_end(char *p, char *end) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -374,19 +367,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
         *w++ = (char)(0x80 | (cp & 0x3F));
     }
     return w;
-}
-
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch) {
-    struct Schemac__Dec empty = {};
-    *d = empty;
-    d->p       = d->base = buf;
-    d->end     = buf + n;
-    d->perm    = perm;
-    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -434,6 +414,15 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 #endif
+
+// Start a member. The key comes quoted and escaped.
+[[maybe_unused]] static void schemac__enc_key(
+    struct Schemac__Enc *e, int first, const char *key, size_t n
+) {
+    schemac__enc_next(e, first);
+    schemac__put(e, key, n);
+    schemac__enc_colon(e);
+}
 
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
@@ -485,7 +474,7 @@ static uint32_t schemac__task_hex4(const char *p) {
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__task_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -506,13 +495,10 @@ static char *schemac__task_esc_end(char *p, char *end) {
     default:
         SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
     }
-#else
-    return p + (*p == 'u' ? 5 : 1);
-#endif
 }
 
 static char *schemac__task_utf8_end(char *p, char *end) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + 1;
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -532,10 +518,6 @@ static char *schemac__task_utf8_end(char *p, char *end) {
         (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__TASK_FAIL(p, TASK_ERR_UTF8);
     return p + extra + 1;
-#else
-    (void)end;
-    return p + 1;
-#endif
 }
 
 static char *schemac__task_str_end(char *p, char *end) {
@@ -550,50 +532,36 @@ static char *schemac__task_str_end(char *p, char *end) {
     SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
 }
 
+// Step past a run of digits, which must have at least one.
+static char *schemac__task_digits_end(char *p, char *end) {
+    if (p >= end || *p < '0' || *p > '9') SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
+    while (p < end && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
 static char *schemac__task_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if SCHEMAC_VALIDATE
-    if (p >= end) SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
-    if (*p == '0') {
-        p++;
-    } else {
-        if (*p < '1' || *p > '9') SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+    if (!SCHEMAC_VALIDATE) {
+        for (; p < end; p++)
+            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
+                *p != '+' && *p != '-') break;
+        return p;
     }
-    if (p < end && *p == '.') {
-        p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
-    }
+    p = p < end && *p == '0' ? p + 1 : schemac__task_digits_end(p, end);
+    if (p < end && *p == '.') p = schemac__task_digits_end(p + 1, end);
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = schemac__task_digits_end(p, end);
     }
-#else
-    while (p < end) {
-        char c = *p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        p++;
-    }
-#endif
     return p;
 }
 
 static char *schemac__task_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
-#if SCHEMAC_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
+    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
-#else
-    (void)lit;
-    (void)end;
-#endif
     return p + n;
 }
 
@@ -691,15 +659,13 @@ static struct Schemac__Count *schemac__task_container(struct Schemac__Dec *d) {
     return &d->counts[slot];
 }
 
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__task_dec_finish(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
     schemac__ws(d);
-    if (d->p != d->end) SCHEMAC__TASK_FAIL(d->p, TASK_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
+    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__TASK_FAIL(d->p, TASK_ERR_SYNTAX);
 }
 
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__task_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__task_byte(d, '"');
@@ -782,11 +748,15 @@ static struct Schemac__Count *schemac__task_container(struct Schemac__Dec *d) {
     }
 }
 
+// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
+// scratch.
 [[maybe_unused]] static struct Str schemac__task_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__task_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    schemac__ws(d);
+    schemac__task_byte(d, ':');
     if (!memchr(start, '\\', n)) {
         struct Str s = {start + 1, n - 2};
         return s;
@@ -799,6 +769,33 @@ static struct Schemac__Count *schemac__task_container(struct Schemac__Dec *d) {
     tmp.p   = copy;
     tmp.end = copy + n;
     return schemac__task_str(&tmp);
+}
+
+// Walk an object by its keys, each leaving the cursor at the member's value.
+// Past the last member, step over the brace and return a null key.
+[[maybe_unused]] static struct Str schemac__task_first_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    schemac__task_byte(d, '{');
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '}') return schemac__task_key(d);
+    d->p++;
+    struct Str none = {};
+    return none;
+}
+
+[[maybe_unused]] static struct Str schemac__task_next_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    if (d->p < d->end && *d->p == ',') {
+        d->p++;
+        return schemac__task_key(d);
+    }
+    schemac__task_byte(d, '}');
+    struct Str none = {};
+    return none;
 }
 
 #ifdef SCHEMAC_DEFAULTS
@@ -819,89 +816,49 @@ void schemac_task_enc_fail_hook(const char *what, enum Err err) {
 
 static void schemac__task_dec_Task(struct Schemac__Dec *d, struct Task *out) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__task_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__task_key(d);
-        schemac__ws(d);
-        schemac__task_byte(d, ':');
+    for (struct Str k = schemac__task_first_key(d); k.p; k = schemac__task_next_key(d)) {
         switch (k.n) {
         case 5:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "state", 5) != 0) goto unknown;
+            if (!schemac__spells(k.p, "state", 5)) goto unknown;
             SCHEMAC__TASK_ONCE(seen, 0, 0, k.p);
-#endif
             {
                 struct Str s = schemac__task_str(d);
-                if (s.n == 7 && s.p[0] == 'p'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "pending", 7) == 0
-#endif
-                   ) out->state = STATE_PENDING;
-                else if (s.n == 7 && s.p[0] == 'r'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "running", 7) == 0
-#endif
-                   ) out->state = STATE_RUNNING;
-                else if (s.n == 4 && s.p[0] == 'd'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "done", 4) == 0
-#endif
-                   ) out->state = STATE_DONE;
-                else if (s.n == 6 && s.p[0] == 'f'
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "failed", 6) == 0
-#endif
-                   ) out->state = STATE_FAILED;
-                else SCHEMAC__TASK_FAIL(s.p, TASK_ERR_ENUM);
+                if (s.n == 7 && s.p[0] == 'p' && schemac__spells(s.p, "pending", 7))
+                    out->state = STATE_PENDING;
+                else if (s.n == 7 && s.p[0] == 'r' && schemac__spells(s.p, "running", 7))
+                    out->state = STATE_RUNNING;
+                else if (s.n == 4 && s.p[0] == 'd' && schemac__spells(s.p, "done", 4))
+                    out->state = STATE_DONE;
+                else if (s.n == 6 && s.p[0] == 'f' && schemac__spells(s.p, "failed", 6))
+                    out->state = STATE_FAILED;
+                else
+                    SCHEMAC__TASK_FAIL(s.p, TASK_ERR_ENUM);
             }
             break;
         case 8:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "priority", 8) != 0) goto unknown;
+            if (!schemac__spells(k.p, "priority", 8)) goto unknown;
             SCHEMAC__TASK_ONCE(seen, 0, 1, k.p);
-#endif
             {
                 struct Str s = schemac__task_str(d);
-                if (s.n == 3
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "low", 3) == 0
-#endif
-                   ) out->priority = PRIORITY_LOW;
-                else if (s.n == 4
-#if SCHEMAC_VALIDATE
-                    && memcmp(s.p, "high", 4) == 0
-#endif
-                   ) out->priority = PRIORITY_HIGH;
-                else SCHEMAC__TASK_FAIL(s.p, TASK_ERR_ENUM);
+                if (s.n == 3 && schemac__spells(s.p, "low", 3))
+                    out->priority = PRIORITY_LOW;
+                else if (s.n == 4 && schemac__spells(s.p, "high", 4))
+                    out->priority = PRIORITY_HIGH;
+                else
+                    SCHEMAC__TASK_FAIL(s.p, TASK_ERR_ENUM);
             }
             out->has.priority = true;
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__TASK_FAIL(k.p, TASK_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__TASK_FAIL(k.p, TASK_ERR_UNKNOWN);
             schemac__task_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__TASK_FAIL(d->p, TASK_ERR_SYNTAX);
-#endif
     }
-    schemac__task_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // state
-    if ((seen[0] & 0x1) != 0x1) SCHEMAC__TASK_FAIL(d->p, TASK_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+        SCHEMAC__TASK_FAIL(d->p, TASK_ERR_MISSING);
 }
 
 void decode_Task(char *buf,
@@ -909,8 +866,7 @@ void decode_Task(char *buf,
                  struct Arena *perm,
                  struct Arena *scratch,
                  struct Task *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__task_dec_Task(&d, out);
     schemac__task_dec_finish(&d);
 }
@@ -919,9 +875,7 @@ static void schemac__task_enc_Task(
     struct Schemac__Enc *e, const struct Task *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"state\"", 7);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"state\"", 7);
     switch (v->state) {
     case STATE_PENDING: schemac__put(e, "\"pending\"", 9); break;
     case STATE_RUNNING: schemac__put(e, "\"running\"", 9); break;
@@ -930,9 +884,7 @@ static void schemac__task_enc_Task(
     default: SCHEMAC__TASK_ENC_FAIL("State", TASK_ERR_MISSING);
     }
     if (v->has.priority) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"priority\"", 10);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"priority\"", 10);
         switch (v->priority) {
         case PRIORITY_LOW:  schemac__put(e, "\"low\"", 5); break;
         case PRIORITY_HIGH: schemac__put(e, "\"high\"", 6); break;

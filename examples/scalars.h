@@ -204,11 +204,16 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch);
+static inline struct Schemac__Dec schemac__dec(
+    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+) {
+    struct Schemac__Dec d = {};
+    d.p = d.base = buf;
+    d.end        = buf + n;
+    d.perm       = perm;
+    d.scratch    = scratch;
+    return d;
+}
 
 static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)
@@ -218,6 +223,12 @@ static inline char *schemac__ws_end(char *p, char *end) {
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
+}
+
+// Whether a name picked out by its length and at most one byte is the whole of
+// it, which only untrusted input can fail.
+static inline bool schemac__spells(const char *p, const char *name, size_t n) {
+    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
 }
 
 // Count all output bytes even after the buffer fills.
@@ -258,9 +269,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
     e->len++;
 }
 
-[[maybe_unused]] static void schemac__enc_cstr(
-    struct Schemac__Enc *e, const char *s
-);
 #endif
 
 #include <stdlib.h>
@@ -295,64 +303,22 @@ static inline void *schemac__scalars_alloc(
 // members of open objects retain duplicates.
 
 #define SCHEMAC__SCALARS_ONCE(seen, w, b, at) do { \
-        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
             SCHEMAC__SCALARS_FAIL((at), SCALARS_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__scalars_dec_finish(
-    struct Schemac__Dec *d
-);
-
 static inline void schemac__scalars_byte(struct Schemac__Dec *d, char c) {
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p != c) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_SYNTAX);
-#else
-    (void)c;
-#endif
+    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+        SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_SYNTAX);
     d->p++;
 }
-
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__scalars_str(struct Schemac__Dec *d);
-[[maybe_unused]] static int64_t schemac__scalars_i64(struct Schemac__Dec *d);
-[[maybe_unused]] static uint64_t schemac__scalars_u64(struct Schemac__Dec *d);
-// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding.
-[[maybe_unused]] static double schemac__scalars_f64(struct Schemac__Dec *d);
-[[maybe_unused]] static int schemac__scalars_bool(struct Schemac__Dec *d);
-// Decode base64 in place.
-[[maybe_unused]] static struct Bytes schemac__scalars_b64(struct Str s);
-[[maybe_unused]] static struct Raw schemac__scalars_raw(struct Schemac__Dec *d);
-[[maybe_unused]] static void schemac__scalars_skip(struct Schemac__Dec *d);
-
-// Keys may lack a NUL terminator. Escaped keys use scratch.
-[[maybe_unused]] static struct Str schemac__scalars_key(struct Schemac__Dec *d);
-
-[[maybe_unused]] static void schemac__scalars_enc_u64(
-    struct Schemac__Enc *e, uint64_t v
-);
-[[maybe_unused]] static void schemac__scalars_enc_i64(
-    struct Schemac__Enc *e, int64_t v
-);
-[[maybe_unused]] static void schemac__scalars_enc_f64(
-    struct Schemac__Enc *e, double v
-);
-[[maybe_unused]] static void schemac__scalars_enc_bytes(
-    struct Schemac__Enc *e, struct Bytes b
-);
-// Strip insignificant whitespace. Validate the span if enabled.
-[[maybe_unused]] static void schemac__scalars_enc_raw(
-    struct Schemac__Enc *e, struct Raw r
-);
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
 // Find the first quote or backslash, eight bytes at a time when supported.
 // Validation also stops at control and non-ASCII bytes for further checks.
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -360,7 +326,6 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
-#endif
 
 static inline char *schemac__run_end(char *p, char *end) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -403,19 +368,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
         *w++ = (char)(0x80 | (cp & 0x3F));
     }
     return w;
-}
-
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch) {
-    struct Schemac__Dec empty = {};
-    *d = empty;
-    d->p       = d->base = buf;
-    d->end     = buf + n;
-    d->perm    = perm;
-    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -464,6 +416,15 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 
 #endif
 
+// Start a member. The key comes quoted and escaped.
+[[maybe_unused]] static void schemac__enc_key(
+    struct Schemac__Enc *e, int first, const char *key, size_t n
+) {
+    schemac__enc_next(e, first);
+    schemac__put(e, key, n);
+    schemac__enc_colon(e);
+}
+
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
     static const char hex[]  = "0123456789abcdef";
@@ -495,7 +456,6 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 #endif
 
 #include <stdio.h>
-
 #include <float.h>
 
 // Caller guarantees four bytes.
@@ -516,7 +476,7 @@ static uint32_t schemac__scalars_hex4(const char *p) {
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__scalars_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_SYNTAX);
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -537,13 +497,10 @@ static char *schemac__scalars_esc_end(char *p, char *end) {
     default:
         SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_SYNTAX);
     }
-#else
-    return p + (*p == 'u' ? 5 : 1);
-#endif
 }
 
 static char *schemac__scalars_utf8_end(char *p, char *end) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + 1;
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -563,10 +520,6 @@ static char *schemac__scalars_utf8_end(char *p, char *end) {
         (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_UTF8);
     return p + extra + 1;
-#else
-    (void)end;
-    return p + 1;
-#endif
 }
 
 static char *schemac__scalars_str_end(char *p, char *end) {
@@ -581,50 +534,36 @@ static char *schemac__scalars_str_end(char *p, char *end) {
     SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_SYNTAX);
 }
 
+// Step past a run of digits, which must have at least one.
+static char *schemac__scalars_digits_end(char *p, char *end) {
+    if (p >= end || *p < '0' || *p > '9') SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_SYNTAX);
+    while (p < end && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
 static char *schemac__scalars_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if SCHEMAC_VALIDATE
-    if (p >= end) SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_SYNTAX);
-    if (*p == '0') {
-        p++;
-    } else {
-        if (*p < '1' || *p > '9') SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+    if (!SCHEMAC_VALIDATE) {
+        for (; p < end; p++)
+            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
+                *p != '+' && *p != '-') break;
+        return p;
     }
-    if (p < end && *p == '.') {
-        p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
-    }
+    p = p < end && *p == '0' ? p + 1 : schemac__scalars_digits_end(p, end);
+    if (p < end && *p == '.') p = schemac__scalars_digits_end(p + 1, end);
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = schemac__scalars_digits_end(p, end);
     }
-#else
-    while (p < end) {
-        char c = *p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        p++;
-    }
-#endif
     return p;
 }
 
 static char *schemac__scalars_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
-#if SCHEMAC_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
+    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_SYNTAX);
-#else
-    (void)lit;
-    (void)end;
-#endif
     return p + n;
 }
 
@@ -724,17 +663,15 @@ static struct Schemac__Count *schemac__scalars_container(
     return &d->counts[slot];
 }
 
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__scalars_dec_finish(
     struct Schemac__Dec *d
 ) {
-#if SCHEMAC_VALIDATE
     schemac__ws(d);
-    if (d->p != d->end) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
+    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_SYNTAX);
 }
 
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__scalars_str(
     struct Schemac__Dec *d
 ) {
@@ -804,15 +741,11 @@ static struct Schemac__Count *schemac__scalars_container(
 }
 
 static inline void schemac__scalars_number_head(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return;
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_TYPE);
-    else if (d->p[0] == '0' && d->end - d->p >= 2 &&
-             d->p[1] >= '0' && d->p[1] <= '9')
+    if (d->p[0] == '0' && d->end - d->p >= 2 && d->p[1] >= '0' && d->p[1] <= '9')
         SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
 }
 
 // Overflow saturates at UINT64_MAX unless validation rejects it.
@@ -825,9 +758,7 @@ static uint64_t schemac__scalars_digits(struct Schemac__Dec *d) {
         over |= u > (UINT64_MAX - digit) / 10;
         u     = over ? UINT64_MAX : u * 10 + digit;
     }
-#if SCHEMAC_VALIDATE
-    if (over) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
-#endif
+    if (SCHEMAC_VALIDATE && over) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
     return u;
 }
 
@@ -839,11 +770,8 @@ static uint64_t schemac__scalars_digits(struct Schemac__Dec *d) {
 
     // The magnitude of INT64_MIN only fits in an unsigned 64-bit integer.
     uint64_t limit = (uint64_t)INT64_MAX + neg;
-#if SCHEMAC_VALIDATE
-    if (u > limit) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
-#else
+    if (SCHEMAC_VALIDATE && u > limit) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
     if (u > limit) u = limit;
-#endif
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
@@ -852,19 +780,31 @@ static uint64_t schemac__scalars_digits(struct Schemac__Dec *d) {
     return schemac__scalars_digits(d);
 }
 
+[[maybe_unused]] static int32_t schemac__scalars_i32(struct Schemac__Dec *d) {
+    int64_t v = schemac__scalars_i64(d);
+    if (SCHEMAC_VALIDATE && (v < INT32_MIN || v > INT32_MAX))
+        SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
+    return (int32_t)v;
+}
+
+[[maybe_unused]] static uint32_t schemac__scalars_u32(struct Schemac__Dec *d) {
+    uint64_t v = schemac__scalars_u64(d);
+    if (SCHEMAC_VALIDATE && v > UINT32_MAX) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
+    return (uint32_t)v;
+}
+
 // Exact powers of ten for single-rounding conversion.
 static const double schemac__scalars_pow10_exact[] = {
     1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
+// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
+// Other values may differ by a few ulp due to repeated rounding.
 [[maybe_unused]] static double schemac__scalars_f64(struct Schemac__Dec *d) {
     enum { SCHEMAC__SCALARS_POW10_EXACT_MAX = 22, SCHEMAC__SCALARS_MANTISSA_EXACT_DIGITS = 19 };
 
     schemac__ws(d);
-    const char *start = d->p;
-    (void)start;
-
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
 
@@ -883,10 +823,8 @@ static const double schemac__scalars_pow10_exact[] = {
     }
     if (d->p < d->end && *d->p == '.') {
         d->p++;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_SYNTAX);
-#endif
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (digits < SCHEMAC__SCALARS_MANTISSA_EXACT_DIGITS) {
                 mant = mant * 10 + (uint64_t)(*d->p - '0');
@@ -896,19 +834,13 @@ static const double schemac__scalars_pow10_exact[] = {
             d->p++;
         }
     }
-#if SCHEMAC_VALIDATE
-    if (digits == 0 && mant == 0 && d->p == start + neg)
-        SCHEMAC__SCALARS_FAIL(start, SCALARS_ERR_TYPE);
-#endif
     if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
         d->p++;
         int esign = 1;
         if (d->p < d->end && (*d->p == '+' || *d->p == '-'))
             esign = (*d->p++ == '-') ? -1 : 1;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_SYNTAX);
-#endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (e < 100000) e = e * 10 + (*d->p - '0');
@@ -917,31 +849,14 @@ static const double schemac__scalars_pow10_exact[] = {
         exp += esign * e;
     }
 
-    if (mant == 0) return neg ? -0.0 : 0.0;
-
-    double v;
-    if (exp >= -SCHEMAC__SCALARS_POW10_EXACT_MAX && exp <= SCHEMAC__SCALARS_POW10_EXACT_MAX &&
-        mant <= (UINT64_C(1) << 53)) {
-        v = exp >= 0 ? (double)mant * schemac__scalars_pow10_exact[exp]
-                     : (double)mant / schemac__scalars_pow10_exact[-exp];
-    } else if (exp > 308 + SCHEMAC__SCALARS_MANTISSA_EXACT_DIGITS) {
-        v = DBL_MAX * 2;
-    } else if (exp < -340 - SCHEMAC__SCALARS_MANTISSA_EXACT_DIGITS) {
-        v = 0.0;
-    } else {
-        // Scale in exact-power steps to limit rounding error.
-        v = (double)mant;
-        int e = exp;
-        while (e > 0) {
-            int step = e > SCHEMAC__SCALARS_POW10_EXACT_MAX ? SCHEMAC__SCALARS_POW10_EXACT_MAX : e;
-            v *= schemac__scalars_pow10_exact[step];
-            e -= step;
-        }
-        while (e < 0) {
-            int step = -e > SCHEMAC__SCALARS_POW10_EXACT_MAX ? SCHEMAC__SCALARS_POW10_EXACT_MAX : -e;
-            v /= schemac__scalars_pow10_exact[step];
-            e += step;
-        }
+    // Scale in exact-power steps to limit rounding error, stopping at 0 or infinity.
+    double v = (double)mant;
+    while (exp && v > 0 && v <= DBL_MAX) {
+        int step = exp > SCHEMAC__SCALARS_POW10_EXACT_MAX    ? SCHEMAC__SCALARS_POW10_EXACT_MAX
+                   : exp < -SCHEMAC__SCALARS_POW10_EXACT_MAX ? -SCHEMAC__SCALARS_POW10_EXACT_MAX
+                                                     : exp;
+        v = step > 0 ? v * schemac__scalars_pow10_exact[step] : v / schemac__scalars_pow10_exact[-step];
+        exp -= step;
     }
     return neg ? -v : v;
 }
@@ -952,10 +867,8 @@ static const double schemac__scalars_pow10_exact[] = {
         d->p += 4;
         return 1;
     }
-#if SCHEMAC_VALIDATE
-    if (d->end - d->p < 5 || memcmp(d->p, "false", 5) != 0)
+    if (SCHEMAC_VALIDATE && (d->end - d->p < 5 || memcmp(d->p, "false", 5) != 0))
         SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_TYPE);
-#endif
     d->p += 5;
     return 0;
 }
@@ -976,6 +889,8 @@ static const double schemac__scalars_pow10_exact[] = {
     }
 }
 
+// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
+// scratch.
 [[maybe_unused]] static struct Str schemac__scalars_key(
     struct Schemac__Dec *d
 ) {
@@ -983,6 +898,8 @@ static const double schemac__scalars_pow10_exact[] = {
     char *start = d->p;
     d->p = schemac__scalars_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    schemac__ws(d);
+    schemac__scalars_byte(d, ':');
     if (!memchr(start, '\\', n)) {
         struct Str s = {start + 1, n - 2};
         return s;
@@ -995,6 +912,33 @@ static const double schemac__scalars_pow10_exact[] = {
     tmp.p   = copy;
     tmp.end = copy + n;
     return schemac__scalars_str(&tmp);
+}
+
+// Walk an object by its keys, each leaving the cursor at the member's value.
+// Past the last member, step over the brace and return a null key.
+[[maybe_unused]] static struct Str schemac__scalars_first_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    schemac__scalars_byte(d, '{');
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '}') return schemac__scalars_key(d);
+    d->p++;
+    struct Str none = {};
+    return none;
+}
+
+[[maybe_unused]] static struct Str schemac__scalars_next_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    if (d->p < d->end && *d->p == ',') {
+        d->p++;
+        return schemac__scalars_key(d);
+    }
+    schemac__scalars_byte(d, '}');
+    struct Str none = {};
+    return none;
 }
 
 [[maybe_unused]] static struct Raw schemac__scalars_raw(
@@ -1022,9 +966,7 @@ static const double schemac__scalars_pow10_exact[] = {
         else if (c == '+') v = 62;
         else if (c == '/') v = 63;
         else {
-#if SCHEMAC_VALIDATE
-            if (c != '=') SCHEMAC__SCALARS_FAIL(r, SCALARS_ERR_TYPE);
-#endif
+            if (SCHEMAC_VALIDATE && c != '=') SCHEMAC__SCALARS_FAIL(r, SCALARS_ERR_TYPE);
             continue;
         }
         acc = (acc << 6) | (uint32_t)v;
@@ -1104,7 +1046,6 @@ static const char *schemac__scalars_raw_quote(const char *p, const char *end) {
     return p;
 }
 
-#if SCHEMAC_VALIDATE
 // Check structure and strings only. Assume valid scalar tokens.
 static bool schemac__scalars_raw_ok(const char *p, const char *end) {
     char close[SCHEMAC_MAX_DEPTH];
@@ -1148,15 +1089,10 @@ static bool schemac__scalars_raw_ok(const char *p, const char *end) {
         p++;
     }
 }
-#endif
 
 static void schemac__scalars_raw_check(struct Raw r) {
-#if SCHEMAC_VALIDATE
-    if (!r.n || !schemac__scalars_raw_ok(r.p, r.p + r.n))
+    if (SCHEMAC_VALIDATE && (!r.n || !schemac__scalars_raw_ok(r.p, r.p + r.n)))
         SCHEMAC__SCALARS_ENC_FAIL("a raw span", SCALARS_ERR_SYNTAX);
-#else
-    (void)r;
-#endif
 }
 
 // Strip whitespace outside strings to keep each value on one line.
@@ -1180,6 +1116,7 @@ static const char *schemac__scalars_raw_copy(
     return p;
 }
 
+// Strip insignificant whitespace. Validate the span if enabled.
 [[maybe_unused]] static void schemac__scalars_enc_raw(
     struct Schemac__Enc *e, struct Raw r
 ) {
@@ -1208,100 +1145,59 @@ static void schemac__scalars_dec_Scalars(
     struct Schemac__Dec *d, struct Scalars *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__scalars_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__scalars_key(d);
-        schemac__ws(d);
-        schemac__scalars_byte(d, ':');
+    for (struct Str k = schemac__scalars_first_key(d); k.p; k = schemac__scalars_next_key(d)) {
         switch (k.n) {
         case 5:
             if (k.p[0] == 'c') {
-#if SCHEMAC_VALIDATE
-                if (memcmp(k.p, "count", 5) != 0) goto unknown;
+                if (!schemac__spells(k.p, "count", 5)) goto unknown;
                 SCHEMAC__SCALARS_ONCE(seen, 0, 0, k.p);
-#endif
-                uint64_t wide = schemac__scalars_u64(d);
-#if SCHEMAC_VALIDATE
-                if (wide > UINT32_MAX) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
-#endif
-                out->count = (uint32_t)wide;
+                out->count = schemac__scalars_u32(d);
                 out->has.count = true;
                 break;
             }
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "ratio", 5) != 0) goto unknown;
+            if (!schemac__spells(k.p, "ratio", 5)) goto unknown;
             SCHEMAC__SCALARS_ONCE(seen, 0, 3, k.p);
-#endif
             out->ratio = (float)schemac__scalars_f64(d);
             out->has.ratio = true;
             break;
         case 6:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "offset", 6) != 0) goto unknown;
+            if (!schemac__spells(k.p, "offset", 6)) goto unknown;
             SCHEMAC__SCALARS_ONCE(seen, 0, 1, k.p);
-#endif
-            {
-                int64_t wide = schemac__scalars_i64(d);
-#if SCHEMAC_VALIDATE
-                if (wide < -32768 || wide > INT32_MAX) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
-#endif
-                out->offset = (int32_t)wide;
-            }
+            out->offset = schemac__scalars_i32(d);
+            if (SCHEMAC_VALIDATE && out->offset < -32768)
+                SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
             out->has.offset = true;
             break;
         case 4:
             if (k.p[0] == 'w') {
-#if SCHEMAC_VALIDATE
-                if (memcmp(k.p, "wide", 4) != 0) goto unknown;
+                if (!schemac__spells(k.p, "wide", 4)) goto unknown;
                 SCHEMAC__SCALARS_ONCE(seen, 0, 2, k.p);
-#endif
                 out->wide = schemac__scalars_i64(d);
                 out->has.wide = true;
                 break;
             }
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "blob", 4) != 0) goto unknown;
+            if (!schemac__spells(k.p, "blob", 4)) goto unknown;
             SCHEMAC__SCALARS_ONCE(seen, 0, 5, k.p);
-#endif
             out->blob = schemac__scalars_b64(schemac__scalars_str(d));
             break;
         case 2:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "ok", 2) != 0) goto unknown;
+            if (!schemac__spells(k.p, "ok", 2)) goto unknown;
             SCHEMAC__SCALARS_ONCE(seen, 0, 4, k.p);
-#endif
             out->ok = schemac__scalars_bool(d);
             out->has.ok = true;
             break;
         case 3:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "any", 3) != 0) goto unknown;
+            if (!schemac__spells(k.p, "any", 3)) goto unknown;
             SCHEMAC__SCALARS_ONCE(seen, 0, 6, k.p);
-#endif
             out->any = schemac__scalars_raw(d);
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__SCALARS_FAIL(k.p, SCALARS_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__SCALARS_FAIL(k.p, SCALARS_ERR_UNKNOWN);
             schemac__scalars_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_SYNTAX);
-#endif
     }
-    schemac__scalars_byte(d, '}');
 }
 
 void decode_Scalars(char *buf,
@@ -1309,8 +1205,7 @@ void decode_Scalars(char *buf,
                     struct Arena *perm,
                     struct Arena *scratch,
                     struct Scalars *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__scalars_dec_Scalars(&d, out);
     schemac__scalars_dec_finish(&d);
 }
@@ -1321,51 +1216,37 @@ static void schemac__scalars_enc_Scalars(
     schemac__enc_open(e, '{');
     int first = 1;
     if (v->has.count) {
-        schemac__enc_next(e, 1);
+        schemac__enc_key(e, 1, "\"count\"", 7);
         first = 0;
-        schemac__put(e, "\"count\"", 7);
-        schemac__enc_colon(e);
         schemac__scalars_enc_u64(e, v->count);
     }
     if (v->has.offset) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"offset\"", 8);
         first = 0;
-        schemac__put(e, "\"offset\"", 8);
-        schemac__enc_colon(e);
         schemac__scalars_enc_i64(e, v->offset);
     }
     if (v->has.wide) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"wide\"", 6);
         first = 0;
-        schemac__put(e, "\"wide\"", 6);
-        schemac__enc_colon(e);
         schemac__scalars_enc_i64(e, v->wide);
     }
     if (v->has.ratio) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"ratio\"", 7);
         first = 0;
-        schemac__put(e, "\"ratio\"", 7);
-        schemac__enc_colon(e);
         schemac__scalars_enc_f64(e, v->ratio);
     }
     if (v->has.ok) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"ok\"", 4);
         first = 0;
-        schemac__put(e, "\"ok\"", 4);
-        schemac__enc_colon(e);
         schemac__put(e, v->ok ? "true" : "false", v->ok ? 4 : 5);
     }
     if (v->blob.p) {
-        schemac__enc_next(e, first);
+        schemac__enc_key(e, first, "\"blob\"", 6);
         first = 0;
-        schemac__put(e, "\"blob\"", 6);
-        schemac__enc_colon(e);
         schemac__scalars_enc_bytes(e, v->blob);
     }
     if (v->any.p) {
-        schemac__enc_next(e, first);
-        schemac__put(e, "\"any\"", 5);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, first, "\"any\"", 5);
         schemac__scalars_enc_raw(e, v->any);
     }
     schemac__enc_close(e, '}');

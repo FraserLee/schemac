@@ -195,11 +195,16 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch);
+static inline struct Schemac__Dec schemac__dec(
+    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+) {
+    struct Schemac__Dec d = {};
+    d.p = d.base = buf;
+    d.end        = buf + n;
+    d.perm       = perm;
+    d.scratch    = scratch;
+    return d;
+}
 
 static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)
@@ -209,6 +214,12 @@ static inline char *schemac__ws_end(char *p, char *end) {
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
+}
+
+// Whether a name picked out by its length and at most one byte is the whole of
+// it, which only untrusted input can fail.
+static inline bool schemac__spells(const char *p, const char *name, size_t n) {
+    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
 }
 
 // Count all output bytes even after the buffer fills.
@@ -249,9 +260,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
     e->len++;
 }
 
-[[maybe_unused]] static void schemac__enc_cstr(
-    struct Schemac__Enc *e, const char *s
-);
 #endif
 
 #include <stdlib.h>
@@ -286,38 +294,16 @@ static inline void *schemac__nullable_alloc(
 // members of open objects retain duplicates.
 
 #define SCHEMAC__NULLABLE_ONCE(seen, w, b, at) do { \
-        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
             SCHEMAC__NULLABLE_FAIL((at), NULLABLE_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__nullable_dec_finish(
-    struct Schemac__Dec *d
-);
-
 static inline void schemac__nullable_byte(struct Schemac__Dec *d, char c) {
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p != c) SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
-#else
-    (void)c;
-#endif
+    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+        SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
     d->p++;
 }
-
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__nullable_str(
-    struct Schemac__Dec *d
-);
-// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding.
-[[maybe_unused]] static double schemac__nullable_f64(struct Schemac__Dec *d);
-[[maybe_unused]] static void schemac__nullable_skip(struct Schemac__Dec *d);
-
-// Keys may lack a NUL terminator. Escaped keys use scratch.
-[[maybe_unused]] static struct Str schemac__nullable_key(
-    struct Schemac__Dec *d
-);
 
 static inline int schemac__nullable_is_null(struct Schemac__Dec *d) {
     schemac__ws(d);
@@ -326,16 +312,11 @@ static inline int schemac__nullable_is_null(struct Schemac__Dec *d) {
     return 1;
 }
 
-[[maybe_unused]] static void schemac__nullable_enc_f64(
-    struct Schemac__Enc *e, double v
-);
-
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
 // Find the first quote or backslash, eight bytes at a time when supported.
 // Validation also stops at control and non-ASCII bytes for further checks.
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -343,7 +324,6 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
-#endif
 
 static inline char *schemac__run_end(char *p, char *end) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -386,19 +366,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
         *w++ = (char)(0x80 | (cp & 0x3F));
     }
     return w;
-}
-
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch) {
-    struct Schemac__Dec empty = {};
-    *d = empty;
-    d->p       = d->base = buf;
-    d->end     = buf + n;
-    d->perm    = perm;
-    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -447,6 +414,15 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 
 #endif
 
+// Start a member. The key comes quoted and escaped.
+[[maybe_unused]] static void schemac__enc_key(
+    struct Schemac__Enc *e, int first, const char *key, size_t n
+) {
+    schemac__enc_next(e, first);
+    schemac__put(e, key, n);
+    schemac__enc_colon(e);
+}
+
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
     static const char hex[]  = "0123456789abcdef";
@@ -478,7 +454,6 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 #endif
 
 #include <stdio.h>
-
 #include <float.h>
 
 // Caller guarantees four bytes.
@@ -499,7 +474,7 @@ static uint32_t schemac__nullable_hex4(const char *p) {
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__nullable_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -520,13 +495,10 @@ static char *schemac__nullable_esc_end(char *p, char *end) {
     default:
         SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
     }
-#else
-    return p + (*p == 'u' ? 5 : 1);
-#endif
 }
 
 static char *schemac__nullable_utf8_end(char *p, char *end) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + 1;
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -546,10 +518,6 @@ static char *schemac__nullable_utf8_end(char *p, char *end) {
         (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_UTF8);
     return p + extra + 1;
-#else
-    (void)end;
-    return p + 1;
-#endif
 }
 
 static char *schemac__nullable_str_end(char *p, char *end) {
@@ -564,50 +532,36 @@ static char *schemac__nullable_str_end(char *p, char *end) {
     SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
 }
 
+// Step past a run of digits, which must have at least one.
+static char *schemac__nullable_digits_end(char *p, char *end) {
+    if (p >= end || *p < '0' || *p > '9') SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
+    while (p < end && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
 static char *schemac__nullable_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if SCHEMAC_VALIDATE
-    if (p >= end) SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-    if (*p == '0') {
-        p++;
-    } else {
-        if (*p < '1' || *p > '9') SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+    if (!SCHEMAC_VALIDATE) {
+        for (; p < end; p++)
+            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
+                *p != '+' && *p != '-') break;
+        return p;
     }
-    if (p < end && *p == '.') {
-        p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
-    }
+    p = p < end && *p == '0' ? p + 1 : schemac__nullable_digits_end(p, end);
+    if (p < end && *p == '.') p = schemac__nullable_digits_end(p + 1, end);
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = schemac__nullable_digits_end(p, end);
     }
-#else
-    while (p < end) {
-        char c = *p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        p++;
-    }
-#endif
     return p;
 }
 
 static char *schemac__nullable_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
-#if SCHEMAC_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
+    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-#else
-    (void)lit;
-    (void)end;
-#endif
     return p + n;
 }
 
@@ -707,17 +661,15 @@ static struct Schemac__Count *schemac__nullable_container(
     return &d->counts[slot];
 }
 
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__nullable_dec_finish(
     struct Schemac__Dec *d
 ) {
-#if SCHEMAC_VALIDATE
     schemac__ws(d);
-    if (d->p != d->end) SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
+    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
 }
 
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__nullable_str(
     struct Schemac__Dec *d
 ) {
@@ -787,15 +739,11 @@ static struct Schemac__Count *schemac__nullable_container(
 }
 
 static inline void schemac__nullable_number_head(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return;
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_TYPE);
-    else if (d->p[0] == '0' && d->end - d->p >= 2 &&
-             d->p[1] >= '0' && d->p[1] <= '9')
+    if (d->p[0] == '0' && d->end - d->p >= 2 && d->p[1] >= '0' && d->p[1] <= '9')
         SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
 }
 
 // Exact powers of ten for single-rounding conversion.
@@ -804,13 +752,12 @@ static const double schemac__nullable_pow10_exact[] = {
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
+// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
+// Other values may differ by a few ulp due to repeated rounding.
 [[maybe_unused]] static double schemac__nullable_f64(struct Schemac__Dec *d) {
     enum { SCHEMAC__NULLABLE_POW10_EXACT_MAX = 22, SCHEMAC__NULLABLE_MANTISSA_EXACT_DIGITS = 19 };
 
     schemac__ws(d);
-    const char *start = d->p;
-    (void)start;
-
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
 
@@ -829,10 +776,8 @@ static const double schemac__nullable_pow10_exact[] = {
     }
     if (d->p < d->end && *d->p == '.') {
         d->p++;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
-#endif
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (digits < SCHEMAC__NULLABLE_MANTISSA_EXACT_DIGITS) {
                 mant = mant * 10 + (uint64_t)(*d->p - '0');
@@ -842,19 +787,13 @@ static const double schemac__nullable_pow10_exact[] = {
             d->p++;
         }
     }
-#if SCHEMAC_VALIDATE
-    if (digits == 0 && mant == 0 && d->p == start + neg)
-        SCHEMAC__NULLABLE_FAIL(start, NULLABLE_ERR_TYPE);
-#endif
     if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
         d->p++;
         int esign = 1;
         if (d->p < d->end && (*d->p == '+' || *d->p == '-'))
             esign = (*d->p++ == '-') ? -1 : 1;
-#if SCHEMAC_VALIDATE
-        if (d->p >= d->end || *d->p < '0' || *d->p > '9')
+        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
             SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
-#endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
             if (e < 100000) e = e * 10 + (*d->p - '0');
@@ -863,31 +802,14 @@ static const double schemac__nullable_pow10_exact[] = {
         exp += esign * e;
     }
 
-    if (mant == 0) return neg ? -0.0 : 0.0;
-
-    double v;
-    if (exp >= -SCHEMAC__NULLABLE_POW10_EXACT_MAX && exp <= SCHEMAC__NULLABLE_POW10_EXACT_MAX &&
-        mant <= (UINT64_C(1) << 53)) {
-        v = exp >= 0 ? (double)mant * schemac__nullable_pow10_exact[exp]
-                     : (double)mant / schemac__nullable_pow10_exact[-exp];
-    } else if (exp > 308 + SCHEMAC__NULLABLE_MANTISSA_EXACT_DIGITS) {
-        v = DBL_MAX * 2;
-    } else if (exp < -340 - SCHEMAC__NULLABLE_MANTISSA_EXACT_DIGITS) {
-        v = 0.0;
-    } else {
-        // Scale in exact-power steps to limit rounding error.
-        v = (double)mant;
-        int e = exp;
-        while (e > 0) {
-            int step = e > SCHEMAC__NULLABLE_POW10_EXACT_MAX ? SCHEMAC__NULLABLE_POW10_EXACT_MAX : e;
-            v *= schemac__nullable_pow10_exact[step];
-            e -= step;
-        }
-        while (e < 0) {
-            int step = -e > SCHEMAC__NULLABLE_POW10_EXACT_MAX ? SCHEMAC__NULLABLE_POW10_EXACT_MAX : -e;
-            v /= schemac__nullable_pow10_exact[step];
-            e += step;
-        }
+    // Scale in exact-power steps to limit rounding error, stopping at 0 or infinity.
+    double v = (double)mant;
+    while (exp && v > 0 && v <= DBL_MAX) {
+        int step = exp > SCHEMAC__NULLABLE_POW10_EXACT_MAX    ? SCHEMAC__NULLABLE_POW10_EXACT_MAX
+                   : exp < -SCHEMAC__NULLABLE_POW10_EXACT_MAX ? -SCHEMAC__NULLABLE_POW10_EXACT_MAX
+                                                     : exp;
+        v = step > 0 ? v * schemac__nullable_pow10_exact[step] : v / schemac__nullable_pow10_exact[-step];
+        exp -= step;
     }
     return neg ? -v : v;
 }
@@ -908,6 +830,8 @@ static const double schemac__nullable_pow10_exact[] = {
     }
 }
 
+// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
+// scratch.
 [[maybe_unused]] static struct Str schemac__nullable_key(
     struct Schemac__Dec *d
 ) {
@@ -915,6 +839,8 @@ static const double schemac__nullable_pow10_exact[] = {
     char *start = d->p;
     d->p = schemac__nullable_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    schemac__ws(d);
+    schemac__nullable_byte(d, ':');
     if (!memchr(start, '\\', n)) {
         struct Str s = {start + 1, n - 2};
         return s;
@@ -927,6 +853,33 @@ static const double schemac__nullable_pow10_exact[] = {
     tmp.p   = copy;
     tmp.end = copy + n;
     return schemac__nullable_str(&tmp);
+}
+
+// Walk an object by its keys, each leaving the cursor at the member's value.
+// Past the last member, step over the brace and return a null key.
+[[maybe_unused]] static struct Str schemac__nullable_first_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    schemac__nullable_byte(d, '{');
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '}') return schemac__nullable_key(d);
+    d->p++;
+    struct Str none = {};
+    return none;
+}
+
+[[maybe_unused]] static struct Str schemac__nullable_next_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    if (d->p < d->end && *d->p == ',') {
+        d->p++;
+        return schemac__nullable_key(d);
+    }
+    schemac__nullable_byte(d, '}');
+    struct Str none = {};
+    return none;
 }
 
 // The shortest of 15, 16 or 17 significant digits that reads back exactly.
@@ -967,29 +920,17 @@ static void schemac__nullable_dec_Nullable(
     struct Schemac__Dec *d, struct Nullable *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__nullable_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__nullable_key(d);
-        schemac__ws(d);
-        schemac__nullable_byte(d, ':');
+    for (struct Str k = schemac__nullable_first_key(d); k.p; k = schemac__nullable_next_key(d)) {
         switch (k.n) {
         case 6:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "sensor", 6) != 0) goto unknown;
+            if (!schemac__spells(k.p, "sensor", 6)) goto unknown;
             SCHEMAC__NULLABLE_ONCE(seen, 0, 0, k.p);
-#endif
             out->sensor = schemac__nullable_str(d).p;
             break;
         case 7:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "celsius", 7) != 0) goto unknown;
+            if (!schemac__spells(k.p, "celsius", 7)) goto unknown;
             SCHEMAC__NULLABLE_ONCE(seen, 0, 1, k.p);
-#endif
             if (schemac__nullable_is_null(d)) {
                 out->is_null.celsius = true;
             } else {
@@ -997,10 +938,8 @@ static void schemac__nullable_dec_Nullable(
             }
             break;
         case 4:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "note", 4) != 0) goto unknown;
+            if (!schemac__spells(k.p, "note", 4)) goto unknown;
             SCHEMAC__NULLABLE_ONCE(seen, 0, 2, k.p);
-#endif
             if (schemac__nullable_is_null(d)) {
                 out->is_null.note = true;
             } else {
@@ -1008,26 +947,14 @@ static void schemac__nullable_dec_Nullable(
             }
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__NULLABLE_FAIL(k.p, NULLABLE_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__NULLABLE_FAIL(k.p, NULLABLE_ERR_UNKNOWN);
             schemac__nullable_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
-#endif
     }
-    schemac__nullable_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // sensor celsius
-    if ((seen[0] & 0x3) != 0x3) SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+        SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_MISSING);
 }
 
 void decode_Nullable(char *buf,
@@ -1035,8 +962,7 @@ void decode_Nullable(char *buf,
                      struct Arena *perm,
                      struct Arena *scratch,
                      struct Nullable *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__nullable_dec_Nullable(&d, out);
     schemac__nullable_dec_finish(&d);
 }
@@ -1047,22 +973,16 @@ static void schemac__nullable_enc_Nullable(
     schemac__enc_open(e, '{');
     if (!v->sensor)
         SCHEMAC__NULLABLE_ENC_FAIL("Nullable.sensor", NULLABLE_ERR_MISSING);
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"sensor\"", 8);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"sensor\"", 8);
     schemac__enc_cstr(e, v->sensor);
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"celsius\"", 9);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"celsius\"", 9);
     if (v->is_null.celsius) {
         schemac__put(e, "null", 4);
     } else {
         schemac__nullable_enc_f64(e, v->celsius);
     }
     if (v->note || v->is_null.note) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"note\"", 6);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"note\"", 6);
         if (v->is_null.note) {
             schemac__put(e, "null", 4);
         } else {

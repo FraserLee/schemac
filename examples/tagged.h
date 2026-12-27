@@ -251,11 +251,16 @@ struct Schemac__Dec {
 };
 
 // buf is modified during decoding and must outlive all decoded values.
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch);
+static inline struct Schemac__Dec schemac__dec(
+    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+) {
+    struct Schemac__Dec d = {};
+    d.p = d.base = buf;
+    d.end        = buf + n;
+    d.perm       = perm;
+    d.scratch    = scratch;
+    return d;
+}
 
 static inline char *schemac__ws_end(char *p, char *end) {
     for (; p < end; p++)
@@ -265,6 +270,12 @@ static inline char *schemac__ws_end(char *p, char *end) {
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
+}
+
+// Whether a name picked out by its length and at most one byte is the whole of
+// it, which only untrusted input can fail.
+static inline bool schemac__spells(const char *p, const char *name, size_t n) {
+    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
 }
 
 // Count all output bytes even after the buffer fills.
@@ -305,9 +316,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
     e->len++;
 }
 
-[[maybe_unused]] static void schemac__enc_cstr(
-    struct Schemac__Enc *e, const char *s
-);
 #endif
 
 #include <stdlib.h>
@@ -342,32 +350,16 @@ static inline void *schemac__tagged_alloc(
 // members of open objects retain duplicates.
 
 #define SCHEMAC__TAGGED_ONCE(seen, w, b, at) do { \
-        if ((seen)[(w)] & (UINT64_C(1) << (b))) \
+        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
             SCHEMAC__TAGGED_FAIL((at), TAGGED_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-[[maybe_unused]] static uint32_t schemac__tagged_count(struct Schemac__Dec *d);
-
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__tagged_dec_finish(struct Schemac__Dec *d);
-
 static inline void schemac__tagged_byte(struct Schemac__Dec *d, char c) {
-#if SCHEMAC_VALIDATE
-    if (d->p >= d->end || *d->p != c) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
-#else
-    (void)c;
-#endif
+    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+        SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
     d->p++;
 }
-
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Str schemac__tagged_str(struct Schemac__Dec *d);
-[[maybe_unused]] static int64_t schemac__tagged_i64(struct Schemac__Dec *d);
-[[maybe_unused]] static void schemac__tagged_skip(struct Schemac__Dec *d);
-
-// Keys may lack a NUL terminator. Escaped keys use scratch.
-[[maybe_unused]] static struct Str schemac__tagged_key(struct Schemac__Dec *d);
 
 // Saved parse and count cursors for rereading a value.
 struct Schemac__TaggedMark { char *p; uint32_t count_at; };
@@ -386,24 +378,11 @@ static inline void schemac__tagged_release(
     d->count_at = m.count_at;
 }
 
-// Read an object's string tag without modifying input or advancing the cursor.
-[[maybe_unused]] static struct Str schemac__tagged_peek_tag(
-    struct Schemac__Dec *d, const char *key, uint32_t key_n
-);
-
-[[maybe_unused]] static void schemac__tagged_enc_u64(
-    struct Schemac__Enc *e, uint64_t v
-);
-[[maybe_unused]] static void schemac__tagged_enc_i64(
-    struct Schemac__Enc *e, int64_t v
-);
-
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
 // Find the first quote or backslash, eight bytes at a time when supported.
 // Validation also stops at control and non-ASCII bytes for further checks.
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -411,7 +390,6 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
-#endif
 
 static inline char *schemac__run_end(char *p, char *end) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -454,19 +432,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
         *w++ = (char)(0x80 | (cp & 0x3F));
     }
     return w;
-}
-
-[[maybe_unused]] static void schemac__dec_init(struct Schemac__Dec *d,
-                                               char *buf,
-                                               size_t n,
-                                               struct Arena *perm,
-                                               struct Arena *scratch) {
-    struct Schemac__Dec empty = {};
-    *d = empty;
-    d->p       = d->base = buf;
-    d->end     = buf + n;
-    d->perm    = perm;
-    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -514,6 +479,15 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 #endif
+
+// Start a member. The key comes quoted and escaped.
+[[maybe_unused]] static void schemac__enc_key(
+    struct Schemac__Enc *e, int first, const char *key, size_t n
+) {
+    schemac__enc_next(e, first);
+    schemac__put(e, key, n);
+    schemac__enc_colon(e);
+}
 
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
@@ -565,7 +539,7 @@ static uint32_t schemac__tagged_hex4(const char *p) {
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__tagged_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
     switch (*p) {
     case '"': case '\\': case '/': case 'b':
     case 'f': case 'n': case 'r': case 't':
@@ -586,13 +560,10 @@ static char *schemac__tagged_esc_end(char *p, char *end) {
     default:
         SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
     }
-#else
-    return p + (*p == 'u' ? 5 : 1);
-#endif
 }
 
 static char *schemac__tagged_utf8_end(char *p, char *end) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return p + 1;
     unsigned char c = (unsigned char)*p;
     int           extra;
     uint32_t      cp;
@@ -612,10 +583,6 @@ static char *schemac__tagged_utf8_end(char *p, char *end) {
         (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
         SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_UTF8);
     return p + extra + 1;
-#else
-    (void)end;
-    return p + 1;
-#endif
 }
 
 static char *schemac__tagged_str_end(char *p, char *end) {
@@ -630,50 +597,36 @@ static char *schemac__tagged_str_end(char *p, char *end) {
     SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
 }
 
+// Step past a run of digits, which must have at least one.
+static char *schemac__tagged_digits_end(char *p, char *end) {
+    if (p >= end || *p < '0' || *p > '9') SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
+    while (p < end && *p >= '0' && *p <= '9') p++;
+    return p;
+}
+
 static char *schemac__tagged_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
-#if SCHEMAC_VALIDATE
-    if (p >= end) SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
-    if (*p == '0') {
-        p++;
-    } else {
-        if (*p < '1' || *p > '9') SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+    if (!SCHEMAC_VALIDATE) {
+        for (; p < end; p++)
+            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
+                *p != '+' && *p != '-') break;
+        return p;
     }
-    if (p < end && *p == '.') {
-        p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
-    }
+    p = p < end && *p == '0' ? p + 1 : schemac__tagged_digits_end(p, end);
+    if (p < end && *p == '.') p = schemac__tagged_digits_end(p + 1, end);
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
-        if (p >= end || *p < '0' || *p > '9')
-            SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = schemac__tagged_digits_end(p, end);
     }
-#else
-    while (p < end) {
-        char c = *p;
-        if ((c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' &&
-            c != '+' && c != '-') break;
-        p++;
-    }
-#endif
     return p;
 }
 
 static char *schemac__tagged_lit_end(
     char *p, char *end, const char *lit, size_t n
 ) {
-#if SCHEMAC_VALIDATE
-    if ((size_t)(end - p) < n || memcmp(p, lit, n) != 0)
+    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
-#else
-    (void)lit;
-    (void)end;
-#endif
     return p + n;
 }
 
@@ -778,17 +731,15 @@ static struct Schemac__Count *schemac__tagged_container(
     return schemac__tagged_container(d)->n;
 }
 
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__tagged_dec_finish(
     struct Schemac__Dec *d
 ) {
-#if SCHEMAC_VALIDATE
     schemac__ws(d);
-    if (d->p != d->end) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
+    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
 }
 
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__tagged_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__tagged_byte(d, '"');
@@ -856,15 +807,11 @@ static struct Schemac__Count *schemac__tagged_container(
 }
 
 static inline void schemac__tagged_number_head(struct Schemac__Dec *d) {
-#if SCHEMAC_VALIDATE
+    if (!SCHEMAC_VALIDATE) return;
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_TYPE);
-    else if (d->p[0] == '0' && d->end - d->p >= 2 &&
-             d->p[1] >= '0' && d->p[1] <= '9')
+    if (d->p[0] == '0' && d->end - d->p >= 2 && d->p[1] >= '0' && d->p[1] <= '9')
         SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
-#else
-    (void)d;
-#endif
 }
 
 // Overflow saturates at UINT64_MAX unless validation rejects it.
@@ -877,9 +824,7 @@ static uint64_t schemac__tagged_digits(struct Schemac__Dec *d) {
         over |= u > (UINT64_MAX - digit) / 10;
         u     = over ? UINT64_MAX : u * 10 + digit;
     }
-#if SCHEMAC_VALIDATE
-    if (over) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_RANGE);
-#endif
+    if (SCHEMAC_VALIDATE && over) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_RANGE);
     return u;
 }
 
@@ -891,11 +836,8 @@ static uint64_t schemac__tagged_digits(struct Schemac__Dec *d) {
 
     // The magnitude of INT64_MIN only fits in an unsigned 64-bit integer.
     uint64_t limit = (uint64_t)INT64_MAX + neg;
-#if SCHEMAC_VALIDATE
-    if (u > limit) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_RANGE);
-#else
+    if (SCHEMAC_VALIDATE && u > limit) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_RANGE);
     if (u > limit) u = limit;
-#endif
     return neg ? (int64_t)(~u + 1) : (int64_t)u;
 }
 
@@ -915,11 +857,27 @@ static uint64_t schemac__tagged_digits(struct Schemac__Dec *d) {
     }
 }
 
+// Read a string that can only be s, or skip it when validation is off.
+[[maybe_unused]] static void schemac__tagged_const(
+    struct Schemac__Dec *d, const char *s, uint32_t n
+) {
+    if (!SCHEMAC_VALIDATE) {
+        schemac__tagged_skip(d);
+        return;
+    }
+    struct Str got = schemac__tagged_str(d);
+    if (got.n != n || memcmp(got.p, s, n) != 0) SCHEMAC__TAGGED_FAIL(got.p, TAGGED_ERR_ENUM);
+}
+
+// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
+// scratch.
 [[maybe_unused]] static struct Str schemac__tagged_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__tagged_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    schemac__ws(d);
+    schemac__tagged_byte(d, ':');
     if (!memchr(start, '\\', n)) {
         struct Str s = {start + 1, n - 2};
         return s;
@@ -934,6 +892,34 @@ static uint64_t schemac__tagged_digits(struct Schemac__Dec *d) {
     return schemac__tagged_str(&tmp);
 }
 
+// Walk an object by its keys, each leaving the cursor at the member's value.
+// Past the last member, step over the brace and return a null key.
+[[maybe_unused]] static struct Str schemac__tagged_first_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    schemac__tagged_byte(d, '{');
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '}') return schemac__tagged_key(d);
+    d->p++;
+    struct Str none = {};
+    return none;
+}
+
+[[maybe_unused]] static struct Str schemac__tagged_next_key(
+    struct Schemac__Dec *d
+) {
+    schemac__ws(d);
+    if (d->p < d->end && *d->p == ',') {
+        d->p++;
+        return schemac__tagged_key(d);
+    }
+    schemac__tagged_byte(d, '}');
+    struct Str none = {};
+    return none;
+}
+
+// Read an object's string tag without modifying input or advancing the cursor.
 [[maybe_unused]] static struct Str schemac__tagged_peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
@@ -942,13 +928,8 @@ static uint64_t schemac__tagged_digits(struct Schemac__Dec *d) {
     if (d->p >= d->end || *d->p != '{') return found;
 
     struct Schemac__TaggedMark m = schemac__tagged_mark(d);
-    uint32_t n = schemac__tagged_count(d);
-    d->p++;
-    for (uint32_t i = 0; i < n; i++) {
-        schemac__ws(d);
-        struct Str k = schemac__tagged_key(d);
-        schemac__ws(d);
-        schemac__tagged_byte(d, ':');
+    schemac__tagged_count(d); // so that skipping scans nothing again
+    for (struct Str k = schemac__tagged_first_key(d); k.p; k = schemac__tagged_next_key(d)) {
         schemac__ws(d);
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
@@ -958,8 +939,6 @@ static uint64_t schemac__tagged_digits(struct Schemac__Dec *d) {
             break;
         }
         schemac__tagged_skip(d);
-        schemac__ws(d);
-        if (i + 1 < n) schemac__tagged_byte(d, ',');
     }
     schemac__tagged_release(d, m);
     return found;
@@ -1001,179 +980,85 @@ static void schemac__tagged_dec_Initialize(
     struct Schemac__Dec *d, struct Initialize *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__tagged_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__tagged_key(d);
-        schemac__ws(d);
-        schemac__tagged_byte(d, ':');
+    for (struct Str k = schemac__tagged_first_key(d); k.p; k = schemac__tagged_next_key(d)) {
         switch (k.n) {
         case 6:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "method", 6) != 0) goto unknown;
+            if (!schemac__spells(k.p, "method", 6)) goto unknown;
             SCHEMAC__TAGGED_ONCE(seen, 0, 0, k.p);
-#endif
-#if SCHEMAC_VALIDATE
-            {
-                struct Str s = schemac__tagged_str(d);
-                if (s.n != 10 || memcmp(s.p, "initialize", 10) != 0)
-                    SCHEMAC__TAGGED_FAIL(s.p, TAGGED_ERR_ENUM);
-            }
-#else
-            schemac__tagged_skip(d);
-#endif
+            schemac__tagged_const(d, "initialize", 10);
             break;
         case 7:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "version", 7) != 0) goto unknown;
+            if (!schemac__spells(k.p, "version", 7)) goto unknown;
             SCHEMAC__TAGGED_ONCE(seen, 0, 1, k.p);
-#endif
             out->version = schemac__tagged_str(d).p;
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__TAGGED_FAIL(k.p, TAGGED_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k.p, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
-#endif
     }
-    schemac__tagged_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // method version
-    if ((seen[0] & 0x3) != 0x3) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+        SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
 }
 
 static void schemac__tagged_dec_CallTool(
     struct Schemac__Dec *d, struct CallTool *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__tagged_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__tagged_key(d);
-        schemac__ws(d);
-        schemac__tagged_byte(d, ':');
+    for (struct Str k = schemac__tagged_first_key(d); k.p; k = schemac__tagged_next_key(d)) {
         switch (k.n) {
         case 6:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "method", 6) != 0) goto unknown;
+            if (!schemac__spells(k.p, "method", 6)) goto unknown;
             SCHEMAC__TAGGED_ONCE(seen, 0, 0, k.p);
-#endif
-#if SCHEMAC_VALIDATE
-            {
-                struct Str s = schemac__tagged_str(d);
-                if (s.n != 10 || memcmp(s.p, "tools/call", 10) != 0)
-                    SCHEMAC__TAGGED_FAIL(s.p, TAGGED_ERR_ENUM);
-            }
-#else
-            schemac__tagged_skip(d);
-#endif
+            schemac__tagged_const(d, "tools/call", 10);
             break;
         case 4:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
+            if (!schemac__spells(k.p, "name", 4)) goto unknown;
             SCHEMAC__TAGGED_ONCE(seen, 0, 1, k.p);
-#endif
             out->name = schemac__tagged_str(d).p;
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__TAGGED_FAIL(k.p, TAGGED_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k.p, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
-#endif
     }
-    schemac__tagged_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // method name
-    if ((seen[0] & 0x3) != 0x3) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+        SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
 }
 
 static void schemac__tagged_dec_Cancel(
     struct Schemac__Dec *d, struct Cancel *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__tagged_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__tagged_key(d);
-        schemac__ws(d);
-        schemac__tagged_byte(d, ':');
+    for (struct Str k = schemac__tagged_first_key(d); k.p; k = schemac__tagged_next_key(d)) {
         switch (k.n) {
         case 6:
             if (k.p[0] == 'm') {
-#if SCHEMAC_VALIDATE
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
+                if (!schemac__spells(k.p, "method", 6)) goto unknown;
                 SCHEMAC__TAGGED_ONCE(seen, 0, 0, k.p);
-#endif
-#if SCHEMAC_VALIDATE
-                struct Str s = schemac__tagged_str(d);
-                if (s.n != 23 || memcmp(s.p, "notifications/cancelled", 23) != 0)
-                    SCHEMAC__TAGGED_FAIL(s.p, TAGGED_ERR_ENUM);
-#else
-                schemac__tagged_skip(d);
-#endif
+                schemac__tagged_const(d, "notifications/cancelled", 23);
                 break;
             }
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "reason", 6) != 0) goto unknown;
+            if (!schemac__spells(k.p, "reason", 6)) goto unknown;
             SCHEMAC__TAGGED_ONCE(seen, 0, 1, k.p);
-#endif
             out->reason = schemac__tagged_str(d).p;
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__TAGGED_FAIL(k.p, TAGGED_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k.p, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
-#endif
     }
-    schemac__tagged_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // method
-    if ((seen[0] & 0x1) != 0x1) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+        SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
 }
 
 static void schemac__tagged_dec_Request(
@@ -1181,29 +1066,17 @@ static void schemac__tagged_dec_Request(
 ) {
     schemac__ws(d);
     struct Str tag = schemac__tagged_peek_tag(d, "method", 6);
-    if (tag.n == 10 && tag.p[0] == 'i'
-#if SCHEMAC_VALIDATE
-        && memcmp(tag.p, "initialize", 10) == 0
-#endif
-       ) {
+    if (tag.n == 10 && tag.p[0] == 'i' && schemac__spells(tag.p, "initialize", 10)) {
         out->kind = REQUEST_INITIALIZE;
         schemac__tagged_dec_Initialize(d, &out->initialize);
         return;
     }
-    if (tag.n == 10 && tag.p[0] == 't'
-#if SCHEMAC_VALIDATE
-        && memcmp(tag.p, "tools/call", 10) == 0
-#endif
-       ) {
+    if (tag.n == 10 && tag.p[0] == 't' && schemac__spells(tag.p, "tools/call", 10)) {
         out->kind = REQUEST_CALL_TOOL;
         schemac__tagged_dec_CallTool(d, &out->call_tool);
         return;
     }
-    if (tag.n == 23 && tag.p[0] == 'n'
-#if SCHEMAC_VALIDATE
-        && memcmp(tag.p, "notifications/cancelled", 23) == 0
-#endif
-       ) {
+    if (tag.n == 23 && tag.p[0] == 'n' && schemac__spells(tag.p, "notifications/cancelled", 23)) {
         out->kind = REQUEST_CANCEL;
         schemac__tagged_dec_Cancel(d, &out->cancel);
         return;
@@ -1215,53 +1088,29 @@ static void schemac__tagged_dec_Tagged(
     struct Schemac__Dec *d, struct Tagged *out
 ) {
     memset(out, 0, sizeof *out);
-#if SCHEMAC_VALIDATE
     uint64_t seen[1] = {0};
-#endif
-    schemac__ws(d);
-    schemac__tagged_byte(d, '{');
-    schemac__ws(d);
-    while (d->p < d->end && *d->p != '}') {
-        struct Str k = schemac__tagged_key(d);
-        schemac__ws(d);
-        schemac__tagged_byte(d, ':');
+    for (struct Str k = schemac__tagged_first_key(d); k.p; k = schemac__tagged_next_key(d)) {
         switch (k.n) {
         case 2:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "id", 2) != 0) goto unknown;
+            if (!schemac__spells(k.p, "id", 2)) goto unknown;
             SCHEMAC__TAGGED_ONCE(seen, 0, 0, k.p);
-#endif
             out->id = schemac__tagged_i64(d);
             out->has.id = true;
             break;
         case 7:
-#if SCHEMAC_VALIDATE
-            if (memcmp(k.p, "request", 7) != 0) goto unknown;
+            if (!schemac__spells(k.p, "request", 7)) goto unknown;
             SCHEMAC__TAGGED_ONCE(seen, 0, 1, k.p);
-#endif
             schemac__tagged_dec_Request(d, &out->request);
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__TAGGED_FAIL(k.p, TAGGED_ERR_UNKNOWN);
-#endif
+            if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k.p, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
-        schemac__ws(d);
-        if (d->p >= d->end || *d->p != ',') break;
-        d->p++;
-        schemac__ws(d);
-#if SCHEMAC_VALIDATE
-        if (d->p < d->end && *d->p == '}')
-            SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
-#endif
     }
-    schemac__tagged_byte(d, '}');
-#if SCHEMAC_VALIDATE
     // request
-    if ((seen[0] & 0x2) != 0x2) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
-#endif
+    if (SCHEMAC_VALIDATE && (seen[0] & 0x2) != 0x2)
+        SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
 }
 
 void decode_Initialize(char *buf,
@@ -1269,8 +1118,7 @@ void decode_Initialize(char *buf,
                        struct Arena *perm,
                        struct Arena *scratch,
                        struct Initialize *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__tagged_dec_Initialize(&d, out);
     schemac__tagged_dec_finish(&d);
 }
@@ -1280,8 +1128,7 @@ void decode_CallTool(char *buf,
                      struct Arena *perm,
                      struct Arena *scratch,
                      struct CallTool *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__tagged_dec_CallTool(&d, out);
     schemac__tagged_dec_finish(&d);
 }
@@ -1291,8 +1138,7 @@ void decode_Cancel(char *buf,
                    struct Arena *perm,
                    struct Arena *scratch,
                    struct Cancel *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__tagged_dec_Cancel(&d, out);
     schemac__tagged_dec_finish(&d);
 }
@@ -1302,8 +1148,7 @@ void decode_Tagged(char *buf,
                    struct Arena *perm,
                    struct Arena *scratch,
                    struct Tagged *out) {
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
     schemac__tagged_dec_Tagged(&d, out);
     schemac__tagged_dec_finish(&d);
 }
@@ -1312,15 +1157,11 @@ static void schemac__tagged_enc_Initialize(
     struct Schemac__Enc *e, const struct Initialize *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"method\"", 8);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"method\"", 8);
     schemac__put(e, "\"initialize\"", 12);
     if (!v->version)
         SCHEMAC__TAGGED_ENC_FAIL("Initialize.version", TAGGED_ERR_MISSING);
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"version\"", 9);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"version\"", 9);
     schemac__enc_cstr(e, v->version);
     schemac__enc_close(e, '}');
 }
@@ -1329,15 +1170,11 @@ static void schemac__tagged_enc_CallTool(
     struct Schemac__Enc *e, const struct CallTool *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"method\"", 8);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"method\"", 8);
     schemac__put(e, "\"tools/call\"", 12);
     if (!v->name)
         SCHEMAC__TAGGED_ENC_FAIL("CallTool.name", TAGGED_ERR_MISSING);
-    schemac__enc_next(e, 0);
-    schemac__put(e, "\"name\"", 6);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 0, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
     schemac__enc_close(e, '}');
 }
@@ -1346,14 +1183,10 @@ static void schemac__tagged_enc_Cancel(
     struct Schemac__Enc *e, const struct Cancel *v
 ) {
     schemac__enc_open(e, '{');
-    schemac__enc_next(e, 1);
-    schemac__put(e, "\"method\"", 8);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, 1, "\"method\"", 8);
     schemac__put(e, "\"notifications/cancelled\"", 25);
     if (v->reason) {
-        schemac__enc_next(e, 0);
-        schemac__put(e, "\"reason\"", 8);
-        schemac__enc_colon(e);
+        schemac__enc_key(e, 0, "\"reason\"", 8);
         schemac__enc_cstr(e, v->reason);
     }
     schemac__enc_close(e, '}');
@@ -1383,15 +1216,11 @@ static void schemac__tagged_enc_Tagged(
     schemac__enc_open(e, '{');
     int first = 1;
     if (v->has.id) {
-        schemac__enc_next(e, 1);
+        schemac__enc_key(e, 1, "\"id\"", 4);
         first = 0;
-        schemac__put(e, "\"id\"", 4);
-        schemac__enc_colon(e);
         schemac__tagged_enc_i64(e, v->id);
     }
-    schemac__enc_next(e, first);
-    schemac__put(e, "\"request\"", 9);
-    schemac__enc_colon(e);
+    schemac__enc_key(e, first, "\"request\"", 9);
     schemac__tagged_enc_Request(e, &v->request);
     schemac__enc_close(e, '}');
 }
