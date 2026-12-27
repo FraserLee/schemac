@@ -4,7 +4,8 @@ CFLAGS ?= -g -O2
 # Keep required flags separate from user-supplied CFLAGS.
 STD    := -std=c23 -Wall -Wextra -Wpedantic
 SAN    := -fsanitize=address,undefined -fno-omit-frame-pointer
-CXXWARN := -Wall -Wextra
+# The anonymous structs inside unions stay, so clang is not asked about them.
+CXXWARN := -Wall -Wextra -Wpedantic -Wno-nested-anon-types
 # Tests build with debug info and sanitizers.
 TESTCC   = $(CC) $(STD) -g -O1 $(SAN)
 
