@@ -98,6 +98,16 @@ static void test_bag_keeps_lookalikes(void)
     CHECK(strcmp(v.extra.v[1].k, "zb") == 0 && strcmp(v.extra.v[1].v, "u") == 0);
 }
 
+static void test_routes_keep_lookalikes(void)
+{
+    LOAD("{\"zbc\":\"t\",\"abc\":\"s\"}");
+    struct KeysRouted v;
+    keys_decode_routed(buf, len, &perm, &scratch, &v);
+    CHECK(strcmp(v.abc, "s") == 0);
+    CHECK(!v.has.bbc);
+    CHECK(v.pattern.n == 1 && strcmp(v.pattern.v[0].k, "zbc") == 0);
+}
+
 #if SCHEMAC_VALIDATE
 // Trusted input holds no undeclared key here, so only validation looks.
 static void test_closed_rejects_lookalikes(void)
@@ -120,6 +130,7 @@ int main(void)
     test_lengths_skips_lookalikes();
     test_open_skips_lookalikes();
     test_bag_keeps_lookalikes();
+    test_routes_keep_lookalikes();
 #if SCHEMAC_VALIDATE
     test_closed_rejects_lookalikes();
 #endif

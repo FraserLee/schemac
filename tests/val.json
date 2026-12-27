@@ -235,6 +235,31 @@
         "least": { "type": "string", "format": "byte", "minLength": 1 }
       }
     },
+    "Routed": {
+      "description": "patternProperties, routing each undeclared key to the first pattern it matches and the rest to additionalProperties.",
+      "type": "object",
+      "properties": { "id": { "type": "string" } },
+      "patternProperties": {
+        "^x-":  { "type": "string" },
+        "^x-n": { "type": "integer" },
+        "-n$":  { "type": "integer" }
+      },
+      "additionalProperties": { "type": "boolean" }
+    },
+    "Fenced": {
+      "description": "Patterns with nothing beyond them: additionalProperties false.",
+      "type": "object",
+      "properties": { "id": { "type": "string" } },
+      "patternProperties": { "^x-": { "type": "integer" } },
+      "additionalProperties": false
+    },
+    "Retained": {
+      "description": "Patterns beside an open object, kept raw for the rest.",
+      "type": "object",
+      "properties": { "id": { "type": "string" } },
+      "patternProperties": { "^x-": { "type": "integer" } },
+      "additionalProperties": true
+    },
     "Chosen": {
       "description": "const and enum over numbers and booleans, which keep their C types.",
       "type": "object",

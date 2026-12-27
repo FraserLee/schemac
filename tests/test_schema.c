@@ -5,7 +5,6 @@
 #include "schema.h"
 
 #include <string.h>
-#include <unistd.h>
 
 #include "check.h"
 
@@ -375,36 +374,52 @@ static void test_discriminator(Arena *a)
     CHECK(str_eq(ir_at(&ir, by_name(&ir, "TLegacy"))->un.disc_prop, S("type")));
 }
 
-// Check warning location and continued lowering.
-// Capture stderr only during lowering so CHECK failures remain visible.
-static void test_pattern_warning(Arena *a)
+// Each pattern gets a bag of its own, and additionalProperties keeps `extra`.
+static void test_pattern_routes(Arena *a)
 {
-    char  out[512];
-    int   saved = dup(2);
-    FILE *sink  = tmpfile();
-    fflush(stderr);
-    dup2(fileno(sink), 2);
-
     Ir ir = lower_text(a,
-        "{\"$defs\":{\"Headers\":{\"type\":\"object\",\"patternProperties\":{"
-        "\"^x-\":{\"type\":\"string\"},\"^y-\":{\"type\":\"integer\"}}}}}");
+        "{\"$defs\":{"
+        "\"Two\":{\"type\":\"object\",\"patternProperties\":{"
+        "\"^x-\":{\"type\":\"string\"},\"^y-\":{\"type\":\"integer\"}},"
+        "\"additionalProperties\":{\"type\":\"boolean\"}},"
+        "\"Taken\":{\"type\":\"object\",\"properties\":{\"pattern\":{}},"
+        "\"patternProperties\":{\"^x-\":{}}},"
+        "\"Twice\":{\"allOf\":["
+        "{\"properties\":{\"a\":{}},\"patternProperties\":{\"^x-\":{\"type\":\"string\"}}},"
+        "{\"patternProperties\":{\"^x-\":{\"type\":\"integer\"},\"^z\":{}}}]},"
+        "\"Kept\":{\"type\":\"object\",\"patternProperties\":{\"^x-\":{\"type\":\"string\"}},"
+        "\"additionalProperties\":true},"
+        "\"Named\":{\"type\":\"object\",\"patternProperties\":{"
+        "\"^x-\":{\"properties\":{\"a\":{}}},\"^[0-9]+$\":{\"properties\":{\"b\":{}}}}}}}");
 
-    fflush(stderr);
-    dup2(saved, 2);
-    close(saved);
-    rewind(sink);
-    out[fread(out, 1, sizeof out - 1, sink)] = 0;
-    fclose(sink);
+    Type *two = ir_at(&ir, by_name(&ir, "TTwo"));
+    CHECK(two->kind == T_STRUCT && two->st.n == 0 && two->st.n_routes == 2);
+    CHECK(str_eq(two->st.routes[0].pattern, S("^x-")));
+    CHECK(str_eq(two->st.routes[0].cname, S("pattern")));
+    CHECK(str_eq(two->st.routes[1].cname, S("pattern_2")));
+    CHECK(ir_at(&ir, two->st.routes[0].type)->kind == T_STR);
+    CHECK(ir_at(&ir, two->st.routes[1].type)->kind == T_INT);
+    CHECK(ir_at(&ir, two->st.extra)->kind == T_BOOL);
 
-    CHECK(strstr(out, "<test>:1:") != nullptr);
-    CHECK(strstr(out, "warning: 2 patternProperties") != nullptr);
-    CHECK(strstr(out, "^^^^^") != nullptr); // under "^x-", quotes included
-    CHECK(strstr(out, "in #/$defs/Headers/patternProperties/^x-") != nullptr);
+    // A declared member's name is passed over.
+    Type *taken = ir_at(&ir, by_name(&ir, "TTaken"));
+    CHECK(str_eq(taken->st.routes[0].cname, S("pattern_2")));
 
-    // Lowering continues with the indicated pattern.
-    Type *h = ir_at(&ir, by_name(&ir, "THeaders"));
-    CHECK(h->kind == T_MAP);
-    CHECK(ir_at(&ir, h->map.val)->kind == T_STR);
+    // Across allOf, a pattern written twice keeps its place and its last schema.
+    Type *twice = ir_at(&ir, by_name(&ir, "TTwice"));
+    CHECK(twice->st.n_routes == 2);
+    CHECK(str_eq(twice->st.routes[1].pattern, S("^z")));
+    CHECK(ir_at(&ir, twice->st.routes[0].type)->kind == T_INT);
+
+    // A value is named for its bag, as a branch is for its place, and not for
+    // the regex.
+    CHECK(ir_at(&ir, by_name(&ir, "TNamed"))->st.routes[1].type ==
+          by_name(&ir, "TNamed_Pattern_2"));
+    CHECK(by_name(&ir, "TNamed_Pattern") != NO_TYPE);
+
+    // Members no pattern matches are kept raw, which a map has no room for.
+    Type *kept = ir_at(&ir, by_name(&ir, "TKept"));
+    CHECK(kept->kind == T_STRUCT && kept->st.keep_raw && kept->st.n_routes == 1);
 }
 
 int main(void)
@@ -423,7 +438,7 @@ int main(void)
     test_conventions(&a);
     test_root_names(&a);
     test_discriminator(&a);
-    test_pattern_warning(&a);
+    test_pattern_routes(&a);
 
     return check_report();
 }

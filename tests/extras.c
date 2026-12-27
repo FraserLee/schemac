@@ -178,17 +178,86 @@ static void test_tuple(void)
     CHECK(last_err == EX_ERR_MISSING);
 }
 
+static size_t encode_into(size_t need)
+{
+    out[need] = 0;
+    return need;
+}
+
 static void test_pattern_properties(void)
 {
-    // patternProperties types members the schema does not name one by one.
-    LOAD("{\"id\":\"a\",\"x-trace\":\"t\"}");
+    // A key no pattern matches is skipped, the schema saying nothing of it.
+    {
+        LOAD("{\"id\":\"a\",\"x-trace\":\"t\",\"other\":1}");
+        struct ExPatterns v = {0};
+        ex_decode_patterns(buf, len, &perm, &scratch, &v);
+        CHECK(strcmp(v.id, "a") == 0);
+        CHECK(v.pattern.n == 1);
+        CHECK(strcmp(v.pattern.v[0].k, "x-trace") == 0);
+        CHECK(strcmp(v.pattern.v[0].v, "t") == 0);
+    }
 
-    struct ExPatterns v = {0};
-    ex_decode_patterns(buf, len, &perm, &scratch, &v);
-    CHECK(strcmp(v.id, "a") == 0);
-    CHECK(v.extra.n == 1);
-    CHECK(strcmp(v.extra.v[0].k, "x-trace") == 0);
-    CHECK(strcmp(v.extra.v[0].v, "t") == 0);
+    // Each key to its route, in input order within a bag.
+    {
+        LOAD("{\"id\":\"a\",\"x-trace\":\"t\",\"n\":5,\"x-b\":\"u\",\"\\u0078-c\":\"w\"}");
+        struct ExRoutes v = {0};
+        ex_decode_routes(buf, len, &perm, &scratch, &v);
+        CHECK(strcmp(v.id, "a") == 0);
+        CHECK(v.pattern.n == 3);
+        CHECK(strcmp(v.pattern.v[1].k, "x-b") == 0);
+        CHECK(strcmp(v.pattern.v[2].k, "x-c") == 0); // matched decoded
+        CHECK(v.extra.n == 1);
+        CHECK(strcmp(v.extra.v[0].k, "n") == 0 && v.extra.v[0].v == 5);
+
+        encode_into(ex_encode_routes(&v, out, sizeof out));
+        CHECK(strcmp(out, "{\"id\":\"a\",\"x-trace\":\"t\",\"x-b\":\"u\","
+                          "\"x-c\":\"w\",\"n\":5}") == 0);
+    }
+    {
+        LOAD("{\"x-a\":1}"); // a string is read by its quote
+        struct ExRoutes v = {0};
+        REJECTS(ex_decode_routes(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_SYNTAX);
+    }
+    {
+        LOAD("{\"xa\":\"s\"}"); // not ^x-, so an integer
+        struct ExRoutes v = {0};
+        REJECTS(ex_decode_routes(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_TYPE);
+    }
+
+    // A key both patterns match lands in the first one's bag.
+    {
+        LOAD("{\"ab\":1,\"cb\":\"s\",\"a\":2}");
+        struct ExOverlap v = {0};
+        ex_decode_overlap(buf, len, &perm, &scratch, &v);
+        CHECK(v.pattern.n == 2 && v.pattern.v[0].v == 1 && v.pattern.v[1].v == 2);
+        CHECK(v.pattern_2.n == 1 && strcmp(v.pattern_2.v[0].k, "cb") == 0);
+        encode_into(ex_encode_overlap(&v, out, sizeof out));
+        CHECK(strcmp(out, "{\"ab\":1,\"a\":2,\"cb\":\"s\"}") == 0);
+    }
+    {
+        LOAD("{\"ab\":\"s\"}");
+        struct ExOverlap v = {0};
+        REJECTS(ex_decode_overlap(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_TYPE);
+    }
+    {
+        LOAD("{\"zz\":1}"); // additionalProperties: false
+        struct ExOverlap v = {0};
+        REJECTS(ex_decode_overlap(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_UNKNOWN);
+    }
+
+    // The declared name wins over the pattern.
+    {
+        LOAD("{\"x-id\":\"s\",\"x-n\":3}");
+        struct ExClaimed v = {0};
+        ex_decode_claimed(buf, len, &perm, &scratch, &v);
+        CHECK(strcmp(v.x_id, "s") == 0);
+        CHECK(v.pattern.n == 1 && v.pattern.v[0].v == 3);
+    }
+
 }
 
 static void decode_cond(const char *text)

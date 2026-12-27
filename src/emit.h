@@ -70,9 +70,9 @@ typedef struct {
 
 CodecOrder schemac_codec_order (Ir *ir, Arena *a);
 
-// Every distinct pattern the schema holds against a string, with the matcher
-// emitted for it, numbered in type-table order so the numbering is the
-// schema's. Dies on a pattern src/rx.c refuses: a wrong "no match" would
+// Every distinct pattern the schema holds against a string or a member's key,
+// with the matcher emitted for it, numbered in type-table order so the
+// numbering is the schema's. Dies on a pattern src/rx.c refuses: a wrong "no match" would
 // quietly accept bad input.
 typedef struct {
     Str pattern; // ECMA-262 source, as the schema wrote it

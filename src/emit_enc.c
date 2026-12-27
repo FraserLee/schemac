@@ -181,11 +181,38 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     sb_fmt(n->b, "%sschemac__enc_close(e, ']');\n", ind);
 }
 
+// A bag's members after the declared ones, counted by j, since an inline array
+// value counts its own by i. Under validation, a key that repeats a declared
+// one is refused: it costs O(members * declared keys), where enc_raw_except
+// skips declared keys for keep_raw instead.
+static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type, bool later,
+                       const char *ind)
+{
+    Str at = join(n, "$@", m, bag);
+    sb_fmt(n->b, "%sfor (uint32_t j = 0; j < %S.n; j++) {\n", ind, at);
+    if (t->st.n) sb_cstr(n->b, "#if SCHEMAC_VALIDATE\n");
+    for (int32_t f = 0; f < t->st.n; f++)
+        sb_fmt(n->b, "%s    if (strcmp(%S.v[j].k, \"%Q\") == 0)\n"
+                     "%s        %S_ENC_FAIL(%S.v[j].k, %S_ERR_DUPLICATE);\n",
+               ind, at, t->st.fields[f].json, ind, n->mac, at, n->screaming);
+    if (t->st.n) sb_cstr(n->b, "#endif\n");
+    if (later) {
+        sb_fmt(n->b, "%s    schemac__putc(e, ',');\n", ind);
+    } else {
+        sb_fmt(n->b, "%s    if (!first) schemac__putc(e, ',');\n", ind);
+        sb_fmt(n->b, "%s    first = 0;\n", ind);
+    }
+    sb_fmt(n->b, "%s    schemac__enc_cstr(e, %S.v[j].k);\n", ind, at);
+    sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
+    encode_value(n, type, join(n, "$.v[j].v", at, (Str){0}),
+                 join(n, "$    ", str_from(ind), (Str){0}).p);
+    sb_fmt(n->b, "%s}\n", ind);
+}
+
 static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 {
-    Type *t    = ir_at(n->ir, id);
-    Str   m    = dot(n, v);
-    Str   deep = join(n, "$    ", str_from(ind), (Str){0});
+    Type *t = ir_at(n->ir, id);
+    Str   m = dot(n, v);
 
     sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
 
@@ -195,7 +222,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     // last, and take a constant when nothing else needs tracking.
     enum { FIRST, LATER, OPEN };
     uint8_t *state = New(n->a, uint8_t, t->st.n + 1);
-    bool     extras = t->st.extra != NO_TYPE;
+    bool     extras = t->st.n_routes || t->st.extra != NO_TYPE;
     int32_t  last   = -1; // the last field or tail (t->st.n) to read `first`
     state[0] = FIRST;
     for (int32_t i = 0; i < t->st.n; i++) {
@@ -260,31 +287,11 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         if (!f->required) sb_fmt(n->b, "%s}\n", ind);
     }
 
-    if (t->st.extra != NO_TYPE) {
-        sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sextra.n; i++) {\n", ind, m);
-        // Under validation, reject extra keys that duplicate declared keys. This costs
-        // O(extras * declared keys); enc_raw_except instead skips declared keys for
-        // keep_raw.
-        if (t->st.n) sb_cstr(n->b, "#if SCHEMAC_VALIDATE\n");
-        for (int32_t f = 0; f < t->st.n; f++)
-            sb_fmt(n->b, "%s    if (strcmp(%Sextra.v[i].k, \"%Q\") == 0)\n"
-                         "%s        %S_ENC_FAIL(%Sextra.v[i].k,"
-                         " %S_ERR_DUPLICATE);\n",
-                   ind, m, t->st.fields[f].json,
-                   ind, n->mac, m, n->screaming);
-        if (t->st.n) sb_cstr(n->b, "#endif\n");
-        if (state[t->st.n] == LATER) {
-            sb_fmt(n->b, "%s    schemac__putc(e, ',');\n", ind);
-        } else {
-            sb_fmt(n->b, "%s    if (!first) schemac__putc(e, ',');\n", ind);
-            sb_fmt(n->b, "%s    first = 0;\n", ind);
-        }
-        sb_fmt(n->b, "%s    schemac__enc_cstr(e, %Sextra.v[i].k);\n", ind, m);
-        sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
-        encode_value(n, t->st.extra, join(n, "$extra.v[i].v", m, (Str){0}),
-                     deep.p);
-        sb_fmt(n->b, "%s}\n", ind);
-    }
+    bool later = state[t->st.n] == LATER;
+    for (int32_t i = 0; i < t->st.n_routes; i++)
+        encode_bag(n, t, m, t->st.routes[i].cname, t->st.routes[i].type, later, ind);
+    if (t->st.extra != NO_TYPE)
+        encode_bag(n, t, m, S("extra"), t->st.extra, later, ind);
 
     // Merge retained undeclared members for round-trip preservation.
     if (t->st.keep_raw) {

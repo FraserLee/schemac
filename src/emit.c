@@ -636,6 +636,15 @@ static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
     sb_fmt(&e->b, " } %s;\n", name);
 }
 
+// Members by key, in input order.
+static void emit_bag(E *e, TypeId type, Str name)
+{
+    sb_cstr(&e->b, "    struct { struct { const char *k; ");
+    bool ptr = emit_ref(e, type, "    ");
+    sb_fmt(&e->b, "%s%sv; } *v; uint32_t n; } %S;\n", GAP(ptr),
+           schemac_indirect(e->ir, type) ? "*" : "", name);
+}
+
 static void emit_struct(E *e, TypeId id)
 {
     Type *t = ir_at(e->ir, id);
@@ -661,13 +670,15 @@ static void emit_struct(E *e, TypeId id)
         }
         sb_ch(&e->b, '\n');
     }
-    if (t->st.extra != NO_TYPE) {
-        sb_cstr(&e->b, t->st.n ? "\n    struct { struct { const char *k; "
-                               : "    struct { struct { const char *k; ");
-        bool ptr = emit_ref(e, t->st.extra, "    ");
-        sb_fmt(&e->b, "%s%sv; } *v; uint32_t n; } extra;\n", GAP(ptr),
-               schemac_indirect(e->ir, t->st.extra) ? "*" : "");
+    // A blank line sets the bags apart from the fields, where there are any.
+    if (t->st.n && (t->st.n_routes || t->st.extra != NO_TYPE)) sb_ch(&e->b, '\n');
+    for (int32_t i = 0; i < t->st.n_routes; i++) {
+        sb_cstr(&e->b, "    // ");
+        schemac_comment(&e->b, t->st.routes[i].pattern);
+        sb_ch(&e->b, '\n');
+        emit_bag(e, t->st.routes[i].type, t->st.routes[i].cname);
     }
+    if (t->st.extra != NO_TYPE) emit_bag(e, t->st.extra, S("extra"));
     if (t->st.keep_raw)
         sb_cstr(&e->b, "\n    // the whole object, for lossless echo\n"
                        "    struct Raw raw;\n");
@@ -836,6 +847,7 @@ static void emit_deps(E *e, TypeId id)
     switch (t->kind) {
     case T_STRUCT:
         for (int32_t i = 0; i < t->st.n; i++) emit_deps(e, t->st.fields[i].type);
+        for (int32_t i = 0; i < t->st.n_routes; i++) emit_deps(e, t->st.routes[i].type);
         emit_deps(e, t->st.extra);
         return;
     case T_TUPLE:
@@ -862,6 +874,7 @@ static void emit_def(E *e, TypeId id)
     case T_ENUM: emit_enum(e, id); return;
     case T_STRUCT:
         for (int32_t i = 0; i < t->st.n; i++) emit_deps(e, t->st.fields[i].type);
+        for (int32_t i = 0; i < t->st.n_routes; i++) emit_deps(e, t->st.routes[i].type);
         emit_deps(e, t->st.extra);
         emit_struct(e, id);
         return;
@@ -920,12 +933,18 @@ static void add_pattern(Patterns *ps, Arena *a, Str fn, Str pattern)
 
 Patterns schemac_patterns(Ir *ir, Arena *a)
 {
-    Patterns ps = {.at = New(a, Rx, ir->n)};
+    int32_t most = 0; // a pattern per type, and one per route
+    for (TypeId id = 1; id < (TypeId)ir->n; id++)
+        most += 1 + (ir->types[id].kind == T_STRUCT ? ir->types[id].st.n_routes : 0);
+    Patterns ps = {.at = New(a, Rx, most)};
     Str      fn = schemac_names(ir, a).fn;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if ((t->kind == T_STR || t->kind == T_BYTES) && t->str.pattern.n)
             add_pattern(&ps, a, fn, t->str.pattern);
+        if (t->kind == T_STRUCT)
+            for (int32_t i = 0; i < t->st.n_routes; i++)
+                add_pattern(&ps, a, fn, t->st.routes[i].pattern);
     }
     return ps;
 }

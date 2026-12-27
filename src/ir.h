@@ -88,6 +88,14 @@ typedef struct {
     int64_t    min, max;    // A_CONTAINS: max < 0 is unbounded
 } Assert;
 
+// patternProperties: members whose keys the pattern matches, in a bag of their
+// own. A key several patterns match lands in the first one's.
+typedef struct {
+    Str    pattern; // ECMA-262 source: the key, where the schema wrote it
+    Str    cname; // pattern, pattern_2, ...
+    TypeId type;
+} Route;
+
 // How a decoder tells a union's branches apart.
 typedef enum : uint8_t {
     DISC_TOKEN, // by the JSON token that opens the value
@@ -133,7 +141,9 @@ typedef struct {
         struct { // T_STRUCT
             Field   *fields;
             int32_t  n;
-            TypeId   extra; // typed map tail, or NO_TYPE
+            Route   *routes;
+            int32_t  n_routes;
+            TypeId   extra; // additionalProperties' typed bag, or NO_TYPE
             bool     keep_raw; // also keep the whole object verbatim
             bool     closed; // additionalProperties: false
             int64_t  min_props, max_props;

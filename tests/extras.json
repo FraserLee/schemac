@@ -77,6 +77,27 @@
         }
       }
     },
+    "Routes": {
+      "description": "A bag per route: the pattern's, and additionalProperties' extra.",
+      "type": "object",
+      "properties": { "id": { "type": "string" } },
+      "patternProperties": { "^x-": { "type": "string" } },
+      "additionalProperties": { "type": "integer" }
+    },
+    "Overlap": {
+      "type": "object",
+      "patternProperties": {
+        "^a": { "type": "integer" },
+        "b$": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "Claimed": {
+      "description": "A declared name the pattern also matches.",
+      "type": "object",
+      "properties": { "x-id": { "type": "string" } },
+      "patternProperties": { "^x-": { "type": "integer" } }
+    },
     "Negated": {
       "type": "object",
       "properties": {

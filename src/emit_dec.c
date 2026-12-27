@@ -431,7 +431,10 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 
 // Trusted input may still hold keys the schema admits without declaring, which
 // only the whole key tells from a declared one of the same hash.
-static bool admits_undeclared(const Type *t) { return !t->st.closed; }
+static bool admits_undeclared(const Type *t)
+{
+    return !t->st.closed || t->st.n_routes;
+}
 
 // Decode field j, once the key's hash has narrowed it to that one. Validation
 // confirms the whole key and rejects duplicates using the presence mask; trusted
@@ -501,6 +504,24 @@ static void key_split(D *d, Type *t, Str m, Str unknown, const int32_t *ix,
     }
 }
 
+static void bag_new(D *d, Str m, Str bag, const char *ind)
+{
+    sb_fmt(d->b, "%s%S%S.v = %S_NEW(d->perm, __typeof__(*%S%S.v), %S_count(d));\n",
+           ind, m, bag, d->mac, m, bag, d->fn);
+}
+
+// schemac_key leaves input unchanged for union probing, so a key kept here is
+// copied and terminated.
+static void bag_put(D *d, TypeId type, Str m, Str bag, const char *ind, bool fresh)
+{
+    Sb b = sb_new(d->a);
+    sb_fmt(&b, "%S%S.v[%S%S.n]", m, bag, m, bag);
+    Str at = sb_done(&b, d->a);
+    sb_fmt(d->b, "%s%S.k = %S_key_cstr(d, k);\n", ind, at, d->fn);
+    decode_into(d, type, fmt(d, "$.v", at, (Str){0}), ind, fresh);
+    sb_fmt(d->b, "%s%S%S.n++;\n", ind, m, bag);
+}
+
 // Dispatches on key length, then on the bytes that settle the ties.
 static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
@@ -530,12 +551,9 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     if (t->st.keep_raw)
         sb_fmt(d->b, "%s%Sraw = %S_keep(d);\n", ind, m, d->fn);
 
-    if (t->st.extra != NO_TYPE) {
-        // The input's member count bounds the extra members.
-        sb_fmt(d->b, "%s%Sextra.v = %S_NEW(d->perm, __typeof__(*%Sextra.v),"
-                     " %S_count(d));\n",
-               ind, m, d->mac, m, d->fn);
-    }
+    // The input's member count bounds every bag.
+    for (int32_t i = 0; i < t->st.n_routes; i++) bag_new(d, m, t->st.routes[i].cname, ind);
+    if (t->st.extra != NO_TYPE) bag_new(d, m, S("extra"), ind);
     if (t->st.n)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%suint64_t seen[%d] = {0};\n#endif\n",
                ind, seen_words);
@@ -557,7 +575,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%swhile (d->p < d->end && *d->p != '}') {\n", ind);
     // With nothing to match, an object rejects or skips every key unread. It still
     // reads the key when a dependency names a member the object never declares.
-    bool keyless = !t->st.n && t->st.extra == NO_TYPE;
+    bool keyless = !t->st.n && !t->st.n_routes && t->st.extra == NO_TYPE;
     if (keyless && t->st.closed)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    %S_FAIL(d->p, %S_ERR_UNKNOWN);\n#endif\n",
                ind, d->mac, d->screaming);
@@ -604,25 +622,35 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     if (t->st.n) sb_fmt(d->b, "%s    default:\n", ind);
     // Arms jump here unless they assume declared keys, which validation alone
     // then checks.
-    if (t->st.n && !admits_undeclared(t)) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+    bool guarded = t->st.n && !admits_undeclared(t);
+    if (guarded) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
     if (t->st.n) sb_fmt(d->b, "%s    %S:\n", ind, unknown);
 
-    // Skip unknown keys; omitted additionalProperties permits them.
-    if (t->st.extra != NO_TYPE) {
-        // schemac_key leaves input unchanged for union probing; terminate keys retained
-        // here.
-        sb_fmt(d->b, "%s%Sextra.v[%Sextra.n].k = %S_key_cstr(d, k);\n",
-               body, m, m, d->fn);
-        decode_into(d, t->st.extra, fmt(d, "$extra.v[@extra.n].v", m, m), body,
-                    !t->st.n);
-        sb_fmt(d->b, "%s%Sextra.n++;\n", body, m);
-    } else if (t->st.closed && t->st.n) {
-        sb_fmt(d->b, "%s%S_FAIL(k.p, %S_ERR_UNKNOWN);\n#endif\n",
-               body, d->mac, d->screaming);
-        sb_fmt(d->b, "%s%S_skip(d);\n", body, d->fn);
-    } else {
-        sb_fmt(d->b, "%s%S_skip(d);\n", body, d->fn);
+    // A key no field takes goes to the first pattern matching it, and failing
+    // those to additionalProperties: a bag, a rejection, or a skip that omitting
+    // it permits. The routes run whether or not validating.
+    const char *tail = body;
+    if (t->st.n_routes) {
+        tail = fmt(d, "$    ", str_from(body), (Str){0}).p;
+        for (int32_t i = 0; i < t->st.n_routes; i++) {
+            Route *r = &t->st.routes[i];
+            sb_fmt(d->b, "%s%sif (%S(k.p, k.n)) {\n", body, i ? "} else " : "",
+                   schemac_matcher(d->rx, r->pattern));
+            bag_put(d, r->type, m, r->cname, tail, true);
+        }
+        sb_fmt(d->b, "%s} else {\n", body);
     }
+    if (t->st.extra != NO_TYPE) {
+        bag_put(d, t->st.extra, m, S("extra"), tail, t->st.n_routes || !t->st.n);
+    } else if (t->st.closed && !keyless) {
+        if (!guarded) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+        sb_fmt(d->b, "%s%S_FAIL(k.p, %S_ERR_UNKNOWN);\n#endif\n",
+               tail, d->mac, d->screaming);
+        sb_fmt(d->b, "%s%S_skip(d);\n", tail, d->fn);
+    } else {
+        sb_fmt(d->b, "%s%S_skip(d);\n", tail, d->fn);
+    }
+    if (t->st.n_routes) sb_fmt(d->b, "%s}\n", body);
     if (t->st.n) sb_fmt(d->b, "%s    }\n", ind);
 
     sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
@@ -1291,6 +1319,8 @@ static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w)
     case T_STRUCT:
         for (int32_t i = 0; i < t->st.n; i++)
             order_edge(ir, from, t->st.fields[i].type, w);
+        for (int32_t i = 0; i < t->st.n_routes; i++)
+            order_edge(ir, from, t->st.routes[i].type, w);
         if (t->st.extra != NO_TYPE) order_edge(ir, from, t->st.extra, w);
         return;
     case T_UNION:

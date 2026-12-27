@@ -93,7 +93,7 @@ static int32_t child_count(Ir *ir, TypeId id)
 {
     Type *t = ir_at(ir, id);
     switch (t->kind) {
-    case T_STRUCT: return t->st.n + (t->st.extra != NO_TYPE ? 1 : 0);
+    case T_STRUCT: return t->st.n + t->st.n_routes + (t->st.extra != NO_TYPE);
     case T_TUPLE:  return t->tup.n + (t->tup.rest != NO_TYPE ? 1 : 0);
     case T_UNION:  return t->un.n;
     case T_ARRAY:  return 1;
@@ -106,7 +106,10 @@ static TypeId child_at(Ir *ir, TypeId id, int32_t i)
 {
     Type *t = ir_at(ir, id);
     switch (t->kind) {
-    case T_STRUCT: return i < t->st.n ? t->st.fields[i].type : t->st.extra;
+    case T_STRUCT:
+        if (i < t->st.n) return t->st.fields[i].type;
+        i -= t->st.n;
+        return i < t->st.n_routes ? t->st.routes[i].type : t->st.extra;
     case T_TUPLE:  return i < t->tup.n ? t->tup.fields[i].type : t->tup.rest;
     case T_UNION:  return t->un.variants[i].type;
     case T_ARRAY:  return t->arr.elem;
@@ -195,7 +198,8 @@ bool ir_stores(Ir *ir, TypeId id)
         return !t->num.has_min || !t->num.has_max || t->num.min != t->num.max;
     case T_STRUCT:
         // A cycle is held through a pointer, so it stores that much.
-        if (t->in_cycle || t->st.extra != NO_TYPE || t->st.keep_raw) return true;
+        if (t->in_cycle || t->st.n_routes || t->st.extra != NO_TYPE || t->st.keep_raw)
+            return true;
         for (int32_t i = 0; i < t->st.n; i++) {
             Field *f = &t->st.fields[i];
             if (!f->required || f->nullable || ir_stores(ir, f->type)) return true;
@@ -239,6 +243,7 @@ static void lay_out(Ir *ir, TypeId id, bool *seen)
     switch (t->kind) {
     case T_STRUCT:
         for (int32_t i = 0; i < t->st.n; i++) lay_out(ir, t->st.fields[i].type, seen);
+        for (int32_t i = 0; i < t->st.n_routes; i++) lay_out(ir, t->st.routes[i].type, seen);
         lay_out(ir, t->st.extra, seen);
         return;
     case T_TUPLE:
@@ -265,7 +270,7 @@ static bool wants_name(const Type *t, bool laid_out)
     if (t->kind != T_STRUCT) return false;
     // An inline struct holds its fields alone: a bag of undeclared members, or
     // the raw object kept beside them, needs a definition to live in.
-    if (t->st.extra != NO_TYPE || t->st.keep_raw) return true;
+    if (t->st.n_routes || t->st.extra != NO_TYPE || t->st.keep_raw) return true;
     // Name structs with optional fields to qualify presence-mask constants.
     for (int32_t i = 0; i < t->st.n; i++)
         if (!t->st.fields[i].required) return true;
@@ -325,13 +330,19 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
             if (path.p[i] != '/') continue;
             Str seg = {path.p + i + 1, cut - i - 1};
             // Retain member-name segments even when they match keywords.
-            bool named = false;
-            for (ptrdiff_t k = i; k-- > 0;) {
+            Str parent = {0}, grand = {0};
+            for (ptrdiff_t k = i, end = i; k-- > 0;) {
                 if (path.p[k] != '/') continue;
-                named = names_its_children((Str){path.p + k + 1, i - k - 1});
-                break;
+                Str up = {path.p + k + 1, end - k - 1};
+                if (parent.p) { grand = up; break; }
+                parent = up;
+                end    = k;
             }
-            if (seg.n && (named || !noise(seg))) {
+            if (str_eq(parent, S("patternProperties")) && !names_its_children(grand)) {
+                sb_cstr(&b, "Pattern");
+                return sb_done(&b, ir->a);
+            }
+            if (seg.n && (names_its_children(parent) || !noise(seg))) {
                 append_pascal(&b, seg);
                 return sb_done(&b, ir->a);
             }
@@ -340,15 +351,26 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
     }
 
     // Split paths on /; join the owning definition to subsequent segments with an
-    // underscore.
+    // underscore. A pattern's value is named for its bag, as a union's branch is
+    // for its place: the regex is no name.
     ptrdiff_t start = 0;
     int32_t   kept  = 0;
-    bool      after_naming_keyword = false;
+    bool      after_naming_keyword = false, after_pattern = false;
     for (ptrdiff_t i = 0; i <= path.n; i++) {
         if (i != path.n && path.p[i] != '/') continue;
         Str seg = {path.p + start, i - start};
         start   = i + 1;
+        if (after_pattern) {
+            after_pattern = false;
+            continue;
+        }
         if (seg.n == 0 || str_eq(seg, S("#"))) continue;
+        if (!after_naming_keyword && str_eq(seg, S("patternProperties"))) {
+            sb_cstr(&b, "_Pattern");
+            kept++;
+            after_pattern = true;
+            continue;
+        }
         if (!after_naming_keyword) {
             if (str_eq(seg, S("items"))) {
                 sb_cstr(&b, "_Item");
@@ -660,6 +682,11 @@ void ir_dump(Ir *ir, Sb *b)
                 sb_fmt(b, "      %S%s%s: ", f->json,
                        f->required ? "" : "?", f->nullable ? " null" : "");
                 dump_ref(ir, b, f->type);
+                sb_ch(b, '\n');
+            }
+            for (int32_t i = 0; i < t->st.n_routes; i++) {
+                sb_fmt(b, "      /%S/: ", t->st.routes[i].pattern);
+                dump_ref(ir, b, t->st.routes[i].type);
                 sb_ch(b, '\n');
             }
             if (t->st.extra != NO_TYPE) {

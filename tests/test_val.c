@@ -301,11 +301,11 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtExtras", "{\"name\":\"x\",\"n\":\"1\"}"},
     {"VtExtras", "{\"n\":1}"},
     {"VtExtras", "{\"name\":\"x\",\"n\":1,\"n\":2}"},
-    {"VtKept", "{\"a\":\"x\"}"},
-    {"VtKept", "{\"a\":\"x\",\"b\":[1,{\"c\":null}]}"},
-    {"VtKept", "{\"a\":1}"},
-    {"VtKept", "{\"b\":[1,]}"},
-    {"VtKept", "{}"},
+    {"VtRetained", "{\"a\":\"x\"}"},
+    {"VtRetained", "{\"a\":\"x\",\"b\":[1,{\"c\":null}]}"},
+    {"VtRetained", "{\"a\":1}"},
+    {"VtRetained", "{\"b\":[1,]}"},
+    {"VtRetained", "{}"},
     {"VtCounted", "{\"a\":\"x\"}"},
     {"VtCounted", "{\"a\":\"x\",\"b\":1}"},
     {"VtCounted", "{\"a\":\"x\",\"b\":1,\"c\":2}"},
@@ -463,6 +463,48 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtBlobs", "{\"least\":\"\"}"},
     {"VtBlobs", "{\"least\":\"caf\\u00e9\"}"},
     {"VtBlobs", "{}"},
+
+    // --- patternProperties, routed by the decoded key ------------------
+    {"VtRouted", "{}"},
+    {"VtRouted", "{\"id\":\"a\"}"},
+    {"VtRouted", "{\"id\":1}"},
+    {"VtRouted", "{\"id\":\"a\",\"id\":\"b\"}"},
+    {"VtRouted", "{\"x-a\":\"s\"}"},
+    {"VtRouted", "{\"x-a\":1}"},
+    {"VtRouted", "{\"x-\":\"\"}"},
+    {"VtRouted", "{\"X-a\":\"s\"}"},
+    {"VtRouted", "{\"X-a\":true}"},
+    {"VtRouted", "{\"ax-\":\"s\"}"},
+    {"VtRouted", "{\"x-a\":\"s\",\"x-a\":\"t\"}"},
+    // ^x- and ^x-n both match; the first takes the member
+    {"VtRouted", "{\"x-n1\":\"s\"}"},
+    {"VtRouted", "{\"x-n1\":1}"},
+    {"VtRouted", "{\"a-n\":1}"},
+    {"VtRouted", "{\"a-n\":\"s\"}"},
+    {"VtRouted", "{\"other\":true}"},
+    {"VtRouted", "{\"other\":\"s\"}"},
+    {"VtRouted", "{\"id\":\"a\",\"x-a\":\"b\",\"z\":false,\"q-n\":3}"},
+    {"VtRouted", "{\"\\u0078-a\":\"s\"}"},
+    {"VtRouted", "{\"\\u0078-a\":true}"},
+    {"VtRouted", "{\"x-\\u006e\":2}"},
+    {"VtRouted", "{\"q\\u002dn\":2}"},
+    {"VtRouted", "{\"q\\u002dn\":false}"},
+    {"VtRouted", "{\"x-a\":}"},
+    {"VtRouted", "{\"x-a\":\"s\",}"},
+    {"VtFenced", "{}"},
+    {"VtFenced", "{\"id\":\"a\"}"},
+    {"VtFenced", "{\"x-a\":1}"},
+    {"VtFenced", "{\"x-a\":\"s\"}"},
+    {"VtFenced", "{\"y\":1}"},
+    {"VtFenced", "{\"\\u0078-b\":2}"},
+    {"VtFenced", "{\"\\u0079-b\":2}"},
+    {"VtFenced", "{\"id\":\"a\",\"zz\":1}"},
+    {"VtRetained", "{\"x-a\":1,\"other\":[1,{\"b\":null}]}"},
+    {"VtRetained", "{\"x-a\":\"s\"}"},
+    {"VtRetained", "{\"other\":\"anything\"}"},
+    {"VtRetained", "{\"id\":\"a\",\"\\u0078-q\":2}"},
+    {"VtRetained", "{\"id\":\"a\",\"\\u0078-q\":\"s\"}"},
+    {"VtRetained", "{\"other\":[1,}"},
 
     // --- const and enum, where a C type holds the value -----------------
     {"VtChosen", "{}"},
@@ -814,6 +856,19 @@ static void escaped(int pad, bool want, bool decoded)
     else                 expect("VtPatterned", doc, want, decoded);
 }
 
+// The same on a key: an escaped one long past a page is matched decoded, and
+// routed to ^x-, by both. Were it not, it would fall to additionalProperties,
+// boolean, which a string fails.
+static void escaped_key(int pad)
+{
+    static char doc[1 << 14];
+    int         at = snprintf(doc, sizeof doc, "{\"\\u0078-");
+
+    for (int i = 0; i < pad; i++) doc[at++] = 'o';
+    at += snprintf(doc + at, sizeof doc - (size_t)at, "\":\"s\"}");
+    expect("VtRouted", doc, true, true);
+}
+
 int main(void)
 {
     for (size_t i = 0; i < sizeof corpus / sizeof *corpus; i++)
@@ -847,6 +902,9 @@ int main(void)
     escaped(4094, true, true);
     escaped(4096, true, true);
     escaped(12000, true, true);
+    escaped_key(1);
+    escaped_key(4094);
+    escaped_key(12000);
 
     // A corpus that nothing accepts would compare two broken verdicts.
     CHECK(accepted > 60);

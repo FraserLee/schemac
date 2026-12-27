@@ -854,10 +854,12 @@ typedef struct {
     Dep       *deps;
     int32_t    ndeps, depcap;
 
-    struct JsSchema  *pattern_value; // the first patternProperties value schema
-    const char       *pattern_at;    // its key, so the caret lands on it
-    Str        pattern_base;
-    int32_t    n_patterns;
+    // patternProperties, in schema order; a pattern written twice keeps the
+    // last schema, as a property does
+    struct JsSchema **pat_schema;
+    const char      **pat_at; // the key, so a caret lands on it
+    Str              *pat_base;
+    int32_t           npats, patcap;
 } Acc;
 
 static void acc_put(Acc *acc, Str name, struct JsSchema *schema, Str base,
@@ -878,6 +880,17 @@ static void acc_put(Acc *acc, Str name, struct JsSchema *schema, Str base,
         die("property %.*s declared by more than %d schemas", (int)name.n, name.p,
             MAX_DECL);
     acc->decl[i][acc->ndecl[i]++] = (Decl){schema, base, conditional};
+}
+
+static void acc_pattern(Acc *acc, const char *at, struct JsSchema *schema, Str base)
+{
+    int32_t i = 0;
+    while (i < acc->npats && !str_eq(str_of(acc->pat_at[i]), str_of(at))) i++;
+    if (i == acc->patcap) die("object with more than %d patternProperties", acc->patcap);
+    acc->npats    += i == acc->npats;
+    acc->pat_at[i] = at;
+    acc->pat_schema[i] = schema;
+    acc->pat_base[i]   = base;
 }
 
 static void acc_require(Acc *acc, Str name)
@@ -965,13 +978,10 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
             };
         }
 
-    // Store patternProperties values with extra members; regex matching is unsupported.
-    if (o->patternProperties && o->patternProperties->n > 0) {
-        acc->pattern_value = o->patternProperties->v[0].v;
-        acc->pattern_at    = o->patternProperties->v[0].k;
-        acc->pattern_base  = base;
-        acc->n_patterns   += (int32_t)o->patternProperties->n;
-    }
+    if (o->patternProperties)
+        for (uint32_t i = 0; i < o->patternProperties->n; i++)
+            acc_pattern(acc, o->patternProperties->v[i].k,
+                        o->patternProperties->v[i].v, base);
 }
 
 static bool is_required(const Acc *acc, Str name)
@@ -1243,22 +1253,26 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         .required     = New(&l->scratch, Str,    256),
         .depcap       = 64,
         .deps         = New(&l->scratch, Dep,    64),
+        .patcap       = 64,
+        .pat_schema   = New(&l->scratch, struct JsSchema *, 64),
+        .pat_at       = New(&l->scratch, const char *, 64),
+        .pat_base     = New(&l->scratch, Str,    64),
     };
     collect(l, schema, &acc, 0, base, false);
 
     bool open_bag = false, closed = false;
     TypeId extra  = NO_TYPE;
 
-    if (acc.pattern_value) {
-        if (acc.n_patterns > 1) {
-            Sb m = diag_msg();
-            sb_fmt(&m, "%d patternProperties, so undeclared members take this "
-                       "one's type", acc.n_patterns);
-            diag_warn(diag_at(acc.pattern_at), &m, (Str){0});
-        }
-        extra = lower(l, acc.pattern_value,
-                      path_child(l, path, S("patternProperties")),
-                      acc.pattern_base);
+    Route *routes = New(l->a, Route, acc.npats ? acc.npats : 1);
+    for (int32_t i = 0; i < acc.npats; i++) {
+        Str pattern = str_of(acc.pat_at[i]);
+        routes[i] = (Route){
+            .pattern = pattern,
+            .type    = lower(l, acc.pat_schema[i],
+                             path_child(l, path_child(l, path, S("patternProperties")),
+                                        pattern),
+                             acc.pat_base[i]),
+        };
     }
     if (acc.additional) {
         struct JsSchema *ap = acc.additional;
@@ -1272,6 +1286,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
                           base);
         }
     }
+    bool keep_raw = open_bag || keywords(schema)->x_kubernetes_preserve_unknown_fields;
 
     // additionalProperties sees only the properties beside it, so the spec says
     // a member's property is additional to it. Authors mean the merged closure,
@@ -1294,10 +1309,10 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             break;
         }
 
-    // Retain objects without declared properties or value types as raw bytes:
-    // a struct would have no members. Whatever the object still asks of them is
-    // held against those bytes by a struct no decoder ever fills.
-    if (acc.nprops == 0 && extra == NO_TYPE) {
+    // Retain objects without declared properties, patterns or value types as
+    // raw bytes: a struct would have no members. Whatever the object still asks
+    // of them is held against those bytes by a struct no decoder ever fills.
+    if (acc.nprops == 0 && acc.npats == 0 && extra == NO_TYPE) {
         if (closed) {
             Type *t      = ir_at(l->ir, id);
             t->kind      = T_STRUCT;
@@ -1321,11 +1336,20 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     }
 
     // Values typed but no declared properties: a real dictionary, unless it
-    // asks more of its members than a map can say.
-    if (acc.nprops == 0 && extra != NO_TYPE && !constrained(&acc)) {
+    // asks more of its members than a map can say. So is a lone pattern whose
+    // keys are all the object keeps, though nothing checks them.
+    if (acc.nprops == 0 && acc.npats == 0 && extra != NO_TYPE && !constrained(&acc)) {
         Type *t    = ir_at(l->ir, id);
         t->kind    = T_MAP;
         t->map.val = extra;
+        l->scratch = saved;
+        return;
+    }
+    if (acc.nprops == 0 && acc.npats == 1 && extra == NO_TYPE && !keep_raw &&
+        !constrained(&acc)) {
+        Type *t    = ir_at(l->ir, id);
+        t->kind    = T_MAP;
+        t->map.val = routes[0].type;
         l->scratch = saved;
         return;
     }
@@ -1381,16 +1405,32 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         }
     }
 
+    // Bags take pattern, pattern_2, ... in schema order, passing over any
+    // number a declared member's name already holds.
+    for (int32_t i = 0, number = 1; i < acc.npats; i++, number++) {
+        for (;; number++) {
+            Sb b = sb_new(l->a);
+            sb_cstr(&b, "pattern");
+            if (number > 1) sb_fmt(&b, "_%d", number);
+            routes[i].cname = sb_done(&b, l->a);
+            bool taken = false;
+            for (int32_t k = 0; k < acc.nprops; k++)
+                taken |= same_ident(fields[k].cname, routes[i].cname);
+            if (!taken) break;
+        }
+    }
+
     Type *t = ir_at(l->ir, id);
     t->kind        = T_STRUCT;
     t->st.fields   = fields;
     t->st.n        = acc.nprops;
+    t->st.routes   = routes;
+    t->st.n_routes = acc.npats;
     t->st.extra    = extra;
     t->st.closed   = closed;
     set_rules(l, t, &acc);
     // Retain open objects verbatim to preserve undeclared members.
-    t->st.keep_raw = open_bag ||
-                     keywords(schema)->x_kubernetes_preserve_unknown_fields;
+    t->st.keep_raw = keep_raw;
     l->scratch     = saved;
 }
 

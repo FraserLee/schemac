@@ -34,6 +34,16 @@
         "bb": {"type": "integer"}
       },
       "additionalProperties": {"type": "string"}
+    },
+    "Routed": {
+      "description": "Closed, but a pattern admits keys of a declared key's length.",
+      "type": "object",
+      "properties": {
+        "abc": {"type": "string"},
+        "bbc": {"type": "integer"}
+      },
+      "patternProperties": {"^z": {"type": "string"}},
+      "additionalProperties": false
     }
   }
 }

@@ -79,6 +79,7 @@ static void reach(V *v, TypeId id)
     switch (t->kind) {
     case T_STRUCT:
         for (int32_t i = 0; i < t->st.n; i++) reach(v, t->st.fields[i].type);
+        for (int32_t i = 0; i < t->st.n_routes; i++) reach(v, t->st.routes[i].type);
         reach(v, t->st.extra);
         return;
     case T_UNION:
@@ -462,7 +463,7 @@ static void emit_struct(V *v, TypeId id)
     sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);
     sb_cstr(v->b, "    while (p < end && *p != '}') {\n");
     // Keys are compared decoded, the way the decoder reads them.
-    if (t->st.n || n_dep_names)
+    if (t->st.n || t->st.n_routes || n_dep_names)
         sb_fmt(v->b, "        const char *k = p, *ke = %S_val_str_end(p, end);\n",
                v->fn);
     else
@@ -498,13 +499,20 @@ static void emit_struct(V *v, TypeId id)
                      " dep_seen |= UINT64_C(%S);\n",
                v->fn, dep_names[i], (int)dep_names[i].n,
                hex64(v, UINT64_C(1) << i));
+    // The first pattern matching the key routes it, as the decoder does.
+    sb_cstr(v->b, "            ");
+    for (int32_t i = 0; i < t->st.n_routes; i++)
+        sb_fmt(v->b, "if (%S_val_match(k, ke, %S, s))\n"
+                     "                p = %S(p, end, depth + 1, s);\n"
+                     "            else ",
+               v->fn, schemac_matcher(v->rx, t->st.routes[i].pattern),
+               fn_of(v, t->st.routes[i].type));
     if (t->st.extra != NO_TYPE)
-        sb_fmt(v->b, "            p = %S(p, end, depth + 1, s);\n",
-               fn_of(v, t->st.extra));
+        sb_fmt(v->b, "p = %S(p, end, depth + 1, s);\n", fn_of(v, t->st.extra));
     else if (t->st.closed)
-        sb_cstr(v->b, "            return NULL; // the object is closed\n");
+        sb_cstr(v->b, "return NULL; // the object is closed\n");
     else
-        sb_fmt(v->b, "            p = %S_val_end(p, end, depth + 1);\n", v->fn);
+        sb_fmt(v->b, "p = %S_val_end(p, end, depth + 1);\n", v->fn);
     sb_cstr(v->b, "        }\n");
 
     sb_cstr(v->b, "        if (!p) return NULL;\n");
@@ -875,7 +883,8 @@ static void emit_body(V *v, TypeId id)
         sb_cstr(v->b, "    (void)s;\n");
         break;
     case T_STRUCT: // a struct of rules alone reaches no helper
-        if (!t->st.n && t->st.extra == NO_TYPE) sb_cstr(v->b, "    (void)s;\n");
+        if (!t->st.n && !t->st.n_routes && t->st.extra == NO_TYPE)
+            sb_cstr(v->b, "    (void)s;\n");
         break;
     default:
         break;

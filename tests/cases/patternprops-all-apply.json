@@ -1,0 +1,1 @@
+{"properties":{"id":{"type":"string"}},"patternProperties":{"^i":{"type":"string","minLength":2},"d$":{"type":"string","maxLength":1}}}
