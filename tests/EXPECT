@@ -46,7 +46,8 @@ rt          key-with-newline                  {"foo\nbar":1} -> {"foo\nbar":1}
 rt          ref-empty-pointer-segment         {"a":"x"} -> {"a":"x"}
 rt          empty-struct                      {"a":{}} -> {"a":{}}
 rt          empty-struct                      {"a":{"b":1}} -> !UNKNOWN
-rt          addlprops-array-uninitialised     {"a":[1]} -> {"a":[1]}
+rt          addlprops-array-uninitialised     {"a":[1],"b":[2,3]} -> {"a":[1],"b":[2,3]}
+rt          tuple-rest-of-arrays              [1,[2],[3,4]] -> [1,[2],[3,4]]
 rt          patternprops-duplicated-by-raw    {"a":"1","xy":"2"} -> {"a":"1","xy":"2"}
 bug:rt      open-object-drops-unknown         {"foo":1,"quux":true} -> {"foo":1}
 bug:rt      dependent-schemas-unknown         {"baz":1} -> {}

@@ -15,6 +15,7 @@ typedef struct {
     bool   choosers;
     // Number labels per function because a function can inline the same type twice.
     int32_t label;
+    int32_t loops; // open loops over elements, whose indices must differ
 } D;
 
 static void decode_into(D *d, TypeId id, Str lv, const char *ind, bool fresh);
@@ -296,6 +297,15 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
 
 // --- containers --------------------------------------------------------------
 
+// The index of a new loop, inside those already open.
+static Str loop_index(D *d)
+{
+    if (!d->loops) return S("i");
+    Sb b = sb_new(d->a);
+    sb_fmt(&b, "i%d", (int)d->loops);
+    return sb_done(&b, d->a);
+}
+
 static void decode_array(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
@@ -332,9 +342,12 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     sb_cstr(d->b, ", n);\n");
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s%S_byte(d, '[');\n", ind, d->fn);
-    sb_fmt(d->b, "%sfor (uint32_t i = 0; i < n; i++) {\n", ind);
-    sb_fmt(d->b, "%s    if (i) %S_byte(d, ',');\n", ind, d->fn);
-    decode_into(d, t->arr.elem, fmt(d, "$v[i]", m, (Str){0}), deep.p, true);
+    Str i = loop_index(d);
+    sb_fmt(d->b, "%sfor (uint32_t %S = 0; %S < n; %S++) {\n", ind, i, i, i);
+    sb_fmt(d->b, "%s    if (%S) %S_byte(d, ',');\n", ind, i, d->fn);
+    d->loops++;
+    decode_into(d, t->arr.elem, fmt(d, "$v[@]", m, i), deep.p, true);
+    d->loops--;
     sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s}\n", ind);
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
@@ -385,7 +398,9 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
                ind, m, d->mac, m, m);
         sb_fmt(d->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
         sb_fmt(d->b, "%s    %S_byte(d, ',');\n", ind, d->fn);
+        d->loops++;
         decode_into(d, t->tup.rest, fmt(d, "$rest.v[i]", m, (Str){0}), deep.p, true);
+        d->loops--;
         sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
         sb_fmt(d->b, "%s}\n", ind);
     } else if (!t->tup.closed) { // with no items, anything may follow
@@ -438,7 +453,9 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
         sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
     }
+    d->loops++;
     decode_into(d, t->map.val, fmt(d, "$.v", at, (Str){0}), deep.p, true);
+    d->loops--;
     if (sieve) sb_fmt(d->b, "%s    %Sn++;\n", ind, m);
     sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s}\n", ind);

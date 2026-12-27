@@ -10,6 +10,7 @@ typedef struct {
     Sb      *b;
     Patterns rx; // the matchers the decoders emit
     Str      tag, screaming, fn, mac, ty;
+    int32_t  loops; // open loops over elements, whose indices must differ
 } N;
 
 static void encode_value(N *n, TypeId id, Str v, const char *ind);
@@ -127,16 +128,28 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
 
 // --- containers --------------------------------------------------------------
 
+// The index of a new loop, inside those already open.
+static Str loop_index(N *n)
+{
+    if (!n->loops) return S("i");
+    Sb b = sb_new(n->a);
+    sb_fmt(&b, "i%d", (int)n->loops);
+    return sb_done(&b, n->a);
+}
+
 static void encode_array(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t    = ir_at(n->ir, id);
     Str   m    = dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
+    Str   i    = loop_index(n);
 
     sb_fmt(n->b, "%sschemac__enc_open(e, '[');\n", ind);
-    sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sn; i++) {\n", ind, m);
-    sb_fmt(n->b, "%s    schemac__enc_next(e, i == 0);\n", ind);
-    encode_value(n, t->arr.elem, join(n, "$v[i]", m, (Str){0}), deep.p);
+    sb_fmt(n->b, "%sfor (uint32_t %S = 0; %S < %Sn; %S++) {\n", ind, i, i, m, i);
+    sb_fmt(n->b, "%s    schemac__enc_next(e, %S == 0);\n", ind, i);
+    n->loops++;
+    encode_value(n, t->arr.elem, join(n, "$v[@]", m, i), deep.p);
+    n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
     sb_fmt(n->b, "%sschemac__enc_close(e, ']');\n", ind);
 }
@@ -152,7 +165,9 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
     sb_fmt(n->b, "%s    schemac__enc_next(e, i == 0);\n", ind);
     sb_fmt(n->b, "%s    schemac__enc_cstr(e, %Sv[i].k);\n", ind, m);
     sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
+    n->loops++;
     encode_value(n, t->map.val, join(n, "$v[i].v", m, (Str){0}), deep.p);
+    n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
     sb_fmt(n->b, "%sschemac__enc_close(e, '}');\n", ind);
 }
@@ -172,21 +187,26 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     if (t->tup.rest != NO_TYPE) {
         sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
         sb_fmt(n->b, "%s    schemac__enc_next(e, 0);\n", ind);
+        n->loops++;
         encode_value(n, t->tup.rest, join(n, "$rest.v[i]", m, (Str){0}), deep.p);
+        n->loops--;
         sb_fmt(n->b, "%s}\n", ind);
     }
     sb_fmt(n->b, "%sschemac__enc_close(e, ']');\n", ind);
 }
 
+// A bag's members after the declared ones. Under validation, a key that repeats
+// a declared one is refused: it costs O(members * declared keys), where
+// enc_raw_except skips declared keys for keep_raw instead.
 static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type, bool later,
                        const char *ind)
 {
     Str at = join(n, "$@", m, bag);
-    sb_fmt(n->b, "%sfor (uint32_t j = 0; j < %S.n; j++) {\n", ind, at);
+    sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, at);
     if (t->st.n) sb_cstr(n->b, "#if SCHEMAC_VALIDATE\n");
     for (int32_t f = 0; f < t->st.n; f++)
-        sb_fmt(n->b, "%s    if (strcmp(%S.v[j].k, \"%Q\") == 0)\n"
-                     "%s        %S_ENC_FAIL(%S.v[j].k, %S_ERR_DUPLICATE);\n",
+        sb_fmt(n->b, "%s    if (strcmp(%S.v[i].k, \"%Q\") == 0)\n"
+                     "%s        %S_ENC_FAIL(%S.v[i].k, %S_ERR_DUPLICATE);\n",
                ind, at, t->st.fields[f].json, ind, n->mac, at, n->screaming);
     if (t->st.n) sb_cstr(n->b, "#endif\n");
     if (later) {
@@ -195,10 +215,12 @@ static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type, bool la
         sb_fmt(n->b, "%s    if (!first) schemac__putc(e, ',');\n", ind);
         sb_fmt(n->b, "%s    first = 0;\n", ind);
     }
-    sb_fmt(n->b, "%s    schemac__enc_cstr(e, %S.v[j].k);\n", ind, at);
+    sb_fmt(n->b, "%s    schemac__enc_cstr(e, %S.v[i].k);\n", ind, at);
     sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
-    encode_value(n, type, join(n, "$.v[j].v", at, (Str){0}),
+    n->loops++;
+    encode_value(n, type, join(n, "$.v[i].v", at, (Str){0}),
                  join(n, "$    ", str_from(ind), (Str){0}).p);
+    n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
 }
 
