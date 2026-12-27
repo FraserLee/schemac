@@ -1448,51 +1448,6 @@ SCHEMAC__API void schemac__enc_raw(
 }
 //#end
 
-//#opt schemac__enc_raw_except
-SCHEMAC__API bool schemac__val_is(const char *p, const char *end,
-                                  const char *lit, uint32_t n);
-
-// Merge remaining members after encoding declared fields and bags.
-// Exclude decoded keys in skip. If supplied, routed tests each quoted
-// key as written.
-SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
-                                          struct Raw r,
-                                          const char *const *skip,
-                                          const uint32_t *lens,
-                                          uint32_t n_skip,
-                                          bool (*routed)(const void *,
-                                                         const char *,
-                                                         const char *),
-                                          const void *self) {
-    if (!r.n) return;
-    schemac__raw_check(e, r);
-    const char *end = r.p + r.n, *p = schemac__raw_ws(r.p, end);
-    if (p == end || *p != '{') return;
-
-    struct Schemac__Enc sink = {}; // discard members already encoded
-    for (p = schemac__raw_ws(p + 1, end); p < end && *p == '"';) {
-        const char *key = p;
-        p = schemac__raw_quote(p, end);
-        p += p < end;
-        uint32_t key_n = (uint32_t)(p - key);
-
-        // Compare decoded keys to catch escaped spellings.
-        bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
-        for (uint32_t i = 0; i < n_skip && !held; i++)
-            held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
-                         : schemac__val_is(key, p, skip[i], lens[i]);
-        held = held || (routed && routed(self, key, p));
-        if (!held) schemac__enc_key(e, key, key_n);
-        p = schemac__raw_ws(p, end);
-        p = schemac__raw_ws(p + (p < end), end);
-        p = schemac__raw_copy(held ? &sink : e, p, end, held ? e : NULL);
-        p = schemac__raw_ws(p, end);
-        if (p == end || *p != ',') return;
-        p = schemac__raw_ws(p + 1, end);
-    }
-}
-//#end
-
 //# Span validation
 
 //#opt schemac__val_str_end
@@ -1877,5 +1832,47 @@ SCHEMAC__API bool schemac__val_unique(const char *p, const char *end, int depth,
     // The caller rejects malformed input.
     const char *q = schemac__val_end(p, end, depth);
     return !q || schemac__unique(p, q, s);
+}
+//#end
+
+//#opt schemac__enc_raw_except
+// Merge remaining members after encoding declared fields and bags.
+// Exclude decoded keys in skip. If supplied, routed tests each quoted
+// key as written.
+SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
+                                          struct Raw r,
+                                          const char *const *skip,
+                                          const uint32_t *lens,
+                                          uint32_t n_skip,
+                                          bool (*routed)(const void *,
+                                                         const char *,
+                                                         const char *),
+                                          const void *self) {
+    if (!r.n) return;
+    schemac__raw_check(e, r);
+    const char *end = r.p + r.n, *p = schemac__raw_ws(r.p, end);
+    if (p == end || *p != '{') return;
+
+    struct Schemac__Enc sink = {}; // discard members already encoded
+    for (p = schemac__raw_ws(p + 1, end); p < end && *p == '"';) {
+        const char *key = p;
+        p = schemac__raw_quote(p, end);
+        p += p < end;
+        uint32_t key_n = (uint32_t)(p - key);
+
+        // Compare decoded keys to catch escaped spellings.
+        bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
+        for (uint32_t i = 0; i < n_skip && !held; i++)
+            held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
+                         : schemac__val_is(key, p, skip[i], lens[i]);
+        held = held || (routed && routed(self, key, p));
+        if (!held) schemac__enc_key(e, key, key_n);
+        p = schemac__raw_ws(p, end);
+        p = schemac__raw_ws(p + (p < end), end);
+        p = schemac__raw_copy(held ? &sink : e, p, end, held ? e : NULL);
+        p = schemac__raw_ws(p, end);
+        if (p == end || *p != ',') return;
+        p = schemac__raw_ws(p + 1, end);
+    }
 }
 //#end
