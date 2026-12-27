@@ -1,0 +1,1 @@
+{"type":"object","properties":{"b":{"$ref":"../ref-beside-document.json"},"n":{"type":"integer"}}}

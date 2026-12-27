@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L // getcwd
 #include "base.h"
 #include "refs.h"
 #include "emit.h"
@@ -6,6 +7,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 static void usage(void)
 {
@@ -25,7 +27,15 @@ static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
     Str id = doc->kind == JS_SCHEMA_OBJECT ? str_of(doc->object->_id)
                                            : (Str){0};
     if (id.n) return id;
-    return str_cat(a, S("file:"), str_from(path));
+
+    // Resolve ".." from the root, as a $ref does.
+    Str full = str_from(path);
+    if (*path != '/') {
+        char dir[4096];
+        if (!getcwd(dir, sizeof dir)) die("cannot read the working directory");
+        full = str_cat(a, str_cat(a, str_from(dir), S("/")), full);
+    }
+    return uri_resolve(a, S("file:"), full);
 }
 
 static Str module_of(Arena *a, const char *prefix, const char *path)

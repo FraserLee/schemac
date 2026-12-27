@@ -1,0 +1,1 @@
+{"type":"object","properties":{"a":{"$ref":"ref-beside-document/other.json"}}}

@@ -30,12 +30,15 @@ bad() { # <what went wrong> [evidence]
     fi
 }
 
-# Store generator output in $msg, status in $genrc and headers in $out.
+# Store generator output in $msg, status in $genrc and headers in $out. A folder
+# named after the case holds documents for -r.
 generate() {
     out=$work/$name
     rm -rf "$out"
     mkdir -p "$out"
-    msg=$("$gen" -p Sc -o "$out" "$dir/$name.json" 2>&1)
+    also=()
+    for f in "$dir/./$name"/*.json; do [ -f "$f" ] && also+=(-r "$f"); done
+    msg=$("$gen" -p Sc -o "$out" ${also+"${also[@]}"} "$dir/$name.json" 2>&1)
     genrc=$?
 }
 
