@@ -295,7 +295,6 @@ static Str loop_index(D *d)
     return sb_done(&b, d->a);
 }
 
-    // Counting leaves the cursor at the bracket.
 // Reject what storage in place cannot hold, even in trusted input: it would be
 // written past the end.
 static void check_capacity(D *d, const Type *t, const char *ind)
