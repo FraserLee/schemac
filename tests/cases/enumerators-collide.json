@@ -1,0 +1,1 @@
+{"$id":"root","type":"object","properties":{"a":{"$ref":"#/$defs/Foo"},"b":{"$ref":"#/$defs/FooBar"},"c":{"$ref":"#/$defs/FooBarBaz"}},"$defs":{"Foo":{"enum":["bar_x","bar_baz_string"]},"FooBar":{"enum":["x","y"]},"FooBarBaz":{"type":["string","integer"]}}}

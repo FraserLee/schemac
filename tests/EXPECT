@@ -234,6 +234,9 @@ ident       property-named-typeof-unqual      typeof_unqual_
 ident       property-named-typeof-unqual      requires_
 clean       enum-value-holds-nul
 rt          enum-value-holds-nul              {"e":"a\u0000b"} -> {"e":"a\u0000b"}
+clean       enumerators-collide
+ident       enumerators-collide               SC_FOO_BAR_X_2
+rt          enumerators-collide               "s" -> "s"
 clean       members-named-as-macros
 ident       members-named-as-macros           DBL_MAX_
 ident       members-named-as-macros           linux_

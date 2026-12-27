@@ -845,6 +845,55 @@ static void emit_cxx_tags(E *e)
     sb_cstr(&e->b, "#endif\n");
 }
 
+// The set of enumerators so far, by hash.
+typedef struct { Str *at; uint64_t mask; } Taken;
+
+static bool claim(Taken *u, Str name)
+{
+    uint64_t i = str_hash(name) & u->mask;
+    for (; u->at[i].n; i = (i + 1) & u->mask)
+        if (str_eq(u->at[i], name)) return false;
+    u->at[i] = name;
+    return true;
+}
+
+// Number the enumerators that two types would share: Foo's bar_x and FooBar's x are both
+// FOO_BAR_X.
+static void settle_enumerators(E *e)
+{
+    Ir      *ir  = e->ir;
+    uint64_t n   = 1, cap = 16;
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->name.n) n += t->kind == T_ENUM ? t->en.n : t->kind == T_UNION ? t->un.n : 0;
+    }
+    while (cap < 2 * n) cap *= 2;
+    Taken used = {New(e->a, Str, cap), cap - 1};
+    claim(&used, str_cat(e->a, e->screaming, S("_IMPLEMENTATION")));
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (!t->name.n || (t->kind != T_ENUM && t->kind != T_UNION)) continue;
+        Str up = str_cat(e->a, e->tag, schemac_screaming(e->a, schemac_bare(ir, t->name)));
+        for (int32_t i = 0; i < (t->kind == T_ENUM ? t->en.n : t->un.n); i++) {
+            Str *name = t->kind == T_ENUM ? &t->en.names[i] : &t->un.variants[i].cname;
+            Str  bare = *name;
+            for (int32_t suffix = 2;; suffix++) {
+                Sb b = sb_new(e->a);
+                sb_fmt(&b, "%S_%S", up,
+                       t->kind == T_ENUM ? *name : schemac_screaming(e->a, *name));
+                Str spelled = sb_done(&b, e->a);
+                // With no prefix, a type may spell EXIT_SUCCESS.
+                bool macro = suffix == 2 && is_c_macro(spelled);
+                if (!macro && claim(&used, spelled)) break;
+                b = sb_new(e->a);
+                sb_fmt(&b, "%S_%d", bare, suffix);
+                *name = sb_done(&b, e->a);
+            }
+        }
+    }
+}
+
 static void emit_enum(E *e, TypeId id)
 {
     Type *t  = ir_at(e->ir, id);
@@ -1175,6 +1224,7 @@ Str emit_header(Ir *ir, Arena *a)
         .done      = New(a, bool, ir->n),
     };
     Str lower = nm.lower;
+    settle_enumerators(&e);
 
     // Emit codecs first to determine runtime dependencies.
     Sb       gen = sb_new(a);
