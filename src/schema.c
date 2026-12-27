@@ -1533,8 +1533,6 @@ static bool is_identifier(Str s)
     diag_die(diag_at(name.p), &m, note);
 }
 
-static bool runtime_owns(Str bare);
-
 static void check_identifier(L *l, const Marked *m)
 {
     Str  name   = str_of(m->node->object->schemac_identifier);
@@ -1549,7 +1547,7 @@ static void check_identifier(L *l, const Marked *m)
     Str  spelled  = member ? name : str_cat(l->a, l->ir->prefix, name);
     bool reserved = !str_eq(cname_of(l->a, spelled), spelled) ||
                     (member ? !str_eq(m->in, S("properties")) && str_eq(name, S("kind"))
-                            : runtime_owns(name));
+                            : ir_reserved(name));
     if (reserved || strncmp(name.p, "schemac", 7) == 0 ||
         strncmp(name.p, "SCHEMAC", 7) == 0)
         identifier_die(name, "is reserved", (Str){0});
@@ -3017,16 +3015,6 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
 
 // --- entry -------------------------------------------------------------------
 
-// Reserve runtime type names to prevent generated declaration conflicts.
-static bool runtime_owns(Str bare)
-{
-    static const char *mine[] = {"Str", "Bytes", "Raw", "Arena", "Err", "Heap",
-                                 "Dec", "Enc", "Count", "Mark", "Block"};
-    for (size_t i = 0; i < sizeof mine / sizeof *mine; i++)
-        if (str_eq(bare, str_from(mine[i]))) return true;
-    return false;
-}
-
 static Str def_cname(Arena *a, Str prefix, Str name)
 {
     Sb   b     = sb_new(a);
@@ -3045,7 +3033,7 @@ static Str def_cname(Arena *a, Str prefix, Str name)
     }
 
     Str bare = sb_done(&b, a);
-    if (runtime_owns(bare)) bare = str_cat(a, bare, S("_"));
+    if (ir_reserved(bare)) bare = str_cat(a, bare, S("_"));
     return str_cat(a, prefix, bare);
 }
 

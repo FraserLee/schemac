@@ -320,6 +320,7 @@ void    ir_add_alias (Ir *ir, TypeId id, Str name, const char *at);
 
 // Fixed values need no storage. Check on decode and emit literals on encode.
 bool    ir_stores   (Ir *ir, TypeId id);
+bool    ir_reserved (Str bare); // is this the name of a runtime type?
 
 // Plan union dispatch; report inseparable unions.
 void    ir_plan_dispatch (Ir *ir);

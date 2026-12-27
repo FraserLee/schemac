@@ -460,14 +460,9 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
     return sb_done(&b, ir->a);
 }
 
-// Reserve runtime type names to prevent generated declaration conflicts.
-static bool runtime_name(const Ir *ir, Str name)
+bool ir_reserved(Str bare)
 {
     static const char *mine[] = {"Str", "Bytes", "Raw", "Arena", "Err", "Heap"};
-    if (name.n <= ir->prefix.n) return false;
-    if (!str_eq((Str){name.p, ir->prefix.n}, ir->prefix)) return false;
-
-    Str bare = str_cut(name, ir->prefix.n);
     for (size_t i = 0; i < sizeof mine / sizeof *mine; i++)
         if (str_eq(bare, str_from(mine[i]))) return true;
     return false;
@@ -475,7 +470,10 @@ static bool runtime_name(const Ir *ir, Str name)
 
 static bool name_taken(const Ir *ir, Str name, TypeId except)
 {
-    if (runtime_name(ir, name)) return true;
+    Str prefix = ir->prefix;
+    if (name.n > prefix.n && str_eq((Str){name.p, prefix.n}, prefix) &&
+        ir_reserved(str_cut(name, prefix.n)))
+        return true;
 
     for (TypeId i = 1; i < (TypeId)ir->n; i++) {
         if (i == except) continue;
