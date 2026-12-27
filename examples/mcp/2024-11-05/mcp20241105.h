@@ -2839,33 +2839,57 @@ static inline void schemac__mcp20241105_number_head(struct Schemac__Dec *d) {
         SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
 }
 
-// Overflow saturates at UINT64_MAX unless validation rejects it.
-static uint64_t schemac__mcp20241105_digits(struct Schemac__Dec *d) {
-    schemac__mcp20241105_number_head(d);
-    uint64_t u    = 0;
-    bool     over = false;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-        uint64_t digit = (uint64_t)(*d->p++ - '0');
-        over |= u > (UINT64_MAX - digit) / 10;
-        u     = over ? UINT64_MAX : u * 10 + digit;
+// The magnitude of the integer a number's text stands for, or an error code.
+static int schemac__mcp20241105_whole(
+    const char *p, const char *end, uint64_t *mag
+) {
+    const char *dot = p, *e;
+    while (dot < end && *dot >= '0' && *dot <= '9') dot++;
+    for (e = dot; e < end && *e != 'e' && *e != 'E';) e++;
+    int64_t exp = 0;
+    for (const char *q = e; q < end; q++)
+        if (*q >= '0' && *q <= '9' && exp < INT64_C(1) << 40) exp = exp * 10 + (*q - '0');
+    int64_t places = dot - p + (end - e > 1 && e[1] == '-' ? -exp : exp);
+    bool    over   = false;
+    *mag = 0;
+    for (int zeros = 64; p < e || (places > 0 && zeros--); places--) {
+        p += p == dot && p < e;
+        uint64_t digit = p < e ? (uint64_t)(*p++ - '0') : 0;
+        if (places <= 0 && digit) return MCP20241105_ERR_TYPE;
+        if (places <= 0) continue;
+        over |= *mag > (UINT64_MAX - digit) / 10;
+        *mag  = over ? UINT64_MAX : *mag * 10 + digit;
     }
-    if (SCHEMAC_VALIDATE && over) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_RANGE);
-    return u;
+    return over ? MCP20241105_ERR_RANGE : 0;
+}
+
+// Read an integer from -below to above. Others saturate unless validation rejects them.
+static uint64_t schemac__mcp20241105_integer(
+    struct Schemac__Dec *d, uint64_t below, uint64_t above
+) {
+    schemac__ws(d);
+    bool neg = d->p < d->end && *d->p == '-';
+    d->p += neg;
+    schemac__mcp20241105_number_head(d);
+    char    *p   = d->p;
+    uint64_t u   = 0;
+    int      err = 0;
+    for (; p < d->end && *p >= '0' && *p <= '9'; p++) u = u * 10 + (uint64_t)(*p - '0');
+    if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
+        p   = schemac__mcp20241105_num_end(d->p, d->end);
+        err = schemac__mcp20241105_whole(d->p, p, &u);
+    }
+    uint64_t limit = neg ? below : above;
+    if (u > limit && err != MCP20241105_ERR_TYPE) err = MCP20241105_ERR_RANGE, u = limit;
+    if (SCHEMAC_VALIDATE && err) SCHEMAC__MCP20241105_FAIL(d->p, (enum Mcp20241105Err)err);
+    d->p = p;
+    return neg ? ~u + 1 : u;
 }
 
 [[maybe_unused]] static int64_t schemac__mcp20241105_i64(
     struct Schemac__Dec *d
 ) {
-    schemac__ws(d);
-    bool neg = d->p < d->end && *d->p == '-';
-    d->p += neg;
-    uint64_t u = schemac__mcp20241105_digits(d);
-
-    // The magnitude of INT64_MIN only fits in an unsigned 64-bit integer.
-    uint64_t limit = (uint64_t)INT64_MAX + neg;
-    if (SCHEMAC_VALIDATE && u > limit) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_RANGE);
-    if (u > limit) u = limit;
-    return neg ? (int64_t)(~u + 1) : (int64_t)u;
+    return (int64_t)schemac__mcp20241105_integer(d, (uint64_t)INT64_MAX + 1, INT64_MAX);
 }
 
 // Exact powers of ten for single-rounding conversion.

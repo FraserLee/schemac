@@ -33,6 +33,8 @@ struct Named {
     const char *_0;
     double _1;
     bool _2;
+
+    uint8_t n; // leading positions present
 };
 
 // Each prefixItems entry maps to a struct field.
@@ -743,31 +745,53 @@ static inline void schemac__tuple_number_head(struct Schemac__Dec *d) {
         SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_SYNTAX);
 }
 
-// Overflow saturates at UINT64_MAX unless validation rejects it.
-static uint64_t schemac__tuple_digits(struct Schemac__Dec *d) {
-    schemac__tuple_number_head(d);
-    uint64_t u    = 0;
-    bool     over = false;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-        uint64_t digit = (uint64_t)(*d->p++ - '0');
-        over |= u > (UINT64_MAX - digit) / 10;
-        u     = over ? UINT64_MAX : u * 10 + digit;
+// The magnitude of the integer a number's text stands for, or an error code.
+static int schemac__tuple_whole(const char *p, const char *end, uint64_t *mag) {
+    const char *dot = p, *e;
+    while (dot < end && *dot >= '0' && *dot <= '9') dot++;
+    for (e = dot; e < end && *e != 'e' && *e != 'E';) e++;
+    int64_t exp = 0;
+    for (const char *q = e; q < end; q++)
+        if (*q >= '0' && *q <= '9' && exp < INT64_C(1) << 40) exp = exp * 10 + (*q - '0');
+    int64_t places = dot - p + (end - e > 1 && e[1] == '-' ? -exp : exp);
+    bool    over   = false;
+    *mag = 0;
+    for (int zeros = 64; p < e || (places > 0 && zeros--); places--) {
+        p += p == dot && p < e;
+        uint64_t digit = p < e ? (uint64_t)(*p++ - '0') : 0;
+        if (places <= 0 && digit) return TUPLE_ERR_TYPE;
+        if (places <= 0) continue;
+        over |= *mag > (UINT64_MAX - digit) / 10;
+        *mag  = over ? UINT64_MAX : *mag * 10 + digit;
     }
-    if (SCHEMAC_VALIDATE && over) SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_RANGE);
-    return u;
+    return over ? TUPLE_ERR_RANGE : 0;
 }
 
-[[maybe_unused]] static int64_t schemac__tuple_i64(struct Schemac__Dec *d) {
+// Read an integer from -below to above. Others saturate unless validation rejects them.
+static uint64_t schemac__tuple_integer(
+    struct Schemac__Dec *d, uint64_t below, uint64_t above
+) {
     schemac__ws(d);
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
-    uint64_t u = schemac__tuple_digits(d);
+    schemac__tuple_number_head(d);
+    char    *p   = d->p;
+    uint64_t u   = 0;
+    int      err = 0;
+    for (; p < d->end && *p >= '0' && *p <= '9'; p++) u = u * 10 + (uint64_t)(*p - '0');
+    if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
+        p   = schemac__tuple_num_end(d->p, d->end);
+        err = schemac__tuple_whole(d->p, p, &u);
+    }
+    uint64_t limit = neg ? below : above;
+    if (u > limit && err != TUPLE_ERR_TYPE) err = TUPLE_ERR_RANGE, u = limit;
+    if (SCHEMAC_VALIDATE && err) SCHEMAC__TUPLE_FAIL(d->p, (enum Err)err);
+    d->p = p;
+    return neg ? ~u + 1 : u;
+}
 
-    // The magnitude of INT64_MIN only fits in an unsigned 64-bit integer.
-    uint64_t limit = (uint64_t)INT64_MAX + neg;
-    if (SCHEMAC_VALIDATE && u > limit) SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_RANGE);
-    if (u > limit) u = limit;
-    return neg ? (int64_t)(~u + 1) : (int64_t)u;
+[[maybe_unused]] static int64_t schemac__tuple_i64(struct Schemac__Dec *d) {
+    return (int64_t)schemac__tuple_integer(d, (uint64_t)INT64_MAX + 1, INT64_MAX);
 }
 
 // Exact powers of ten for single-rounding conversion.
@@ -968,11 +992,11 @@ void schemac_tuple_enc_fail_hook(const char *what, enum Err err) {
 static void schemac__tuple_dec_Range(
     struct Schemac__Dec *d, struct Range *out
 ) {
-#if SCHEMAC_VALIDATE
-    uint32_t n = schemac__tuple_count(d);
-    if (n < 2) SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_MISSING);
-    if (n > 2) SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_RANGE);
-#endif
+    uint32_t n = SCHEMAC_VALIDATE ? schemac__tuple_count(d) : 0;
+    if (SCHEMAC_VALIDATE && n < 2)
+        SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_MISSING);
+    if (SCHEMAC_VALIDATE && n > 2)
+        SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_RANGE);
     schemac__ws(d);
     schemac__tuple_byte(d, '[');
     out->_0 = schemac__tuple_i64(d);
@@ -986,20 +1010,26 @@ static void schemac__tuple_dec_Range(
 static void schemac__tuple_dec_Named(
     struct Schemac__Dec *d, struct Named *out
 ) {
-#if SCHEMAC_VALIDATE
+    memset(out, 0, sizeof *out);
     uint32_t n = schemac__tuple_count(d);
-    if (n < 3) SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_MISSING);
-#endif
+    out->n = n < 3 ? n : 3;
     schemac__ws(d);
     schemac__tuple_byte(d, '[');
-    out->_0 = schemac__tuple_str(d).p;
     schemac__ws(d);
-    schemac__tuple_byte(d, ',');
-    out->_1 = schemac__tuple_f64(d);
-    schemac__ws(d);
-    schemac__tuple_byte(d, ',');
-    out->_2 = schemac__tuple_bool(d);
-    schemac__ws(d);
+    if (n > 0) {
+        out->_0 = schemac__tuple_str(d).p;
+        schemac__ws(d);
+    }
+    if (n > 1) {
+        schemac__tuple_byte(d, ',');
+        out->_1 = schemac__tuple_f64(d);
+        schemac__ws(d);
+    }
+    if (n > 2) {
+        schemac__tuple_byte(d, ',');
+        out->_2 = schemac__tuple_bool(d);
+        schemac__ws(d);
+    }
     while (d->p < d->end && *d->p == ',') {
         d->p++;
         schemac__tuple_skip(d);
@@ -1062,13 +1092,21 @@ static void schemac__tuple_enc_Range(
 static void schemac__tuple_enc_Named(
     struct Schemac__Enc *e, const struct Named *v
 ) {
+    if (v->n > 3)
+        SCHEMAC__TUPLE_ENC_FAIL("Named", TUPLE_ERR_RANGE);
     schemac__enc_open(e, '[');
-    schemac__enc_next(e, 1);
-    schemac__enc_cstr(e, v->_0);
-    schemac__enc_next(e, 0);
-    schemac__tuple_enc_f64(e, v->_1);
-    schemac__enc_next(e, 0);
-    schemac__put(e, v->_2 ? "true" : "false", v->_2 ? 4 : 5);
+    if (v->n > 0) {
+        schemac__enc_next(e, 1);
+        schemac__enc_cstr(e, v->_0);
+    }
+    if (v->n > 1) {
+        schemac__enc_next(e, 0);
+        schemac__tuple_enc_f64(e, v->_1);
+    }
+    if (v->n > 2) {
+        schemac__enc_next(e, 0);
+        schemac__put(e, v->_2 ? "true" : "false", v->_2 ? 4 : 5);
+    }
     schemac__enc_close(e, ']');
 }
 
