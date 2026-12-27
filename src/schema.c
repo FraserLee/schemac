@@ -664,14 +664,20 @@ static void store_inline(L *l, const Stored *s)
     Sb                     m    = diag_msg();
 
     const char *max, *min;
-    int64_t     hi, lo;
+    int64_t     hi, lo, slack = 0;
     switch (t->kind) {
     case T_STR:
     case T_BYTES:
         max = "maxLength", hi = t->str.has_max_len ? t->str.max_len : -1;
         min = "minLength", lo = t->str.min_len;
-        if (t->kind == T_BYTES) { // four base64 characters, two perhaps padding
-            if (hi >= 0) hi = hi / 4 * 3;
+        if (t->kind == T_BYTES) {
+            // maxLength counts padding, so a size need only hold what the longest
+            // padded text must, not all that unpadded text can.
+            int64_t padded = hi / 4 * 3 - 2;
+            if (hi >= 0) {
+                hi    = hi / 4 * 3 + hi % 4 * 3 / 4;
+                slack = hi - padded;
+            }
             lo = lo / 4 * 3 - 2;
         }
         break;
@@ -692,16 +698,17 @@ static void store_inline(L *l, const Stored *s)
     int64_t cap = told ? o->schemac_inline_size : hi;
     if (cap < 1) {
         sb_fmt(&m, "needs a %s above %d, or schemac-inline-size, to size it", max,
-               t->kind == T_BYTES ? 3 : 0);
+               t->kind == T_BYTES ? 1 : 0);
         keyword_die(s->node, key, &m, (Str){0});
     }
     if (cap > UINT32_MAX) {
         sb_fmt(&m, "%l is more than a 32-bit count holds", cap);
         keyword_die(s->node, key, &m, (Str){0});
     }
-    if (hi > cap || lo > cap) {
-        sb_fmt(&m, "%l is less than the %l that %s %s", cap, hi > cap ? hi : lo,
-               hi > cap ? max : min, hi > cap ? "allows" : "needs");
+    bool over = hi - slack > cap;
+    if (over || lo > cap) {
+        sb_fmt(&m, "%l is less than the %l that %s %s", cap, over ? hi - slack : lo,
+               over ? max : min, over && !slack ? "allows" : "needs");
         keyword_die(s->node, key, &m, (Str){0});
     }
     t->cap   = cap;

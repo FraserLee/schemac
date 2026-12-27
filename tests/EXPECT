@@ -34,6 +34,8 @@ refuse      inline-on-integer                 schemac-inline-size: only a string
 refuse      inline-on-struct                  schemac-inline: only a string, an array or a map
 refuse      inline-size-under-max             8 is less than the 9 that maxItems allows
 refuse      inline-size-under-min             8 is less than the 9 that minLength needs
+refuse      inline-size-under-base64          30 is less than the 31 that maxLength needs
+clean       inline-size-least-base64
 refuse      inline-size-zero                  schemac-inline-size: must be at least 1
 refuse      inline-false-with-size            schemac-inline: false, though
 refuse      inline-in-allof                   schemac-inline: an allOf branch sets no layout

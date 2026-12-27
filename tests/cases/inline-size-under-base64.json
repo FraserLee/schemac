@@ -1,0 +1,1 @@
+{"$id":"o","type":"object","properties":{"a":{"type":"string","format":"byte","maxLength":44,"schemac-inline-size":30}}}

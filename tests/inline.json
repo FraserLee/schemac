@@ -66,6 +66,14 @@
                     "type": "string", "format": "byte",
                     "maxLength": 8, "schemac-inline": true
                 },
+                "sha256": {
+                    "type": "string", "format": "byte",
+                    "maxLength": 44, "schemac-inline-size": 32
+                },
+                "unpadded": {
+                    "type": "string", "format": "byte",
+                    "maxLength": 10, "schemac-inline": true
+                },
                 "stats": {
                     "type": "object", "maxProperties": 2,
                     "additionalProperties": {"type": "integer"},

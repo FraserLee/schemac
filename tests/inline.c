@@ -85,6 +85,8 @@ static_assert(sizeof((struct InEntity){}.nick) == 41);
 static_assert(sizeof((struct InEntity){}.initials) == 4);
 static_assert(sizeof((struct InEntity){}.note) == 5);
 static_assert(sizeof((struct InEntity){}.digest.v) == 6);
+static_assert(sizeof((struct InEntity){}.sha256.v) == 32);
+static_assert(sizeof((struct InEntity){}.unpadded.v) == 7);
 static_assert(IS(title, const char *) && IS(heapTag, const char *));
 static_assert(IS(position, float[3]) && IS(basis, int64_t[2][3]));
 static_assert(IS(velocity, struct InVec3) && IS(allIds, struct InIds));
@@ -149,6 +151,20 @@ static void test_capacity_is_bytes(void)
     in_decode_entity(buf, len, &perm, &scratch, &v);
     CHECK(strcmp(v.initials, "\xc3\xa9" "a") == 0);
     DECODE_REJECTS(entity, ENTITY(",\"initials\":\"\\u00e9\\u00e9\""), IN_ERR_RANGE);
+}
+
+// Forty-four characters are 32 bytes with one '=', or up to 33 without.
+static void test_base64(void)
+{
+#define A40 "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    LOAD(ENTITY(",\"sha256\":\"" A40 "AAE=\",\"unpadded\":\"AAECAwQFBg\""));
+    struct InEntity v;
+    in_decode_entity(buf, len, &perm, &scratch, &v);
+    CHECK(v.sha256.n == 32 && v.sha256.v[31] == 1);
+    CHECK(v.unpadded.n == 7 && memcmp(v.unpadded.v, "\0\1\2\3\4\5\6", 7) == 0);
+    ENCODES(entity, &v, ENTITY(",\"sha256\":\"" A40 "AAE=\","
+                               "\"unpadded\":\"AAECAwQFBg==\""));
+    DECODE_REJECTS(entity, ENTITY(",\"sha256\":\"" A40 "AAAA\""), IN_ERR_RANGE);
 }
 
 static void test_overflow(void)
@@ -430,6 +446,7 @@ int main(void)
     test_round_trip();
     test_absent();
     test_capacity_is_bytes();
+    test_base64();
     test_overflow();
     test_exact();
     test_encode_overflow();
