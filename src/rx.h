@@ -11,14 +11,19 @@
 // too large to match even by simulation.
 const char *rx_check (Arena *a, Str pat);
 
+// The tables of Unicode properties written so far, which later patterns use again.
+// A header's list starts out NULL, and all of its patterns are given it.
+typedef struct RxTable RxTable;
+
 // Emit a matcher for `pat`, which must have passed rx_check:
 //     [[maybe_unused]] static bool <fn_name>(const char *p, uint32_t n);
 // answering whether the pattern matches anywhere in the n bytes at p, in one pass
-// over them and constant stack. Helpers share the name as a prefix. The code
-// needs <stdint.h>, <stddef.h> and <string.h> and nothing else. A pattern whose
-// automaton is too large to emit is simulated instead: slower by a factor of the
-// pattern's size, and with up to 32 KiB of stack.
-void rx_emit (Arena *a, Sb *b, Str fn_name, Str pat);
+// over them and constant stack. Helpers share the name as a prefix, a
+// table that of the first pattern to need it. The code needs <stdint.h>, <stddef.h>
+// and <string.h> and nothing else. A pattern whose automaton is too large to emit is
+// simulated instead: slower by a factor of the pattern's size, and with up to 32 KiB
+// of stack.
+void rx_emit (Arena *a, Sb *b, RxTable **tabs, Str fn_name, Str pat);
 
 // Whether `pat`, which must have passed rx_check, matches anywhere in `text`: the
 // answer the matcher rx_emit writes would give, decided while generating.

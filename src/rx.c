@@ -10,7 +10,9 @@
 // counts as one code point here where ECMA-262 without the `u` flag would see two
 // surrogate code units, which shows only in `.` counting and in class bounds above
 // U+FFFF. `.` excludes the four line terminators, and `^` and `$` are the ends of
-// the subject: JSON Schema patterns carry no flags.
+// the subject: JSON Schema patterns carry no flags. `\p{...}` and `\u{...}`, which
+// ECMA-262 reads only under the `u` flag, are read here too: a property is a class
+// like any other, but for its hundreds of ranges, which become a table.
 //
 // `pattern` asks only whether a match exists; with no captures and no
 // backreferences nothing can observe where it lands, so the strings a pattern
@@ -18,6 +20,7 @@
 // backtracking would. A lazy quantifier accepts the same strings as its greedy
 // twin, so `?` is parsed and otherwise ignored.
 #include "rx.h"
+#include "ucd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +36,7 @@ enum { N_LIT = 1, N_CLASS, N_BOL, N_EOL, N_WORD, N_CAT, N_ALT, N_REP };
 struct Node {
     uint8_t   kind;
     bool      neg;      // N_CLASS: the complement of its ranges. N_WORD: \B.
+    bool      prop;     // the root: some class names a Unicode property
     Str       lit;      // N_LIT: UTF-8 text, matched whole
     Range    *ranges;   // N_CLASS: ascending and disjoint
     int32_t   nranges;
@@ -57,6 +61,7 @@ typedef struct {
     const char *p, *end;
     const char *err;
     int32_t     depth;
+    bool        prop; // a Unicode property was named
 } P;
 
 static bool bad(P *ps, const char *why)
@@ -133,8 +138,7 @@ static Str utf8_enc(Arena *a, uint32_t c)
 
 // --- character classes -------------------------------------------------------
 
-// ECMA-262 WhiteSpace and LineTerminator. The remaining space characters live in
-// Unicode categories this compiler will not approximate.
+// \s is ECMA-262's WhiteSpace and LineTerminator.
 static const Range CLS_D[] = {{'0', '9'}};
 static const Range CLS_W[] = {{'0', '9'}, {'A', 'Z'}, {'_', '_'}, {'a', 'z'}};
 static const Range CLS_S[] = {
@@ -155,23 +159,31 @@ static const Range *cls_escape(char c, int32_t *n)
     return NULL;
 }
 
-typedef struct { Range *v; int32_t n, cap; } Set;
+typedef struct { Arena *a; Range *v; int32_t n, cap; } Set;
+
+static Set set_new(Arena *a, int32_t cap) { return (Set){a, New(a, Range, cap), 0, cap}; }
 
 static void set_add(Set *s, uint32_t lo, uint32_t hi)
 {
-    if (s->n == s->cap) die("rx: character class overflowed its bound");
+    if (s->n == s->cap) {
+        Range *v = New(s->a, Range, 2 * s->cap);
+        memcpy(v, s->v, (size_t)s->n * sizeof *v);
+        s->v    = v;
+        s->cap *= 2;
+    }
     s->v[s->n++] = (Range){lo, hi};
+}
+
+static int cmp_lo(const void *x, const void *y)
+{
+    uint32_t a = ((const Range *)x)->lo, b = ((const Range *)y)->lo;
+    return (a > b) - (a < b);
 }
 
 // Ascending and disjoint, so a class emits as a short chain of comparisons.
 static void set_norm(Set *s)
 {
-    for (int32_t i = 1; i < s->n; i++) {
-        Range r = s->v[i];
-        int32_t j = i;
-        for (; j > 0 && s->v[j - 1].lo > r.lo; j--) s->v[j] = s->v[j - 1];
-        s->v[j] = r;
-    }
+    qsort(s->v, (size_t)s->n, sizeof *s->v, cmp_lo);
     int32_t w = 0;
     for (int32_t i = 0; i < s->n; i++) {
         if (w && s->v[i].lo <= s->v[w - 1].hi + 1) {
@@ -190,6 +202,85 @@ static void set_add_complement(Set *s, const Range *r, int32_t n)
         at = r[i].hi + 1;
     }
     if (at <= 0x10FFFF) set_add(s, at, 0x10FFFF);
+}
+
+// --- Unicode properties ------------------------------------------------------
+
+static const UcdProp *prop_find(const UcdProp *v, size_t n, Str name)
+{
+    for (size_t i = 0; i < n; i++)
+        for (const char *w = v[i].names;;) {
+            size_t len = strcspn(w, " ");
+            if (len == (size_t)name.n && !memcmp(w, name.p, len)) return &v[i];
+            if (!w[len]) break;
+            w += len + 1;
+        }
+    return NULL;
+}
+#define FIND(v, name) prop_find(v, sizeof v / sizeof *v, name)
+
+// The properties of strings, which ECMA-262 allows only under the `v` flag.
+static const UcdProp string_props[] = {
+    {"Basic_Emoji Emoji_Keycap_Sequence RGI_Emoji RGI_Emoji_Flag_Sequence "
+     "RGI_Emoji_Modifier_Sequence RGI_Emoji_Tag_Sequence RGI_Emoji_ZWJ_Sequence", 0, 0},
+};
+
+static bool bad_prop(P *ps, Str name, const char *why)
+{
+    Sb b = sb_new(ps->a);
+    sb_fmt(&b, "\"%Q\" %s", name, why);
+    return bad(ps, sb_done(&b, ps->a).p);
+}
+
+// Where in ucd_runs the code points of `name`, or of `name=value`, begin. Names
+// match exactly, as ECMA-262 has it.
+static bool prop_runs(P *ps, Str name, uint32_t *at)
+{
+    const UcdProp *p;
+    const char    *eq = memchr(name.p, '=', (size_t)name.n);
+    if (!eq) {
+        if ((p = FIND(ucd_gc, name)) || (p = FIND(ucd_bin, name))) { *at = p->at; return true; }
+        if (FIND(string_props, name))
+            return bad_prop(ps, name, "is a property of strings, which needs the v flag");
+        if (FIND(ucd_sc, name))
+            return bad_prop(ps, name, "is a script, which is written \\p{Script=...}");
+        return bad_prop(ps, name, "is not a Unicode property that patterns can use");
+    }
+
+    Str  value = str_cut(name, eq + 1 - name.p);
+    name.n     = eq - name.p;
+    bool ext   = str_eq(name, S("scx")) || str_eq(name, S("Script_Extensions"));
+    if (str_eq(name, S("gc")) || str_eq(name, S("General_Category"))) {
+        if (!(p = FIND(ucd_gc, value)))
+            return bad_prop(ps, value, "is not a general category in Unicode " UCD_VERSION);
+    } else if (ext || str_eq(name, S("sc")) || str_eq(name, S("Script"))) {
+        if (!(p = FIND(ucd_sc, value)))
+            return bad_prop(ps, value, "is not a script in Unicode " UCD_VERSION);
+    } else return bad_prop(ps, name, "is not a Unicode property that takes a value");
+    *at = ext ? p->ext : p->at;
+    return true;
+}
+
+// The braces after a \p, or after a \P when neg: adds the code points they name.
+static bool parse_prop(P *ps, bool neg, Set *s)
+{
+    char *beg = (char *)ps->p + 1;
+    char *end = peek(ps) == '{' ? memchr(beg, '}', (size_t)(ps->end - beg)) : NULL;
+    if (!end) return bad(ps, "\\p needs a property in braces, as in \\p{L}");
+    ps->p    = end + 1;
+    ps->prop = true;
+
+    uint32_t at;
+    if (!prop_runs(ps, (Str){beg, end - beg}, &at)) return false;
+    const uint8_t *r  = &ucd_runs[at];
+    bool           in = neg;
+    for (uint32_t c = 0; c < 0x110000; in = !in) {
+        uint32_t n = 0, shift = 0;
+        do { n |= (*r & 0x7Fu) << shift; shift += 7; } while (*r++ & 0x80);
+        if (in && n) set_add(s, c, c + n - 1);
+        c += n;
+    }
+    return true;
 }
 
 // --- escapes -----------------------------------------------------------------
@@ -268,8 +359,7 @@ static bool esc_cp(P *ps, uint32_t *cp)
             return bad(ps, "a lone surrogate escape cannot be matched");
         return true;
     }
-    case 'p': case 'P': return bad(ps, "unicode property escapes are not supported");
-    case 'k':           return bad(ps, "named backreferences are not supported");
+    case 'k': return bad(ps, "named backreferences are not supported");
     }
     if (c >= '1' && c <= '9') return bad(ps, "backreferences are not supported");
     if (is_alnum(c) || (unsigned char)c >= 0x80) {
@@ -294,17 +384,17 @@ static int class_item(P *ps, Set *s, uint32_t *cp)
         else for (int32_t i = 0; i < n; i++) set_add(s, r[i].lo, r[i].hi);
         return 2;
     }
+    if (eat(ps, 'p') || eat(ps, 'P')) return parse_prop(ps, c == 'P', s) ? 2 : 0;
     if (eat(ps, 'b')) { *cp = 0x08; return 1; } // backspace, in a class
     return esc_cp(ps, cp);
 }
 
 static Node *parse_class(P *ps) // past the '['
 {
-    Node   *x   = node(ps, N_CLASS);
-    x->neg      = eat(ps, '^');
-    int32_t cap = (int32_t)(ps->end - ps->p) * 12 + 16; // \S adds 11 ranges
-    Set     s   = {New(ps->a, Range, cap), 0, cap};
-    bool    closed = false;
+    Node *x = node(ps, N_CLASS);
+    x->neg  = eat(ps, '^');
+    Set   s = set_new(ps->a, 16);
+    bool  closed = false;
 
     while (more(ps)) {
         if (eat(ps, ']')) { closed = true; break; }
@@ -331,6 +421,12 @@ static Node *parse_class(P *ps) // past the '['
     if (!closed) return fail(ps, "unterminated character class");
 
     set_norm(&s);
+    if (x->neg && ps->prop) { // once here, not for every copy a repetition makes
+        Set rest = set_new(ps->a, s.n + 1);
+        set_add_complement(&rest, s.v, s.n);
+        s      = rest;
+        x->neg = false;
+    }
     x->ranges  = s.v;
     x->nranges = s.n;
     return x;
@@ -424,6 +520,11 @@ static Node *parse_atom(P *ps)
             x->neg  = c == 'B';
             return x;
         }
+        if (c == 'p' || c == 'P') {
+            ps->p += 2;
+            Set s  = set_new(ps->a, 16);
+            return parse_prop(ps, c == 'P', &s) ? class_node(ps, s.v, s.n, false) : NULL;
+        }
         break;
     }
     }
@@ -512,9 +613,10 @@ static Node *parse_alt(P *ps)
 
 static Node *rx_parse(Arena *a, Str pat, const char **err)
 {
-    P     ps = {a, pat.p, pat.p + pat.n, NULL, 0};
+    P     ps = {.a = a, .p = pat.p, .end = pat.p + pat.n};
     Node *x  = parse_alt(&ps);
     if (x && ps.p != ps.end) x = fail(&ps, "unbalanced ) in the pattern");
+    if (x) x->prop = ps.prop;
     *err = ps.err;
     return x;
 }
@@ -607,7 +709,7 @@ static const Range *class_ranges(Arena *a, const Node *x, int32_t *n)
 {
     *n = x->nranges;
     if (!x->neg) return x->ranges;
-    Set s = {New(a, Range, x->nranges + 1), 0, x->nranges + 1};
+    Set s = set_new(a, x->nranges + 1);
     set_add_complement(&s, x->ranges, x->nranges);
     *n = s.n;
     return s.v;
@@ -1089,8 +1191,9 @@ static bool in_ranges(const Range *r, int32_t n, uint32_t c)
 // states that differ only in which of them comes next, as x{n} makes, are one
 // counted loop. The subject is read once, front to back, whatever the shape.
 enum {
-    LOOP_MIN = 4,  // states that a counted loop is worth
-    LOOP_LIT = 16, // ... when they spell a literal, which memcmp would also take
+    LOOP_MIN  = 4,  // states that a counted loop is worth
+    LOOP_LIT  = 16, // ... when they spell a literal, which memcmp would also take
+    CHAIN_MAX = 8,  // a property's ranges past ASCII that are compared, not tabulated
 };
 
 enum { B_PLAIN, B_SCAN, B_LIT, B_LOOP };
@@ -1113,29 +1216,37 @@ typedef struct {
     int32_t   *len, *step; // B_LOOP: its states, and the arm from one to the next
     Str       *lit;
     int32_t   *order, nord, *name;
-    Sb         body;
+    int32_t   *part;    // the arm each class takes, in the last state given arms
+    bool       prop;    // tables may be emitted, into sets
+    RxTable  **tabs;
+    int32_t    nset;
+    Sb         body, sets;
     bool       use_c, use_cp, use_cnt, use_q;
 } Em;
 
-static int cmp_lo(const void *x, const void *y)
-{
-    uint32_t a = ((const Range *)x)->lo, b = ((const Range *)y)->lo;
-    return (a > b) - (a < b);
-}
-
 static void make_arms(Em *e, int32_t s)
 {
-    const Dfa     *d  = e->d;
-    const int32_t *ns = &d->next[(ptrdiff_t)s * d->ncls];
-    Arm           *a  = New(e->a, Arm, d->ncls);
-    int32_t        na = 0;
+    const Dfa     *d    = e->d;
+    const int32_t *ns   = &d->next[(ptrdiff_t)s * d->ncls];
+    Arm           *a    = New(e->a, Arm, d->ncls);
+    int32_t        na   = 0;
+    bool           same = s > MATCH + 1; // as the state before divides the classes
     for (int32_t k = 0; k < d->ncls; k++) {
         int32_t i = 0;
         while (i < na && a[i].to != ns[k]) i++;
         if (i == na) a[na++].to = ns[k];
         a[i].n += e->ncr[k];
+        same &= e->part[k] == i;
+        e->part[k] = i;
     }
+    e->arm[s]  = a;
+    e->narm[s] = na;
     for (int32_t i = 0; i < na; i++) {
+        if (same) { // a repetition's states share their ranges, which may be many
+            a[i].r = e->arm[s - 1][i].r;
+            a[i].n = e->arm[s - 1][i].n;
+            continue;
+        }
         Range  *r = New(e->a, Range, a[i].n);
         int32_t m = 0;
         for (int32_t k = 0; k < d->ncls; k++)
@@ -1149,8 +1260,6 @@ static void make_arms(Em *e, int32_t s)
         a[i].r = r;
         a[i].n = w;
     }
-    e->arm[s]  = a;
-    e->narm[s] = na;
 }
 
 static bool absorbable(const Em *e, int32_t t)
@@ -1317,6 +1426,114 @@ static void gen_range_test(Sb *b, const Range *r, int32_t n, uint32_t top)
     }
 }
 
+static const char NOTICE[] =
+    "// The sets below come from the Unicode Character Database, version " UCD_VERSION ",\n"
+    "// copyright Unicode, Inc.: https://www.unicode.org/license.txt\n";
+
+struct RxTable {
+    RxTable *next;
+    Set      set;
+    Str      name;
+};
+
+static void gen_nums(Sb *b, const char *fmt, const uint64_t *v, int32_t n)
+{
+    char t[32];
+    for (int32_t i = 0, col = 99; i < n; i++) {
+        if (col > 80) { sb_cstr(b, "\n   "); col = 3; }
+        col += snprintf(t, sizeof t, fmt, (unsigned long long)v[i]);
+        sb_cstr(b, t);
+    }
+    sb_cstr(b, "\n};\n");
+}
+
+// The name of a function testing membership of s, which is emitted if no pattern
+// before has. It reads a bitmap in three steps: a block of 1024 values, a word of
+// 64 in it, and a bit. Blocks alike are stored once, as are words.
+static Str table_for(Em *e, Set s)
+{
+    RxTable **at = e->tabs;
+    for (; *at; at = &(*at)->next)
+        if ((*at)->set.n == s.n && !memcmp((*at)->set.v, s.v, (size_t)s.n * sizeof *s.v))
+            return (*at)->name;
+
+    int32_t   nblk = (int32_t)(s.v[s.n - 1].hi / 1024) + 1, nword = 0, nix = nblk;
+    uint64_t *bits = New(e->a, uint64_t, nblk * 16), *word = New(e->a, uint64_t, nblk * 16);
+    uint64_t *ix   = New(e->a, uint64_t, nblk * 17); // where each block begins, then blocks
+    for (int32_t i = 0; i < s.n; i++)
+        for (uint32_t c = s.v[i].lo; c <= s.v[i].hi; c++) bits[c / 64] |= 1ull << (c % 64);
+    for (int32_t i = 0; i < nblk; i++) {
+        uint64_t *blk = &ix[nix];
+        for (int32_t j = 0; j < 16; j++) {
+            int32_t w = 0;
+            while (w < nword && word[w] != bits[i * 16 + j]) w++;
+            if (w == nword) word[nword++] = bits[i * 16 + j];
+            blk[j] = (uint64_t)w;
+        }
+        int32_t k = nblk;
+        while (memcmp(&ix[k], blk, 16 * sizeof *ix)) k += 16;
+        if (k == nix) nix += 16;
+        ix[i] = (uint64_t)k;
+    }
+
+    Sb nb = sb_new(e->a);
+    sb_fmt(&nb, "%S__set%d", e->fn, e->nset++);
+    RxTable *t = *at = New(e->a, RxTable, 1);
+    t->set  = s;
+    t->name = sb_done(&nb, e->a);
+    if (at == e->tabs) sb_cstr(&e->sets, NOTICE);
+    sb_fmt(&e->sets, "static const uint64_t %S__word[] = {", t->name);
+    gen_nums(&e->sets, " 0x%llX,", word, nword);
+    sb_fmt(&e->sets, "static const uint16_t %S__at[] = {", t->name);
+    gen_nums(&e->sets, " %llu,", ix, nix);
+    sb_fmt(&e->sets,
+           "static bool %S(uint32_t c)\n"
+           "{\n"
+           "    return c < %du &&\n"
+           "           (%S__word[%S__at[%S__at[c / 1024] + c / 64 %% 16]] >> (c %% 64) & 1u);\n"
+           "}\n\n", t->name, nblk * 1024, t->name, t->name, t->name);
+    return t->name;
+}
+
+// Whether c is among the ranges. Where they are too many to compare with, ASCII is
+// still compared: it is common, and classes that differ only in ASCII then share a
+// table. So does a set with its complement, for the table holds the one without
+// U+10FFFF, and values past the code points are answered apart when they differ.
+static void gen_test(Em *e, const Range *r, int32_t n)
+{
+    int32_t ascii = 0;
+    while (ascii < n && r[ascii].lo < 0x80) ascii++;
+    bool astride = ascii && r[ascii - 1].hi >= 0x80;
+    if (!e->prop || e->bytes || n - ascii + astride <= CHAIN_MAX) {
+        gen_range_test(&e->body, r, n, e->top);
+        return;
+    }
+    bool     not = in_ranges(r, n, 0x10FFFF), bad = in_ranges(r, n, U_BAD);
+    bool     cont = in_ranges(r, n, U_CONT);
+    Set      s    = set_new(e->a, n + 1);
+    uint32_t from = 0x80;
+    for (int32_t i = ascii - astride; i < n && r[i].lo < U_BAD; i++) {
+        uint32_t lo = r[i].lo > 0x80 ? r[i].lo : 0x80;
+        if (!not) set_add(&s, lo, r[i].hi < U_BAD ? r[i].hi : U_BAD - 1);
+        else if (lo > from) set_add(&s, from, lo - 1);
+        from = r[i].hi + 1;
+    }
+    Str set = table_for(e, s);
+    if (ascii) {
+        Range *low = New(e->a, Range, ascii);
+        memcpy(low, r, (size_t)ascii * sizeof *r);
+        if (astride) low[ascii - 1].hi = 0x7F;
+        sb_cstr(&e->body, "c < 0x80u ? ");
+        gen_range_test(&e->body, low, ascii, 0x7F);
+        sb_cstr(&e->body, " : ");
+    } else if (not) sb_cstr(&e->body, "c < 0x80u ? false : "); // the table holds no ASCII
+    if (bad != not || cont != not) sb_cstr(&e->body, "c < 0x110000u ? ");
+    sb_fmt(&e->body, "%s%S(c)", not ? "!" : "", set);
+    if (bad != not || cont != not)
+        sb_cstr(&e->body, bad == cont ? bad ? " : true" : " : false"
+                          : bad ? " : c == 0x110000u" : " : c == 0x110001u");
+}
+
 // The statement that leaves for state t, where `next` is reached by continuing.
 static void gen_act(Em *e, int32_t t, int32_t next, bool loop)
 {
@@ -1378,7 +1595,7 @@ static void gen_branch(Em *e, int32_t s, int32_t next, bool loop, const char *in
                 gen_cp(&e->body, t->r[0].lo);
             } else {
                 if (flip) sb_cstr(&e->body, "!(");
-                gen_range_test(&e->body, t->r, t->n, e->top);
+                gen_test(e, t->r, t->n);
                 if (flip) sb_ch(&e->body, ')');
             }
             sb_cstr(&e->body, ") ");
@@ -1491,6 +1708,7 @@ static Em plan(Arena *a, const Dfa *d)
         }
     }
 
+    e.part     = New(a, int32_t, K);
     e.arm      = New(a, Arm *, S);
     e.narm     = New(a, int32_t, S);
     e.indeg    = New(a, int32_t, S);
@@ -1536,11 +1754,14 @@ static Em plan(Arena *a, const Dfa *d)
     return e;
 }
 
-static void gen_dfa(Arena *a, Sb *out, Str fn, const Dfa *d)
+static void gen_dfa(Arena *a, Sb *out, RxTable **tabs, Str fn, const Dfa *d, bool prop)
 {
     Em e   = plan(a, d);
     e.fn   = fn;
+    e.prop = prop;
+    e.tabs = tabs;
     e.body = sb_new(a);
+    e.sets = sb_new(a);
     int32_t *at = New(a, int32_t, e.nord + 1);
     for (int32_t i = 0; i < e.nord; i++) {
         at[i] = (int32_t)e.body.len;
@@ -1550,6 +1771,7 @@ static void gen_dfa(Arena *a, Sb *out, Str fn, const Dfa *d)
     Str body = sb_done(&e.body, a);
 
     if (e.use_cp) gen_unit(out, fn);
+    sb_str(out, sb_done(&e.sets, a));
     sb_fmt(out, "[[maybe_unused]] static bool %S([[maybe_unused]] const char *p,"
                 " [[maybe_unused]] uint32_t n)\n{\n", fn);
     if (d->start <= MATCH) {
@@ -1730,6 +1952,7 @@ static void gen_sim(Arena *a, Sb *out, Str fn, const Node *root)
     int32_t *off      = New(a, int32_t, g.nlab + 1);
     bool     anchored = g.row[0].op == R_WHEN && g.row[0].a == W_BOL; // no thread restarts
     gen_unit(out, fn);
+    if (root->prop) sb_cstr(out, NOTICE);
     sb_fmt(out, "static const uint32_t %S__set[] = {", fn);
     for (int32_t l = 0; l < g.nlab; l++) {
         off[l + 1] = off[l] + 1 + 2 * g.lab[l].n;
@@ -1748,6 +1971,29 @@ static void gen_sim(Arena *a, Sb *out, Str fn, const Node *root)
         sb_fmt(out, "    {%d, %d, %d},\n", x.op, x.op == R_CHAR ? off[x.a] : x.a, x.b);
     }
     sb_cstr(out, "};\n");
+
+    // Whether c is in a label's ranges: by bisection where a property makes them many.
+    const char *live = anchored ? " live = true;" : "";
+    Sb          find = sb_new(a);
+    sb_fmt(&find,
+        "                        for (uint32_t j = (uint32_t)x[1] + 1u, e = j + 2u * %S__set[x[1]];\n",
+        fn);
+    if (root->prop) sb_fmt(&find,
+        "                             at < n && j < e;) {\n"
+        "                            uint32_t m = j + (e - j) / 4u * 2u;\n"
+        "                            if (c < %S__set[m]) e = m;\n"
+        "                            else if (c > %S__set[m + 1]) j = m + 2u;\n"
+        "                            else {\n"
+        "                                nxt[to / 64] |= 1ull << (to %% 64);%s\n"
+        "                                break;\n"
+        "                            }\n"
+        "                        }\n", fn, fn, live);
+    else sb_fmt(&find,
+        "                             at < n && j < e; j += 2u)\n"
+        "                            if (c >= %S__set[j] && c <= %S__set[j + 1]) {\n"
+        "                                nxt[to / 64] |= 1ull << (to %% 64);%s\n"
+        "                                break;\n"
+        "                            }\n", fn, fn, live);
     sb_fmt(out,
         "[[maybe_unused]] static bool %S([[maybe_unused]] const char *p,"
         " [[maybe_unused]] uint32_t n)\n"
@@ -1776,12 +2022,7 @@ static void gen_sim(Arena *a, Sb *out, Str fn, const Node *root)
         "                } else if (cur[k / 64] >> (k %% 64) & 1u) {\n"
         "                    uint32_t to = k + 1u;\n"
         "                    if (x[0] == 0) {\n"
-        "                        for (uint32_t j = (uint32_t)x[1] + 1u, e = j + 2u * %S__set[x[1]];\n"
-        "                             at < n && j < e; j += 2u)\n"
-        "                            if (c >= %S__set[j] && c <= %S__set[j + 1]) {\n"
-        "                                nxt[to / 64] |= 1ull << (to %% 64);%s\n"
-        "                                break;\n"
-        "                            }\n"
+        "%S"
         "                    } else if (x[0] == 1) {\n"
         "                        if (x[1] >> ctx & 1) cur[to / 64] |= 1ull << (to %% 64);\n"
         "                    } else if (x[0] == 2) {\n"
@@ -1825,7 +2066,7 @@ static void gen_sim(Arena *a, Sb *out, Str fn, const Node *root)
         "    }\n"
         "}\n",
         fn, (int)(g.k + 63) / 64, (int)(g.k + 63) / 64, g.deep + 1, g.deep + 1,
-        anchored ? ", live = false" : "", fn, g.nrow, fn, fn, fn, fn, anchored ? " live = true;" : "",
+        anchored ? ", live = false" : "", fn, g.nrow, fn, sb_done(&find, a),
         fn, anchored ? " || !live" : "");
 }
 
@@ -1851,7 +2092,7 @@ const char *rx_check(Arena *a, Str pat)
     return sb_done(&b, a).p;
 }
 
-void rx_emit(Arena *a, Sb *b, Str fn_name, Str pat)
+void rx_emit(Arena *a, Sb *b, RxTable **tabs, Str fn_name, Str pat)
 {
     Node *root = parse_or_die(a, pat, "rx_emit");
     sb_fmt(b, "// pattern \"%Q\"\n", pat);
@@ -1862,7 +2103,7 @@ void rx_emit(Arena *a, Sb *b, Str fn_name, Str pat)
         return;
     }
     automaton(a, root, &d);
-    gen_dfa(a, b, fn_name, &d);
+    gen_dfa(a, b, tabs, fn_name, &d, root->prop);
 }
 
 // Simulated over comp()'s instructions, the steps of the subset construction one

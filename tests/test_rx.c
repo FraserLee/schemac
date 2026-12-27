@@ -26,7 +26,13 @@ static const char *const accepts[] = {
     "(a|b){1000}", "^[0-9a-f]{4000}$", "(a|b)*a(a|b){12}", "[ab]*a[ab]{9}$",
     // Past the automaton's limits, the simulation.
     "a{100000}", ".*a.{30}", "[ab]*a[ab]{10}$", "(a{1000}){100}",
-    "\\u{41}", "[\\u{1F600}-\\u{1F64F}]", "\\u{000010FFFF}",
+    // Unicode properties, by every kind of name.
+    "\\p{L}", "\\P{Lu}", "\\p{Uppercase_Letter}", "\\p{punct}", "\\p{gc=Nd}",
+    "\\p{General_Category=Decimal_Number}", "\\p{Script=Greek}", "\\p{sc=Grek}",
+    "\\p{Script_Extensions=Deva}", "\\p{scx=Zyyy}", "\\p{sc=Qaac}", "\\p{Any}", "\\p{ASCII}",
+    "\\p{Assigned}", "\\p{Alpha}", "\\p{space}", "\\p{Emoji_Presentation}", "\\p{ExtPict}",
+    "[\\p{L}\\p{N}_-]", "[^\\P{L}\\d]", "[\\p{L}-]", "\\u{41}", "[\\u{1F600}-\\u{1F64F}]",
+    "\\u{000010FFFF}", "^\\p{L}{1,4000}$", "(\\p{Lu}\\p{Ll}){60000}",
 };
 
 // The reason is matched as a substring, so these pin down which complaint comes out.
@@ -39,9 +45,23 @@ static const struct { const char *pat, *why; } rejects[] = {
     {"(?<!a)",      "lookbehind"},
     {"(?<x>a)",     "named group"},
     {"(?i)a",       "group extension"},
-    {"\\p{L}",      "unicode property"},
-    {"\\P{L}",      "unicode property"},
-    {"[\\p{L}]",    "unicode property"},
+    {"\\p",         "needs a property in braces"},
+    {"\\pL",        "needs a property in braces"},
+    {"\\p{L",       "needs a property in braces"},
+    {"\\p{}",       "\"\" is not a Unicode property"},
+    {"\\p{letter}", "\"letter\" is not a Unicode property"},
+    {"[\\P{ L}]",   "\" L\" is not a Unicode property"},
+    {"\\p{L Letter}", "\"L Letter\" is not a Unicode property"},
+    {"\\p{WSpace}", "\"WSpace\" is not a Unicode property"}, // Unicode's, not ECMA-262's
+    {"\\p{Script}", "\"Script\" is not a Unicode property"},
+    {"\\p{Greek}",  "\"Greek\" is a script"},
+    {"\\p{sc=greek}", "\"greek\" is not a script"},
+    {"\\p{scx=}",   "\"\" is not a script"},
+    {"\\p{gc=Greek}", "\"Greek\" is not a general category"},
+    {"\\p{Alpha=Yes}", "\"Alpha\" is not a Unicode property that takes a value"},
+    {"\\p{RGI_Emoji}", "\"RGI_Emoji\" is a property of strings"},
+    {"[\\p{L}-z]",  "cannot bound a range"},
+    {"[a-\\p{L}]",  "cannot bound a range"},
     {"\\u{}",       "needs hex digits"},
     {"\\u{41",      "needs hex digits"},
     {"\\u{110000}", "past U+10FFFF"},
@@ -205,6 +225,30 @@ static const struct { const char *pat, *subj; int n; bool want; } cases[] = {
     {"^.{3}$",   "\xc3\xa9\xf0\x9f\x98\x80x", -1, true},
     {"^.{3}$",   "\xc3\xa9\xf0\x9f\x98x",      -1, false},
 
+    // Unicode properties: in ASCII, past it, and past the BMP; malformed is in none
+    {"^\\p{L}+$",  "a\xc3\xa9\xce\xbb\xe6\xbc\xa2\xf0\x9d\x92\x9c", -1, true},
+    {"^\\p{L}+$",  "a1",       -1, false}, {"^\\p{L}+$",  "a\xc2\xb7",    -1, false},
+    {"^\\p{L}+$",  "a\x80",    -1, false}, {"^\\P{L}+$",  "1 \xc2\xb7",   -1, true},
+    {"^\\P{L}+$",  "1\xce\xbb", -1, false}, {"^\\P{L}+$", "1\xff",        -1, false},
+    {"^[^\\p{L}]$", "\x80",    -1, false}, {"^[^\\p{L}]$", "-",           -1, true},
+    {"^\\p{Lu}",   "\xce\x9b\xce\xbb", -1, true}, {"^\\p{Lu}", "\xce\xbb\xce\x9b", -1, false},
+    {"\\p{Script=Greek}", "abc \xce\xbb", -1, true}, {"\\p{Script=Greek}", "abc \xd0\xbb", -1, false},
+    {"^[\\p{L}\\p{N}_-]+$", "\xc3\xa9t\xc3\xa9_2-\xd9\xa3", -1, true},
+    {"^[\\p{L}\\p{N}_-]+$", "a b",  -1, false},
+    {"^\\p{sc=Deva}$",  "\xe0\xa5\xa4", -1, false}, // danda: Common, but used in Devanagari
+    {"^\\p{scx=Deva}$", "\xe0\xa5\xa4", -1, true},  {"^\\p{scx=Zyyy}$", "\xe0\xa5\xa4", -1, false},
+    {"^\\p{Assigned}$", "a",   -1, true},  {"^\\p{Assigned}$", "\xcd\xb8", -1, false},
+    {"^\\p{Any}$",  "\xf4\x8f\xbf\xbf", -1, true}, {"^\\p{Any}$", "\xff",  -1, false},
+    {"^\\p{ASCII}+$", "az~",   -1, true},  {"^\\p{ASCII}+$", "a\xc3\xa9", -1, false},
+    {"^\\p{Cs}$",   "\xed\xa0\x80", -1, false}, // a surrogate is not UTF-8
+    {"\\p{sc=Hrkt}", "\xe3\x83\xbc", -1, false}, // a script no code point has
+    {"^\\p{Emoji}$", "\xf0\x9f\x98\x80", -1, true}, {"^\\p{Emoji}$", "7", -1, true},
+    {"\\b\\p{L}\\b", "\xc3\xa9", -1, false}, {"\\b\\p{L}\\b", "\xc3\xa9 a", -1, true},
+    {"\\B\\P{L}",   "\xc3\xa9\xe2\x82\xac", -1, true}, {"\\B|\\p{L}", "a", -1, true},
+    {"^\\p{Lu}\\p{L}{2,8}$", "\xc3\x89t\xc3\xa9", -1, true},
+    {"^\\p{Lu}\\p{L}{2,8}$", "\xc3\xa9t\xc3\xa9", -1, false},
+    {"^(\\p{L}{4000}|b)", "ab",  -1, false}, {"^(\\p{L}{4000}|b)", "b", -1, true},
+    {"\\p{L}{20000}|b", "ab",  -1, true},  {"\\p{L}{20000}|\\d", "ab", -1, false},
     {"^\\u{1F600}$", "\xf0\x9f\x98\x80", -1, true}, {"^[\\u{41}-\\u{0043}]$", "B", -1, true},
 
     // too large an automaton, so simulated
@@ -253,6 +297,7 @@ static const struct { const char *pat, *unit; int reps; const char *tail; bool w
     {"a{1000}b",          "a",     3000,    "",  false},
     {"^(a+)+b{1000}$",    "a",     30000,   "",  false},
     {".*a.{30}",          "ab",    1 << 16, "",  true},
+    {"^(\\p{L}+)+$",      "\xc3\xa9", 1 << 16, "!", false},
 };
 
 // --- the emitted matchers ----------------------------------------------------
@@ -281,8 +326,9 @@ static void sb_lit(Sb *b, const char *s)
 
 static void emit_matcher(Arena *a, Sb *b, const char *name, const char *pat, bool sim)
 {
+    static RxTable *tables;
     if (sim) gen_sim(a, b, str_from(name), parse_or_die(a, str_from(pat), "test_rx"));
-    else rx_emit(a, b, str_from(name), str_from(pat));
+    else rx_emit(a, b, &tables, str_from(name), str_from(pat));
     sb_ch(b, '\n');
 }
 
@@ -426,8 +472,9 @@ static void test_cases_compile(Arena *a)
 // helpers, and nothing outside the three allowed headers.
 static void test_emitted_shape(Arena *a)
 {
-    Sb b = sb_new(a);
-    rx_emit(a, &b, S("only"), S("^(a|b)*[^#]{2,3}\\bx?$"));
+    RxTable *tables = NULL;
+    Sb       b      = sb_new(a);
+    rx_emit(a, &b, &tables, S("only"), S("^(a|b)*[^#]{2,3}\\bx?$"));
     Str out = sb_done(&b, a);
 
     CHECK(strstr(out.p, "[[maybe_unused]] static bool only([[maybe_unused]] const char *p,"
@@ -443,12 +490,12 @@ static void test_emitted_shape(Arena *a)
 
     // A pattern of plain bytes needs no code point decoding at all.
     Sb plain = sb_new(a);
-    rx_emit(a, &plain, S("abc"), S("^ab$"));
+    rx_emit(a, &plain, &tables, S("abc"), S("^ab$"));
     CHECK(strstr(sb_done(&plain, a).p, "__cp") == NULL);
 
     // x{n} is one counted loop, however large n.
     Sb hex = sb_new(a);
-    rx_emit(a, &hex, S("hex"), S("^[0-9a-f]{4000}$"));
+    rx_emit(a, &hex, &tables, S("hex"), S("^[0-9a-f]{4000}$"));
     Str h = sb_done(&hex, a);
     CHECK(strstr(h.p, "while (++cnt < 4000u)") != NULL);
     CHECK(h.n < 1000);
@@ -456,7 +503,7 @@ static void test_emitted_shape(Arena *a)
     // Past the limits the simulation, whose program writes a repetition once and
     // whose stack is two bits an instruction. It too calls nothing but its decoder.
     Sb big = sb_new(a);
-    rx_emit(a, &big, S("big"), S("^a{100000}$"));
+    rx_emit(a, &big, &tables, S("big"), S("^a{100000}$"));
     Str g = sb_done(&big, a);
     CHECK(strstr(g.p, "big__prog") != NULL);
     CHECK(strstr(g.p, "{-100000, 1, 1},") != NULL);
@@ -466,6 +513,62 @@ static void test_emitted_shape(Arena *a)
     fns = 0;
     for (const char *q = g.p; (q = strstr(q, "static ")); q++) fns++;
     CHECK(fns == 4); // the decoder, two tables and the matcher
+}
+
+static int count_of(const char *s, const char *what)
+{
+    int n = 0;
+    for (; (s = strstr(s, what)); s++) n++;
+    return n;
+}
+
+// Classes that differ in ASCII or by complement read one table between them, and
+// few enough ranges need none.
+static void test_shared_tables(Arena *a)
+{
+    RxTable *tables = NULL;
+    Sb       b      = sb_new(a);
+    rx_emit(a, &b, &tables, S("x"), S("^\\p{L}+$"));
+    CHECK(tables != NULL);
+    rx_emit(a, &b, &tables, S("y"), S("^[^\\p{L}][\\p{L}\\d_-]*\\P{L}$"));
+    rx_emit(a, &b, &tables, S("z"), S("^\\p{White_Space}*$"));
+    Str out = sb_done(&b, a);
+    CHECK(count_of(out.p, "static const uint64_t") == 1);
+    CHECK(count_of(out.p, "Unicode Character Database") == 1);
+    CHECK(strstr(out.p, "static bool x__set0(uint32_t c)") != NULL);
+    CHECK(out.n < 16000);
+}
+
+// Every code point has one general category and one script, and a group of
+// categories is all of those it is named for.
+static void test_properties(Arena *a)
+{
+    const char *err;
+    for (int by_script = 0; by_script < 2; by_script++) {
+        const UcdProp *v    = by_script ? ucd_sc : ucd_gc;
+        int            n    = by_script ? sizeof ucd_sc / sizeof *ucd_sc : sizeof ucd_gc / sizeof *ucd_gc;
+        int64_t        size = 0;
+        Sb             all  = sb_new(a);
+        sb_ch(&all, '[');
+        for (int i = 0; i < n; i++) {
+            Str name = {(char *)v[i].names, (ptrdiff_t)strcspn(v[i].names, " ")};
+            if (!by_script && (name.n == 1 || str_eq(name, S("LC")))) continue; // a group
+            Sb one = sb_new(a);
+            sb_fmt(&one, by_script ? "\\p{sc=%S}" : "\\p{%S}", name);
+            Str p = sb_done(&one, a);
+            sb_str(&all, p);
+            const Node *x = rx_parse(a, p, &err);
+            for (int32_t k = 0; k < x->nranges; k++) size += x->ranges[k].hi - x->ranges[k].lo + 1;
+        }
+        sb_ch(&all, ']');
+        const Node *x = rx_parse(a, sb_done(&all, a), &err);
+        CHECK(size == 0x110000);
+        CHECK(x->nranges == 1 && x->ranges[0].lo == 0 && x->ranges[0].hi == 0x10FFFF);
+    }
+    const Node *l = rx_parse(a, S("\\p{L}"), &err);
+    const Node *m = rx_parse(a, S("[\\p{Lu}\\p{Ll}\\p{Lt}\\p{Lm}\\p{Lo}]"), &err);
+    CHECK(l->nranges == m->nranges &&
+          !memcmp(l->ranges, m->ranges, (size_t)l->nranges * sizeof *l->ranges));
 }
 
 // rx_matches answers while generating what the emitted matchers answer at run
@@ -503,6 +606,8 @@ int main(int argc, char **argv)
     test_rejects(&a);
     test_cases_compile(&a);
     test_emitted_shape(&a);
+    test_shared_tables(&a);
+    test_properties(&a);
     test_matches_here(&a);
 
     return check_report();

@@ -25,7 +25,7 @@ all: build/schemac
 build:
 	@mkdir -p build
 
-build/schemac: $(SRC) $(RUNTIME) src/js.h | build
+build/schemac: $(SRC) $(RUNTIME) src/js.h src/ucd.h | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
 
 # Bootstrap the tracked schema reader from the extended 2020-12 dialect.
@@ -152,7 +152,7 @@ build/mcp_choose: tests/choose.c $(MCP)
 	$(TESTCC) -I$(dir $(MCP)) -o $@ tests/choose.c
 
 # test_rx reaches into rx.c for the simulation, so it includes it.
-build/test_rx: tests/test_rx.c src/rx.c src/rx.h src/base.c | build
+build/test_rx: tests/test_rx.c src/rx.c src/rx.h src/ucd.h src/base.c | build
 	$(TESTCC) -Isrc -o $@ tests/test_rx.c src/base.c
 
 # Compile the matchers test_rx emits and run them against their subjects, as C
@@ -178,7 +178,8 @@ build/rx_cxx%: build/rx_cases.c
 # the patterns, how many, and how many subjects each.
 RX_DIFF ?= 1 400 300
 
-build/rx_diff_gen: tests/rx_diff.c tests/rx_backtrack.c src/rx.c src/base.c | build
+build/rx_diff_gen: tests/rx_diff.c tests/rx_backtrack.c src/rx.c src/rx.h src/ucd.h \
+                   src/base.c | build
 	$(TESTCC) -Isrc -o $@ tests/rx_diff.c src/base.c
 
 build/rx_diff.c: build/rx_diff_gen
