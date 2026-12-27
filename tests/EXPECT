@@ -234,6 +234,13 @@ ident       property-named-typeof-unqual      typeof_unqual_
 ident       property-named-typeof-unqual      requires_
 clean       enum-value-holds-nul
 rt          enum-value-holds-nul              {"e":"a\u0000b"} -> {"e":"a\u0000b"}
+clean       members-named-as-macros
+ident       members-named-as-macros           DBL_MAX_
+ident       members-named-as-macros           linux_
+ident       members-named-as-macros           UINT_FAST16_MAX_
+ident       members-named-as-macros           MAX_SIZE
+ident       members-named-as-macros           INTERVAL_MAX
+ident       members-named-as-macros           _1_0
 
 # Anonymous branches take their names from distinguishing required keys.
 

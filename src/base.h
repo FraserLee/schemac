@@ -39,6 +39,9 @@ uint64_t  str_hash       (Str s);
 // which are omitted here.
 bool is_c_keyword (Str s);
 
+// Whether a header that generated code includes defines this as a macro.
+bool is_c_macro (Str s);
+
 // Case and underscore differences can collide in generated enum or macro names.
 bool same_ident (Str a, Str b);
 

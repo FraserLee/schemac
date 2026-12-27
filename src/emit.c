@@ -349,7 +349,9 @@ Str schemac_snake(Arena *a, Str s)
 
 Str schemac_branch(Arena *a, const Variant *v)
 {
-    return v->named ? v->cname : schemac_snake(a, v->cname);
+    if (v->named) return v->cname;
+    Str low = schemac_snake(a, v->cname);
+    return is_c_macro(low) ? str_cat(a, low, S("_")) : low;
 }
 
 // Capitalize after separators; preserve existing case within words.

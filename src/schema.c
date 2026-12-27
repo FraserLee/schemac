@@ -327,15 +327,11 @@ static Str cname_of(Arena *a, Str json)
     else if (out.p[0] >= '0' && out.p[0] <= '9') out = str_cat(a, S("_"), out);
     if (is_c_keyword(out)) out = str_cat(a, out, S("_"));
 
-    // Reserve generated members and common system macros.
-    static const char *taken[] = {
-        "has", "is_null", "extra", "raw", "rest",
-        "NULL", "EOF", "errno", "stdin", "stdout", "stderr", "I", "complex",
-        "INT_MAX", "INT_MIN", "SEEK_SET", "SEEK_CUR", "SEEK_END", "BUFSIZ",
-    };
+    // Members a struct may already have.
+    static const char *taken[] = {"has", "is_null", "extra", "raw", "rest"};
     for (size_t i = 0; i < sizeof taken / sizeof *taken; i++)
         if (str_eq(out, str_from(taken[i]))) return str_cat(a, out, S("_"));
-    return out;
+    return is_c_macro(out) ? str_cat(a, out, S("_")) : out;
 }
 
 // SCREAMING_SNAKE for enum members, from an arbitrary JSON string value.

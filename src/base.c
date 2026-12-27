@@ -104,6 +104,45 @@ bool is_c_keyword(Str s)
     return false;
 }
 
+// A # stands for digits and a last * for anything.
+static bool fits(const char *pat, Str s)
+{
+    ptrdiff_t i = 0;
+    for (; *pat && *pat != '*'; pat++) {
+        if (i == s.n || (*pat == '#' ? s.p[i] < '0' || s.p[i] > '9' : s.p[i] != *pat))
+            return false;
+        i++;
+        while (*pat == '#' && i < s.n && s.p[i] >= '0' && s.p[i] <= '9') i++;
+    }
+    return *pat || i == s.n;
+}
+
+bool is_c_macro(Str s)
+{
+    static const char *pats[] = {
+        // float.h
+        "DBL_*", "DEC#_*", "DECIMAL_DIG", "DEC_EVAL_METHOD", "DEC_INFINITY", "DEC_NAN",
+        "FLT_*", "INFINITY", "LDBL_*", "NAN",
+        // stddef.h and stdint.h
+        "INT#_*", "INTMAX_*", "INTPTR_*", "INT_FAST#_*", "INT_LEAST#_*", "NULL",
+        "PTRDIFF_*", "RSIZE_MAX", "SIG_ATOMIC_*", "SIZE_MAX", "SIZE_WIDTH", "UINT#_*",
+        "UINTMAX_*", "UINTPTR_*", "UINT_FAST#_*", "UINT_LEAST#_*", "WCHAR_*", "WINT_*",
+        // stdio.h
+        "BUFSIZ", "EOF", "FILENAME_MAX", "FOPEN_MAX", "L_ctermid", "L_tmpnam", "P_tmpdir",
+        "SEEK_CUR", "SEEK_DATA", "SEEK_END", "SEEK_HOLE", "SEEK_SET", "TMP_MAX", "stderr",
+        "stdin", "stdout",
+        // stdlib.h, and what POSIX and BSD add to it
+        "BIG_ENDIAN", "BYTE_ORDER", "EXIT_FAILURE", "EXIT_SUCCESS", "LITTLE_ENDIAN",
+        "MB_CUR_MAX", "PDP_ENDIAN", "RAND_MAX", "WCONTINUED", "WEXITED", "WNOHANG",
+        "WNOWAIT", "WSTOPPED", "WUNTRACED",
+        // predefined in GNU C
+        "i386", "linux", "unix",
+    };
+    for (size_t i = 0; i < sizeof pats / sizeof *pats; i++)
+        if (fits(pats[i], s)) return true;
+    return false;
+}
+
 bool same_ident(Str a, Str b)
 {
     ptrdiff_t i = 0, j = 0;
