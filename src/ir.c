@@ -330,9 +330,9 @@ static bool wants_name(const Type *t, bool laid_out)
     if (t->kind != T_STRUCT) return false;
     if (t->in_cycle) return true;
     if (t->st.n_routes || t->st.extra != NO_TYPE || t->st.keep_raw) return true;
-    // Name structs with optional fields to qualify presence-mask constants.
+    // Presence and null bits need a definition too.
     for (int32_t i = 0; i < t->st.n; i++)
-        if (!t->st.fields[i].required) return true;
+        if (!t->st.fields[i].required || t->st.fields[i].nullable) return true;
     if (t->uses >= HOIST_USES_ALWAYS) return true;
     return t->uses >= 2 && t->st.n >= HOIST_MIN_FIELDS;
 }
