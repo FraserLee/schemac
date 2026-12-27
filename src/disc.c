@@ -1,5 +1,6 @@
 // Only branch selection assumes undeclared keys are absent.
 #include "ir.h"
+#include "rx.h"
 
 #include <assert.h>
 #include <string.h>
@@ -313,4 +314,78 @@ void ir_plan_dispatch(Ir *ir)
         Type *t = &ir->types[id];
         if (t->kind == T_UNION) plan_union(ir, t);
     }
+}
+
+// --- exclusivity -------------------------------------------------------------
+
+static const Field *field_of(const Type *t, Str key)
+{
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (str_eq(t->st.fields[i].json, key)) return &t->st.fields[i];
+    return NULL;
+}
+
+static bool denies(Ir *ir, const Type *t, Str key)
+{
+    if (!t->st.closed || t->st.extra != NO_TYPE || field_of(t, key)) return false;
+    for (int32_t i = 0; i < t->st.n_routes; i++)
+        if (rx_matches(ir->a, t->st.routes[i].pattern, key)) return false;
+    return true;
+}
+
+static bool exclusive(Ir *ir, TypeId a, TypeId b, int depth);
+
+static bool member_parts(Ir *ir, const Type *a, const Type *b, int depth)
+{
+    for (int32_t i = 0; i < a->st.n; i++) {
+        const Field *f = &a->st.fields[i], *g = field_of(b, f->json);
+        if (!f->required) continue;
+        if (denies(ir, b, f->json)) return true;
+        if (g && !(f->nullable && g->nullable) && exclusive(ir, f->type, g->type, depth + 1))
+            return true;
+    }
+    for (int32_t i = 0; i < a->st.n_need; i++)
+        if (denies(ir, b, a->st.need[i])) return true;
+    return false;
+}
+
+static bool below(const Type *a, const Type *b)
+{
+    return a->num.has_max && b->num.has_min && a->num.max < b->num.min;
+}
+
+// Whether the layouts prove that no value satisfies both types.
+static bool exclusive(Ir *ir, TypeId a, TypeId b, int depth)
+{
+    if (!(tokens_of(ir, a, 0) & tokens_of(ir, b, 0))) return true;
+    const Type *x = ir_at(ir, a), *y = ir_at(ir, b);
+    if (x->kind == T_ENUM && y->kind == T_ENUM) {
+        for (int32_t i = 0; i < x->en.n; i++)
+            for (int32_t j = 0; j < y->en.n; j++)
+                if (str_eq(x->en.values[i], y->en.values[j])) return false;
+        return true;
+    }
+    if (x->kind == T_BOOL && y->kind == T_BOOL)
+        return x->boo.has_only && y->boo.has_only && x->boo.only != y->boo.only;
+    if ((x->kind == T_INT || x->kind == T_NUM) && (y->kind == T_INT || y->kind == T_NUM))
+        return below(x, y) || below(y, x);
+    if (depth == 2) return false; // a tag sits in the value, or one member down
+    if (y->kind == T_UNION) {
+        const Type *t = x;
+        x = y, y = t, b = a;
+    }
+    if (x->kind == T_UNION) {
+        for (int32_t i = 0; i < x->un.n; i++)
+            if (!exclusive(ir, x->un.variants[i].type, b, depth + 1)) return false;
+        return true;
+    }
+    return x->kind == T_STRUCT && y->kind == T_STRUCT &&
+           (member_parts(ir, x, y, depth) || member_parts(ir, y, x, depth));
+}
+
+bool ir_rivals(Ir *ir, const Type *u, int32_t i, int32_t j)
+{
+    // An OpenAPI discriminator names the branch outright.
+    return u->un.one && !u->un.mapped && i != j &&
+           !exclusive(ir, u->un.variants[i].type, u->un.variants[j].type, 0);
 }

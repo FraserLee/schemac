@@ -120,6 +120,12 @@ rt          integer-or-more                   {"n":2.5} -> {"n":2.5}
 rt          integer-or-more                   {"n":1.5} -> !SCHEMA
 rt          union-held-whole                  {"a":1,"b":2} -> {"a":1,"b":2}
 rt          union-held-whole                  {} -> !SCHEMA
+rt          oneof-two-match                   {"n":2} -> {"n":2}
+rt          oneof-two-match                   {"n":4} -> !SCHEMA
+rt          oneof-two-match                   {"o":{"a":1}} -> {"o":{"a":1}}
+rt          oneof-two-match                   {"o":{"a":1,"c":true}} -> !SCHEMA
+rt          oneof-two-match                   {"o":{"c":true}} -> {"o":{"c":true}}
+rt          oneof-two-match                   {"z":null,"s":"x"} -> {"s":"x","z":null}
 # A tuple decoder needs a value for each fixed field. JSON Schema allows shorter arrays.
 rt          prefix-held-whole                 {"t":[3]} -> {"t":[3]}
 rt          prefix-held-whole                 {"t":[3,4]} -> !SCHEMA
@@ -162,9 +168,8 @@ rt          patternprops-false                {"b":{"xc":1}} -> {"b":{"xc":1}}
 rt          patternprops-false                {"b":{"c":1}} -> !SCHEMA
 rt          patternprops-false                {"c":1} -> {}
 bug:rt      recursive-ref-nonobject           {"foo":false} -> !SYNTAX
-# The decoder drops properties outside the selected branch and treats oneOf as anyOf.
+# The decoder drops properties outside the selected branch.
 bug:rt      keywords-beside-union             {"o":{"id":1,"x":"q"}} -> {"o":{"x":"q"}}
-bug:rt      oneof-two-match                   {"n":4} -> {"n":4}
 
 # C identifiers and enum values
 

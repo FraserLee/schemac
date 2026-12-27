@@ -913,6 +913,32 @@ static void token_cases(D *d, unsigned tk, const char *ind)
     sb_ch(d->b, '\n');
 }
 
+// Open a block that validates the original span, before in-place unescaping.
+static void open_check(D *d, const char *ind)
+{
+    sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE) {\n", ind);
+    sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
+    sb_fmt(d->b, "%s    struct Raw span = %S_raw(d);\n", ind, d->fn);
+    sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
+}
+
+static void decode_rivals(D *d, const Type *t, int32_t i, const char *ind)
+{
+    bool any = false;
+    for (int32_t j = 0; j < t->un.n; j++) {
+        if (!ir_rivals(d->ir, t, i, j)) continue;
+        if (!any) open_check(d, ind);
+        if (any) sb_fmt(d->b, " ||\n%s        ", ind);
+        else     sb_fmt(d->b, "%s    if (", ind);
+        any = true;
+        sb_fmt(d->b, "%S(span.p, span.n, d->scratch)",
+               schemac_validator(d->a, d->fn, t->un.variants[j].type));
+    }
+    if (any)
+        sb_fmt(d->b, ") %S_FAIL(span.p, %S_ERR_SCHEMA); // oneOf\n%s}\n",
+               d->mac, d->screaming, ind);
+}
+
 static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind,
                           bool fresh)
 {
@@ -921,6 +947,7 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind,
     Str      up = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
     Str      m  = dot(d, lv);
 
+    decode_rivals(d, t, i, ind);
     sb_fmt(d->b, "%s%Skind = %S%S_%S;\n", ind, m, d->tag, up,
            schemac_screaming(d->a, v->cname));
     decode_member(d, v->type, v->boxed,
@@ -1184,14 +1211,10 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
 
 // --- dispatch ----------------------------------------------------------------
 
-// Validate the original span before in-place unescaping.
 static void decode_asserts(D *d, TypeId id, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
-    sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE) {\n", ind);
-    sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
-    sb_fmt(d->b, "%s    struct Raw span = %S_raw(d);\n", ind, d->fn);
-    sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
+    open_check(d, ind);
     for (int32_t i = 0; i < t->n_asserts; i++) {
         Assert *a = &t->asserts[i];
         switch (a->kind) {

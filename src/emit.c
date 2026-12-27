@@ -1094,6 +1094,12 @@ bool *schemac_validated(Ir *ir, Arena *a)
             want[t->asserts[i].then]  = true;
             want[t->asserts[i].else_] = true;
         }
+        for (int32_t i = 0; t->kind == T_UNION && i < t->un.n; i++)
+            for (int32_t j = 0; j < t->un.n; j++) {
+                if (!ir_rivals(ir, t, i, j)) continue;
+                if (!want) want = New(a, bool, ir->n);
+                want[t->un.variants[j].type] = true;
+            }
         if (t->kind != T_STRUCT) continue;
         for (int32_t i = 0; i < t->st.n; i++) {
             const Field *f = &t->st.fields[i];

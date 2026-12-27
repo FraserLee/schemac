@@ -625,6 +625,8 @@ static void emit_union(V *v, TypeId id)
 {
     Type *t   = ir_at(v->ir, id);
     bool  tag = t->un.disc == DISC_TAG && !t->un.mapped;
+    for (int32_t i = 0; i < t->un.n; i++)
+        for (int32_t j = 0; j < i; j++) tag &= !ir_rivals(v->ir, t, i, j);
     if (tag) {
         sb_cstr(v->b, "    if (p < end && *p == '{') {\n"
                       "        const char *te, *in = p;\n");
@@ -649,8 +651,16 @@ static void emit_union(V *v, TypeId id)
         if (tag && t->un.variants[i].tokens == TOK_OBJ) continue;
         if (!any) sb_cstr(v->b, "    const char *q;\n");
         any = true;
-        sb_fmt(v->b, "    if ((q = %S(p, end, depth, s))) return q;\n",
-               fn_of(v, t->un.variants[i].type));
+        sb_fmt(v->b, "    if ((q = %S(p, end, depth, s)))", fn_of(v, t->un.variants[i].type));
+        bool rival = false;
+        for (int32_t j = i + 1; j < t->un.n; j++) {
+            if (!ir_rivals(v->ir, t, i, j)) continue;
+            sb_fmt(v->b, "%s%S(p, q, depth, s) == q",
+                   rival ? " ||\n               " : "\n        return ",
+                   fn_of(v, t->un.variants[j].type));
+            rival = true;
+        }
+        sb_cstr(v->b, rival ? " ? NULL : q;\n" : " return q;\n");
     }
     sb_cstr(v->b, "    return NULL;\n");
 }

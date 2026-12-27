@@ -200,6 +200,7 @@ typedef struct {
             // OpenAPI discriminator property for selecting union branches.
             Str      disc_prop;
             bool     mapped; // the schema's discriminator, which asserts nothing
+            bool     one; // oneOf
             DiscKind disc;
             Str     *keys; // the branches' combined key universe
             int32_t  n_keys;
@@ -310,6 +311,9 @@ bool    ir_stores   (Ir *ir, TypeId id);
 
 // Plan union dispatch; report inseparable unions.
 void    ir_plan_dispatch (Ir *ir);
+
+// Whether a oneOf's branch j may also accept what branch i does.
+bool    ir_rivals   (Ir *ir, const Type *u, int32_t i, int32_t j);
 
 // String dispatch: -1 for distinct lengths, byte offset to break ties, -2 for full
 // comparison.

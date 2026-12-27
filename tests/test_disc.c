@@ -240,6 +240,40 @@ static void test_explicit_discriminator_wins(Arena *a)
     CHECK(disc_is(variant(u, "second"), S("second")));
 }
 
+static bool rivals(Arena a, const char *one, const char *two)
+{
+    Sb b = sb_new(&a);
+    sb_fmt(&b, "{\"$defs\":{\"U\":{\"oneOf\":[%s,%s]}}}", one, two);
+    Ir ir = lower_text(&a, sb_done(&b, &a).p);
+    return ir_rivals(&ir, by_name(&ir, "TU"), 0, 1);
+}
+
+static void test_one_of(Arena a)
+{
+    CHECK(!rivals(a, "{\"type\":\"string\"}", "{\"type\":\"null\"}"));
+    CHECK(rivals(a, "{\"type\":\"integer\"}", "{\"type\":\"number\"}"));
+    CHECK(rivals(a, "{\"enum\":[\"a\",\"b\"]}", "{\"enum\":[\"b\",\"c\"]}"));
+    CHECK(!rivals(a, "{\"enum\":[\"a\",\"b\"]}", "{\"const\":\"c\"}"));
+    CHECK(rivals(a, "{\"type\":\"integer\",\"maximum\":3}", "{\"type\":\"integer\",\"minimum\":3}"));
+    CHECK(!rivals(a, "{\"type\":\"integer\",\"maximum\":3}", "{\"type\":\"integer\",\"minimum\":4}"));
+
+    const char *one = "{\"properties\":{\"v\":{\"const\":1}},\"required\":[\"v\"]}";
+    CHECK(!rivals(a, one, "{\"properties\":{\"v\":{\"const\":2}}}"));
+    CHECK(rivals(a, "{\"properties\":{\"v\":{\"const\":1}}}", "{\"properties\":{\"v\":{\"const\":2}}}"));
+    CHECK(rivals(a, one, "{\"properties\":{\"v\":{\"type\":\"integer\"}}}"));
+    CHECK(!rivals(a, "{\"properties\":{\"m\":{\"properties\":{\"k\":{\"const\":\"a\"}},\"required\":[\"k\"]}},"
+                     "\"required\":[\"m\"]}",
+                  "{\"properties\":{\"m\":{\"properties\":{\"k\":{\"const\":\"b\"}}}}}"));
+    CHECK(rivals(a, "{\"properties\":{\"v\":{\"enum\":[\"a\",null]}},\"required\":[\"v\"]}",
+                 "{\"properties\":{\"v\":{\"enum\":[\"b\",null]}},\"required\":[\"v\"]}"));
+
+    const char *b = "{\"properties\":{\"b\":{}},\"required\":[\"b\"]}";
+    CHECK(rivals(a, "{\"properties\":{\"a\":{}},\"required\":[\"a\"]}", b));
+    CHECK(!rivals(a, "{\"properties\":{\"a\":{}},\"additionalProperties\":false}", b));
+    CHECK(rivals(a, "{\"patternProperties\":{\"^b\":{\"type\":\"string\"}},"
+                    "\"properties\":{\"a\":{}},\"additionalProperties\":false}", b));
+}
+
 static int32_t split(const char *const *keys, int32_t n)
 {
     Str s[8];
@@ -273,6 +307,7 @@ int main(void)
     test_ambiguous(&a);
     test_all_alike_is_undecidable(&a);
     test_explicit_discriminator_wins(&a);
+    test_one_of(a);
     test_key_split();
 
     return check_report();

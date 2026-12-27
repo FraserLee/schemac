@@ -2594,6 +2594,7 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
     }
     if (o->oneOf.v) {
         lower_union(l, id, o->oneOf.v, o->oneOf.n, path, base);
+        ir_at(l->ir, id)->un.one = true;
         apply_discriminator(l, id, o, base);
         return false;
     }

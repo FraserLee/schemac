@@ -4,7 +4,7 @@
     "type": "object",
     "properties": {
         "result": {
-            "oneOf": [
+            "anyOf": [
                 {"$ref": "#/$defs/Plain"},
                 {"$ref": "#/$defs/Detailed"}
             ]

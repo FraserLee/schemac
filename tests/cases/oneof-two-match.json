@@ -1,1 +1,8 @@
-{"type":"object","properties":{"n":{"type":"integer","allOf":[{"oneOf":[{"minimum":3},{"maximum":5}]}]}}}
+{"type":"object","properties":{
+  "n":{"type":"integer","allOf":[{"oneOf":[{"minimum":3},{"maximum":5}]}]},
+  "o":{"oneOf":[
+    {"properties":{"a":{"type":"integer"}},"required":["a"]},
+    {"properties":{"a":{"type":"integer"},"c":{"type":"boolean"}},"required":["c"]}]},
+  "s":{"type":"string"},
+  "z":{"oneOf":[{"type":"string"},{"type":"null"}]}
+}}
