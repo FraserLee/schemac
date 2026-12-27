@@ -16,7 +16,7 @@ static const char *const accepts[] = {
     ".", "[a-z]", "[^a-z]", "[^]", "[\\]]", "[a\\-z]", "[\\d\\s\\w]", "[\\D]",
     "\\d\\D\\w\\W\\s\\S", "\\b\\B", "\\n\\r\\t\\f\\v\\0", "\\x41", "\\u0041",
     "\\uD83D\\uDE00", "\\cA", "\\.\\*\\+\\?\\(\\)\\[\\]\\{\\}\\|\\^\\$\\/\\-\\\\",
-    "a{b", "a}", "]", "(a*)*", "((a*)*)*", "a*?", "a+?", "a??", "a{2,3}?",
+    "a{b", "a}", "]", "a{1000000", "a{1,x}", "(a*)*", "((a*)*)*", "a*?", "a+?", "a??", "a{2,3}?",
     "^[^#]*#?$", "^[A-Za-z_][-A-Za-z0-9._]*$", "(a|b){64}", "é", "[é-ê]", "[^\\W]",
     // Bounded by the automaton, not by counts: a counted loop is one stretch of
     // code. Searching, only the earliest `a` of a run of (a|b) matters; the last

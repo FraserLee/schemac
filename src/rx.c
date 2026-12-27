@@ -253,6 +253,8 @@ static bool esc_cp(P *ps, uint32_t *cp)
             return bad(ps, "a lone surrogate escape cannot be matched");
         return true;
     }
+    case 'p': case 'P': return bad(ps, "unicode property escapes are not supported");
+    case 'k':           return bad(ps, "named backreferences are not supported");
     }
     if (c >= '1' && c <= '9') return bad(ps, "backreferences are not supported");
     if (is_alnum(c) || (unsigned char)c >= 0x80) {
@@ -267,35 +269,27 @@ static bool esc_cp(P *ps, uint32_t *cp)
 // A class member: 1 with its code point in *cp, 2 having added ranges itself.
 static int class_item(P *ps, Set *s, uint32_t *cp)
 {
-    if (eat(ps, '\\')) {
-        if (!more(ps)) { bad(ps, "the pattern ends in a backslash"); return 0; }
-        char c = *ps->p;
-        if (c == 'p' || c == 'P') {
-            bad(ps, "unicode property escapes are not supported");
-            return 0;
-        }
-        if (c == 'k') { bad(ps, "named backreferences are not supported"); return 0; }
-        int32_t      n;
-        const Range *r = cls_escape(c, &n);
-        if (r) {
-            ps->p++;
-            if (c >= 'A' && c <= 'Z') set_add_complement(s, r, n);
-            else for (int32_t i = 0; i < n; i++) set_add(s, r[i].lo, r[i].hi);
-            return 2;
-        }
-        if (c == 'b') { ps->p++; *cp = 0x08; return 1; } // backspace, in a class
-        return esc_cp(ps, cp) ? 1 : 0;
+    if (!eat(ps, '\\')) return pat_cp(ps, cp);
+    char         c = peek(ps);
+    int32_t      n;
+    const Range *r = cls_escape(c, &n);
+    if (r) {
+        ps->p++;
+        if (c >= 'A' && c <= 'Z') set_add_complement(s, r, n);
+        else for (int32_t i = 0; i < n; i++) set_add(s, r[i].lo, r[i].hi);
+        return 2;
     }
-    return pat_cp(ps, cp) ? 1 : 0;
+    if (eat(ps, 'b')) { *cp = 0x08; return 1; } // backspace, in a class
+    return esc_cp(ps, cp);
 }
 
 static Node *parse_class(P *ps) // past the '['
 {
-    Node *x  = node(ps, N_CLASS);
-    x->neg   = eat(ps, '^');
-    Set   s  = {New(ps->a, Range, (ps->end - ps->p) * 12 + 16), 0,
-                (int32_t)((ps->end - ps->p) * 12 + 16)};
-    bool  closed = false;
+    Node   *x   = node(ps, N_CLASS);
+    x->neg      = eat(ps, '^');
+    int32_t cap = (int32_t)(ps->end - ps->p) * 12 + 16; // \S adds 11 ranges
+    Set     s   = {New(ps->a, Range, cap), 0, cap};
+    bool    closed = false;
 
     while (more(ps)) {
         if (eat(ps, ']')) { closed = true; break; }
@@ -332,49 +326,47 @@ static Node *parse_class(P *ps) // past the '['
 
 static Node *parse_alt(P *ps);
 
-// A quantifier, if one is here. A '{' that is not one is an ordinary brace.
-static bool parse_quant(P *ps, int32_t *min, int32_t *max, bool *have)
+// Decimal digits, saturating past REP_LIMIT; false when there are none.
+static bool count(P *ps, int64_t *v)
 {
-    *have = true;
+    const char *at = ps->p;
+    for (*v = 0; more(ps) && is_digit(*ps->p); ps->p++)
+        if (*v <= REP_LIMIT) *v = *v * 10 + (*ps->p - '0');
+    return ps->p > at;
+}
+
+// Whether a quantifier is here, reading it if so. A '{' that does not begin one is
+// an ordinary brace.
+static bool parse_quant(P *ps, int32_t *min, int32_t *max)
+{
     if      (eat(ps, '*')) { *min = 0; *max = -1; }
     else if (eat(ps, '+')) { *min = 1; *max = -1; }
     else if (eat(ps, '?')) { *min = 0; *max =  1; }
-    else if (peek(ps) == '{') {
+    else {
         const char *save = ps->p;
-        int64_t     m = 0, upper;
-        bool        got = false;
-        ps->p++;
-        for (; more(ps) && is_digit(*ps->p); ps->p++) {
-            m = m * 10 + (*ps->p - '0');
-            got = true;
-            if (m > REP_LIMIT) return bad(ps, "the repetition count is too large");
-        }
-        upper = m;
-        if (!got) { ps->p = save; *have = false; return true; }
-        if (eat(ps, ',')) {
-            if (peek(ps) == '}') upper = -1;
-            else {
-                bool got2 = false;
-                upper = 0;
-                for (; more(ps) && is_digit(*ps->p); ps->p++) {
-                    upper = upper * 10 + (*ps->p - '0');
-                    got2 = true;
-                    if (upper > REP_LIMIT)
-                        return bad(ps, "the repetition count is too large");
-                }
-                if (!got2) { ps->p = save; *have = false; return true; }
-            }
-        }
-        if (!eat(ps, '}')) { ps->p = save; *have = false; return true; }
-        if (upper >= 0 && upper < m) return bad(ps, "repetition bounds are out of order");
+        int64_t     m, u = -1;
+        bool        ok = eat(ps, '{') && count(ps, &m);
+        if (ok && !eat(ps, ',')) u = m;
+        else if (ok && peek(ps) != '}') ok = count(ps, &u);
+        if (!ok || !eat(ps, '}')) { ps->p = save; return false; }
+        if (m > REP_LIMIT || u > REP_LIMIT) return bad(ps, "the repetition count is too large");
+        if (u >= 0 && u < m) return bad(ps, "repetition bounds are out of order");
         *min = (int32_t)m;
-        *max = (int32_t)upper;
-    } else { *have = false; return true; }
-
+        *max = (int32_t)u;
+    }
     eat(ps, '?'); // lazy: the same language, so it changes nothing here
     if (more(ps) && (*ps->p == '*' || *ps->p == '+' || *ps->p == '?'))
         return bad(ps, "a quantifier cannot be quantified");
     return true;
+}
+
+static Node *class_node(P *ps, const Range *r, int32_t n, bool neg)
+{
+    Node *x    = node(ps, N_CLASS);
+    x->neg     = neg;
+    x->ranges  = (Range *)r;
+    x->nranges = n;
+    return x;
 }
 
 static Node *parse_atom(P *ps)
@@ -396,58 +388,34 @@ static Node *parse_atom(P *ps)
     case '[': ps->p++; return parse_class(ps);
     case '^': ps->p++; return node(ps, N_BOL);
     case '$': ps->p++; return node(ps, N_EOL);
-    case '.': {
-        ps->p++;
-        Node *x    = node(ps, N_CLASS);
-        x->neg     = true;
-        x->ranges  = (Range *)CLS_DOT;
-        x->nranges = 3;
-        return x;
-    }
+    case '.': ps->p++; return class_node(ps, CLS_DOT, 3, true);
     case '*': case '+': case '?':
         return fail(ps, "a quantifier has nothing to repeat");
     case '{': {
         const char *save = ps->p;
         int32_t     m, u;
-        bool        q;
-        if (!parse_quant(ps, &m, &u, &q)) return NULL;
+        if (parse_quant(ps, &m, &u) || ps->err)
+            return fail(ps, "a quantifier has nothing to repeat");
         ps->p = save;
-        if (q) return fail(ps, "a quantifier has nothing to repeat");
         break; // an ordinary brace
     }
     case '\\': {
-        ps->p++;
-        if (!more(ps)) return fail(ps, "the pattern ends in a backslash");
-        char         c = *ps->p;
+        char         c = ps->p + 1 < ps->end ? ps->p[1] : 0;
         int32_t      n;
         const Range *r = cls_escape(c, &n);
-        if (r) {
-            ps->p++;
-            Node *x    = node(ps, N_CLASS);
-            x->neg     = c >= 'A' && c <= 'Z';
-            x->ranges  = (Range *)r;
-            x->nranges = n;
-            return x;
-        }
+        if (r) { ps->p += 2; return class_node(ps, r, n, c >= 'A' && c <= 'Z'); }
         if (c == 'b' || c == 'B') {
-            ps->p++;
+            ps->p  += 2;
             Node *x = node(ps, N_WORD);
             x->neg  = c == 'B';
             return x;
         }
-        if (c == 'p' || c == 'P')
-            return fail(ps, "unicode property escapes are not supported");
-        if (c == 'k') return fail(ps, "named backreferences are not supported");
-        uint32_t cp;
-        if (!esc_cp(ps, &cp)) return NULL;
-        Node *x = node(ps, N_LIT);
-        x->lit  = utf8_enc(ps->a, cp);
-        return x;
+        break;
     }
     }
 
     uint32_t cp;
-    if (!pat_cp(ps, &cp)) return NULL;
+    if (eat(ps, '\\') ? !esc_cp(ps, &cp) : !pat_cp(ps, &cp)) return NULL;
     Node *x = node(ps, N_LIT);
     x->lit  = utf8_enc(ps->a, cp);
     return x;
@@ -479,8 +447,8 @@ static Node *parse_cat(P *ps)
         if (!x) return NULL;
 
         int32_t min, max;
-        bool    q;
-        if (!parse_quant(ps, &min, &max, &q)) return NULL;
+        bool    q = parse_quant(ps, &min, &max);
+        if (ps->err) return NULL;
         if (q && (x->kind == N_BOL || x->kind == N_EOL || x->kind == N_WORD))
             return fail(ps, "an anchor cannot be quantified");
 
