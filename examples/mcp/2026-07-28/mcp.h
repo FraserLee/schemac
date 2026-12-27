@@ -4599,6 +4599,12 @@ static inline void heap_free(struct Arena *a) {
 #ifdef MCP_IMPLEMENTATION
 
 // --- runtime -----------------------------------------------------------------
+#ifndef SCHEMAC__STR
+#define SCHEMAC__STR
+// Decoded text, with p[n] a NUL past its end. Null p means absent; nonnull p
+// with n == 0 means empty.
+struct Str { char *p; uint32_t n; };
+#endif
 
 #include <string.h>
 
@@ -4616,10 +4622,6 @@ static inline void heap_free(struct Arena *a) {
 #ifndef SCHEMAC_MAX_DEPTH
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
-
-// NUL-terminated string in input or perm. Null p means absent.
-// An empty string has nonnull p and zero length.
-struct Str { char *p; uint32_t n; };
 
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
