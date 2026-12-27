@@ -606,6 +606,7 @@ static void unmark(struct JsObject *o)
     o->schemac_identifier = nullptr;
     o->schemac_indirect = o->has.schemac_indirect = false;
     o->schemac_apply_default = o->has.schemac_apply_default = false;
+    o->schemac_discard = o->has.schemac_discard = false;
 }
 
 static void set_storage(struct JsObject *to, const struct JsObject *from)
@@ -1402,6 +1403,14 @@ static void check_marked(L *l)
             misplaced(m->node, S("schemac-indirect"), "a property or a union branch");
         if (o->schemac_apply_default && !property)
             misplaced(m->node, S("schemac-apply-default"), "a property");
+        if (!o->schemac_discard) continue;
+        if (!property) misplaced(m->node, S("schemac-discard"), "a property");
+        if (o->schemac_identifier || o->schemac_indirect || o->schemac_apply_default ||
+            has_storage(o)) {
+            Sb msg = diag_msg();
+            sb_cstr(&msg, "nothing is stored, so no other keyword can say how");
+            keyword_die(m->node, S("schemac-discard"), &msg, (Str){0});
+        }
     }
 }
 
@@ -1454,6 +1463,7 @@ static Str type_text(L *l, const struct JsSchema *node, Str base)
     if (is_member(l, node)) o.schemac_identifier = nullptr;
     o.schemac_indirect = o.has.schemac_indirect = false;
     o.schemac_apply_default = o.has.schemac_apply_default = false;
+    o.schemac_discard = o.has.schemac_discard = false;
     return canonical_text(l->a, &(struct JsSchema){.kind = JS_SCHEMA_OBJECT, .object = &o},
                           base);
 }
@@ -1604,11 +1614,12 @@ static void number_fields(L *l, Field *fields, int32_t n)
 {
     for (int32_t i = 0; i < n; i++) {
         for (int32_t j = 0; j < n; j++)
-            if (fields[i].named && i != j && str_eq(fields[i].cname, fields[j].cname))
+            if (fields[i].named && i != j && !fields[j].discard &&
+                str_eq(fields[i].cname, fields[j].cname))
                 identifier_die(fields[i].cname, "already names another member", (Str){0});
 
         for (int32_t j = 0; j < i; j++) {
-            if (fields[i].named || fields[j].named ||
+            if (fields[i].named || fields[j].named || fields[j].discard ||
                 !same_ident(fields[i].cname, fields[j].cname)) continue;
             for (int32_t suffix = 2;; suffix++) {
                 Sb b = sb_new(l->a);
@@ -2189,11 +2200,15 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         Str         name = acc.prop_name[i];
         Str         at   = path_child(l, path_child(l, path, S("properties")), name);
         const Decl *primary;
-        TypeId      type = lower_member(l, acc.decl[i], acc.ndecl[i], at, &primary);
+        struct JsSchema *member  = member_of(&acc, i);
+        Str              given   = str_of(keywords(member)->schemac_identifier);
+        bool             discard = keywords(member)->schemac_discard;
+
+        l->checking += discard;
+        TypeId type  = lower_member(l, acc.decl[i], acc.ndecl[i], at, &primary);
+        l->checking -= discard;
         struct JsSchema       *sub = primary->schema;
         const struct JsObject *so  = keywords(sub);
-        struct JsSchema       *member = member_of(&acc, i);
-        Str                    given  = str_of(keywords(member)->schemac_identifier);
         fields[i] = (Field){
             .json         = name,
             .cname        = given.n ? given : cname_of(l->a, name),
@@ -2218,6 +2233,12 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             ir_at(l->ir, bare)->uses++;
         }
         fields[i].boxed |= is_indirect(l, member, fields[i].type);
+        fields[i].discard = discard;
+        if (fields[i].discard && fields[i].required) {
+            Sb m = diag_msg();
+            sb_cstr(&m, "a required member must be kept, to be written");
+            keyword_die(member, S("schemac-discard"), &m, (Str){0});
+        }
         if (keywords(member)->schemac_apply_default) {
             struct Raw v = keywords(member)->default_;
             fields[i].apply_default = true;

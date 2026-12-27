@@ -107,7 +107,7 @@ static TypeId child_at(Ir *ir, TypeId id, int32_t i)
     Type *t = ir_at(ir, id);
     switch (t->kind) {
     case T_STRUCT:
-        if (i < t->st.n) return t->st.fields[i].type;
+        if (i < t->st.n) return t->st.fields[i].discard ? NO_TYPE : t->st.fields[i].type;
         i -= t->st.n;
         return i < t->st.n_routes ? t->st.routes[i].type : t->st.extra;
     case T_TUPLE:  return i < t->tup.n ? t->tup.fields[i].type : t->tup.rest;
@@ -262,6 +262,7 @@ bool ir_stores(Ir *ir, TypeId id)
             return true;
         for (int32_t i = 0; i < t->st.n; i++) {
             Field *f = &t->st.fields[i];
+            if (f->discard) continue;
             if ((!f->required && !f->apply_default) || f->nullable ||
                 ir_stores(ir, f->type)) return true;
         }
@@ -300,7 +301,8 @@ static void lay_out(Ir *ir, TypeId id, bool *seen)
     Type *t = &ir->types[id];
     switch (t->kind) {
     case T_STRUCT:
-        for (int32_t i = 0; i < t->st.n; i++) lay_out(ir, t->st.fields[i].type, seen);
+        for (int32_t i = 0; i < t->st.n; i++)
+            if (!t->st.fields[i].discard) lay_out(ir, t->st.fields[i].type, seen);
         for (int32_t i = 0; i < t->st.n_routes; i++) lay_out(ir, t->st.routes[i].type, seen);
         lay_out(ir, t->st.extra, seen);
         return;

@@ -223,3 +223,7 @@ refuse      apply-default-not-in-enum         the schema does not admit this val
 refuse      apply-default-of-wrong-type       the member cannot hold this value
 refuse      apply-default-past-width          the member cannot hold this value
 refuse      apply-default-null                the member cannot hold this value
+refuse      discard-on-required               a required member must be kept
+refuse      discard-on-branch                 only a property can say this
+refuse      discard-with-identifier           nothing is stored
+refuse      discard-with-inline               nothing is stored

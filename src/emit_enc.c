@@ -280,6 +280,12 @@ static void emit_routed(N *n, TypeId id)
     sb_fmt(n->b, "static bool %S(const void *self, const char *k, const char *end)\n"
                  "{\n", routed_fn(n, id));
     sb_cstr(n->b, "    uint32_t n = (uint32_t)(end - k - 2);\n");
+    for (int32_t i = 0; i < t->st.n; i++) {
+        const Field *f = &t->st.fields[i];
+        if (f->discard)
+            sb_fmt(n->b, "    if (n == %d && memcmp(k + 1, \"%Q\", n) == 0) return false;\n",
+                   (int)f->json.n, f->json);
+    }
     sb_cstr(n->b, "    if (!memchr(k + 1, '\\\\', n))\n        return ");
     for (int32_t i = 0; i < t->st.n_routes; i++)
         sb_fmt(n->b, "%s%S(k + 1, n)", i ? " ||\n               " : "",
@@ -315,6 +321,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     int32_t  last   = -1; // the last field or tail (t->st.n) to read `first`
     state[0] = FIRST;
     for (int32_t i = 0; i < t->st.n; i++) {
+        if (t->st.fields[i].discard) { state[i + 1] = state[i]; continue; }
         if (state[i] == OPEN) last = i;
         state[i + 1] = is_always_written(&t->st.fields[i]) ? LATER
                      : state[i] == FIRST         ? OPEN : state[i];
@@ -326,6 +333,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
     for (int32_t i = 0; i < t->st.n; i++) {
         Field      *f     = &t->st.fields[i];
+        if (f->discard) continue;
         bool        always = is_always_written(f);
         Str         inner = always ? str_from(ind)
                                         : join(n, "$    ", str_from(ind), (Str){0});
@@ -379,20 +387,24 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
     // Merge retained undeclared members for round-trip preservation.
     if (t->st.keep_raw) {
+        Field  *kept   = New(n->a, Field, t->st.n);
+        int32_t n_kept = 0;
+        for (int32_t i = 0; i < t->st.n; i++)
+            if (!t->st.fields[i].discard) kept[n_kept++] = t->st.fields[i];
         sb_fmt(n->b, "%sstatic const char *const declared[] = {", ind);
-        for (int32_t i = 0; i < t->st.n; i++)
-            sb_fmt(n->b, "%s\"%Q\"", i ? ", " : "", t->st.fields[i].json);
-        sb_fmt(n->b, "%s};\n", t->st.n ? "" : "0");
+        for (int32_t i = 0; i < n_kept; i++)
+            sb_fmt(n->b, "%s\"%Q\"", i ? ", " : "", kept[i].json);
+        sb_fmt(n->b, "%s};\n", n_kept ? "" : "0");
         sb_fmt(n->b, "%sstatic const uint32_t declared_n[] = {", ind);
-        for (int32_t i = 0; i < t->st.n; i++)
-            sb_fmt(n->b, "%s%d", i ? ", " : "", (int)t->st.fields[i].json.n);
-        sb_fmt(n->b, "%s};\n", t->st.n ? "" : "0");
+        for (int32_t i = 0; i < n_kept; i++)
+            sb_fmt(n->b, "%s%d", i ? ", " : "", (int)kept[i].json.n);
+        sb_fmt(n->b, "%s};\n", n_kept ? "" : "0");
         if (!tracked)
             sb_fmt(n->b, "%sint first = %d;\n", ind, state[t->st.n] == FIRST);
         // The raw keys the bags hold are theirs to write.
         sb_fmt(n->b, "%s%S_enc_raw_except(e, %Sraw, declared, declared_n, %d, %S, %S,"
                      " &first);\n",
-               ind, n->fn, m, (int)t->st.n,
+               ind, n->fn, m, (int)n_kept,
                t->st.n_routes ? routed_fn(n, id) : S("0"),
                t->st.n_routes ? schemac_deref(v) : S("0"));
     }

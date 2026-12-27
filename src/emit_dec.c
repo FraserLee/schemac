@@ -519,6 +519,22 @@ static void decode_held(D *d, const Type *t, int32_t from, Str name, const char 
     }
 }
 
+static void skip_checked(D *d, const Field *f, const char *ind)
+{
+    if (ir_accepts_any(d->ir, f->type)) {
+        sb_fmt(d->b, "%s%S_skip(d);\n", ind, d->fn);
+        return;
+    }
+    if (f->nullable) sb_fmt(d->b, "%sif (!%S_is_null(d)) {\n", ind, d->fn);
+    else             sb_fmt(d->b, "%s{\n", ind);
+    const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
+    sb_fmt(d->b, "%sstruct Raw span = %S_raw(d);\n", in, d->fn);
+    check(d, in, fmt(d, "!$(span.p, span.n, d->scratch)",
+                     schemac_validator(d->a, d->fn, f->type), (Str){0}),
+          S("span.p"), "SCHEMA");
+    sb_fmt(d->b, "%s}\n", ind);
+}
+
 static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
                     const char *in, bool fresh)
 {
@@ -531,7 +547,9 @@ static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
     decode_held(d, t, 0, f->json, in);
 
     Str target = fmt(d, "$@", m, f->cname);
-    if (f->nullable) {
+    if (f->discard) {
+        skip_checked(d, f, in);
+    } else if (f->nullable) {
         // Required nullable fields need a null bit to distinguish null from
         // zero.
         sb_fmt(d->b, "%sif (%S_is_null(d)) {\n", in, d->fn);
@@ -1400,7 +1418,8 @@ static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w)
         return;
     case T_STRUCT:
         for (int32_t i = 0; i < t->st.n; i++)
-            order_edge(ir, from, t->st.fields[i].type, w);
+            if (!t->st.fields[i].discard)
+                order_edge(ir, from, t->st.fields[i].type, w);
         for (int32_t i = 0; i < t->st.n_routes; i++)
             order_edge(ir, from, t->st.routes[i].type, w);
         if (t->st.extra != NO_TYPE) order_edge(ir, from, t->st.extra, w);

@@ -533,7 +533,7 @@ const char *schemac_absent_at(Ir *ir, const Field *f)
 
 bool schemac_wants_has(Ir *ir, const Field *f)
 {
-    return !f->required && !f->apply_default && !schemac_absent_at(ir, f);
+    return !f->required && !f->apply_default && !f->discard && !schemac_absent_at(ir, f);
 }
 
 // Emit a member type. Return true if it ends in `*`.
@@ -661,7 +661,7 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
         sb_cstr(&e->b, "struct {\n");
         for (int32_t i = 0; i < t->st.n; i++) {
             Field *f = &t->st.fields[i];
-            if (!ir_stores(e->ir, f->type)) continue;
+            if (f->discard || !ir_stores(e->ir, f->type)) continue;
             sb_fmt(&e->b, "%s    ", indent);
             emit_member(e, f->type, f->boxed, f->cname, indent);
             sb_cstr(&e->b, ";\n");
@@ -687,12 +687,14 @@ static void emit_aliases(E *e, const Type *t)
                t->aliases[i].name);
 }
 
+static bool wants_null(const Field *f) { return f->nullable && !f->discard; }
+
 // Presence bitfields support designated initializers and more than 64 fields.
 static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
 {
     bool any = false;
     for (int32_t i = 0; i < t->st.n; i++)
-        any |= nulls ? t->st.fields[i].nullable
+        any |= nulls ? wants_null(&t->st.fields[i])
                      : schemac_wants_has(e->ir, &t->st.fields[i]);
     if (!any) return;
 
@@ -700,7 +702,7 @@ static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
     ptrdiff_t col = 12;
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
-        if (!(nulls ? f->nullable : schemac_wants_has(e->ir, f))) continue;
+        if (!(nulls ? wants_null(f) : schemac_wants_has(e->ir, f))) continue;
         if (col + 11 + f->cname.n > 78) { sb_cstr(&e->b, "\n            "); col = 12; }
         sb_fmt(&e->b, " bool %S : 1;", f->cname);
         col += 11 + f->cname.n;
@@ -723,9 +725,11 @@ static void emit_struct(E *e, TypeId id)
     emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
 
+    bool any = false;
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
-        if (!ir_stores(e->ir, f->type)) continue;
+        if (f->discard || !ir_stores(e->ir, f->type)) continue;
+        any = true;
         if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
         sb_cstr(&e->b, "    ");
         emit_member(e, f->type, f->boxed, f->cname, "    ");
@@ -740,7 +744,7 @@ static void emit_struct(E *e, TypeId id)
         }
         sb_ch(&e->b, '\n');
     }
-    if (t->st.n && (t->st.n_routes || t->st.extra != NO_TYPE)) sb_ch(&e->b, '\n');
+    if (any && (t->st.n_routes || t->st.extra != NO_TYPE)) sb_ch(&e->b, '\n');
     for (int32_t i = 0; i < t->st.n_routes; i++) {
         sb_cstr(&e->b, "    // ");
         schemac_comment(&e->b, t->st.routes[i].pattern);
@@ -919,7 +923,8 @@ static void emit_deps(E *e, TypeId id)
     switch (t->kind) {
     case T_STRUCT:
         for (int32_t i = 0; i < t->st.n; i++)
-            emit_dep(e, t, t->st.fields[i].type, t->st.fields[i].boxed);
+            if (!t->st.fields[i].discard)
+                emit_dep(e, t, t->st.fields[i].type, t->st.fields[i].boxed);
         for (int32_t i = 0; i < t->st.n_routes; i++)
             emit_dep(e, t, t->st.routes[i].type, true);
         emit_dep(e, t, t->st.extra, true);
@@ -1090,6 +1095,12 @@ bool *schemac_validated(Ir *ir, Arena *a)
             want[t->asserts[i].else_] = true;
         }
         if (t->kind != T_STRUCT) continue;
+        for (int32_t i = 0; i < t->st.n; i++) {
+            const Field *f = &t->st.fields[i];
+            if (!f->discard || ir_accepts_any(ir, f->type)) continue;
+            if (!want) want = New(a, bool, ir->n);
+            want[f->type] = true;
+        }
         for (int32_t i = 0; i < t->st.n_routes; i++) {
             if (!schemac_held(ir, a, t, i)) continue;
             if (!want) want = New(a, bool, ir->n);

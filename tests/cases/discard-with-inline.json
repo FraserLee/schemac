@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"a": {"type": "string", "maxLength": 4, "schemac-discard": true, "schemac-inline": true}}}

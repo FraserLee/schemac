@@ -3,6 +3,7 @@
 #include "members.h"
 
 #include <setjmp.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -198,8 +199,76 @@ static void test_apply_default(void)
     REJECTS(members_encode_defaults(&v, out, sizeof out), MEMBERS_ERR_MISSING);
 }
 
+// --- schemac-discard ----------------------------------------------------------
+
+static void test_discard(void)
+{
+    struct MembersDiscards v = {.has = {.a = true, .z = true}, .a = 1, .z = 2};
+    static_assert(sizeof v == 3 * sizeof(int64_t) && sizeof v.has == 1);
+    static_assert(offsetof(struct MembersDiscards, has) == 16);
+
+    const char *text =
+        "{\"a_text\":\"\\u0041\",\"a_null\":null,\"a\":1,\"a_number\":9,"
+        "\"a_const\":\"k\",\"a_list\":[{\"of\":\"x\"},{\"of\":2},{}],"
+        "\"any\":[1,{\"b\":2}],\"itself\":{\"a_number\":3,\"itself\":{}},\"z\":2}";
+    v = (struct MembersDiscards){};
+    DECODE(discards, text, &v);
+    CHECK(v.a == 1 && v.z == 2 && perm.beg == perm_mem);
+    ENCODES(discards, &v, "{\"a\":1,\"z\":2}");
+    DECODE(discards, "{\"a_null\":4}", &v);
+    ENCODES(discards, &v, "{}");
+
+#if SCHEMAC_VALIDATE
+    DECODE(discards, "{\"widths\":{\"i8\":-128,\"i16\":-32768,\"u8\":255}}", &v);
+    DECODE(discards, "{\"widths\":{\"i8\":127,\"i16\":32767,\"u16\":65535}}", &v);
+    REJECTS(DECODE(discards, "{\"widths\":{\"i8\":128}}", &v), MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"widths\":{\"i8\":-129}}", &v), MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"widths\":{\"i16\":32768}}", &v), MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"widths\":{\"u8\":256}}", &v), MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"widths\":{\"u8\":-1}}", &v), MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"widths\":{\"u16\":65536}}", &v), MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"a_text\":1}", &v), MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"a_text\":\"\\ud800\"}", &v), MEMBERS_ERR_UTF8);
+    REJECTS(DECODE(discards, "{\"a_number\":10}", &v), MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"a_const\":\"j\"}", &v), MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"a_list\":[{\"of\":true}]}", &v), MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"itself\":{\"itself\":{\"a_number\":10}}}", &v),
+            MEMBERS_ERR_SCHEMA);
+    REJECTS(DECODE(discards, "{\"a_number\":1,\"a_number\":1}", &v),
+            MEMBERS_ERR_DUPLICATE);
+#else
+    DECODE(discards, "{\"a_number\":10,\"a_text\":[true],\"z\":3}", &v);
+    CHECK(v.z == 3);
+#endif
+
+    // Raw objects keep discarded members.
+    struct MembersKept k;
+    text = "{\"a\":1,\"b\":\"\\u0041\",\"c\":[]}";
+    DECODE(kept, text, &k);
+    CHECK(k.has.a && k.a == 1);
+    k.a = 7;
+    ENCODES(kept, &k, "{\"a\":7,\"b\":\"\\u0041\",\"c\":[]}");
+
+    // Even if a pattern matches the key.
+    struct MembersSorted s;
+    text = "{\"x-a\":\"y\",\"x-b\":1,\"c\":2}";
+    DECODE(sorted, text, &s);
+    CHECK(s.pattern.n == 1);
+    ENCODES(sorted, &s, "{\"x-b\":1,\"x-a\":\"y\",\"c\":2}");
+
+    // A struct with nothing left to store disappears.
+    struct MembersNothing n;
+    static_assert(sizeof n == sizeof n.extra);
+    DECODE(nothing, "{\"in\":{\"b\":1},\"x\":2}", &n);
+    ENCODES(nothing, &n, "{\"in\":{},\"x\":2}");
+#if SCHEMAC_VALIDATE
+    REJECTS(DECODE(nothing, "{\"in\":{\"b\":\"\"}}", &n), MEMBERS_ERR_SCHEMA);
+#endif
+}
+
 int main(void)
 {
+    test_discard();
     test_apply_default();
     test_indirect();
     test_widths();

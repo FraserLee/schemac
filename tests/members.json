@@ -134,6 +134,57 @@
                 "plain": {"type": "integer", "default": 5}
             }
         },
+        "Discards": {
+            "type": "object",
+            "properties": {
+                "a": {"type": "integer"},
+                "a_text": {"type": "string", "maxLength": 9, "schemac-discard": true},
+                "a_number": {"type": "integer", "maximum": 9, "schemac-discard": true},
+                "a_null": {"type": ["integer", "null"], "schemac-discard": true},
+                "a_const": {"const": "k", "schemac-discard": true},
+                "a_list": {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/Only"},
+                    "schemac-discard": true
+                },
+                "itself": {"$ref": "#/$defs/Discards", "schemac-discard": true},
+                "widths": {"$ref": "#/$defs/Widths", "schemac-discard": true},
+                "any": {"schemac-discard": true},
+                "z": {"type": "integer"}
+            },
+            "additionalProperties": false
+        },
+        "Only": {
+            "type": "object",
+            "properties": {
+                "of": {"anyOf": [{"type": "string"}, {"type": "integer"}]}
+            }
+        },
+        "Kept": {
+            "type": "object",
+            "properties": {
+                "a": {"type": "integer"},
+                "b": {"$ref": "#/$defs/Text", "schemac-discard": true}
+            },
+            "additionalProperties": true
+        },
+        "Sorted": {
+            "type": "object",
+            "properties": {"x-a": {"schemac-discard": true}},
+            "patternProperties": {"^x-": {}},
+            "additionalProperties": true
+        },
+        "Nothing": {
+            "type": "object",
+            "properties": {
+                "in": {
+                    "type": "object",
+                    "properties": {"b": {"type": "integer", "schemac-discard": true}}
+                }
+            },
+            "required": ["in"],
+            "additionalProperties": {"type": "integer"}
+        },
         "Before": {
             "type": "object",
             "properties": {

@@ -60,6 +60,7 @@ typedef struct {
     bool    read_only; // server may send it, clients must not
     bool    write_only; // clients may send it, never returned
     bool    boxed; // held by pointer, as asked or to close a cycle
+    bool    discard; // checked but not stored
     Str     default_json; // verbatim JSON of `default`, or empty
     bool    apply_default; // when absent
     Str     default_str; // decoded default_json, if a string
