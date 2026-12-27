@@ -65,7 +65,11 @@ struct JsSchema *refs_find_dynamic (Refs *r, Str ref, Str *base_out);
 
 // Where text, the source root was decoded from, spells keyword key of a schema below
 // root: for keywords whose decoded values point at no text. Null if it does not.
-const char *refs_keyword (const char *text, const struct JsSchema *root,
+const char *refs_keyword (const char *text, struct JsSchema *root,
                           const struct JsSchema *node, Str key);
+
+// Keep the text of each numeric bound below root, which a double can round, among the
+// unknown keywords: maximum's as "=maximum".
+void refs_bounds (Arena *a, const char *text, struct JsSchema *root);
 
 #endif

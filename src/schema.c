@@ -240,6 +240,17 @@ struct Source {
 
 static Source *last_source;
 
+// Whether any number is too long for a double to be sure to hold.
+static bool has_long_number(Str text)
+{
+    for (ptrdiff_t i = 0, run = 0; i < text.n; i++) {
+        char c = text.p[i];
+        run    = c == '.' || (c >= '0' && c <= '9') ? run + 1 : 0;
+        if (run > DBL_DIG) return true;
+    }
+    return false;
+}
+
 struct JsSchema *schema_read(Arena *a, Str text, const char *path)
 {
     struct Arena     perm    = {.grow = arena_grow, .grow_ctx = a};
@@ -253,6 +264,8 @@ struct JsSchema *schema_read(Arena *a, Str text, const char *path)
     diag_document(a, path, text, pristine);
 
     js_decode_schema(text.p, (size_t)text.n, &perm, &scratch, doc);
+
+    if (has_long_number(pristine)) refs_bounds(a, pristine.p, doc);
 
     Source *src = New(a, Source, 1);
     *src        = (Source){last_source, doc, text, pristine};

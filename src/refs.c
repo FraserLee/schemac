@@ -260,11 +260,16 @@ static void index_node(Refs *r, struct JsSchema *node, Str base, Str in)
     if (node->kind != JS_SCHEMA_OBJECT) return;
     struct JsObject *o = node->object;
 
-    // Drop other unknown keywords so they do not affect deduplication.
-    for (uint32_t i = 0; i < o->extra.n; i++)
+    // Drop unknown keywords, which would affect deduplication, but not refs_bounds'.
+    typeof(o->extra) kept = {0};
+    for (uint32_t i = 0; i < o->extra.n; i++) {
         if (strncmp(o->extra.v[i].k, "schemac-", 8) == 0)
             unknown_keyword(o->extra.v[i].k, o->extra.v[i].v);
-    o->extra = (typeof(o->extra)){0};
+        if (o->extra.v[i].k[0] != '=') continue;
+        kept.v           = o->extra.v;
+        kept.v[kept.n++] = o->extra.v[i];
+    }
+    o->extra = kept;
 
     if (is_marked(o)) {
         Marked *m = New(r->a, Marked, 1);
@@ -606,12 +611,15 @@ static const char *find_key(const char *p, Str key)
     return nullptr;
 }
 
-const char *refs_keyword(const char *text, const struct JsSchema *root,
-                         const struct JsSchema *node, Str key)
+typedef const char *See(void *ctx, const char *text, struct JsSchema *node);
+
+// Show see each schema below root with its text, until it returns nonnull.
+static const char *walk_text(const char *text, struct JsSchema *root, See *see, void *ctx)
 {
     text = next_token(text);
     if (root->kind != JS_SCHEMA_OBJECT) return nullptr;
-    if (root == node) return find_key(text, key);
+    const char *found = see(ctx, text, root);
+    if (found) return found;
 
     Slot s;
     for (int i = 0; schema_slot(root->object, i, &s); i++) {
@@ -623,10 +631,49 @@ const char *refs_keyword(const char *text, const struct JsSchema *root,
         struct JsSchema *entry;
         for (uint32_t k = 0; slot_entry(&s, k, &entry); k++) {
             if (s.at == AT_MAP || s.at == AT_DEPS) p = next_token(past_value(p));
-            const char *at = entry ? refs_keyword(p, entry, node, key) : nullptr;
-            if (at) return at;
+            found = entry ? walk_text(p, entry, see, ctx) : nullptr;
+            if (found) return found;
             p = next_token(past_value(p));
         }
     }
     return nullptr;
+}
+
+typedef struct { const struct JsSchema *node; Str key; } Keyword;
+
+static const char *see_keyword(void *ctx, const char *text, struct JsSchema *node)
+{
+    const Keyword *k = ctx;
+    return node == k->node ? find_key(text, k->key) : nullptr;
+}
+
+const char *refs_keyword(const char *text, struct JsSchema *root,
+                         const struct JsSchema *node, Str key)
+{
+    return walk_text(text, root, see_keyword, &(Keyword){node, key});
+}
+
+static const char *see_bounds(void *ctx, const char *text, struct JsSchema *node)
+{
+    static const char *const names[] = {"=minimum", "=maximum", "=exclusiveMinimum",
+                                        "=exclusiveMaximum", "=multipleOf"};
+    struct JsObject        *o        = node->object;
+    enum { N = sizeof names / sizeof *names };
+    uint32_t                n = o->extra.n;
+    typeof(o->extra.v)      v = New((Arena *)ctx, typeof(*v), n + N);
+    for (uint32_t i = 0; i < n; i++) v[i] = o->extra.v[i];
+    for (int i = 0; i < N; i++) {
+        const char *p = find_key(text, str_from(names[i] + 1));
+        if (!p) continue;
+        p = next_token(past_value(p));
+        v[n].k   = names[i];
+        v[n++].v = (struct Raw){p, (uint32_t)(past_value(p) - p)};
+    }
+    if (n > o->extra.n) o->extra.v = v, o->extra.n = n;
+    return nullptr;
+}
+
+void refs_bounds(Arena *a, const char *text, struct JsSchema *root)
+{
+    walk_text(text, root, see_bounds, a);
 }
