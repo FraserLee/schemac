@@ -1,5 +1,6 @@
 // Emit one decoder per named type; decode unnamed types inline.
 #include "emit.h"
+#include "rx.h"
 
 #include <string.h>
 
@@ -467,6 +468,36 @@ static bool admits_undeclared(const Type *t)
     return !t->st.closed || t->st.n_routes;
 }
 
+static bool held_from(D *d, const Type *t, int32_t from)
+{
+    for (int32_t j = from; j < t->st.n_routes; j++)
+        if (schemac_held(d->ir, d->a, t, j)) return true;
+    return false;
+}
+
+// Under validation, hold each route from `from` whose pattern the key matches
+// against the member's value, as written and before decoding writes over it:
+// JSON Schema applies every matching pattern, not only the one whose bag
+// stores the member. Whether a declared `name` matches is known now.
+static void decode_held(D *d, const Type *t, int32_t from, Str name, const char *ind)
+{
+    for (int32_t j = from; j < t->st.n_routes; j++) {
+        Route *r = &t->st.routes[j];
+        if (!schemac_held(d->ir, d->a, t, j)) continue;
+        if (name.p && !rx_matches(d->a, r->pattern, name)) continue;
+        if (name.p) sb_fmt(d->b, "%s{\n", ind);
+        else        sb_fmt(d->b, "%sif (%S(k.p, k.n)) {\n", ind,
+                           schemac_matcher(d->rx, r->pattern));
+        sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
+        sb_fmt(d->b, "%s    struct Raw span = %S_raw(d);\n", ind, d->fn);
+        sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
+        sb_fmt(d->b, "%s    if (!%S(span.p, span.n, d->scratch))"
+                     " %S_FAIL(span.p, %S_ERR_SCHEMA);\n",
+               ind, schemac_validator(d->a, d->fn, r->type), d->mac, d->screaming);
+        sb_fmt(d->b, "%s}\n", ind);
+    }
+}
+
 // Decode field j, once the key's hash has narrowed it to that one. Validation
 // confirms the whole key and rejects duplicates using the presence mask; trusted
 // input confirms the key only where an undeclared one could share the hash.
@@ -479,8 +510,9 @@ static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
     sb_fmt(d->b, "%sif (memcmp(k.p, \"%Q\", %d) != 0) goto %S;\n",
            in, f->json, (int)f->json.n, unknown);
     if (confirm) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-    sb_fmt(d->b, "%s%S_ONCE(seen, %d, %d, k.p);\n#endif\n",
-           in, d->mac, j / 64, j % 64);
+    sb_fmt(d->b, "%s%S_ONCE(seen, %d, %d, k.p);\n", in, d->mac, j / 64, j % 64);
+    decode_held(d, t, 0, f->json, in);
+    sb_cstr(d->b, "#endif\n");
 
     Str target = fmt(d, "$@", m, f->cname);
     if (f->nullable) {
@@ -667,6 +699,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             Route *r = &t->st.routes[i];
             sb_fmt(d->b, "%s%sif (%S(k.p, k.n)) {\n", body, i ? "} else " : "",
                    schemac_matcher(d->rx, r->pattern));
+            if (held_from(d, t, i + 1)) {
+                sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+                decode_held(d, t, i + 1, (Str){0}, tail);
+                sb_cstr(d->b, "#endif\n");
+            }
             bag_put(d, r->type, m, r->cname, tail, true);
         }
         sb_fmt(d->b, "%s} else {\n", body);

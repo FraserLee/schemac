@@ -487,6 +487,24 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtRouted", "{\"q\\u002dn\":false}"},
     {"VtRouted", "{\"x-a\":}"},
     {"VtRouted", "{\"x-a\":\"s\",}"},
+    // every matching pattern holds, a declared name's member included
+    {"VtOverlapped", "{\"id\":\"ab\"}"},
+    {"VtOverlapped", "{\"id\":\"a\"}"},
+    {"VtOverlapped", "{\"id\":\"abcd\"}"},
+    {"VtOverlapped", "{\"id\":1}"},
+    {"VtOverlapped", "{\"ixd\":\"ab\"}"},
+    {"VtOverlapped", "{\"ixd\":\"a\"}"},
+    {"VtOverlapped", "{\"ixd\":\"abcd\"}"},
+    {"VtOverlapped", "{\"\\u0069xd\":\"ab\"}"},
+    {"VtOverlapped", "{\"\\u0069xd\":\"a\"}"},
+    {"VtOverlapped", "{\"ix\\u0064\":\"abcd\"}"},
+    {"VtOverlapped", "{\"zd\":\"a\"}"},
+    {"VtOverlapped", "{\"zd\":\"ab\"}"},
+    {"VtOverlapped", "{\"iz\":\"abcd\"}"},
+    {"VtOverlapped", "{\"q\":true}"},
+    {"VtOverlapped", "{\"q\":\"s\"}"},
+    {"VtOverlapped", "{\"id\":\"ab\",\"ixd\":\"cd\",\"zd\":\"ef\",\"q\":false}"},
+    {"VtOverlapped", "{\"id\":\"ab\",\"ixd\":\"c\"}"},
     {"VtFenced", "{}"},
     {"VtFenced", "{\"id\":\"a\"}"},
     {"VtFenced", "{\"x-a\":1}"},
@@ -920,6 +938,13 @@ int main(void)
     escaped_key(1);
     escaped_key(4094);
     escaped_key(12000);
+
+    // Every pattern a key matches holds, and so does each one a declared name
+    // matches: the verdicts themselves, beyond the two agreeing.
+    expect("VtOverlapped", "{\"id\":\"ab\"}", true, true);
+    expect("VtOverlapped", "{\"id\":\"a\"}", false, false);
+    expect("VtOverlapped", "{\"\\u0069xd\":\"ab\"}", true, true);
+    expect("VtOverlapped", "{\"ixd\":\"a\"}", false, false);
 
     // `pattern` beside `format: byte` reads the base64 text, the instance the
     // schema sees, and both reject what it does not match.

@@ -226,18 +226,25 @@ static void test_pattern_properties(void)
         CHECK(last_err == EX_ERR_TYPE);
     }
 
-    // A key both patterns match lands in the first one's bag.
+    // A key both patterns match lands in the first one's bag, and must
+    // satisfy the second too.
     {
-        LOAD("{\"ab\":1,\"cb\":\"s\",\"a\":2}");
+        LOAD("{\"ab\":1,\"cb\":5,\"a\":-2}");
         struct ExOverlap v = {0};
         ex_decode_overlap(buf, len, &perm, &scratch, &v);
-        CHECK(v.pattern.n == 2 && v.pattern.v[0].v == 1 && v.pattern.v[1].v == 2);
+        CHECK(v.pattern.n == 2 && v.pattern.v[0].v == 1 && v.pattern.v[1].v == -2);
         CHECK(v.pattern_2.n == 1 && strcmp(v.pattern_2.v[0].k, "cb") == 0);
         encode_into(ex_encode_overlap(&v, out, sizeof out));
-        CHECK(strcmp(out, "{\"ab\":1,\"a\":2,\"cb\":\"s\"}") == 0);
+        CHECK(strcmp(out, "{\"ab\":1,\"a\":-2,\"cb\":5}") == 0);
     }
     {
-        LOAD("{\"ab\":\"s\"}");
+        LOAD("{\"ab\":-1}"); // b$ wants it at least 0
+        struct ExOverlap v = {0};
+        REJECTS(ex_decode_overlap(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_SCHEMA);
+    }
+    {
+        LOAD("{\"a\":\"s\"}");
         struct ExOverlap v = {0};
         REJECTS(ex_decode_overlap(buf, len, &perm, &scratch, &v));
         CHECK(last_err == EX_ERR_TYPE);
@@ -249,13 +256,33 @@ static void test_pattern_properties(void)
         CHECK(last_err == EX_ERR_UNKNOWN);
     }
 
-    // The declared name wins over the pattern.
+    // The declared name and the first pattern store a member; every other
+    // schema that applies to it is held against it as written.
     {
-        LOAD("{\"x-id\":\"s\",\"x-n\":3}");
+        LOAD("{\"x-id\":\"abc\",\"x-n\":\"ab\"}");
         struct ExClaimed v = {0};
         ex_decode_claimed(buf, len, &perm, &scratch, &v);
-        CHECK(strcmp(v.x_id, "s") == 0);
-        CHECK(v.pattern.n == 1 && v.pattern.v[0].v == 3);
+        CHECK(strcmp(v.x_id, "abc") == 0);
+        CHECK(v.pattern.n == 1 && strcmp(v.pattern.v[0].v, "ab") == 0);
+        CHECK(v.pattern_2.n == 0);
+    }
+    {
+        LOAD("{\"x-id\":\"abcd\"}"); // ^x- allows three
+        struct ExClaimed v = {0};
+        REJECTS(ex_decode_claimed(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_SCHEMA);
+    }
+    {
+        LOAD("{\"x-n\":\"a\"}"); // stored under ^x-, and n$ wants two
+        struct ExClaimed v = {0};
+        REJECTS(ex_decode_claimed(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_SCHEMA);
+    }
+    {
+        LOAD("{\"x-n\":\"abcd\"}"); // the bag's own type says three
+        struct ExClaimed v = {0};
+        REJECTS(ex_decode_claimed(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_RANGE);
     }
 
     // Kept raw, the members the bags hold are written once, as the bags have

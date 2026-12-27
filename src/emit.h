@@ -101,7 +101,8 @@ Str  schemac_validator (Arena *a, Str fn, TypeId id);
 Str  schemac_span_fn   (Arena *a, Str fn, TypeId id);
 
 // Mark what the header must validate rather than decode: every subschema an
-// assertion holds against a value. Null when there is none.
+// assertion holds against a value, and every pattern held against members a
+// struct stores by another route. Null when there is none.
 bool *schemac_validated (Ir *ir, Arena *a);
 
 // Whether a raw value's kind decides something more it must satisfy, which
@@ -113,5 +114,10 @@ bool  schemac_raw_checked (const Type *t);
 // most 64, in a fixed order, so bit k of a mask stands for names[k].
 int32_t schemac_field_index (const Type *t, Str name);
 int32_t schemac_watched     (Arena *a, const Type *t, Str **out);
+
+// Whether a struct's route is held against members it does not store: those
+// a declared name it matches takes, or an earlier pattern does. Not a schema
+// every value satisfies.
+bool  schemac_held (Ir *ir, Arena *a, const Type *t, int32_t route);
 
 #endif

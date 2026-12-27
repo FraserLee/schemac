@@ -118,9 +118,10 @@ rt          not-over-typeless                 {"a":"x"} -> !SCHEMA
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
 
 # --- limitations, pinned so that a change to them is deliberate ---------------
-# A member takes the schema of its declared name or of the first pattern its
-# key matches, and no other: "id" escapes "^i"'s minLength, and "ixd" stored
-# under "^i" escapes "d$"'s maxLength. recursive-ref-nonobject is valid JSON
+# A member is stored by its declared name or the first pattern its key
+# matches, and held to every other schema that applies: "id" to "^i"'s
+# minLength, and "ixd", stored under "^i", to "d$"'s maxLength. Those rows
+# once pinned the member escaping them. recursive-ref-nonobject is valid JSON
 # Schema that is not expressible as a struct, and reports SC_ERR_SYNTAX where
 # SC_ERR_TYPE would be right.
 
@@ -132,8 +133,8 @@ rt          anyof-ranked-by-declared-keys     {"kind":"a"} -> !AMBIGUOUS
 clean       anyof-alike-branches
 noident     anyof-alike-branches              undecided
 rt          patternprops-overlap              {"fxo":[1,2]} -> {"fxo":[1,2]}
-bug:rt      patternprops-all-apply            {"id":"a"} -> {"id":"a"}
-bug:rt      patternprops-all-apply            {"ixd":"ab"} -> {"ixd":"ab"}
+rt          patternprops-all-apply            {"id":"a"} -> !SCHEMA
+rt          patternprops-all-apply            {"ixd":"ab"} -> !SCHEMA
 bug:rt      recursive-ref-nonobject           {"foo":false} -> !SYNTAX
 
 # --- defects from the naming pass, pinned correct rather than as bugs ---------

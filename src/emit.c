@@ -995,6 +995,19 @@ bool schemac_raw_checked(const Type *t)
     return false;
 }
 
+bool schemac_held(Ir *ir, Arena *a, const Type *t, int32_t route)
+{
+    const Route *r = &t->st.routes[route];
+    const Type  *v = ir_at(ir, r->type);
+    if (v->kind == T_RAW && !v->raw.n_allowed && !v->n_asserts &&
+        (!v->raw.kinds || v->raw.kinds == TOK_ANY) && !schemac_raw_checked(v))
+        return false;
+    if (route) return true;
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (rx_matches(a, r->pattern, t->st.fields[i].json)) return true;
+    return false;
+}
+
 bool *schemac_validated(Ir *ir, Arena *a)
 {
     bool *want = ir->validate;
@@ -1009,6 +1022,12 @@ bool *schemac_validated(Ir *ir, Arena *a)
             want[t->asserts[i].on]    = true;
             want[t->asserts[i].then]  = true;
             want[t->asserts[i].else_] = true;
+        }
+        if (t->kind != T_STRUCT) continue;
+        for (int32_t i = 0; i < t->st.n_routes; i++) {
+            if (!schemac_held(ir, a, t, i)) continue;
+            if (!want) want = New(a, bool, ir->n);
+            want[t->st.routes[i].type] = true;
         }
     }
     return want;

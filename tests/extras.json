@@ -88,15 +88,18 @@
       "type": "object",
       "patternProperties": {
         "^a": { "type": "integer" },
-        "b$": { "type": "string" }
+        "b$": { "type": "integer", "minimum": 0 }
       },
       "additionalProperties": false
     },
     "Claimed": {
-      "description": "A declared name the pattern also matches.",
+      "description": "A declared name a pattern also matches, and a key two do.",
       "type": "object",
       "properties": { "x-id": { "type": "string" } },
-      "patternProperties": { "^x-": { "type": "integer" } }
+      "patternProperties": {
+        "^x-": { "type": "string", "maxLength": 3 },
+        "n$":  { "type": "string", "minLength": 2 }
+      }
     },
     "Echoed": {
       "type": "object",

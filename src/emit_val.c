@@ -8,6 +8,7 @@
 // validator in the header shares it and a cycle closes through a forward
 // declaration. Each returns the byte past the value, or null.
 #include "emit.h"
+#include "rx.h"
 
 #include <assert.h>
 #include <string.h>
@@ -449,6 +450,32 @@ static void emit_map(V *v, TypeId id)
 // --- objects -----------------------------------------------------------------
 
 
+// Hold each route from `from` whose pattern the key matches against the
+// member's value, [at, p), which a declared name or an earlier route has
+// already taken: JSON Schema applies every matching pattern, not only the one
+// whose bag stores the member. A declared `name` is tested as the constant it
+// is.
+static void emit_held(V *v, const Type *t, int32_t from, Str name, const char *ind)
+{
+    for (int32_t j = from; j < t->st.n_routes; j++) {
+        if (!schemac_held(v->ir, v->a, t, j)) continue;
+        Str re = schemac_matcher(v->rx, t->st.routes[j].pattern);
+        if (name.p && !rx_matches(v->a, t->st.routes[j].pattern, name)) continue;
+        if (name.p) sb_fmt(v->b, "%sif (p &&\n", ind);
+        else        sb_fmt(v->b, "%sif (p && %S_val_match(k, ke, %S, s) &&\n", ind,
+                           v->fn, re);
+        sb_fmt(v->b, "%s    %S(at, p, depth + 1, s) != p) return NULL;\n", ind,
+               fn_of(v, t->st.routes[j].type));
+    }
+}
+
+static bool any_held(V *v, const Type *t)
+{
+    for (int32_t j = 0; j < t->st.n_routes; j++)
+        if (schemac_held(v->ir, v->a, t, j)) return true;
+    return false;
+}
+
 static void emit_struct(V *v, TypeId id)
 {
     Type   *t           = ir_at(v->ir, id);
@@ -479,6 +506,7 @@ static void emit_struct(V *v, TypeId id)
     sb_cstr(v->b, "        if (p == end || *p != ':') return NULL;\n");
     sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
     if (counts) sb_cstr(v->b, "        n_props++;\n");
+    if (any_held(v, t)) sb_cstr(v->b, "        const char *at = p;\n");
 
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
@@ -497,6 +525,7 @@ static void emit_struct(V *v, TypeId id)
         else
             sb_cstr(v->b, "            ");
         sb_fmt(v->b, "p = %S(p, end, depth + 1, s);\n", fn_of(v, f->type));
+        emit_held(v, t, 0, f->json, "            ");
     }
 
     sb_fmt(v->b, "        %s{\n", t->st.n ? "} else " : "");
@@ -507,12 +536,14 @@ static void emit_struct(V *v, TypeId id)
                hex64(v, UINT64_C(1) << i));
     // The first pattern matching the key routes it, as the decoder does.
     sb_cstr(v->b, "            ");
-    for (int32_t i = 0; i < t->st.n_routes; i++)
-        sb_fmt(v->b, "if (%S_val_match(k, ke, %S, s))\n"
-                     "                p = %S(p, end, depth + 1, s);\n"
-                     "            else ",
+    for (int32_t i = 0; i < t->st.n_routes; i++) {
+        sb_fmt(v->b, "if (%S_val_match(k, ke, %S, s)) {\n"
+                     "                p = %S(p, end, depth + 1, s);\n",
                v->fn, schemac_matcher(v->rx, t->st.routes[i].pattern),
                fn_of(v, t->st.routes[i].type));
+        emit_held(v, t, i + 1, (Str){0}, "                ");
+        sb_cstr(v->b, "            } else ");
+    }
     if (t->st.extra != NO_TYPE)
         sb_fmt(v->b, "p = %S(p, end, depth + 1, s);\n", fn_of(v, t->st.extra));
     else if (t->st.closed)
