@@ -133,6 +133,9 @@ rt          type-array-bounds                 {"n":-1} -> !RANGE
 rt          type-array-bounds                 {"s":"abc"} -> !RANGE
 rt          not-over-typeless                 {} -> {}
 rt          not-over-typeless                 {"a":"x"} -> !SCHEMA
+# `integer` in an allOf member passed for the `number` beside it.
+rt          integer-beside-number             {"n":2} -> {"n":2}
+rt          integer-beside-number             {"n":1.5} -> !SCHEMA
 # unevaluatedProperties and unevaluatedItems follow what the value evaluates:
 # the branch `if` picks, a dependency present, the oneOf branch that holds, a
 # prefix a branch lengthens.

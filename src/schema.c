@@ -548,14 +548,17 @@ static bool array_keywords(const struct JsObject *o)
 }
 
 // The kind a simple type admits, as a TOK_ bit.
+// Beside the TOK_ bits, the numbers `integer` leaves out.
+enum { TOK_FRAC = 1 << 16 };
+
 static unsigned simple_kinds(enum JsSimpleTypes t)
 {
     switch (t) {
     case JS_SIMPLE_TYPES_OBJECT:  return TOK_OBJ;
     case JS_SIMPLE_TYPES_ARRAY:   return TOK_ARR;
     case JS_SIMPLE_TYPES_STRING:  return TOK_STR;
-    case JS_SIMPLE_TYPES_INTEGER:
-    case JS_SIMPLE_TYPES_NUMBER:  return TOK_NUM;
+    case JS_SIMPLE_TYPES_INTEGER: return TOK_NUM;
+    case JS_SIMPLE_TYPES_NUMBER:  return TOK_NUM | TOK_FRAC;
     case JS_SIMPLE_TYPES_BOOLEAN: return TOK_BOOL;
     case JS_SIMPLE_TYPES_NULL:    return TOK_NULL;
     }
@@ -876,7 +879,8 @@ static unsigned shape_kinds(const Type *t)
     case T_STRUCT: case T_MAP:                return TOK_OBJ;
     case T_ARRAY:  case T_TUPLE:              return TOK_ARR;
     case T_STR:    case T_BYTES: case T_ENUM: return TOK_STR;
-    case T_INT:    case T_NUM:                return TOK_NUM;
+    case T_INT:                               return TOK_NUM;
+    case T_NUM:                               return TOK_NUM | TOK_FRAC;
     case T_BOOL:                              return TOK_BOOL;
     case T_NULL:                              return TOK_NULL;
     default:                                  return 0;
