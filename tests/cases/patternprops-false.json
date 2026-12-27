@@ -1,0 +1,1 @@
+{"type":"object","properties":{"xa":{},"b":{"not":{"type":"object","patternProperties":{"^x":false}}}},"patternProperties":{"^x":false}}
