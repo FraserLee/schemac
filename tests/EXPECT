@@ -128,6 +128,24 @@ rt          type-array-bounds                 {"n":-1} -> !RANGE
 rt          type-array-bounds                 {"s":"abc"} -> !RANGE
 rt          not-over-typeless                 {} -> {}
 rt          not-over-typeless                 {"a":"x"} -> !SCHEMA
+# unevaluatedProperties and unevaluatedItems follow what the value evaluates:
+# the branch `if` picks, a dependency present, the oneOf branch that holds, a
+# prefix a branch lengthens.
+rt          unevaluated                       {"kind":"a","x":1,"w":{}} -> {"x":1,"w":{},"kind":"a"}
+rt          unevaluated                       {"kind":"a","w":{}} -> !SCHEMA
+rt          unevaluated                       {"kind":"a","w":false} -> {"w":false,"kind":"a"}
+rt          unevaluated                       {"kind":"b","zed":[]} -> {"kind":"b"}
+rt          unevaluated                       {"kind":"a","zed":[]} -> !SCHEMA
+rt          unevaluated                       {"one":{"a":1}} -> {"one":{"a":1}}
+rt          unevaluated                       {"one":{"a":1,"c":2}} -> !SCHEMA
+rt          unevaluated                       {"list":["x",1]} -> {"list":["x"]}
+rt          unevaluated                       {"list":["y",1]} -> !SCHEMA
+# Where nothing evaluates conditionally, the layout takes them: an extra bag
+# over the merged closure, a tail after the prefix.
+rt          unevaluated-closure               {"a":1,"z":"s"} -> {"a":1,"z":"s"}
+rt          unevaluated-closure               {"a":1,"z":2} -> !SYNTAX
+rt          unevaluated-closure               {"t":[1,"x"]} -> {"t":[1,"x"]}
+rt          unevaluated-closure               {"t":[1,2]} -> !SYNTAX
 # A `then` closed the object, typed its patterns and counted its members
 # whatever `if` said.
 rt          conditional-closure               {"k":"b","y":"s"} -> {"k":"b"}

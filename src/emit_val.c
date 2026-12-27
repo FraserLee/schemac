@@ -73,9 +73,13 @@ static void reach(V *v, TypeId id)
 
     Type *t = ir_at(v->ir, id);
     for (int32_t i = 0; i < t->n_asserts; i++) {
-        reach(v, t->asserts[i].on);
-        reach(v, t->asserts[i].then);
-        reach(v, t->asserts[i].else_);
+        Assert *a = &t->asserts[i];
+        reach(v, a->on);
+        reach(v, a->then);
+        reach(v, a->else_);
+        for (int32_t c = 0; c < a->n_conds; c++) reach(v, a->conds[c]);
+        for (int32_t e = 0; e < a->n_evals; e++)
+            if (a->evals[e].kind == E_CONTAINS) reach(v, a->evals[e].on);
     }
     switch (t->kind) {
     case T_STRUCT:
@@ -844,6 +848,78 @@ static const char *fmt_max(Arena *a, int64_t max)
     return sb_done(&b, a).p;
 }
 
+// Whether evaluator e takes the member keyed k..ke, or the element a..ae at
+// index i, once took holds the verdicts of the conditions: a C condition.
+static Str evaluates(V *v, const Eval *e)
+{
+    Sb b = sb_new(v->a);
+    if (e->need)
+        sb_fmt(&b, "(took & UINT64_C(%S)) == UINT64_C(%S)", hex64(v, e->need),
+               hex64(v, e->need));
+    if (e->deny) sb_fmt(&b, "%s!(took & UINT64_C(%S))", b.len ? " && " : "", hex64(v, e->deny));
+    const char *and = b.len ? " && " : "";
+    switch (e->kind) {
+    case E_ANY:
+        if (!b.len) sb_cstr(&b, "true");
+        break;
+    case E_NAME:
+        sb_fmt(&b, "%s%S_val_is(k, ke, \"%Q\", %d)", and, v->fn, e->s, (int)e->s.n);
+        break;
+    case E_PATTERN:
+        sb_fmt(&b, "%s%S_val_match(k, ke, %S, s)", and, v->fn,
+               schemac_matcher(v->rx, e->s));
+        break;
+    case E_PREFIX:
+        sb_fmt(&b, "%si < %l", and, e->n);
+        break;
+    case E_CONTAINS:
+        sb_fmt(&b, "%s%S(a, ae, depth + 1, s) == ae", and, fn_of(v, e->on));
+        break;
+    }
+    return sb_done(&b, v->a);
+}
+
+// unevaluatedProperties and unevaluatedItems: decide the conditions over the
+// whole value, then hold each member or element no evaluator takes against
+// `on`. The value has scanned, so the walk trusts its bytes.
+static void emit_unevaluated(V *v, const Assert *a)
+{
+    bool items = a->kind == A_ITEMS;
+    sb_fmt(v->b, "    if (*%S_val_ws(p, q) == '%c') { // %s\n", v->fn, items ? '[' : '{',
+           items ? "unevaluatedItems" : "unevaluatedProperties");
+    if (a->n_conds) sb_cstr(v->b, "        uint64_t took = 0;\n");
+    for (int32_t c = 0; c < a->n_conds; c++)
+        sb_fmt(v->b, "        if (%S(p, q, depth, s) == q) took |= UINT64_C(%S);\n",
+               fn_of(v, a->conds[c]), hex64(v, UINT64_C(1) << c));
+    if (items)
+        sb_fmt(v->b, "        int64_t i = 0;\n"
+                     "        for (const char *a = %S_val_ws(%S_val_ws(p, q) + 1, q);"
+                     " *a != ']'; i++) {\n",
+               v->fn, v->fn);
+    else
+        sb_fmt(v->b, "        for (const char *k = %S_val_ws(%S_val_ws(p, q) + 1, q);"
+                     " *k == '\"'; ) {\n"
+                     "            const char *ke = %S_val_str_end(k, q);\n"
+                     "            const char *a  = %S_val_ws(%S_val_ws(ke, q) + 1, q);\n",
+               v->fn, v->fn, v->fn, v->fn, v->fn);
+    sb_fmt(v->b, "            const char *ae = %S_val_end(a, q, depth + 1);\n", v->fn);
+    if (a->n_evals) {
+        sb_cstr(v->b, "            if (!(");
+        for (int32_t i = 0; i < a->n_evals; i++)
+            sb_fmt(v->b, "%s(%S)", i ? " ||\n                  " : "",
+                   evaluates(v, &a->evals[i]));
+        sb_cstr(v->b, ") &&\n                ");
+    } else {
+        sb_cstr(v->b, "            if (");
+    }
+    sb_fmt(v->b, "%S(a, ae, depth + 1, s) != ae) return NULL;\n", fn_of(v, a->on));
+    sb_fmt(v->b, "            %s = %S_val_ws(ae, q);\n"
+                 "            if (*%s == ',') %s = %S_val_ws(%s + 1, q);\n"
+                 "        }\n    }\n",
+           items ? "a" : "k", v->fn, items ? "a" : "k", items ? "a" : "k", v->fn,
+           items ? "a" : "k");
+}
+
 // The type's own checks, then each subschema held against the value they
 // delimit. JSON values delimit themselves, so a subschema the value satisfies
 // ends where the value does.
@@ -890,6 +966,10 @@ static void emit_asserts(V *v, TypeId id)
             sb_fmt(v->b, "    if (!%S_val_names(p, q, depth, %S, s)) return NULL;"
                          " // propertyNames\n",
                    v->fn, fn_of(v, a->on));
+            break;
+        case A_PROPS:
+        case A_ITEMS:
+            emit_unevaluated(v, a);
             break;
         }
     }

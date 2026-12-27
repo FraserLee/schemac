@@ -80,13 +80,40 @@ typedef enum : uint8_t {
     A_IF,       // satisfying `on`, it must satisfy `then`, else `else_`
     A_CONTAINS, // between min and max of its elements satisfy `on`
     A_NAMES,    // each key of an object, as a JSON string, must satisfy `on`
+    A_PROPS,    // each member no evaluator takes must satisfy `on`
+    A_ITEMS,    // each element no evaluator takes must satisfy `on`
 } AssertKind;
+
+// What evaluates a member, for unevaluatedProperties, or an element, for
+// unevaluatedItems, and when: the conditions in `need` hold and those in
+// `deny` do not, as bits over the assertion's conds.
+typedef enum : uint8_t {
+    E_ANY,      // every member or element
+    E_NAME,     // the member named s
+    E_PATTERN,  // the members whose keys s matches
+    E_PREFIX,   // the first n elements
+    E_CONTAINS, // the elements that satisfy `on`
+} EvalKind;
+
+typedef struct {
+    EvalKind kind;
+    Str      s;
+    int64_t  n;
+    TypeId   on;
+    uint64_t need, deny;
+} Eval;
 
 typedef struct {
     AssertKind kind;
     TypeId     on;
     TypeId     then, else_; // A_IF: NO_TYPE where the schema has none
     int64_t    min, max;    // A_CONTAINS: max < 0 is unbounded
+    // A_PROPS, A_ITEMS: the evaluators, and the subschemas whose verdicts on
+    // the whole value their conditions are.
+    Eval      *evals;
+    int32_t    n_evals;
+    TypeId    *conds;
+    int32_t    n_conds;
 } Assert;
 
 // patternProperties: members whose keys the pattern matches, in a bag of their

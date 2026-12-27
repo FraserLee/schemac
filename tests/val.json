@@ -437,6 +437,46 @@
         "nobj": {"type": ["object", "null"], "allOf": [{"properties": {"a": {"type": "integer"}}}]}
       }
     },
+    "UClosed": {
+      "description": "unevaluatedProperties over a composition: the merged closure.",
+      "allOf": [{"$ref": "#/$defs/CBase"}],
+      "properties": {"name": {"type": "string"}},
+      "unevaluatedProperties": false
+    },
+    "UCond": {
+      "description": "What is evaluated follows the branch `if` picks, a dependency and a pattern.",
+      "type": "object",
+      "properties": {"kind": {"type": "string"}},
+      "if": {"properties": {"kind": {"const": "a"}}},
+      "then": {"properties": {"x": {"type": "integer"}}},
+      "else": {"properties": {"y": {"type": "integer"}}, "patternProperties": {"^z": true}},
+      "dependentSchemas": {"x": {"properties": {"w": true}}},
+      "unevaluatedProperties": {"type": "boolean"}
+    },
+    "UOne": {
+      "description": "Only the branch that holds evaluates.",
+      "type": "object",
+      "oneOf": [
+        {"properties": {"a": {"type": "integer"}}, "required": ["a"]},
+        {"properties": {"b": {"type": "string"}}, "required": ["b"]}
+      ],
+      "unevaluatedProperties": false
+    },
+    "UTail": {
+      "description": "unevaluatedItems after a prefix: a tail.",
+      "prefixItems": [{"type": "integer"}],
+      "unevaluatedItems": {"type": "string"}
+    },
+    "UItems": {
+      "description": "Elements a branch's prefix or contains evaluates.",
+      "type": "array",
+      "prefixItems": [{"type": "string"}],
+      "if": {"prefixItems": [{"const": "x"}]},
+      "then": {"prefixItems": [true, {"type": "integer"}]},
+      "contains": {"type": "null"},
+      "minContains": 0,
+      "unevaluatedItems": false
+    },
     "Hostile": {
       "description": "Keys and values a C literal cannot hold raw.",
       "type": "object",

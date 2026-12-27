@@ -23,6 +23,11 @@ typedef struct {
 
     // Nonzero while lowering a subschema only to check values against it.
     int32_t   checking;
+
+    // The node lower() is shaping, and whether its layout took its
+    // unevaluatedProperties or unevaluatedItems, leaving no assertion to hold.
+    const struct JsObject *node;
+    bool                   took_props, took_items;
 } L;
 
 static TypeId lower(L *l, struct JsSchema *node, Str path, Str base);
@@ -707,6 +712,163 @@ static TypeId lower_present(L *l, const char *name, Str path, Str base)
     return lower_checked(l, s, path, base);
 }
 
+// --- unevaluatedProperties, unevaluatedItems ----------------------------------
+
+// Every keyword that evaluates a member or an element, through the subschemas
+// that apply in place, with the conditions under which it does: a branch of
+// anyOf or oneOf the value satisfies, an `if` and the branch it picks, a
+// member present for dependentSchemas. A false schema evaluates nothing, and
+// true no member, so neither adds one.
+typedef struct {
+    Eval             *ev;
+    int32_t           n;
+    struct JsSchema **cond; // the subschema, or null for a member's presence
+    const char      **key;  // that member
+    Str              *cbase;
+    int32_t           nc;
+    bool              items;  // elements, not members
+    bool              nested; // an evaluator below the node's own keywords
+} Walk;
+
+enum { MAX_EVALS = 256 };
+
+static void walk_add(Walk *w, Eval e, int depth)
+{
+    if (w->n == MAX_EVALS) die("more than %d keywords evaluate one value", MAX_EVALS);
+    w->ev[w->n++] = e;
+    w->nested |= depth > 0;
+}
+
+static uint64_t walk_cond(Walk *w, struct JsSchema *s, const char *key, Str base)
+{
+    for (int32_t i = 0; i < w->nc; i++)
+        if (w->cond[i] == s && w->key[i] == key && str_eq(w->cbase[i], base))
+            return UINT64_C(1) << i;
+    if (w->nc == 64) die("more than 64 conditions decide what one value evaluates");
+    w->cond[w->nc]  = s;
+    w->key[w->nc]   = key;
+    w->cbase[w->nc] = base;
+    return UINT64_C(1) << w->nc++;
+}
+
+static void walk(L *l, Walk *w, struct JsSchema *s, Str base, uint64_t need,
+                 uint64_t deny, int depth);
+
+static void walk_obj(L *l, Walk *w, const struct JsObject *o, Str base, uint64_t need,
+                     uint64_t deny, int depth)
+{
+    if (depth > 64) die("subschemas nested too deep");
+    Str id = str_of(o->_id);
+    if (id.n) base = uri_resolve(l->a, base, id);
+
+    Eval e = {.need = need, .deny = deny};
+    if (!w->items) {
+        for (uint32_t i = 0; o->properties && i < o->properties->n; i++) {
+            e.kind = E_NAME;
+            e.s    = str_of(o->properties->v[i].k);
+            walk_add(w, e, depth);
+        }
+        for (uint32_t i = 0; o->patternProperties && i < o->patternProperties->n; i++) {
+            e.kind = E_PATTERN;
+            e.s    = str_of(o->patternProperties->v[i].k);
+            walk_add(w, e, depth);
+        }
+        if (o->additionalProperties || (depth && o->unevaluatedProperties)) {
+            e.kind = E_ANY;
+            walk_add(w, e, depth);
+        }
+        for (uint32_t i = 0; o->dependentSchemas && i < o->dependentSchemas->n; i++) {
+            uint64_t c = walk_cond(w, nullptr, o->dependentSchemas->v[i].k, base);
+            walk(l, w, o->dependentSchemas->v[i].v, base, need | c, deny, depth + 1);
+        }
+    } else {
+        if (o->prefixItems) {
+            e.kind = E_PREFIX;
+            e.n    = o->prefixItems->n;
+            walk_add(w, e, depth);
+        }
+        if (o->items || (depth && o->unevaluatedItems)) {
+            e.kind = E_ANY;
+            walk_add(w, e, depth);
+        }
+        if (o->contains) {
+            e.kind = E_CONTAINS;
+            e.on   = lower_checked(l, o->contains, S("contains"), base);
+            walk_add(w, e, depth);
+        }
+    }
+
+    for (int dyn = 0; dyn < 2; dyn++) {
+        Str rn = dyn ? str_of(o->_dynamicRef) : str_of(o->_ref);
+        if (!rn.n) continue;
+        Str              inner;
+        struct JsSchema *t = dyn ? refs_find_dynamic(l->refs, rn, &inner)
+                                 : refs_find(l->refs, rn, base, &inner);
+        walk(l, w, t, inner.n ? inner : base, need, deny, depth + 1);
+    }
+    for (uint32_t i = 0; o->allOf && i < o->allOf->n; i++)
+        walk(l, w, o->allOf->v[i], base, need, deny, depth + 1);
+    for (int one = 0; one < 2; one++) {
+        const struct JsSchemaArray *bs = one ? o->oneOf : o->anyOf;
+        for (uint32_t i = 0; bs && i < bs->n; i++) {
+            uint64_t c = walk_cond(w, bs->v[i], nullptr, base);
+            walk(l, w, bs->v[i], base, need | c, deny, depth + 1);
+        }
+    }
+    if (o->if_) {
+        uint64_t c = walk_cond(w, o->if_, nullptr, base);
+        walk(l, w, o->if_, base, need | c, deny, depth + 1);
+        if (o->then)  walk(l, w, o->then, base, need | c, deny, depth + 1);
+        if (o->else_) walk(l, w, o->else_, base, need, deny | c, depth + 1);
+    }
+}
+
+static void walk(L *l, Walk *w, struct JsSchema *s, Str base, uint64_t need,
+                 uint64_t deny, int depth)
+{
+    if (s->kind == JS_SCHEMA_OBJECT) walk_obj(l, w, s->object, base, need, deny, depth);
+}
+
+static Walk walk_node(L *l, const struct JsObject *o, Str base, bool items)
+{
+    Walk w = {
+        .ev    = New(l->a, Eval, MAX_EVALS),
+        .cond  = New(l->a, struct JsSchema *, 64),
+        .key   = New(l->a, const char *, 64),
+        .cbase = New(l->a, Str, 64),
+        .items = items,
+    };
+    walk_obj(l, &w, o, base, 0, 0, 0);
+    return w;
+}
+
+// Whether something evaluates every member or element whatever the value, so
+// the keyword asks nothing; and whether every evaluator holds unconditionally,
+// so a layout can say it all.
+static bool walk_all(const Walk *w)
+{
+    for (int32_t i = 0; i < w->n; i++)
+        if (w->ev[i].kind == E_ANY && !w->ev[i].need && !w->ev[i].deny) return true;
+    return false;
+}
+
+static bool walk_fixed(const Walk *w)
+{
+    for (int32_t i = 0; i < w->n; i++)
+        if (w->ev[i].need || w->ev[i].deny || w->ev[i].kind == E_CONTAINS) return false;
+    return true;
+}
+
+// The schema an unevaluated member or element must satisfy, for a layout:
+// false closes it, true or a schema with no keywords leaves it open.
+typedef enum { U_OPEN, U_CLOSED, U_TYPED } Unevaluated;
+
+static Unevaluated unevaluated(const struct JsSchema *u)
+{
+    if (u->kind == JS_SCHEMA_BOOLEAN) return u->boolean ? U_OPEN : U_CLOSED;
+    return no_keywords(u->object) ? U_OPEN : U_TYPED;
+}
+
 // The kinds a laid-out value can take, as TOK_ bits, or 0 where it varies.
 static unsigned shape_kinds(const Type *t)
 {
@@ -821,6 +983,30 @@ static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
                                   path_child(l, path, S("propertyNames")), base);
         if (!ir_any_string(l->ir, on))
             add_assert(l, id, (Assert){.kind = A_NAMES, .on = on});
+    }
+
+    // What the layout did not take of unevaluatedProperties and unevaluatedItems
+    // is held against the value by a type of its own, whose validator walks
+    // the members or elements and decides, after the conditions, which are
+    // evaluated: the decoder holds it like any allOf member.
+    for (int items = 0; items < 2; items++) {
+        struct JsSchema *u    = items ? o->unevaluatedItems : o->unevaluatedProperties;
+        bool             took = items ? l->took_items : l->took_props;
+        if (!u || took || unevaluated(u) == U_OPEN) continue;
+        Walk w = walk_node(l, o, base, items);
+        if (walk_all(&w)) continue;
+
+        Str    at = path_child(l, path, items ? S("unevaluatedItems")
+                                              : S("unevaluatedProperties"));
+        Assert a  = {.kind = items ? A_ITEMS : A_PROPS, .evals = w.ev, .n_evals = w.n};
+        a.on      = lower_checked(l, u, at, base);
+        a.conds   = New(l->a, TypeId, w.nc ? w.nc : 1);
+        for (int32_t i = 0; i < w.nc; i++)
+            a.conds[a.n_conds++] = w.cond[i] ? lower_checked(l, w.cond[i], at, w.cbase[i])
+                                             : lower_present(l, w.key[i], at, w.cbase[i]);
+        TypeId rule = lower_any(l, at);
+        add_assert(l, rule, a);
+        add_assert(l, id, (Assert){.kind = A_ALL, .on = rule});
     }
 }
 
@@ -1092,6 +1278,18 @@ static void lower_enum(L *l, Type *t, const struct JsObject *o)
     }
 }
 
+// Whether the node's own prefixItems is all that evaluates its elements, so
+// that its layout takes unevaluatedItems as the elements that follow; noted,
+// so that no assertion says it again.
+static bool takes_items(L *l, const struct JsObject *o, Str base)
+{
+    if (o != l->node) return false;
+    Walk w = walk_node(l, o, base, true);
+    if (!walk_fixed(&w) || w.nested) return false;
+    l->took_items = true;
+    return true;
+}
+
 static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
                         const struct JsSchemaArray *prefix, Str path, Str base)
 {
@@ -1113,10 +1311,16 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
     }
 
     // Use items for the tuple tail; false forbids additional positions.
+    // unevaluatedItems, when the prefix alone evaluates elements, is the same.
     struct JsSchema *items = o->items;
-    TypeId    rest   = NO_TYPE;
-    bool      closed = items && items->kind == JS_SCHEMA_BOOLEAN && !items->boolean;
-    if (items && !closed) rest = lower(l, items, path_child(l, path, S("items")), base);
+    Str              tail  = S("items");
+    if (!items && o->unevaluatedItems && takes_items(l, o, base)) {
+        items = o->unevaluatedItems;
+        tail  = S("unevaluatedItems");
+    }
+    TypeId rest   = NO_TYPE;
+    bool   closed = items && items->kind == JS_SCHEMA_BOOLEAN && !items->boolean;
+    if (items && !closed) rest = lower(l, items, path_child(l, path, tail), base);
 
     Type *t      = ir_at(l->ir, id);
     t->kind      = T_TUPLE;
@@ -1137,9 +1341,12 @@ static void lower_array(L *l, TypeId id, const struct JsObject *o, Str path, Str
         return;
     }
 
-    TypeId elem = o->items
-                      ? lower(l, o->items, path_child(l, path, S("items")), base)
-                      : NO_TYPE;
+    // With nothing else to evaluate an element, unevaluatedItems is `items`.
+    TypeId elem = o->items ? lower(l, o->items, path_child(l, path, S("items")), base)
+                : o->unevaluatedItems && takes_items(l, o, base)
+                    ? lower(l, o->unevaluatedItems,
+                            path_child(l, path, S("unevaluatedItems")), base)
+                    : NO_TYPE;
     if (elem == NO_TYPE) { // untyped array: keep the bytes
         elem = ir_add(l->ir, T_RAW);
         ir_at(l->ir, elem)->path = path_child(l, path, S("items"));
@@ -1294,6 +1501,23 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         } else {
             extra = lower(l, ap, path_child(l, path, S("additionalProperties")),
                           base);
+        }
+    }
+    // unevaluatedProperties, where every evaluator holds unconditionally, is
+    // additionalProperties over the merged closure: those evaluators are its
+    // members' properties and patterns, and none of them is additional.
+    struct JsSchema *up = keywords(schema)->unevaluatedProperties;
+    if (up && !acc.additional && keywords(schema) == l->node) {
+        Walk w = walk_node(l, l->node, base, false);
+        if (walk_fixed(&w) && !walk_all(&w)) {
+            l->took_props = true;
+            switch (unevaluated(up)) {
+            case U_OPEN:   open_bag = true; break;
+            case U_CLOSED: closed = true;   break;
+            case U_TYPED:
+                extra = lower(l, up, path_child(l, path, S("unevaluatedProperties")), base);
+                break;
+            }
         }
     }
     bool keep_raw = open_bag || keywords(schema)->x_kubernetes_preserve_unknown_fields;
@@ -1611,9 +1835,16 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         t->uses       = !l->checking;
     }
 
-    bool merged = lower_shape(l, id, node, path, base);
+    const struct JsObject *outer = l->node;
+    bool                   props = l->took_props, items = l->took_items;
+    l->node       = o;
+    l->took_props = l->took_items = false;
+    bool merged   = lower_shape(l, id, node, path, base);
     lower_members(l, id, node, path, base, merged);
     lower_asserts(l, id, o, path, base);
+    l->node       = outer;
+    l->took_props = props;
+    l->took_items = items;
     return id;
 }
 

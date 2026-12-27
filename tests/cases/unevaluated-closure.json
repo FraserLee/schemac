@@ -1,0 +1,1 @@
+{"allOf":[{"properties":{"a":{"type":"integer"}}}],"properties":{"t":{"prefixItems":[{"type":"integer"}],"unevaluatedItems":{"type":"string"}}},"unevaluatedProperties":{"type":"string"}}

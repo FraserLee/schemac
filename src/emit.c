@@ -938,9 +938,12 @@ static void add_pattern(Patterns *ps, Arena *a, Str fn, Str pattern)
 
 Patterns schemac_patterns(Ir *ir, Arena *a)
 {
-    int32_t most = 0; // a pattern per type, and one per route
-    for (TypeId id = 1; id < (TypeId)ir->n; id++)
-        most += 1 + (ir->types[id].kind == T_STRUCT ? ir->types[id].st.n_routes : 0);
+    int32_t most = 0; // a pattern per type, route and evaluator
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        const Type *t = &ir->types[id];
+        most += 1 + (t->kind == T_STRUCT ? t->st.n_routes : 0);
+        for (int32_t i = 0; i < t->n_asserts; i++) most += t->asserts[i].n_evals;
+    }
     Patterns ps = {.at = New(a, Rx, most)};
     Str      fn = schemac_names(ir, a).fn;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
@@ -952,6 +955,10 @@ Patterns schemac_patterns(Ir *ir, Arena *a)
         if (t->kind == T_STRUCT)
             for (int32_t i = 0; i < t->st.n_routes; i++)
                 add_pattern(&ps, a, fn, t->st.routes[i].pattern);
+        for (int32_t i = 0; i < t->n_asserts; i++)
+            for (int32_t e = 0; e < t->asserts[i].n_evals; e++)
+                if (t->asserts[i].evals[e].kind == E_PATTERN)
+                    add_pattern(&ps, a, fn, t->asserts[i].evals[e].s);
     }
     return ps;
 }

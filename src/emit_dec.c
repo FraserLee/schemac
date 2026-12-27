@@ -2,6 +2,7 @@
 #include "emit.h"
 #include "rx.h"
 
+#include <assert.h>
 #include <string.h>
 
 typedef struct {
@@ -1226,6 +1227,10 @@ static void decode_asserts(D *d, TypeId id, const char *ind)
             if (a->max >= 0) sb_fmt(d->b, " || n > %l", a->max);
             sb_fmt(d->b, ") %S_FAIL(span.p, %S_ERR_SCHEMA);\n%s    }\n", d->mac,
                    d->screaming, ind);
+            break;
+        case A_PROPS:
+        case A_ITEMS:
+            assert(!"held through A_ALL, by a validator");
             break;
         case A_NAMES:
             sb_fmt(d->b, "%s    if (!%S_val_names(span.p, span.p + span.n, 0, %S,"
