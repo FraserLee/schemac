@@ -117,6 +117,11 @@ rt          prefix-open                       {"t":["x"]} -> {"t":["x"]}
 rt          prefix-open                       {"t":["x",1]} -> !SCHEMA
 rt          prefix-open                       {"t":["y",1,{}]} -> {"t":["y"]}
 rt          prefix-open                       {"c":["a",1]} -> !RANGE
+# An enum of strings and null is an enum that may be null, as a type array of
+# string and null is a string that may be: not bytes, and not unchecked.
+ident       nullable-enum                     SC_E_A
+rt          nullable-enum                     {"e":null,"f":"a","l":["x",null]} -> {"e":null,"f":"a","l":["x",null]}
+rt          nullable-enum                     {"e":"c"} -> !ENUM
 # additionalProperties beside allOf: the spec counts the member's id as
 # additional and rejects it. schemac keeps the closure an author means, and
 # warns.

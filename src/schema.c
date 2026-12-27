@@ -1941,6 +1941,32 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         t->boo.only     = saw[1];
         return false;
     }
+    // Strings and null: an enum that may be null, as a type array of string and
+    // null is a string that may be.
+    uint32_t nulls = 0;
+    for (uint32_t i = 0; i < o->enum_.n; i++) nulls += o->enum_.v[i].p[0] == 'n';
+    if (nulls && nulls < o->enum_.n) {
+        struct JsObject *strs = New(l->a, struct JsObject, 1);
+        *strs        = *o;
+        strs->enum_.v = New(l->a, struct Raw, o->enum_.n);
+        strs->enum_.n = 0;
+        for (uint32_t i = 0; i < o->enum_.n; i++)
+            if (o->enum_.v[i].p[0] != 'n') strs->enum_.v[strs->enum_.n++] = o->enum_.v[i];
+        if (all_strings(strs)) {
+            Variant *vs = New(l->a, Variant, 2);
+            TypeId   en = lower_any(l, path);
+            TypeId   nu = lower_any(l, path_child(l, path, S("null")));
+            lower_enum(l, ir_at(l->ir, en), strs);
+            ir_at(l->ir, nu)->kind = T_NULL;
+            vs[0] = (Variant){.type = en, .cname = S("string")};
+            vs[1] = (Variant){.type = nu, .cname = S("null")};
+            Type *t        = ir_at(l->ir, id);
+            t->kind        = T_UNION;
+            t->un.variants = vs;
+            t->un.n        = 2;
+            return false;
+        }
+    }
     // A mixed enum has no common C type: keep the bytes and test membership.
     if (o->enum_.n > 0) {
         Type *t          = ir_at(l->ir, id);
