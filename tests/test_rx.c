@@ -164,6 +164,8 @@ static const struct { const char *pat, *subj; int n; bool want; } cases[] = {
     {"((a*)*)*b","aaab",     -1, true},  {"((a*)*)*c","aab",      -1, false},
     {"^(a?b?)*$","abba",     -1, true},  {"^(a?b?)*$","abc",      -1, false},
     {"^(){0,2}$", "",         0, true},  {"^(|a)*$",  "aa",       -1, true},
+    {"(?:^)*a",  "ba",       -1, true},  {"(?:\\b)+a", "ba",      -1, false},
+    {"(?:$){2,3}", "x",      -1, true},  {"(?:^|b)+a", "ba",      -1, true},
     {"^()*a$",   "a",        -1, true},
 
     // word boundaries

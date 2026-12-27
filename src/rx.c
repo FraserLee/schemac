@@ -445,14 +445,15 @@ static Node *parse_cat(P *ps)
     int32_t   nk    = 0;
 
     while (more(ps) && *ps->p != '|' && *ps->p != ')') {
-        Node *x = parse_atom(ps);
+        bool  group = *ps->p == '(';
+        Node *x     = parse_atom(ps);
         if (!x) return NULL;
 
         int32_t min, max;
         bool    q = parse_quant(ps, &min, &max);
         if (ps->err) return NULL;
-        if (q && (x->kind == N_BOL || x->kind == N_EOL || x->kind == N_WORD))
-            return fail(ps, "an anchor cannot be quantified");
+        if (q && !group && (x->kind == N_BOL || x->kind == N_EOL || x->kind == N_WORD))
+            return fail(ps, "an anchor cannot be quantified"); // though a group of one can
 
         if (q && (min != 1 || max != 1)) {
             Node *r = node(ps, N_REP);
