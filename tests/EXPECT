@@ -66,6 +66,7 @@ rt          relative-id-with-directory        {"a":{"v":1},"b":{"v":2},"c":{"v":
 clean       ref-pointer-crosses-id
 clean       dynamic-ref-into-document
 refuse      ref-index-out-of-range            index 4294967296, where the array holds 1
+rt          ref-percent-encoded               {"a":1,"b":"x"} -> {"a":1,"b":"x"}
 rt          tuple-rest-of-arrays              [1,[2],[3,4]] -> [1,[2],[3,4]]
 rt          tuple-rest-of-maps                [1,{"a":2},{"b":3,"c":4}] -> [1,{"a":2},{"b":3,"c":4}]
 rt          extra-of-maps                     {"a":{"x":1,"y":2},"b":{"z":3}} -> {"a":{"x":1,"y":2},"b":{"z":3}}

@@ -1,0 +1,1 @@
+{"type":"object","properties":{"a":{"$ref":"#/$defs/a%25b"},"b":{"$ref":"#/$defs/c%7E1d"}},"$defs":{"a%b":{"type":"integer"},"c/d":{"type":"string"}}}

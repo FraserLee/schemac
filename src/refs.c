@@ -265,6 +265,27 @@ void refs_index(Refs *r, struct JsSchema *root, Str base)
 
 // --- lookup ------------------------------------------------------------------
 
+static int hex(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0'
+         : c >= 'a' && c <= 'f' ? c - 'a' + 10
+         : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+static Str percent_decode(Arena *a, Str s)
+{
+    if (find_char(s, '%') < 0) return s;
+
+    Sb b = sb_new(a);
+    for (ptrdiff_t i = 0; i < s.n; i++) {
+        bool esc = s.p[i] == '%' && i + 2 < s.n && hex(s.p[i + 1]) >= 0 &&
+                   hex(s.p[i + 2]) >= 0;
+        sb_ch(&b, esc ? (char)(hex(s.p[i + 1]) << 4 | hex(s.p[i + 2])) : s.p[i]);
+        if (esc) i += 2;
+    }
+    return sb_done(&b, a);
+}
+
 // RFC 6901: "~1" is '/', "~0" is '~', in that order.
 static Str unescape_token(Arena *a, Str tok)
 {
@@ -453,7 +474,8 @@ struct JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
 
     ptrdiff_t hash = find_char(absolute, '#');
     Str doc_uri = hash < 0 ? absolute : (Str){absolute.p, hash};
-    Str frag    = hash < 0 ? (Str){0} : str_cut(absolute, hash + 1);
+    Str frag    = hash < 0 ? (Str){0}
+                           : percent_decode(r->a, str_cut(absolute, hash + 1));
 
     // An exact hit covers a plain $id as well as a named $anchor.
     struct JsSchema *exact = find_uri(r, absolute);
