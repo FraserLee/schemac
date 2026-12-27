@@ -258,6 +258,23 @@ static Str encode(Arena *a, const struct JsSchema *node)
     return (Str){out, n};
 }
 
+// Append resolved references: equal text can mean different things in two documents.
+static Str canonical_text(Arena *a, const struct JsSchema *node, Str base)
+{
+    static const Str key = S_INIT("\"$ref\":\"");
+    Str text = encode(a, node);
+    Sb  b    = sb_new(a);
+    sb_str(&b, text);
+    for (ptrdiff_t i = 0; i + key.n < text.n; i++) {
+        if (memcmp(text.p + i, key.p, (size_t)key.n) != 0) continue;
+        ptrdiff_t end = i += key.n;
+        while (text.p[end] != '"') end += text.p[end] == '\\' ? 2 : 1;
+        sb_ch(&b, '\n');
+        sb_str(&b, uri_resolve(a, base, (Str){text.p + i, end - i}));
+    }
+    return sb_done(&b, a);
+}
+
 // --- identifiers -------------------------------------------------------------
 
 // Sanitize arbitrary property names, including C keywords.
@@ -2011,7 +2028,7 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
 
     // Deduplicate using schema re-encoding in declaration order, independent of input
     // key order.
-    Str canonical = encode(l->a, node);
+    Str canonical = canonical_text(l->a, node, base);
     TypeId existing = ir_lookup(l->ir, canonical);
     if (existing != NO_TYPE) {
         *slot = existing;
