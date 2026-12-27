@@ -1449,7 +1449,7 @@ SCHEMAC__API bool schemac__val_is(const char *p, const char *end,
 
 // Merge remaining members after encoding declared fields and bags.
 // Exclude decoded keys in skip. If supplied, routed tests each quoted
-// key as written. Update first for comma placement.
+// key as written.
 SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                           struct Raw r,
                                           const char *const *skip,
@@ -1458,8 +1458,7 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                           bool (*routed)(const void *,
                                                          const char *,
                                                          const char *),
-                                          const void *self,
-                                          int *first) {
+                                          const void *self) {
     if (!r.n) return;
     schemac__raw_check(r);
     const char *end = r.p + r.n, *p = schemac__raw_ws(r.p, end);
@@ -1478,10 +1477,7 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
             held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
                          : schemac__val_is(key, p, skip[i], lens[i]);
         held = held || (routed && routed(self, key, p));
-        if (!held) {
-            schemac__enc_key(e, *first, key, key_n);
-            *first = 0;
-        }
+        if (!held) schemac__enc_key(e, key, key_n);
         p = schemac__raw_ws(p, end);
         p = schemac__raw_ws(p + (p < end), end);
         p = schemac__raw_copy(held ? &sink : e, p, end);

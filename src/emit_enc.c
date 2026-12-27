@@ -191,7 +191,7 @@ static void encode_array(N *n, TypeId id, Str v, const char *ind)
     sb_fmt(n->b, "%sschemac__enc_open(e, '[');\n", ind);
     sb_fmt(n->b, "%sfor (uint32_t %S = 0; %S < %S; %S++) {\n", ind, i, i,
            sb_done(&count, n->a), i);
-    sb_fmt(n->b, "%s    schemac__enc_next(e, %S == 0);\n", ind, i);
+    sb_fmt(n->b, "%s    schemac__enc_next(e);\n", ind);
     n->loops++;
     encode_value(n, t->arr.elem, member(n, join(n, "$[@]", list, i), (Str){0}, t->boxed),
                  deep.p);
@@ -210,7 +210,7 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
     check_count(n, t, m, ind);
     sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
     sb_fmt(n->b, "%sfor (uint32_t %S = 0; %S < %Sn; %S++) {\n", ind, i, i, m, i);
-    sb_fmt(n->b, "%s    schemac__enc_next(e, %S == 0);\n", ind, i);
+    sb_fmt(n->b, "%s    schemac__enc_next(e);\n", ind);
     sb_fmt(n->b, "%s    schemac__enc_cstr(e, %Sv[%S].k);\n", ind, m, i);
     sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
     n->loops++;
@@ -243,7 +243,7 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
         bool        maybe = i >= t->tup.min_items;
         const char *in    = maybe ? deep.p : ind;
         if (maybe) sb_fmt(n->b, "%sif (%Sn > %d) {\n", ind, m, (int)i);
-        sb_fmt(n->b, "%sschemac__enc_next(e, %d);\n", in, i == 0);
+        sb_fmt(n->b, "%sschemac__enc_next(e);\n", in);
         Field *f = &t->tup.fields[i];
         if (f->boxed) check_boxed(n, t, m, f->cname, in);
         encode_value(n, f->type, member(n, m, f->cname, f->boxed), in);
@@ -251,7 +251,7 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     }
     if (t->tup.rest != NO_TYPE) {
         sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
-        sb_fmt(n->b, "%s    schemac__enc_next(e, 0);\n", ind);
+        sb_fmt(n->b, "%s    schemac__enc_next(e);\n", ind);
         n->loops++;
         encode_value(n, t->tup.rest, join(n, "$rest.v[i]", m, (Str){0}), deep.p);
         n->loops--;
@@ -263,7 +263,7 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
 // A bag's members after the declared ones. Under validation, a key that repeats
 // a declared one is refused: it costs O(members * declared keys), where
 // enc_raw_except skips declared keys for keep_raw instead.
-static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type, bool later,
+static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type,
                        const char *ind)
 {
     Str at = join(n, "$@", m, bag);
@@ -272,12 +272,7 @@ static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type, bool la
         sb_fmt(n->b, "%s    if (SCHEMAC_VALIDATE && strcmp(%S.v[i].k, \"%Q\") == 0)\n"
                      "%s        %S_ENC_FAIL(%S.v[i].k, %S_ERR_DUPLICATE);\n",
                ind, at, t->st.fields[f].json, ind, n->mac, at, n->screaming);
-    if (later) {
-        sb_fmt(n->b, "%s    schemac__putc(e, ',');\n", ind);
-    } else {
-        sb_fmt(n->b, "%s    if (!first) schemac__putc(e, ',');\n", ind);
-        sb_fmt(n->b, "%s    first = 0;\n", ind);
-    }
+    sb_fmt(n->b, "%s    schemac__enc_next(e);\n", ind);
     sb_fmt(n->b, "%s    schemac__enc_cstr(e, %S.v[i].k);\n", ind, at);
     sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
     n->loops++;
@@ -332,23 +327,6 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
     sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
 
-    // Track comma placement at runtime after the first optional member.
-    enum { FIRST, LATER, OPEN };
-    uint8_t *state = New(n->a, uint8_t, t->st.n + 1);
-    bool     extras = t->st.n_routes || t->st.extra != NO_TYPE;
-    int32_t  last   = -1; // the last field or tail (t->st.n) to read `first`
-    state[0] = FIRST;
-    for (int32_t i = 0; i < t->st.n; i++) {
-        if (t->st.fields[i].discard) { state[i + 1] = state[i]; continue; }
-        if (state[i] == OPEN) last = i;
-        state[i + 1] = is_always_written(&t->st.fields[i]) ? LATER
-                     : state[i] == FIRST         ? OPEN : state[i];
-    }
-    if ((extras || t->st.keep_raw) && state[t->st.n] != LATER) last = t->st.n;
-    bool tracked = last >= 0;
-    if (tracked && t->st.keep_raw) last = t->st.n;
-    if (tracked) sb_fmt(n->b, "%sint first = 1;\n", ind);
-
     for (int32_t i = 0; i < t->st.n; i++) {
         Field      *f     = &t->st.fields[i];
         if (f->discard) continue;
@@ -377,10 +355,8 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         }
 
         Str key = schemac_json(n->a, f->json);
-        sb_fmt(n->b, "%Sschemac__enc_key(e, %s, \"\\\"%Q\\\"\", %d);\n", inner,
-               state[i] == OPEN ? "first" : state[i] == FIRST ? "1" : "0", key,
+        sb_fmt(n->b, "%Sschemac__enc_key(e, \"\\\"%Q\\\"\", %d);\n", inner, key,
                (int)key.n + 2);
-        if (state[i] != LATER && last > i) sb_fmt(n->b, "%Sfirst = 0;\n", inner);
 
         Str value = member(n, m, f->cname, f->boxed);
         if (f->nullable) {
@@ -397,11 +373,10 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         if (!always) sb_fmt(n->b, "%s}\n", ind);
     }
 
-    bool later = state[t->st.n] == LATER;
     for (int32_t i = 0; i < t->st.n_routes; i++)
-        encode_bag(n, t, m, t->st.routes[i].cname, t->st.routes[i].type, later, ind);
+        encode_bag(n, t, m, t->st.routes[i].cname, t->st.routes[i].type, ind);
     if (t->st.extra != NO_TYPE)
-        encode_bag(n, t, m, S("extra"), t->st.extra, later, ind);
+        encode_bag(n, t, m, S("extra"), t->st.extra, ind);
 
     // Merge retained undeclared members for round-trip preservation.
     if (t->st.keep_raw) {
@@ -417,11 +392,8 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         for (int32_t i = 0; i < n_kept; i++)
             sb_fmt(n->b, "%s%d", i ? ", " : "", (int)kept[i].json.n);
         sb_fmt(n->b, "%s};\n", n_kept ? "" : "0");
-        if (!tracked)
-            sb_fmt(n->b, "%sint first = %d;\n", ind, state[t->st.n] == FIRST);
         // The raw keys the bags hold are theirs to write.
-        sb_fmt(n->b, "%s%S_enc_raw_except(e, %Sraw, declared, declared_n, %d, %S, %S,"
-                     " &first);\n",
+        sb_fmt(n->b, "%s%S_enc_raw_except(e, %Sraw, declared, declared_n, %d, %S, %S);\n",
                ind, n->fn, m, (int)n_kept,
                t->st.n_routes ? routed_fn(n, id) : S("0"),
                t->st.n_routes ? schemac_deref(v) : S("0"));

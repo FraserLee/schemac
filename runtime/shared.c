@@ -51,10 +51,10 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
 
 #ifndef SCHEMAC_PRETTY
 
-SCHEMAC__API void schemac__enc_open(struct Schemac__Enc *e, char open)   { schemac__putc(e, open); }
-SCHEMAC__API void schemac__enc_close(struct Schemac__Enc *e, char close) { schemac__putc(e, close); }
+SCHEMAC__API void schemac__enc_open(struct Schemac__Enc *e, char open)   { schemac__putc(e, open); e->bare = true; }
+SCHEMAC__API void schemac__enc_close(struct Schemac__Enc *e, char close) { schemac__putc(e, close); e->bare = false; }
 SCHEMAC__API void schemac__enc_colon(struct Schemac__Enc *e)             { schemac__putc(e, ':'); }
-SCHEMAC__API void schemac__enc_next(struct Schemac__Enc *e, int first)   { if (!first) schemac__putc(e, ','); }
+SCHEMAC__API void schemac__enc_next(struct Schemac__Enc *e)              { if (!e->bare) schemac__putc(e, ','); e->bare = false; }
 
 #else
 
@@ -70,17 +70,22 @@ SCHEMAC__API void schemac__enc_open(struct Schemac__Enc *e, char open) {
     e->depth++;
     schemac__putc(e, open);
     schemac__putc(e, ' ');
+    e->bare = true;
 }
 
-SCHEMAC__API void schemac__enc_next(struct Schemac__Enc *e, int first) {
-    if (first) return;
-    schemac__newline(e, e->depth - 1);
-    schemac__put(e, ", ", 2);
+SCHEMAC__API void schemac__enc_next(struct Schemac__Enc *e) {
+    if (!e->bare) {
+        schemac__newline(e, e->depth - 1);
+        schemac__put(e, ", ", 2);
+    }
+    e->bare = false;
 }
 
 SCHEMAC__API void schemac__enc_close(struct Schemac__Enc *e, char close) {
-    schemac__newline(e, --e->depth);
+    e->depth--;
+    if (!e->bare) schemac__newline(e, e->depth);
     schemac__putc(e, close);
+    e->bare = false;
 }
 
 SCHEMAC__API void schemac__enc_colon(struct Schemac__Enc *e) {
@@ -90,9 +95,8 @@ SCHEMAC__API void schemac__enc_colon(struct Schemac__Enc *e) {
 #endif
 
 // Start a member. The key comes quoted and escaped.
-SCHEMAC__API void schemac__enc_key(struct Schemac__Enc *e, int first,
-                                   const char *key, size_t n) {
-    schemac__enc_next(e, first);
+SCHEMAC__API void schemac__enc_key(struct Schemac__Enc *e, const char *key, size_t n) {
+    schemac__enc_next(e);
     schemac__put(e, key, n);
     schemac__enc_colon(e);
 }

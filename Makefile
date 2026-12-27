@@ -130,8 +130,8 @@ build/mcp_traffic: tests/mcp_traffic.c tests/mcp_tools_list.json $(MCP)
 build/mcp_trusted: tests/mcp_traffic.c tests/mcp_tools_list.json $(MCP)
 	$(TESTCC) -DSCHEMAC_VALIDATE=0 -I$(dir $(MCP)) -o $@ tests/mcp_traffic.c
 
-build/mcp_layout: tests/layout.c $(MCP)
-	$(TESTCC) -DSCHEMAC_PRETTY -I$(dir $(MCP)) -o $@ tests/layout.c
+build/mcp_layout: tests/layout.c $(MCP) build/keys.h
+	$(TESTCC) -DSCHEMAC_PRETTY -I$(dir $(MCP)) -Ibuild -o $@ tests/layout.c
 
 build/mcp_choose: tests/choose.c $(MCP)
 	$(TESTCC) -I$(dir $(MCP)) -o $@ tests/choose.c

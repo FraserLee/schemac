@@ -248,8 +248,7 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                           bool (*routed)(const void *,
                                                          const char *,
                                                          const char *),
-                                          const void *self,
-                                          int *first);
+                                          const void *self);
 //#end
 
 //# Span validators report invalid input without calling failure hooks.
