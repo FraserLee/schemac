@@ -57,7 +57,8 @@ build/ex_%: examples/mcp/%.c build/mcp.h
 
 # Generate one header per example schema.
 GALLERY := $(patsubst examples/%.json,build/examples/%.h,\
-                      $(wildcard examples/*.json))
+                      $(wildcard examples/*.json)) \
+           build/examples/mcp20241105.h build/examples/mcp20260728.h
 
 .PHONY: gallery
 gallery: $(GALLERY)
@@ -82,6 +83,14 @@ types: $(H)
 build/examples/%.h: examples/%.json build/schemac
 	@mkdir -p build/examples
 	./build/schemac -o build/examples $<
+
+build/examples/mcp20241105.h: examples/mcp/2024-11-05/schema.json build/schemac
+	@mkdir -p build/examples
+	./build/schemac -p Mcp20241105 -o build/examples $<
+
+build/examples/mcp20260728.h: examples/mcp/2026-07-28/schema.json build/schemac
+	@mkdir -p build/examples
+	./build/schemac -p Mcp20260728 -o build/examples $<
 
 # Use sanitizer exit code 66 to distinguish memory errors from die() rejection.
 check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
