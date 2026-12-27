@@ -22,6 +22,7 @@ printf '#define SC_IMPLEMENTATION\n#define SCHEMAC_DEFAULTS\n#include "sc.h"\n' 
 
 checks=0
 failures=0
+bugs=0
 row=''
 bad() { # <what went wrong> [evidence]
     failures=$((failures + 1))
@@ -99,6 +100,7 @@ while read -r want name detail; do
         continue
     fi
     # bug: marks a known defect without changing how the outcome is checked.
+    case $want in bug:*) bugs=$((bugs + 1));; esac
     want=${want#bug:}
 
     generate
@@ -189,4 +191,4 @@ if [ "$failures" -ne 0 ]; then
     printf '\n%d/%d checks failed\n' "$failures" "$checks" >&2
     exit 1
 fi
-echo "$checks checks passed"
+echo "$checks checks passed, $bugs pinning known bugs"

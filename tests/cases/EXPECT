@@ -17,7 +17,7 @@
 #
 # A `bug:` prefix means the row pins behaviour that is wrong. The row exists so
 # that fixing the bug fails the suite loudly: flip the row, do not delete it.
-# Seventeen of the fifty-one rows carry it, which is the point of a corpus run.
+# cases.sh reports how many rows carry it.
 #
 # <evidence> is a substring and never a whole message, so that the position,
 # the source line and the note around it can be reworded without touching the
