@@ -587,9 +587,9 @@ static struct JsSchema *object_schema(Arena *a, const struct JsObject *o)
 static bool entangled(const struct JsObject *to, const struct JsObject *by)
 {
     return ((to->unevaluatedItems || to->unevaluatedProperties) &&
-            (by->items || by->prefixItems || by->contains || by->properties ||
-             by->patternProperties || by->additionalProperties || by->allOf ||
-             by->anyOf || by->oneOf || by->if_ || by->dependentSchemas ||
+            (by->items || by->prefixItems.v || by->contains || by->properties.v ||
+             by->patternProperties.v || by->additionalProperties || by->allOf.v ||
+             by->anyOf.v || by->oneOf.v || by->if_ || by->dependentSchemas.v ||
              by->unevaluatedItems || by->unevaluatedProperties)) ||
            (by->unevaluatedItems && by->unevaluatedItems->kind != JS_SCHEMA_BOOLEAN) ||
            (by->unevaluatedProperties &&
@@ -771,8 +771,8 @@ static bool all_numbers(const struct JsObject *o)
 static bool object_keywords(const struct JsObject *o)
 {
     return o->required.n || o->has.minProperties || o->has.maxProperties ||
-           o->dependentRequired.n || o->dependentSchemas || o->propertyNames ||
-           o->patternProperties || o->unevaluatedProperties;
+           o->dependentRequired.n || o->dependentSchemas.v || o->propertyNames ||
+           o->patternProperties.v || o->unevaluatedProperties;
 }
 
 static bool array_keywords(const struct JsObject *o)
@@ -806,9 +806,9 @@ static unsigned type_kinds(const struct JsObject *o)
 
 static bool constrains(const struct JsObject *o)
 {
-    return o->type.kind || o->const_.p || o->enum_.n || o->allOf || o->anyOf ||
-           o->oneOf || o->not_ || o->if_ || o->properties || o->additionalProperties ||
-           o->prefixItems || o->contains || object_keywords(o) || array_keywords(o) ||
+    return o->type.kind || o->const_.p || o->enum_.n || o->allOf.v || o->anyOf.v ||
+           o->oneOf.v || o->not_ || o->if_ || o->properties.v || o->additionalProperties ||
+           o->prefixItems.v || o->contains || object_keywords(o) || array_keywords(o) ||
            string_keywords(o) || number_keywords(o);
 }
 
@@ -817,7 +817,7 @@ static bool composes_object(L *l, struct JsSchema *s, Str base, int depth)
     if (depth > 64) die("subschemas nested too deep");
     if (s->kind != JS_SCHEMA_OBJECT) return false;
     const struct JsObject *o = s->object;
-    if (o->properties || type_is(o, JS_SIMPLE_TYPES_OBJECT) || o->additionalProperties ||
+    if (o->properties.v || type_is(o, JS_SIMPLE_TYPES_OBJECT) || o->additionalProperties ||
         (!o->type.kind && object_keywords(o)))
         return true;
     base = refs_base(l->refs, o, base);
@@ -827,9 +827,8 @@ static bool composes_object(L *l, struct JsSchema *s, Str base, int depth)
         struct JsSchema *t = refs_find(l->refs, ref, base, &inner);
         if (composes_object(l, t, inner.n ? inner : base, depth + 1)) return true;
     }
-    if (o->allOf)
-        for (uint32_t i = 0; i < o->allOf->n; i++)
-            if (composes_object(l, o->allOf->v[i], base, depth + 1)) return true;
+    for (uint32_t i = 0; i < o->allOf.n; i++)
+        if (composes_object(l, &o->allOf.v[i], base, depth + 1)) return true;
     return false;
 }
 
@@ -845,9 +844,9 @@ static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned ad
                    : simple_kinds(o->type.simple_types);
         if ((k & admits) != admits) return false;
     }
-    if (o->const_.p || o->enum_.n || o->anyOf || o->oneOf || o->not_ || o->if_ ||
-        o->patternProperties || o->propertyNames || o->dependentSchemas ||
-        o->unevaluatedProperties || array_keywords(o) || o->prefixItems ||
+    if (o->const_.p || o->enum_.n || o->anyOf.v || o->oneOf.v || o->not_ || o->if_ ||
+        o->patternProperties.v || o->propertyNames || o->dependentSchemas.v ||
+        o->unevaluatedProperties || array_keywords(o) || o->prefixItems.v ||
         string_keywords(o) || number_keywords(o) || o->_dynamicRef)
         return false;
     base = refs_base(l->refs, o, base);
@@ -857,9 +856,8 @@ static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned ad
         struct JsSchema *t = refs_find(l->refs, ref, base, &inner);
         if (!mergeable(l, t, inner.n ? inner : base, depth + 1, admits)) return false;
     }
-    if (o->allOf)
-        for (uint32_t i = 0; i < o->allOf->n; i++)
-            if (!mergeable(l, o->allOf->v[i], base, depth + 1, admits)) return false;
+    for (uint32_t i = 0; i < o->allOf.n; i++)
+        if (!mergeable(l, &o->allOf.v[i], base, depth + 1, admits)) return false;
     return true;
 }
 
@@ -886,9 +884,8 @@ static void member_type(L *l, struct JsSchema *s, Str base, int depth,
         struct JsSchema *r = refs_find(l->refs, ref, base, &inner);
         member_type(l, r, inner.n ? inner : base, depth + 1, t, clash);
     }
-    if (o->allOf)
-        for (uint32_t i = 0; i < o->allOf->n; i++)
-            member_type(l, o->allOf->v[i], base, depth + 1, t, clash);
+    for (uint32_t i = 0; i < o->allOf.n; i++)
+        member_type(l, &o->allOf.v[i], base, depth + 1, t, clash);
 }
 
 static TypeId lower_kind(L *l, const struct JsObject *o, enum JsSimpleTypes k,
@@ -982,28 +979,28 @@ static void walk_obj(L *l, Walk *w, const struct JsObject *o, Str base, uint64_t
 
     Eval e = {.need = need, .deny = deny};
     if (!w->items) {
-        for (uint32_t i = 0; o->properties && i < o->properties->n; i++) {
+        for (uint32_t i = 0; i < o->properties.n; i++) {
             e.kind = E_NAME;
-            e.s    = str_of(o->properties->v[i].k);
+            e.s    = str_of(o->properties.v[i].k);
             walk_add(w, e, depth);
         }
-        for (uint32_t i = 0; o->patternProperties && i < o->patternProperties->n; i++) {
+        for (uint32_t i = 0; i < o->patternProperties.n; i++) {
             e.kind = E_PATTERN;
-            e.s    = str_of(o->patternProperties->v[i].k);
+            e.s    = str_of(o->patternProperties.v[i].k);
             walk_add(w, e, depth);
         }
         if (o->additionalProperties || (depth && o->unevaluatedProperties)) {
             e.kind = E_ANY;
             walk_add(w, e, depth);
         }
-        for (uint32_t i = 0; o->dependentSchemas && i < o->dependentSchemas->n; i++) {
-            uint64_t c = walk_cond(w, nullptr, o->dependentSchemas->v[i].k, base);
-            walk(l, w, o->dependentSchemas->v[i].v, base, need | c, deny, depth + 1);
+        for (uint32_t i = 0; i < o->dependentSchemas.n; i++) {
+            uint64_t c = walk_cond(w, nullptr, o->dependentSchemas.v[i].k, base);
+            walk(l, w, &o->dependentSchemas.v[i].v, base, need | c, deny, depth + 1);
         }
     } else {
-        if (o->prefixItems) {
+        if (o->prefixItems.v) {
             e.kind = E_PREFIX;
-            e.n    = o->prefixItems->n;
+            e.n    = o->prefixItems.n;
             walk_add(w, e, depth);
         }
         if (o->items || (depth && o->unevaluatedItems)) {
@@ -1025,14 +1022,12 @@ static void walk_obj(L *l, Walk *w, const struct JsObject *o, Str base, uint64_t
                                  : refs_find(l->refs, rn, base, &inner);
         walk(l, w, t, inner.n ? inner : base, need, deny, depth + 1);
     }
-    for (uint32_t i = 0; o->allOf && i < o->allOf->n; i++)
-        walk(l, w, o->allOf->v[i], base, need, deny, depth + 1);
-    for (int one = 0; one < 2; one++) {
-        const struct JsSchemaArray *bs = one ? o->oneOf : o->anyOf;
-        for (uint32_t i = 0; bs && i < bs->n; i++) {
-            uint64_t c = walk_cond(w, bs->v[i], nullptr, base);
-            walk(l, w, bs->v[i], base, need | c, deny, depth + 1);
-        }
+    for (uint32_t i = 0; i < o->allOf.n; i++)
+        walk(l, w, &o->allOf.v[i], base, need, deny, depth + 1);
+    for (uint32_t i = 0; i < o->anyOf.n + o->oneOf.n; i++) {
+        struct JsSchema *s = i < o->anyOf.n ? &o->anyOf.v[i] : &o->oneOf.v[i - o->anyOf.n];
+        uint64_t         c = walk_cond(w, s, nullptr, base);
+        walk(l, w, s, base, need | c, deny, depth + 1);
     }
     if (o->if_) {
         uint64_t c = walk_cond(w, o->if_, nullptr, base);
@@ -1132,6 +1127,8 @@ static bool only_type(L *l, struct JsSchema *s, Str base, unsigned shape, int de
     return only_type(l, t, inner.n ? inner : base, shape, depth + 1);
 }
 
+#define CLEAR(m) ((m) = (typeof(m)){0})
+
 // Validate constraints outside the const, enum or union layout separately.
 static void lower_beside(L *l, TypeId id, const struct JsObject *o, Str path, Str base)
 {
@@ -1141,7 +1138,7 @@ static void lower_beside(L *l, TypeId id, const struct JsObject *o, Str path, St
         // Kubernetes has anyOf beside it say the same again.
         rest->x_kubernetes_int_or_string     = false;
         rest->has.x_kubernetes_int_or_string = false;
-        rest->anyOf                          = nullptr;
+        CLEAR(rest->anyOf);
     } else if (o->const_.p) {
         rest->const_ = (struct Raw){0};
     } else if (o->enum_.n) {
@@ -1149,18 +1146,18 @@ static void lower_beside(L *l, TypeId id, const struct JsObject *o, Str path, St
         if (all_numbers(o)) // the layout checks their bounds
             rest->has.minimum = rest->has.maximum = rest->has.multipleOf =
                 rest->has.exclusiveMinimum = rest->has.exclusiveMaximum = false;
-    } else if (o->anyOf) {
-        rest->anyOf = nullptr;
-    } else if (o->oneOf) {
-        rest->oneOf = nullptr;
+    } else if (o->anyOf.v) {
+        CLEAR(rest->anyOf);
+    } else if (o->oneOf.v) {
+        CLEAR(rest->oneOf);
     } else {
         return;
     }
 
     rest->_id = rest->_ref = rest->_dynamicRef = nullptr;
-    rest->allOf         = nullptr;
+    CLEAR(rest->allOf);
     rest->not_          = rest->if_ = rest->contains = rest->propertyNames = nullptr;
-    rest->dependentSchemas      = nullptr;
+    CLEAR(rest->dependentSchemas);
     rest->unevaluatedProperties = rest->unevaluatedItems = nullptr;
 
     struct JsSchema *s = New(l->a, struct JsSchema, 1);
@@ -1190,16 +1187,15 @@ static void lower_members(L *l, TypeId id, struct JsSchema *node, Str path,
         TypeId on = lower_checked(l, t, rn, at);
         add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
     }
-    if (o->allOf)
-        for (uint32_t i = 0; i < o->allOf->n; i++) {
-            struct JsSchema *m = o->allOf->v[i];
-            reject_branch_storage(m);
-            if (merged && mergeable(l, m, base, 0, admits)) continue;
-            if (only_type(l, m, base, shape_kinds(l, id), 0)) continue;
-            Str    at = path_index(l, path_child(l, path, S("allOf")), (int32_t)i);
-            TypeId on = lower_checked(l, m, at, base);
-            add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
-        }
+    for (uint32_t i = 0; i < o->allOf.n; i++) {
+        struct JsSchema *m = &o->allOf.v[i];
+        reject_branch_storage(m);
+        if (merged && mergeable(l, m, base, 0, admits)) continue;
+        if (only_type(l, m, base, shape_kinds(l, id), 0)) continue;
+        Str    at = path_index(l, path_child(l, path, S("allOf")), (int32_t)i);
+        TypeId on = lower_checked(l, m, at, base);
+        add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
+    }
 }
 
 static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
@@ -1219,14 +1215,14 @@ static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
         add_assert(l, id, a);
     }
 
-    if (o->dependentSchemas) {
+    if (o->dependentSchemas.v) {
         Str dpath = path_child(l, path, S("dependentSchemas"));
-        for (uint32_t i = 0; i < o->dependentSchemas->n; i++) {
-            const char *k = o->dependentSchemas->v[i].k;
+        for (uint32_t i = 0; i < o->dependentSchemas.n; i++) {
+            const char *k = o->dependentSchemas.v[i].k;
             Str         at = path_child(l, dpath, str_from(k));
             Assert      a  = {.kind = A_IF};
             a.on           = lower_present(l, k, at, base);
-            a.then         = lower_checked(l, o->dependentSchemas->v[i].v, at, base);
+            a.then         = lower_checked(l, &o->dependentSchemas.v[i].v, at, base);
             add_assert(l, id, a);
         }
     }
@@ -1297,9 +1293,7 @@ typedef struct {
     int32_t    nreq, reqcap;
 
     struct JsSchema  *additional; // last additionalProperties seen
-    // the properties and patterns beside it, which it does not count additional
-    const struct JsProperties               *additional_own;
-    const struct JsObject_PatternProperties *additional_pats;
+    const struct JsObject *additional_in;
 
     int64_t    min_props, max_props;
     bool       has_min_props, has_max_props;
@@ -1377,31 +1371,27 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
         collect(l, target, acc, depth + 1, inner.n ? inner : base, conditional);
     }
 
-    if (o->allOf)
-        for (uint32_t i = 0; i < o->allOf->n; i++) {
-            reject_branch_storage(o->allOf->v[i]);
-            collect(l, o->allOf->v[i], acc, depth + 1, base, conditional);
-        }
+    for (uint32_t i = 0; i < o->allOf.n; i++) {
+        reject_branch_storage(&o->allOf.v[i]);
+        collect(l, &o->allOf.v[i], acc, depth + 1, base, conditional);
+    }
 
     if (o->then)  collect(l, o->then,  acc, depth + 1, base, true);
     if (o->else_) collect(l, o->else_, acc, depth + 1, base, true);
-    if (o->dependentSchemas)
-        for (uint32_t i = 0; i < o->dependentSchemas->n; i++)
-            collect(l, o->dependentSchemas->v[i].v, acc, depth + 1, base, true);
+    for (uint32_t i = 0; i < o->dependentSchemas.n; i++)
+        collect(l, &o->dependentSchemas.v[i].v, acc, depth + 1, base, true);
 
-    if (o->properties)
-        for (uint32_t i = 0; i < o->properties->n; i++)
-            acc_put(acc, str_of(o->properties->v[i].k),
-                    o->properties->v[i].v, base, conditional);
+    for (uint32_t i = 0; i < o->properties.n; i++)
+        acc_put(acc, str_of(o->properties.v[i].k),
+                &o->properties.v[i].v, base, conditional);
 
     if (conditional) return;
 
     for (uint32_t i = 0; i < o->required.n; i++) acc_require(acc, str_of(o->required.v[i]));
 
     if (o->additionalProperties) {
-        acc->additional     = o->additionalProperties;
-        acc->additional_own  = o->properties;
-        acc->additional_pats = o->patternProperties;
+        acc->additional    = o->additionalProperties;
+        acc->additional_in = o;
     }
 
     // Compositions intersect, so the tightest bound of any member governs.
@@ -1426,10 +1416,9 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
         };
     }
 
-    if (o->patternProperties)
-        for (uint32_t i = 0; i < o->patternProperties->n; i++)
-            acc_pattern(acc, o->patternProperties->v[i].k,
-                        o->patternProperties->v[i].v, base);
+    for (uint32_t i = 0; i < o->patternProperties.n; i++)
+        acc_pattern(acc, o->patternProperties.v[i].k,
+                    &o->patternProperties.v[i].v, base);
 }
 
 static bool is_required(const Acc *acc, Str name)
@@ -1543,11 +1532,12 @@ static bool takes_items(L *l, const struct JsObject *o, Str base)
     return true;
 }
 
-static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
-                        const struct JsSchemaArray *prefix, Str path, Str base)
+static void lower_tuple(L *l, TypeId id, const struct JsObject *o, Str path, Str base)
 {
-    Field *fields = New(l->a, Field, prefix->n);
-    for (int32_t i = 0; i < (int32_t)prefix->n; i++) {
+    int32_t n      = (int32_t)o->prefixItems.n;
+    Field  *fields = New(l->a, Field, n);
+    for (int32_t i = 0; i < n; i++) {
+        struct JsSchema *at = &o->prefixItems.v[i];
         Sb b = sb_new(l->a);
         sb_ch(&b, '_');
         sb_i64(&b, i);
@@ -1555,8 +1545,8 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
         fields[i] = (Field){
             .json     = name,
             .cname    = name,
-            .doc      = doc_of(prefix->v[i]),
-            .type     = lower(l, prefix->v[i],
+            .doc      = doc_of(at),
+            .type     = lower(l, at,
                               path_index(l, path_child(l, path, S("prefixItems")), i),
                               base),
             .required = true,
@@ -1576,7 +1566,7 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
     Type *t      = ir_at(l->ir, id);
     t->kind      = T_TUPLE;
     t->tup.fields = fields;
-    t->tup.n     = (int32_t)prefix->n;
+    t->tup.n     = n;
     t->tup.rest  = rest;
     t->tup.closed = closed;
     t->tup.unique = o->has.uniqueItems && o->uniqueItems;
@@ -1587,8 +1577,8 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
 
 static void lower_array(L *l, TypeId id, const struct JsObject *o, Str path, Str base)
 {
-    if (o->prefixItems && o->prefixItems->n > 0) {
-        lower_tuple(l, id, o, o->prefixItems, path, base);
+    if (o->prefixItems.n > 0) {
+        lower_tuple(l, id, o, path, base);
         return;
     }
 
@@ -1773,12 +1763,11 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         for (int32_t i = 0; i < acc.nprops; i++) {
             Str  name   = acc.prop_name[i];
             bool beside = false;
-            const struct JsProperties *own = acc.additional_own;
-            for (uint32_t k = 0; own && k < own->n; k++)
-                beside |= str_eq(str_of(own->v[k].k), name);
-            const struct JsObject_PatternProperties *pats = acc.additional_pats;
-            for (uint32_t k = 0; pats && k < pats->n && !beside; k++) {
-                Str p  = str_of(pats->v[k].k);
+            const struct JsObject *in = acc.additional_in;
+            for (uint32_t k = 0; k < in->properties.n; k++)
+                beside |= str_eq(str_of(in->properties.v[k].k), name);
+            for (uint32_t k = 0; k < in->patternProperties.n && !beside; k++) {
+                Str p  = str_of(in->patternProperties.v[k].k);
                 beside = !rx_check(l->a, p) && rx_matches(l->a, p, name);
             }
             if (beside) continue;
@@ -1938,15 +1927,14 @@ static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, 
     }
 }
 
-static void lower_union(L *l, TypeId id, const struct JsSchemaArray *alts, Str path,
-                        Str base)
+static void lower_union(L *l, TypeId id, struct JsSchema *alts, uint32_t n_alts,
+                        Str path, Str base)
 {
-    Variant *vs = New(l->a, Variant, alts->n);
-    int32_t  n  = 0;
-    for (int32_t i = 0; i < (int32_t)alts->n; i++) {
-        struct JsSchema *branch = alts->v[i];
-        TypeId bt = lower(l, branch, path_index(l, path_child(l, path, S("anyOf")), i), base);
-        vs[n++] = (Variant){.type = bt, .doc = doc_of(branch)};
+    int32_t  n  = (int32_t)n_alts;
+    Variant *vs = New(l->a, Variant, n);
+    for (int32_t i = 0; i < n; i++) {
+        TypeId bt = lower(l, &alts[i], path_index(l, path_child(l, path, S("anyOf")), i), base);
+        vs[i] = (Variant){.type = bt, .doc = doc_of(&alts[i])};
     }
     Type *t = ir_at(l->ir, id);
     t->kind        = T_UNION;
@@ -2205,13 +2193,13 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
             t->raw.allowed[i] = (Str){(char *)o->enum_.v[i].p, o->enum_.v[i].n};
         return false;
     }
-    if (o->anyOf) {
-        lower_union(l, id, o->anyOf, path, base);
+    if (o->anyOf.v) {
+        lower_union(l, id, o->anyOf.v, o->anyOf.n, path, base);
         apply_discriminator(l, id, o, base);
         return false;
     }
-    if (o->oneOf) {
-        lower_union(l, id, o->oneOf, path, base);
+    if (o->oneOf.v) {
+        lower_union(l, id, o->oneOf.v, o->oneOf.n, path, base);
         apply_discriminator(l, id, o, base);
         return false;
     }
@@ -2220,8 +2208,8 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         return lower_type_array(l, id, node, path, base);
     }
 
-    bool composed = o->allOf || o->_ref || o->_dynamicRef;
-    if (o->properties || type_is(o, JS_SIMPLE_TYPES_OBJECT) || o->additionalProperties ||
+    bool composed = o->allOf.v || o->_ref || o->_dynamicRef;
+    if (o->properties.v || type_is(o, JS_SIMPLE_TYPES_OBJECT) || o->additionalProperties ||
         (!o->type.kind && object_keywords(o)) ||
         (composed && composes_object(l, node, base, 0))) {
         lower_object(l, id, node, path, base);
@@ -2241,7 +2229,7 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         }
     }
 
-    if (type_is(o, JS_SIMPLE_TYPES_ARRAY) || o->prefixItems ||
+    if (type_is(o, JS_SIMPLE_TYPES_ARRAY) || o->prefixItems.v ||
         (!o->type.kind && array_keywords(o))) {
         lower_array(l, id, o, path, base);
         return false;
@@ -2289,11 +2277,11 @@ enum { MAX_HOPS = 64 };
 static bool layout_referenced(L *l, struct JsSchema *node, Str base)
 {
     const struct JsObject *o = keywords(node);
-    if (!constrains(o) || o->const_.p || o->enum_.n || o->allOf || o->anyOf ||
-        o->oneOf || o->properties || o->additionalProperties || o->patternProperties)
+    if (!constrains(o) || o->const_.p || o->enum_.n || o->allOf.v || o->anyOf.v ||
+        o->oneOf.v || o->properties.v || o->additionalProperties || o->patternProperties.v)
         return false;
 
-    bool elements = o->items || o->prefixItems;
+    bool elements = o->items || o->prefixItems.v;
     for (int hops = 0; hops < MAX_HOPS; hops++) {
         Str ref;
         base = refs_base(l->refs, keywords(node), base);
@@ -2302,9 +2290,9 @@ static bool layout_referenced(L *l, struct JsSchema *node, Str base)
         if (entangled(t, o)) return false;
         if (has_storage(t)) return true;
         if (composes_object(l, node, base, 0)) return false; // lower_object merges it
-        if (t->items || t->prefixItems) elements = false;
-        if (t->type.kind || t->const_.p || t->enum_.n || t->allOf || t->anyOf ||
-            t->oneOf || t->prefixItems || array_keywords(t))
+        if (t->items || t->prefixItems.v) elements = false;
+        if (t->type.kind || t->const_.p || t->enum_.n || t->allOf.v || t->anyOf.v ||
+            t->oneOf.v || t->prefixItems.v || array_keywords(t))
             return !elements;
     }
     return false;
@@ -2328,10 +2316,10 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         keyword_die(node, S("schemac-inline"), &m, (Str){0});
     }
 
-    struct JsSchema *shape = node, *target, **rest = New(l->a, struct JsSchema *, MAX_HOPS);
+    struct JsSchema *shape = node, *target, *rest = New(l->a, struct JsSchema, MAX_HOPS);
     uint32_t         n_rest = 0;
     Str              ref;
-    for (int hops = 0; !shape->object->allOf && !shape->object->properties; hops++) {
+    for (int hops = 0; !shape->object->allOf.v && !shape->object->properties.v; hops++) {
         const struct JsObject *by = shape->object;
         base   = refs_base(l->refs, by, base);
         Str at = base;
@@ -2350,18 +2338,18 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         }
         if (constrains(beside->object)) {
             beside->object->_id = refs_id(l->refs, at);
-            rest[n_rest++]      = beside;
+            rest[n_rest++]      = *beside;
         }
         shape = copy;
     }
     if (n_rest) {
-        const struct JsSchemaArray *all = shape->object->allOf;
-        for (uint32_t i = 0; all && i < all->n; i++) {
+        struct JsObject *o = shape->object;
+        for (uint32_t i = 0; i < o->allOf.n; i++) {
             if (n_rest == MAX_HOPS) die("references nested too deep");
-            rest[n_rest++] = all->v[i];
+            rest[n_rest++] = o->allOf.v[i];
         }
-        shape->object->allOf  = New(l->a, struct JsSchemaArray, 1);
-        *shape->object->allOf = (struct JsSchemaArray){rest, n_rest};
+        o->allOf.v = rest;
+        o->allOf.n = n_rest;
     }
 
     TypeId id = lower_type(l, shape, path, base);
@@ -2417,13 +2405,15 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
     const struct JsObject *o = keywords(root);
 
     for (int pass = 0; pass < 2; pass++) {
-        const struct JsProperties *defs = pass ? (const struct JsProperties *)o->definitions
-                                        : (const struct JsProperties *)o->_defs;
-        if (!defs) continue;
-        for (uint32_t i = 0; i < defs->n; i++) {
-            Str   name = str_of(defs->v[i].k);
+        // js.h names these identical pairs separately.
+        struct JsPropertiesEntry *defs = pass
+            ? (struct JsPropertiesEntry *)o->definitions.v
+            : (struct JsPropertiesEntry *)o->_defs.v;
+        uint32_t n = pass ? o->definitions.n : o->_defs.n;
+        for (uint32_t i = 0; i < n; i++) {
+            Str   name = str_of(defs[i].k);
             Str   path = str_cat(a, pass ? S("#/definitions/") : S("#/$defs/"), name);
-            TypeId id  = lower(&l, defs->v[i].v, path, base);
+            TypeId id  = lower(&l, &defs[i].v, path, base);
             Type  *t   = ir_at(ir, id);
             t->is_def  = true;
 

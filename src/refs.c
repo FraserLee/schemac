@@ -118,9 +118,10 @@ Str uri_resolve(Arena *a, Str base, Str ref)
 typedef enum : uint8_t { AT_NONE, AT_SCHEMA, AT_ARRAY, AT_MAP, AT_DEPS } At;
 
 typedef struct {
-    Str   key;
-    At    at;  // AT_NONE when the keyword is absent
-    void *v;
+    Str      key;
+    At       at; // AT_NONE when the keyword is absent
+    void    *v;  // first of n
+    uint32_t n;
 } Slot;
 
 #define SLOT(key, member, at) {S_INIT(key), offsetof(struct JsObject, member), at}
@@ -155,8 +156,11 @@ static bool schema_slot(const struct JsObject *o, int i, Slot *s)
     static_assert(sizeof table / sizeof *table == N_SLOTS);
     if (i >= N_SLOTS) return false;
 
-    void *v = *(void *const *)((const char *)o + table[i].off);
-    *s = (Slot){table[i].key, v ? table[i].at : AT_NONE, v};
+    // A pointer, or a slice starting with one.
+    struct { void *v; uint32_t n; } slice = {.n = 1};
+    memcpy(&slice, (const char *)o + table[i].off,
+           table[i].at == AT_SCHEMA ? sizeof slice.v : sizeof slice);
+    *s = (Slot){table[i].key, slice.v ? table[i].at : AT_NONE, slice.v, slice.n};
     return true;
 }
 
@@ -165,28 +169,17 @@ static bool schema_slot(const struct JsObject *o, int i, Slot *s)
 // The k-th entry of a slot, false past the last. Null for one that is no schema.
 static bool slot_entry(const Slot *s, uint32_t k, struct JsSchema **out)
 {
+    if (s->at == AT_NONE || k >= s->n) return false;
     switch (s->at) {
-    case AT_NONE:   return false;
-    case AT_SCHEMA: *out = s->v; return k == 0;
-    case AT_ARRAY: {
-        const struct JsSchemaArray *arr = s->v;
-        if (k < arr->n) *out = arr->v[k];
-        return k < arr->n;
-    }
-    case AT_MAP: {
-        const struct JsProperties *m = s->v;
-        if (k < m->n) *out = m->v[k].v;
-        return k < m->n;
-    }
+    default:     *out = &((struct JsSchema *)s->v)[k];              break;
+    case AT_MAP: *out = &((struct JsPropertiesEntry *)s->v)[k].v; break;
     case AT_DEPS: {
-        const struct JsObject_Dependencies *m = s->v;
-        if (k < m->n)
-            *out = m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_2_SCHEMA
-                       ? m->v[k].v->schema : nullptr;
-        return k < m->n;
+        struct JsObject_Dependencies *d = &((struct JsDependenciesEntry *)s->v)[k].v;
+        *out = d->kind == JS_OBJECT_DEPENDENCIES_SCHEMA ? &d->schema : nullptr;
+        break;
     }
     }
-    return false;
+    return true;
 }
 
 // --- indexing ----------------------------------------------------------------
@@ -236,7 +229,11 @@ Str refs_base(Refs *r, const struct JsObject *o, Str base)
 static void index_node(Refs *r, struct JsSchema *node, Str base)
 {
     if (node->kind != JS_SCHEMA_OBJECT) return;
-    const struct JsObject *o = node->object;
+    struct JsObject *o = node->object;
+
+    // An unknown keyword means nothing, so forget it: schemas that differ in one alone
+    // are the same type.
+    o->extra = (typeof(o->extra)){0};
 
     if (o->_id) {
         base = refs_base(r, o, base);
@@ -377,55 +374,57 @@ static struct JsSchema *walk_pointer(Refs *r, struct JsSchema *root,
             ref_die(whole, &b, did_you_mean(tok, cand, n_cand));
         }
         case AT_ARRAY: {
-            const struct JsSchemaArray *arr = cur.v;
-            uint64_t                    idx = 0;
+            struct JsSchema *v   = cur.v;
+            uint64_t         idx = 0;
             for (ptrdiff_t k = 0; k < tok.n; k++) {
                 if (tok.p[k] >= '0' && tok.p[k] <= '9') {
-                    if (idx < arr->n) idx = idx * 10 + (uint64_t)(tok.p[k] - '0');
+                    if (idx < cur.n) idx = idx * 10 + (uint64_t)(tok.p[k] - '0');
                     continue;
                 }
                 Sb b = diag_msg();
                 sb_fmt(&b, "$ref %S: %S is not an array index", whole, tok);
                 ref_die(whole, &b, (Str){0});
             }
-            if (tok.n == 0 || idx >= arr->n) {
+            if (tok.n == 0 || idx >= cur.n) {
                 Sb b = diag_msg();
                 sb_fmt(&b, "$ref %S: index %S, where the array holds %d",
-                       whole, tok, (int)arr->n);
+                       whole, tok, (int)cur.n);
                 ref_die(whole, &b, (Str){0});
             }
-            cur = (Slot){.at = AT_SCHEMA, .v = arr->v[idx]};
+            cur = (Slot){.at = AT_SCHEMA, .v = &v[idx]};
             break;
         }
         // Collect suggestion candidates only after lookup failure.
         case AT_MAP: {
-            const struct JsProperties *m = cur.v;
+            struct JsPropertiesEntry *v = cur.v;
+            uint32_t                  n = cur.n;
             cur = (Slot){0};
-            for (uint32_t k = 0; k < m->n; k++) {
-                if (!str_eq(str_of(m->v[k].k), tok)) continue;
-                cur = (Slot){.at = AT_SCHEMA, .v = m->v[k].v};
+            for (uint32_t k = 0; k < n; k++) {
+                if (!str_eq(str_of(v[k].k), tok)) continue;
+                cur = (Slot){.at = AT_SCHEMA, .v = &v[k].v};
                 break;
             }
             if (cur.at == AT_NONE) {
-                cand = New(a, Str, m->n);
-                for (uint32_t k = 0; k < m->n; k++)
-                    cand[n_cand++] = str_of(m->v[k].k);
+                cand = New(a, Str, n);
+                for (uint32_t k = 0; k < n; k++)
+                    cand[n_cand++] = str_of(v[k].k);
             }
             break;
         }
         case AT_DEPS: {
-            const struct JsObject_Dependencies *m = cur.v;
+            struct JsDependenciesEntry *v = cur.v;
+            uint32_t                    n = cur.n;
             cur = (Slot){0};
-            for (uint32_t k = 0; k < m->n; k++) {
-                if (!str_eq(str_of(m->v[k].k), tok)) continue;
-                if (m->v[k].v->kind == JS_OBJECT_DEPENDENCIES_2_SCHEMA)
-                    cur = (Slot){.at = AT_SCHEMA, .v = m->v[k].v->schema};
+            for (uint32_t k = 0; k < n; k++) {
+                if (!str_eq(str_of(v[k].k), tok)) continue;
+                if (v[k].v.kind == JS_OBJECT_DEPENDENCIES_SCHEMA)
+                    cur = (Slot){.at = AT_SCHEMA, .v = &v[k].v.schema};
                 break;
             }
             if (cur.at == AT_NONE) {
-                cand = New(a, Str, m->n);
-                for (uint32_t k = 0; k < m->n; k++)
-                    cand[n_cand++] = str_of(m->v[k].k);
+                cand = New(a, Str, n);
+                for (uint32_t k = 0; k < n; k++)
+                    cand[n_cand++] = str_of(v[k].k);
             }
             break;
         }
