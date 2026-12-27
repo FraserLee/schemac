@@ -600,11 +600,8 @@ SCHEMAC__API struct Str schemac__peek_tag(
     if (d->p >= d->end || *d->p != '{') return found;
 
     struct Schemac__Mark m = schemac__mark(d);
-    uint32_t n = schemac__count(d);
-    d->p++;
-    for (uint32_t i = 0; i < n; i++) {
-        schemac__ws(d);
-        struct Str k = schemac__key(d);
+    schemac__count(d); // so that skipping scans nothing again
+    for (struct Str k = schemac__first_key(d); k.p; k = schemac__next_key(d)) {
         schemac__ws(d);
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
@@ -614,8 +611,6 @@ SCHEMAC__API struct Str schemac__peek_tag(
             break;
         }
         schemac__skip(d);
-        schemac__ws(d);
-        if (i + 1 < n) schemac__byte(d, ',');
     }
     schemac__release(d, m);
     return found;
@@ -634,18 +629,13 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
     uint64_t seen = 0;
 
     struct Schemac__Mark m = schemac__mark(d);
-    uint32_t n = schemac__count(d);
-    d->p++;
-    for (uint32_t i = 0; i < n; i++) {
-        schemac__ws(d);
-        struct Str k = schemac__key(d);
+    schemac__count(d); // so that skipping scans nothing again
+    for (struct Str k = schemac__first_key(d); k.p; k = schemac__next_key(d)) {
         for (uint32_t j = 0; j < n_keys; j++)
             if (k.n == lens[j] && memcmp(k.p, keys[j], k.n) == 0)
                 seen |= UINT64_C(1) << j;
-        schemac__skip(d);
-        schemac__ws(d);
         if (seen == all) break;
-        if (i + 1 < n) schemac__byte(d, ',');
+        schemac__skip(d);
     }
     schemac__release(d, m);
     return seen;
@@ -1064,16 +1054,10 @@ SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '{') return false;
 
-    uint32_t n = schemac__count(d);
-    d->p++;
-    for (uint32_t i = 0; i < n; i++) {
-        schemac__ws(d);
-        struct Str k = schemac__key(d);
-        schemac__ws(d);
+    schemac__count(d); // so that skipping scans nothing again
+    for (struct Str k = schemac__first_key(d); k.p; k = schemac__next_key(d)) {
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0) return true;
         schemac__skip(d);
-        schemac__ws(d);
-        if (i + 1 < n) schemac__byte(d, ',');
     }
     return false;
 }
