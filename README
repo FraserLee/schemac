@@ -50,16 +50,23 @@ bits. In this example, setting priority alone leaves it out of the JSON.
 Schema to C
 -----------
 
-examples/monster.json, abbreviated
+examples/monster.json, abbreviated. The schemac- keywords set the C layout.
 
     {
         "properties": {
-            "name": {"type": "string"},
+            "name": {"type": "string", "maxLength": 31, "schemac-inline": true},
             "health": {"type": "integer", "format": "uint32"},
-            "level": {"type": "integer", "format": "uint32"},
-            "position": {"$ref": "#/$defs/Vec3"},
+            "level": {
+                "type": "integer", "format": "uint8",
+                "default": 1, "schemac-apply-default": true
+            },
+            "position": {
+                "type": "array", "items": {"type": "number", "format": "float"},
+                "minItems": 3, "maxItems": 3, "schemac-inline": true
+            },
             "resistances": {
-                "additionalProperties": {"type": "number", "format": "float"}
+                "additionalProperties": {"type": "number", "format": "float"},
+                "maxProperties": 4, "schemac-inline": true
             },
             "species": {"oneOf": [
                 {"$ref": "#/$defs/Slime"},
@@ -69,18 +76,13 @@ examples/monster.json, abbreviated
         },
         "required": ["name", "health", "species"],
         "$defs": {
-            "Vec3": {
-                "properties": {
-                    "x": {"type": "number", "format": "float"},
-                    "y": {"type": "number", "format": "float"},
-                    "z": {"type": "number", "format": "float"}
-                },
-                "required": ["x", "y", "z"]
-            },
             "Slime": {
                 "properties": {
                     "kind": {"const": "slime"},
-                    "splitsInto": {"type": "integer", "format": "uint32"}
+                    "splitsInto": {
+                        "type": "integer", "format": "uint32",
+                        "schemac-identifier": "splits_into"
+                    }
                 },
                 "required": ["kind"]
             },
@@ -100,16 +102,10 @@ examples/monster.json, abbreviated
 
 Output:
 
-    struct Vec3 {
-        float x;
-        float y;
-        float z;
-    };
-
     struct Slime {
-        uint32_t splitsInto;
+        uint32_t splits_into;
 
-        struct { bool splitsInto : 1; } has;
+        struct { bool splits_into : 1; } has;
     };
 
     enum Skeleton_Weapon : uint8_t {
@@ -136,14 +132,14 @@ Output:
     };
 
     struct Monster {
-        const char *name;
+        char name[32];
         uint32_t health;
-        uint32_t level;
-        struct Vec3 position;
-        struct { struct { const char *k; float v; } *v; uint32_t n; } resistances;
+        uint8_t level; // default 1, applied
+        float position[3];
+        struct { struct { const char *k; float v; } v[4]; uint8_t n; } resistances;
         struct Species species;
 
-        struct { bool level : 1; bool position : 1; } has;
+        struct { bool position : 1; bool resistances : 1; } has;
     };
 
     void   decode_Monster(char *buf, size_t n, struct Arena *perm,

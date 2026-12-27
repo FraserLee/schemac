@@ -2,12 +2,19 @@
     "$id": "https://example.com/monster",
     "description": "The kind field selects the species.",
     "properties": {
-        "name": {"type": "string"},
+        "name": {"type": "string", "maxLength": 31, "schemac-inline": true},
         "health": {"type": "integer", "format": "uint32"},
-        "level": {"type": "integer", "format": "uint32"},
-        "position": {"$ref": "#/$defs/Vec3"},
+        "level": {
+            "type": "integer", "format": "uint8",
+            "default": 1, "schemac-apply-default": true
+        },
+        "position": {
+            "type": "array", "items": {"type": "number", "format": "float"},
+            "minItems": 3, "maxItems": 3, "schemac-inline": true
+        },
         "resistances": {
-            "additionalProperties": {"type": "number", "format": "float"}
+            "additionalProperties": {"type": "number", "format": "float"},
+            "maxProperties": 4, "schemac-inline": true
         },
         "species": {"oneOf": [
             {"$ref": "#/$defs/Slime"},
@@ -17,18 +24,13 @@
     },
     "required": ["name", "health", "species"],
     "$defs": {
-        "Vec3": {
-            "properties": {
-                "x": {"type": "number", "format": "float"},
-                "y": {"type": "number", "format": "float"},
-                "z": {"type": "number", "format": "float"}
-            },
-            "required": ["x", "y", "z"]
-        },
         "Slime": {
             "properties": {
                 "kind": {"const": "slime"},
-                "splitsInto": {"type": "integer", "format": "uint32"}
+                "splitsInto": {
+                    "type": "integer", "format": "uint32",
+                    "schemac-identifier": "splits_into"
+                }
             },
             "required": ["kind"]
         },
