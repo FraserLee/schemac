@@ -76,6 +76,7 @@ enum {
 // asks of the value that no layout can say.
 typedef enum : uint8_t {
     A_NOT = 1,  // the value must not satisfy `on`
+    A_ALL,      // the value must satisfy `on`: what the layout does not say
     A_IF,       // satisfying `on`, it must satisfy `then`, else `else_`
     A_CONTAINS, // between min and max of its elements satisfy `on`
 } AssertKind;

@@ -825,6 +825,10 @@ static void emit_asserts(V *v, TypeId id)
             sb_fmt(v->b, "    if (%S(p, q, depth, s) == q) return NULL; // not\n",
                    fn_of(v, a->on));
             break;
+        case A_ALL:
+            sb_fmt(v->b, "    if (%S(p, q, depth, s) != q) return NULL; // allOf\n",
+                   fn_of(v, a->on));
+            break;
         case A_IF: {
             Sb c = sb_new(v->a);
             sb_fmt(&c, "%S(p, q, depth, s) == q", fn_of(v, a->on));

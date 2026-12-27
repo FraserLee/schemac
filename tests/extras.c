@@ -849,6 +849,72 @@ static void test_conditions(void)
     }
 }
 
+static void decode_composed(const char *text)
+{
+    LOAD(text);
+    struct ExComposed v = {0};
+    ex_decode_composed(buf, len, &perm, &scratch, &v);
+}
+
+// Every member of an allOf holds, and so does every declaration of a property:
+// the layout takes what merges, the rest is held against the value. A type
+// array's scalar branches keep their keywords, and its null passes members
+// that only describe an object.
+static void test_composition(void)
+{
+    static const char *const ok[] = {
+        "{}",
+        "{\"short\":\"ab\"}",
+        "{\"short2\":\"ab\"}",
+        "{\"small\":5}",
+        "{\"both\":2}",
+        "{\"both\":\"s\"}",
+        "{\"capped\":10}",
+        "{\"nope\":6}",
+        "{\"merged\":{\"id\":1,\"name\":\"n\"}}",
+        "{\"clash\":{\"a\":\"abc\"}}",
+        "{\"branch\":{\"kind\":\"s\",\"v\":\"x\"}}",
+        "{\"branch\":{\"kind\":\"n\",\"v\":3}}",
+        "{\"nmin\":0}",
+        "{\"nmin\":null}",
+        "{\"nstr\":\"ab\"}",
+        "{\"nstr\":null}",
+        "{\"nobj\":null}",
+        "{\"nobj\":{\"a\":1}}",
+    };
+    static const char *const bad[] = {
+        "{\"short\":\"abc\"}",
+        "{\"short\":1}",
+        "{\"short2\":\"abc\"}",
+        "{\"short2\":1}",
+        "{\"small\":6}",
+        "{\"both\":0}",
+        "{\"both\":4}",
+        "{\"capped\":11}",
+        "{\"capped\":-1}",
+        "{\"nope\":7}",
+        "{\"nope\":-1}",
+        "{\"merged\":{\"name\":\"n\"}}",
+        "{\"merged\":{\"id\":\"x\"}}",
+        "{\"clash\":{\"a\":\"abcd\"}}",
+        "{\"clash\":{\"a\":1}}",
+        "{\"branch\":{\"kind\":\"s\",\"v\":3}}",
+        "{\"branch\":{\"kind\":\"n\",\"v\":\"x\"}}",
+        "{\"nmin\":-1}",
+        "{\"nstr\":\"abc\"}",
+        "{\"nobj\":{\"a\":\"x\"}}",
+    };
+    for (size_t i = 0; i < sizeof ok / sizeof *ok; i++) decode_composed(ok[i]);
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) REJECTS(decode_composed(bad[i]));
+    {
+        LOAD("{\"short2\":\"ab\",\"capped\":4,\"nmin\":3}");
+        struct ExComposed v = {0};
+        ex_decode_composed(buf, len, &perm, &scratch, &v);
+        CHECK(strcmp(v.short2, "ab") == 0); // typed as the members agree
+        CHECK(v.capped == 4);
+    }
+}
+
 int main(void)
 {
     test_pinned_members();
@@ -874,6 +940,7 @@ int main(void)
     test_rules_over_undeclared_names();
     test_typeless();
     test_conditions();
+    test_composition();
 
     return check_report();
 }

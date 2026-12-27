@@ -483,6 +483,29 @@
         "maybe": {"type": ["array", "null"], "contains": {"type": "integer"}}
       }
     },
+    "CBase": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
+    "CPos": {"type": "integer", "minimum": 0},
+    "Composed": {
+      "description": "allOf, a $ref beside other keywords, colliding declarations, type arrays.",
+      "type": "object",
+      "properties": {
+        "short": {"type": "string", "allOf": [{"maxLength": 2}]},
+        "short2": {"allOf": [{"type": "string"}, {"maxLength": 2}]},
+        "small": {"type": "integer", "allOf": [{"maximum": 5}]},
+        "both": {"allOf": [{"minimum": 1}, {"maximum": 3}]},
+        "capped": {"$ref": "#/$defs/CPos", "maximum": 10},
+        "nope": {"$ref": "#/$defs/CPos", "not": {"const": 7}},
+        "merged": {"allOf": [{"$ref": "#/$defs/CBase"}, {"properties": {"name": {"type": "string"}}}]},
+        "clash": {"allOf": [{"properties": {"a": {"type": "string"}}}, {"properties": {"a": {"maxLength": 3}}}]},
+        "branch": {"type": "object", "properties": {"kind": {"type": "string"}},
+                   "if": {"properties": {"kind": {"const": "s"}}},
+                   "then": {"properties": {"v": {"type": "string"}}},
+                   "else": {"properties": {"v": {"type": "integer"}}}},
+        "nmin": {"type": ["integer", "null"], "minimum": 0},
+        "nstr": {"type": ["string", "null"], "maxLength": 2},
+        "nobj": {"type": ["object", "null"], "allOf": [{"properties": {"a": {"type": "integer"}}}]}
+      }
+    },
     "Hostile": {
       "description": "Schema text is also C.\rA carriage return ends a comment line, a trailing backslash \\\nsplices the next one in, and */ closes a block comment.",
       "type": "object",

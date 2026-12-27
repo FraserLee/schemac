@@ -1,0 +1,1 @@
+{"allOf":[{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}],"properties":{"extra":{}},"additionalProperties":false}

@@ -1093,6 +1093,12 @@ static void decode_asserts(D *d, TypeId id, const char *ind)
                    ind, schemac_validator(d->a, d->fn, a->on), d->mac,
                    d->screaming);
             break;
+        case A_ALL:
+            sb_fmt(d->b, "%s    if (!%S(span.p, span.n, d->scratch))"
+                         " %S_FAIL(span.p, %S_ERR_SCHEMA); // allOf\n",
+                   ind, schemac_validator(d->a, d->fn, a->on), d->mac,
+                   d->screaming);
+            break;
         case A_IF: {
             Str c = fmt(d, "$(span.p, span.n, d->scratch)",
                         schemac_validator(d->a, d->fn, a->on), (Str){0});
