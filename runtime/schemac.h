@@ -14,6 +14,7 @@
 #define SCHEMAC__ENC_FAIL(what, err) schemac_enc_fail_hook((what), (err))
 //#end
 
+//# No bytes still get an address: a null pointer means absent.
 static inline void *schemac__alloc(
     struct Arena *a, size_t size, size_t align, size_t n
 ) {
@@ -21,7 +22,7 @@ static inline void *schemac__alloc(
     if (n && want / n != size) SCHEMAC__FAIL(a->beg, SCHEMAC_ERR_SPACE);
 
     size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (want + pad > (size_t)(a->end - a->beg)) {
+    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
         if (!a->grow || !a->grow(a, want + align))
             SCHEMAC__FAIL(a->beg, SCHEMAC_ERR_SPACE);
         pad = (size_t)(-(uintptr_t)a->beg & (align - 1));

@@ -42,6 +42,14 @@ int main(void)
     mcp_decode_tool(buf, sizeof tool - 1, &perm2, &scratch2, &t);
     CHECK(strcmp(t.name, "add") == 0);
 
+    // An empty array is present, though it is all a heap arena has yet held.
+    struct Arena fresh = heap();
+    char empty[] = "{\"audience\":[]}";
+    struct McpAnnotations ann = {0};
+    mcp_decode_annotations(empty, sizeof empty - 1, &fresh, &scratch2, &ann);
+    CHECK(mcp_encode_annotations(&ann, buf, sizeof buf) == sizeof empty - 1);
+    heap_free(&fresh);
+
     heap_free(&perm);
     heap_free(&scratch);
     heap_free(&perm2);
