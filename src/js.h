@@ -249,7 +249,10 @@ struct Arena {
 
 // Fixed arena over caller-owned memory.
 static inline struct Arena arena(void *mem, size_t n) {
-    return (struct Arena){.beg = (char *)mem, .end = (char *)mem + n};
+    struct Arena a = {};
+    a.beg = (char *)mem;
+    a.end = a.beg + n;
+    return a;
 }
 #endif
 
@@ -258,11 +261,12 @@ enum JsErr {
     JS_ERR_DEPTH,
     JS_ERR_UTF8,
     JS_ERR_TYPE,
-    JS_ERR_MISSING, // a required member was absent
+    JS_ERR_MISSING,   // a required member was absent
     JS_ERR_ENUM,
+    JS_ERR_PATTERN,   // a string that its schema's pattern does not match
     JS_ERR_RANGE,
     JS_ERR_SPACE,     // the arena ran out
-    JS_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
+    JS_ERR_DUPLICATE, // a member or a uniqueItems element given twice
 };
 
 #ifdef __cplusplus
@@ -313,7 +317,9 @@ static inline int schemac__heap_grow(struct Arena *a, size_t need) {
 }
 
 static inline struct Arena heap(void) {
-    return (struct Arena){.grow = schemac__heap_grow};
+    struct Arena a = {};
+    a.grow = schemac__heap_grow;
+    return a;
 }
 
 static inline void heap_free(struct Arena *a) {
@@ -423,7 +429,10 @@ struct Schemac__Enc {
 
 // Write to out; use null with zero capacity to measure output.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
-    return (struct Schemac__Enc){.p = out, .cap = cap};
+    struct Schemac__Enc e = {};
+    e.p   = out;
+    e.cap = cap;
+    return e;
 }
 
 static inline void schemac__put(
@@ -518,6 +527,32 @@ static inline void schemac__js_byte(struct Schemac__Dec *d, char c) {
 // The result is not guaranteed to be NUL-terminated.
 [[maybe_unused]] static struct Str schemac__js_key(struct Schemac__Dec *d);
 
+// Saved parse and count cursors for rereading a value.
+struct Schemac__JsMark { char *p; uint32_t count_at; };
+
+static inline struct Schemac__JsMark schemac__js_mark(struct Schemac__Dec *d) {
+    struct Schemac__JsMark m = {d->p, d->count_at};
+    return m;
+}
+
+static inline void schemac__js_release(
+    struct Schemac__Dec *d, struct Schemac__JsMark m
+) {
+    d->p = m.p;
+    d->count_at = m.count_at;
+}
+
+// Whether two JSON texts denote the same value. Whitespace between tokens is
+// insignificant, numbers compare by value rather than spelling, object members
+// compare by key whatever order they arrive in, and strings compare by their
+// unescaped text. Neither span is written to.
+[[maybe_unused]] static bool schemac__js_json_eq(
+    const char *a, uint32_t an, const char *b, uint32_t bn
+);
+// Whether every element of the array at the cursor is distinct under JSON
+// equality, for uniqueItems. The cursor does not move.
+[[maybe_unused]] static bool schemac__js_unique_items(struct Schemac__Dec *d);
+
 // --- encoding ----------------------------------------------------------------
 
 [[maybe_unused]] static void schemac__js_enc_u64(
@@ -600,9 +635,12 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
                                                size_t n,
                                                struct Arena *perm,
                                                struct Arena *scratch) {
-    *d = (struct Schemac__Dec){
-        .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
-    };
+    struct Schemac__Dec empty = {};
+    *d = empty;
+    d->p       = d->base = buf;
+    d->end     = buf + n;
+    d->perm    = perm;
+    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -892,8 +930,10 @@ static void schemac__js_scan(struct Schemac__Dec *d) {
                 d->open = SCHEMAC__JS_GROW_TABLE(
                     d, struct Schemac__Open, d->open, d->open_cap);
             d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            d->open[depth++] = (struct Schemac__Open){
-                .slot = d->count_n++, .obj = *p == '{'};
+            struct Schemac__Open open = {};
+            open.slot = d->count_n++;
+            open.obj  = *p == '{';
+            d->open[depth++] = open;
             p++;
             break;
         }
@@ -978,7 +1018,7 @@ static struct Schemac__Count *schemac__js_container(struct Schemac__Dec *d) {
             r += 4;
             // Preserve \u0000 as six bytes so C strings round-trip without truncation.
             if (cp == 0) {
-                memcpy(w, r - 6, 6); // w is at or before the backslash
+                memmove(w, r - 6, 6); // w is at or before the backslash
                 w += 6;
                 break;
             }
@@ -1003,7 +1043,8 @@ static struct Schemac__Count *schemac__js_container(struct Schemac__Dec *d) {
 
     d->p = r + 1; // past the closing quote
     *w   = '\0';  // fits: w is at or before that quote
-    return (struct Str){start, (uint32_t)(w - start)};
+    struct Str s = {start, (uint32_t)(w - start)};
+    return s;
 }
 
 // --- scalars -----------------------------------------------------------------
@@ -1185,7 +1226,10 @@ static const double schemac__js_pow10_exact[] = {
     char *start = d->p;
     d->p = schemac__js_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
-    if (!memchr(start, '\\', n)) return (struct Str){start + 1, n - 2};
+    if (!memchr(start, '\\', n)) {
+        struct Str s = {start + 1, n - 2};
+        return s;
+    }
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__JS_NEW(d->scratch, char, n);
@@ -1196,11 +1240,304 @@ static const double schemac__js_pow10_exact[] = {
     return schemac__js_str(&tmp);
 }
 
+// --- JSON equality -----------------------------------------------------------
+// Compare values as JSON rather than as text, so that 1.0 equals 1.00 and
+// {"a":1,"b":2} equals {"b":2,"a":1}. uniqueItems runs ahead of the decode,
+// over input the decoders have yet to unescape, so nothing here writes to it.
+
+static bool schemac__js_eq(
+    const char *a, const char *ae, const char *b, const char *be
+);
+
+static bool schemac__js_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+// A number as sign, significant digits and a power of ten: the value is the
+// digits read as an integer, scaled by 10^exp. Leading and trailing zeros are
+// gone, so equal values agree in every field, and zero keeps no digits at all.
+// Decimal throughout, so no rounding to double can merge two distinct values.
+struct Schemac__JsNum {
+    const char *p, *end; // digits, which may straddle the decimal point
+    int64_t     exp;
+    bool        neg;
+};
+
+static struct Schemac__JsNum schemac__js_num_split(
+    const char *p, const char *end
+) {
+    bool neg = p < end && *p == '-';
+    p += neg;
+
+    const char *first = p, *dot = NULL;
+    for (; p < end && ((*p >= '0' && *p <= '9') || *p == '.'); p++)
+        if (*p == '.') dot = p;
+    const char *last = p;
+
+    int64_t exp = 0;
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        p++;
+        int64_t sign = 1;
+        if (p < end && (*p == '+' || *p == '-')) sign = *p++ == '-' ? -1 : 1;
+        // Saturate an absurd exponent. Two that saturate alike then compare
+        // equal, which can reject an array but never let a duplicate through.
+        for (; p < end && *p >= '0' && *p <= '9'; p++)
+            if (exp < INT64_C(1) << 40) exp = exp * 10 + (*p - '0');
+        exp *= sign;
+    }
+    if (dot) exp -= last - dot - 1;
+
+    while (first < last && (*first == '0' || *first == '.')) first++;
+    while (last > first && (last[-1] == '0' || last[-1] == '.')) {
+        exp += last[-1] == '0';
+        last--;
+    }
+    struct Schemac__JsNum num = {first, last, exp, neg};
+    return num;
+}
+
+static bool schemac__js_digits_eq(
+    struct Schemac__JsNum x, struct Schemac__JsNum y
+) {
+    const char *a = x.p, *b = y.p;
+    for (;;) {
+        while (a < x.end && *a == '.') a++;
+        while (b < y.end && *b == '.') b++;
+        if (a == x.end || b == y.end) return a == x.end && b == y.end;
+        if (*a++ != *b++) return false;
+    }
+}
+
+static bool schemac__js_num_eq(
+    const char *a, const char *ae, const char *b, const char *be
+) {
+    struct Schemac__JsNum x = schemac__js_num_split(a, ae);
+    struct Schemac__JsNum y = schemac__js_num_split(b, be);
+    // Zero has no digits to compare, and -0 is the same quantity as 0.
+    if (x.p == x.end || y.p == y.end) return x.p == x.end && y.p == y.end;
+    return x.neg == y.neg && x.exp == y.exp && schemac__js_digits_eq(x, y);
+}
+
+// Unescaped bytes of a string body, served one at a time; -1 past the end.
+// An escape expands into buf, leaving the input as it was found.
+struct Schemac__JsStrIt {
+    const char *p, *end;
+    char        buf[4];
+    uint8_t     n, i;
+};
+
+static int schemac__js_str_next(struct Schemac__JsStrIt *it) {
+    if (it->i < it->n) return (unsigned char)it->buf[it->i++];
+    if (it->p >= it->end) return -1;
+    if (*it->p != '\\') return (unsigned char)*it->p++;
+
+    char c = it->p[1];
+    it->p += 2;
+    switch (c) {
+    case 'b': return '\b';
+    case 'f': return '\f';
+    case 'n': return '\n';
+    case 'r': return '\r';
+    case 't': return '\t';
+    case 'u': break;
+    default:  return (unsigned char)c; // ", \ and / stand for themselves
+    }
+
+    uint32_t cp = schemac__js_hex4(it->p);
+    it->p += 4;
+    if (cp >= 0xD800 && cp <= 0xDBFF) { // a pair denotes one code point
+        cp = 0x10000 + ((cp - 0xD800) << 10) + (schemac__js_hex4(it->p + 2) - 0xDC00);
+        it->p += 6;
+    }
+    it->n = (uint8_t)(schemac__utf8_put(it->buf, cp) - it->buf);
+    it->i = 1;
+    return (unsigned char)it->buf[0];
+}
+
+// Compare string tokens, quotes included, by the text they denote: UTF-8 is a
+// bijection, so comparing unescaped bytes compares code points.
+static bool schemac__js_str_eq(
+    const char *a, const char *ae, const char *b, const char *be
+) {
+    const char *ap = a + 1, *bp = b + 1;
+    ae--, be--; // the closing quotes
+    size_t an = (size_t)(ae - ap), bn = (size_t)(be - bp);
+    if (!memchr(ap, '\\', an) && !memchr(bp, '\\', bn))
+        return an == bn && memcmp(ap, bp, an) == 0;
+
+    struct Schemac__JsStrIt x = {}, y = {};
+    x.p = ap, x.end = ae;
+    y.p = bp, y.end = be;
+    for (;;) {
+        int cx = schemac__js_str_next(&x), cy = schemac__js_str_next(&y);
+        if (cx != cy) return false;
+        if (cx < 0) return true;
+    }
+}
+
+// End of the value at p. A container is measured by matching its brackets,
+// stepping over strings so that punctuation inside them does not count.
+static const char *schemac__js_value_end(const char *p, const char *end) {
+    p = schemac__ws_end((char *)p, (char *)end);
+    if (p >= end) return p;
+
+    switch (*p) {
+    case '"': return schemac__js_str_end((char *)p, (char *)end);
+    case 't': return schemac__js_lit_end((char *)p, (char *)end, "true", 4);
+    case 'f': return schemac__js_lit_end((char *)p, (char *)end, "false", 5);
+    case 'n': return schemac__js_lit_end((char *)p, (char *)end, "null", 4);
+    case '{': case '[': break;
+    default:  return schemac__js_num_end((char *)p, (char *)end);
+    }
+
+    for (int32_t depth = 0; p < end; ) {
+        if (*p == '"') {
+            p = schemac__js_str_end((char *)p, (char *)end);
+            continue;
+        }
+        depth += (*p == '{') + (*p == '[') - (*p == '}') - (*p == ']');
+        p++;
+        if (!depth) return p;
+    }
+    return p;
+}
+
+struct Schemac__JsMember { const char *k, *ke, *v, *ve; };
+
+// Read the member at *p and leave *p on the next, or return false at the brace.
+static bool schemac__js_member_at(
+    const char **p, const char *end, struct Schemac__JsMember *m
+) {
+    const char *q = schemac__ws_end((char *)*p, (char *)end);
+    if (q >= end || *q != '"') return false;
+
+    m->k  = q;
+    m->ke = schemac__js_str_end((char *)q, (char *)end);
+    q     = schemac__ws_end((char *)m->ke, (char *)end);
+    m->v  = schemac__ws_end((char *)q + 1, (char *)end); // past the colon
+    m->ve = schemac__js_value_end(m->v, end);
+
+    q  = schemac__ws_end((char *)m->ve, (char *)end);
+    *p = q + (q < end && *q == ',');
+    return true;
+}
+
+// Members match by key whatever order they arrive in, which costs one pass
+// over b per member of a. Objects large enough to mind that are not the ones
+// uniqueItems appears on.
+static bool schemac__js_obj_eq(
+    const char *a, const char *ae, const char *b, const char *be
+) {
+    struct Schemac__JsMember ma, mb;
+    uint32_t na = 0, nb = 0;
+
+    for (const char *q = b + 1; schemac__js_member_at(&q, be, &mb); ) nb++;
+
+    for (const char *p = a + 1; schemac__js_member_at(&p, ae, &ma); na++) {
+        bool found = false;
+        for (const char *q = b + 1; !found && schemac__js_member_at(&q, be, &mb); )
+            found = schemac__js_str_eq(ma.k, ma.ke, mb.k, mb.ke) &&
+                    schemac__js_eq(ma.v, ma.ve, mb.v, mb.ve);
+        if (!found) return false;
+    }
+    return na == nb;
+}
+
+static bool schemac__js_arr_eq(
+    const char *a, const char *ae, const char *b, const char *be
+) {
+    const char *p = a + 1, *q = b + 1;
+    for (;;) {
+        p = schemac__ws_end((char *)p, (char *)ae);
+        q = schemac__ws_end((char *)q, (char *)be);
+        bool pdone = p >= ae || *p == ']', qdone = q >= be || *q == ']';
+        if (pdone || qdone) return pdone && qdone;
+
+        const char *pe = schemac__js_value_end(p, ae);
+        const char *qe = schemac__js_value_end(q, be);
+        if (!schemac__js_eq(p, pe, q, qe)) return false;
+
+        p = schemac__ws_end((char *)pe, (char *)ae);
+        q = schemac__ws_end((char *)qe, (char *)be);
+        p += p < ae && *p == ',';
+        q += q < be && *q == ',';
+    }
+}
+
+// Values of unlike shape are never equal, and a number's spelling varies where
+// the other shapes' first bytes already name them.
+static char schemac__js_eq_shape(char c) {
+    return c == '-' || (c >= '0' && c <= '9') ? '0' : c;
+}
+
+static bool schemac__js_eq(
+    const char *a, const char *ae, const char *b, const char *be
+) {
+    a = schemac__ws_end((char *)a, (char *)ae);
+    b = schemac__ws_end((char *)b, (char *)be);
+    while (ae > a && schemac__js_space(ae[-1])) ae--;
+    while (be > b && schemac__js_space(be[-1])) be--;
+    if (a >= ae || b >= be) return a >= ae && b >= be;
+
+    char shape = schemac__js_eq_shape(*a);
+    if (shape != schemac__js_eq_shape(*b)) return false;
+
+    switch (shape) {
+    case '{': return schemac__js_obj_eq(a, ae, b, be);
+    case '[': return schemac__js_arr_eq(a, ae, b, be);
+    case '"': return schemac__js_str_eq(a, ae, b, be);
+    case '0': return schemac__js_num_eq(a, ae, b, be);
+    default:  return true; // true, false or null, told apart by their shape
+    }
+}
+
+[[maybe_unused]] static bool schemac__js_json_eq(
+    const char *a, uint32_t an, const char *b, uint32_t bn
+) {
+    return schemac__js_eq(a, a + an, b, b + bn);
+}
+
+[[maybe_unused]] static bool schemac__js_unique_items(struct Schemac__Dec *d) {
+    schemac__ws(d);
+    uint32_t n = schemac__js_count(d);
+    if (n < 2) return true;
+
+    // Pairwise: a hash table would cost every array to spare the rare long one.
+    // Each sweep of the tail rereads the scan's tables, which only ever move
+    // forwards, so the marks are what let the cursor go back.
+    struct Schemac__JsMark whole = schemac__js_mark(d);
+    bool uniq = true;
+    d->p++; // past '['
+
+    for (uint32_t i = 0; uniq && i + 1 < n; i++) {
+        schemac__ws(d);
+        const char *a = d->p;
+        schemac__js_skip(d);
+        uint32_t an = (uint32_t)(d->p - a);
+
+        struct Schemac__JsMark tail = schemac__js_mark(d);
+        for (uint32_t j = i + 1; uniq && j < n; j++) {
+            schemac__ws(d);
+            schemac__js_byte(d, ',');
+            schemac__ws(d);
+            const char *b = d->p;
+            schemac__js_skip(d);
+            uniq = !schemac__js_json_eq(a, an, b, (uint32_t)(d->p - b));
+        }
+        schemac__js_release(d, tail);
+        schemac__ws(d);
+        schemac__js_byte(d, ',');
+    }
+    schemac__js_release(d, whole);
+    return uniq;
+}
+
 [[maybe_unused]] static struct Raw schemac__js_raw(struct Schemac__Dec *d) {
     schemac__ws(d);
     const char *start = d->p;
     schemac__js_skip(d);
-    return (struct Raw){start, (uint32_t)(d->p - start)};
+    struct Raw r = {start, (uint32_t)(d->p - start)};
+    return r;
 }
 
 // --- encoding ----------------------------------------------------------------
@@ -1355,6 +1692,55 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err) {
 }
 #endif
 
+// pattern "^[^#]*#?$"
+// The unit at p + *i, stepping past it: a code point, or 0x110000 for a byte
+// that begins none, 0x110001 when that byte is a continuation byte.
+static uint32_t schemac__js_re_0__cp(const char *p, uint32_t n, uint32_t *i) {
+    const unsigned char *q = (const unsigned char *)p + *i;
+    uint32_t c = q[0], len = 0u, least = 0u, j = 1u;
+    if (c < 0x80u) { *i += 1u; return c; }
+    if      ((c & 0xE0u) == 0xC0u) { len = 2u; least = 0x80u;    c &= 0x1Fu; }
+    else if ((c & 0xF0u) == 0xE0u) { len = 3u; least = 0x800u;   c &= 0x0Fu; }
+    else if ((c & 0xF8u) == 0xF0u) { len = 4u; least = 0x10000u; c &= 0x07u; }
+    if (len && n - *i >= len)
+        for (; j < len && (q[j] & 0xC0u) == 0x80u; j++) c = (c << 6) | (q[j] & 0x3Fu);
+    if (j == len && c >= least && c <= 0x10FFFFu && (c < 0xD800u || c > 0xDFFFu)) {
+        *i += len;
+        return c;
+    }
+    *i += 1u;
+    return (q[0] & 0xC0u) == 0x80u ? 0x110001u : 0x110000u;
+}
+
+[[maybe_unused]] static bool schemac__js_re_0(
+    [[maybe_unused]] const char *p, [[maybe_unused]] uint32_t n
+) {
+    uint32_t i = 0u, c;
+s0:
+    if (i == n) return true;
+    c = schemac__js_re_0__cp(p, n, &i);
+    if (c == '#') goto s1;
+    if (c >= 0x110000u) return false;
+    goto s0;
+s1:
+    return i == n;
+}
+
+// pattern "^[A-Za-z_][-A-Za-z0-9._]*$"
+[[maybe_unused]] static bool schemac__js_re_1(
+    [[maybe_unused]] const char *p, [[maybe_unused]] uint32_t n
+) {
+    uint32_t i = 0u, c;
+    if (i == n) return false;
+    c = (unsigned char)p[i++];
+    if (!((c >= 'A' && c <= 'Z') || c == '_' || (c >= 'a' && c <= 'z'))) return false;
+s1:
+    if (i == n) return true;
+    c = (unsigned char)p[i++];
+    if ((c >= '-' && c <= '.') || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || c == '_' || (c >= 'a' && c <= 'z')) goto s1;
+    return false;
+}
+
 static void schemac__js_dec_Schema(
     struct Schemac__Dec *d, struct JsSchema *out
 );
@@ -1497,6 +1883,10 @@ static void schemac__js_dec_Object_Type(
 #if SCHEMAC_VALIDATE
             if (n < 1) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
 #endif
+#if SCHEMAC_VALIDATE
+            if (!schemac__js_unique_items(d))
+                SCHEMAC__JS_FAIL(d->p, JS_ERR_DUPLICATE);
+#endif
             out->array.n = n;
             out->array.v = SCHEMAC__JS_NEW(d->perm, enum JsSimpleTypes, n);
             schemac__ws(d);
@@ -1554,6 +1944,10 @@ static void schemac__js_dec_StringArray(
     struct Schemac__Dec *d, struct JsStringArray *out
 ) {
     uint32_t n = schemac__js_count(d);
+#if SCHEMAC_VALIDATE
+    if (!schemac__js_unique_items(d))
+        SCHEMAC__JS_FAIL(d->p, JS_ERR_DUPLICATE);
+#endif
     out->n = n;
     out->v = SCHEMAC__JS_NEW(d->perm, const char *, n);
     schemac__ws(d);
@@ -1728,7 +2122,13 @@ static void schemac__js_dec_Object(
 #if SCHEMAC_VALIDATE
                 SCHEMAC__JS_ONCE(seen, 0, 0, k.p);
 #endif
-                out->_id = schemac__js_str(d).p;
+                {
+                    struct Str s = schemac__js_str(d);
+#if SCHEMAC_VALIDATE
+                    if (!schemac__js_re_0(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
+#endif
+                    out->_id = s.p;
+                }
                 break;
             }
             if (memcmp(k.p, "not", 3) != 0) goto unknown;
@@ -1753,7 +2153,13 @@ static void schemac__js_dec_Object(
 #if SCHEMAC_VALIDATE
                     SCHEMAC__JS_ONCE(seen, 0, 3, k.p);
 #endif
-                    out->_anchor = schemac__js_str(d).p;
+                    {
+                        struct Str s = schemac__js_str(d);
+#if SCHEMAC_VALIDATE
+                        if (!schemac__js_re_1(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
+#endif
+                        out->_anchor = s.p;
+                    }
                     break;
                 }
                 if (memcmp(k.p, "minimum", 7) != 0) goto unknown;
@@ -1935,7 +2341,13 @@ static void schemac__js_dec_Object(
 #if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 5, k.p);
 #endif
-            out->_dynamicAnchor = schemac__js_str(d).p;
+            {
+                struct Str s = schemac__js_str(d);
+#if SCHEMAC_VALIDATE
+                if (!schemac__js_re_1(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
+#endif
+                out->_dynamicAnchor = s.p;
+            }
             break;
         case 8:
             if (k.p[1] == 'c') {
@@ -2106,6 +2518,9 @@ static void schemac__js_dec_Object(
                 SCHEMAC__JS_ONCE(seen, 0, 29, k.p);
 #endif
                 out->multipleOf = schemac__js_f64(d);
+#if SCHEMAC_VALIDATE
+                if (out->multipleOf <= 0) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
+#endif
                 out->has.multipleOf = true;
                 break;
             }
@@ -2197,7 +2612,13 @@ static void schemac__js_dec_Object(
 #if SCHEMAC_VALIDATE
             SCHEMAC__JS_ONCE(seen, 0, 59, k.p);
 #endif
-            out->_recursiveAnchor = schemac__js_str(d).p;
+            {
+                struct Str s = schemac__js_str(d);
+#if SCHEMAC_VALIDATE
+                if (!schemac__js_re_1(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
+#endif
+                out->_recursiveAnchor = s.p;
+            }
             break;
         case 13:
             if (k.p[0] == 'p') {

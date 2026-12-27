@@ -79,7 +79,10 @@ struct Arena {
 
 // Fixed arena over caller-owned memory.
 static inline struct Arena arena(void *mem, size_t n) {
-    return (struct Arena){.beg = (char *)mem, .end = (char *)mem + n};
+    struct Arena a = {};
+    a.beg = (char *)mem;
+    a.end = a.beg + n;
+    return a;
 }
 #endif
 
@@ -91,7 +94,7 @@ enum Err {
     OVERRIDE_ERR_UNKNOWN, // an unknown member, where the schema closed the object
     OVERRIDE_ERR_AMBIGUOUS, // a union whose branch could not be determined
     OVERRIDE_ERR_SPACE,     // the arena ran out
-    OVERRIDE_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
+    OVERRIDE_ERR_DUPLICATE, // a member or a uniqueItems element given twice
 };
 
 #ifdef __cplusplus
@@ -156,7 +159,9 @@ static inline int schemac__heap_grow(struct Arena *a, size_t need) {
 }
 
 static inline struct Arena heap(void) {
-    return (struct Arena){.grow = schemac__heap_grow};
+    struct Arena a = {};
+    a.grow = schemac__heap_grow;
+    return a;
 }
 
 static inline void heap_free(struct Arena *a) {
@@ -271,7 +276,10 @@ struct Schemac__Enc {
 
 // Write to out; use null with zero capacity to measure output.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
-    return (struct Schemac__Enc){.p = out, .cap = cap};
+    struct Schemac__Enc e = {};
+    e.p   = out;
+    e.cap = cap;
+    return e;
 }
 
 static inline void schemac__put(
@@ -377,7 +385,8 @@ struct Schemac__OverrideMark { char *p; uint32_t count_at; };
 static inline struct Schemac__OverrideMark schemac__override_mark(
     struct Schemac__Dec *d
 ) {
-    return (struct Schemac__OverrideMark){d->p, d->count_at};
+    struct Schemac__OverrideMark m = {d->p, d->count_at};
+    return m;
 }
 
 static inline void schemac__override_release(
@@ -477,9 +486,12 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
                                                size_t n,
                                                struct Arena *perm,
                                                struct Arena *scratch) {
-    *d = (struct Schemac__Dec){
-        .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
-    };
+    struct Schemac__Dec empty = {};
+    *d = empty;
+    d->p       = d->base = buf;
+    d->end     = buf + n;
+    d->perm    = perm;
+    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -767,8 +779,10 @@ static void schemac__override_scan(struct Schemac__Dec *d) {
                 d->open = SCHEMAC__OVERRIDE_GROW_TABLE(
                     d, struct Schemac__Open, d->open, d->open_cap);
             d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            d->open[depth++] = (struct Schemac__Open){
-                .slot = d->count_n++, .obj = *p == '{'};
+            struct Schemac__Open open = {};
+            open.slot = d->count_n++;
+            open.obj  = *p == '{';
+            d->open[depth++] = open;
             p++;
             break;
         }
@@ -861,7 +875,7 @@ static struct Schemac__Count *schemac__override_container(
             r += 4;
             // Preserve \u0000 as six bytes so C strings round-trip without truncation.
             if (cp == 0) {
-                memcpy(w, r - 6, 6); // w is at or before the backslash
+                memmove(w, r - 6, 6); // w is at or before the backslash
                 w += 6;
                 break;
             }
@@ -886,7 +900,8 @@ static struct Schemac__Count *schemac__override_container(
 
     d->p = r + 1; // past the closing quote
     *w   = '\0';  // fits: w is at or before that quote
-    return (struct Str){start, (uint32_t)(w - start)};
+    struct Str s = {start, (uint32_t)(w - start)};
+    return s;
 }
 
 // --- scalars -----------------------------------------------------------------
@@ -916,7 +931,10 @@ static struct Schemac__Count *schemac__override_container(
     char *start = d->p;
     d->p = schemac__override_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
-    if (!memchr(start, '\\', n)) return (struct Str){start + 1, n - 2};
+    if (!memchr(start, '\\', n)) {
+        struct Str s = {start + 1, n - 2};
+        return s;
+    }
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__OVERRIDE_NEW(d->scratch, char, n);
@@ -965,7 +983,8 @@ static struct Schemac__Count *schemac__override_container(
 ) {
     schemac__ws(d);
     struct Schemac__Count *c = schemac__override_container(d);
-    return (struct Raw){d->base + c->at, c->end - c->at};
+    struct Raw r = {d->base + c->at, c->end - c->at};
+    return r;
 }
 
 // Step over one value using no table: a chooser's lookup must not touch the
@@ -1025,8 +1044,10 @@ static const char *schemac__override_span_value(
         const char *v = schemac__ws_end((char *)p, (char *)end);
         p = schemac__override_span_value(v, end);
 
-        if (kn == key_n && memcmp(k, key, key_n) == 0)
-            return (struct Raw){v, (uint32_t)(p - v)};
+        if (kn == key_n && memcmp(k, key, key_n) == 0) {
+            struct Raw r = {v, (uint32_t)(p - v)};
+            return r;
+        }
 
         p = schemac__ws_end((char *)p, (char *)end);
         if (p < end && *p == ',') p++;
@@ -1048,7 +1069,8 @@ static const char *schemac__override_span_value(
     schemac__ws(d);
     const char *start = d->p;
     schemac__override_skip(d);
-    return (struct Raw){start, (uint32_t)(d->p - start)};
+    struct Raw r = {start, (uint32_t)(d->p - start)};
+    return r;
 }
 
 // --- encoding ----------------------------------------------------------------

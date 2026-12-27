@@ -66,7 +66,10 @@ struct Arena {
 
 // Fixed arena over caller-owned memory.
 static inline struct Arena arena(void *mem, size_t n) {
-    return (struct Arena){.beg = (char *)mem, .end = (char *)mem + n};
+    struct Arena a = {};
+    a.beg = (char *)mem;
+    a.end = a.beg + n;
+    return a;
 }
 #endif
 
@@ -77,8 +80,8 @@ enum Err {
     SCALARS_ERR_TYPE,
     SCALARS_ERR_UNKNOWN, // an unknown member, where the schema closed the object
     SCALARS_ERR_RANGE,
-    SCALARS_ERR_SPACE, // the arena ran out
-    SCALARS_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
+    SCALARS_ERR_SPACE,     // the arena ran out
+    SCALARS_ERR_DUPLICATE, // a member or a uniqueItems element given twice
 };
 
 #ifdef __cplusplus
@@ -129,7 +132,9 @@ static inline int schemac__heap_grow(struct Arena *a, size_t need) {
 }
 
 static inline struct Arena heap(void) {
-    return (struct Arena){.grow = schemac__heap_grow};
+    struct Arena a = {};
+    a.grow = schemac__heap_grow;
+    return a;
 }
 
 static inline void heap_free(struct Arena *a) {
@@ -239,7 +244,10 @@ struct Schemac__Enc {
 
 // Write to out; use null with zero capacity to measure output.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
-    return (struct Schemac__Enc){.p = out, .cap = cap};
+    struct Schemac__Enc e = {};
+    e.p   = out;
+    e.cap = cap;
+    return e;
 }
 
 static inline void schemac__put(
@@ -326,10 +334,9 @@ static inline void schemac__scalars_byte(struct Schemac__Dec *d, char c) {
 // Other values may differ by a few ulp due to repeated rounding.
 [[maybe_unused]] static double schemac__scalars_f64(struct Schemac__Dec *d);
 [[maybe_unused]] static int schemac__scalars_bool(struct Schemac__Dec *d);
-// base64, decoded over its own string: four characters become three bytes.
-[[maybe_unused]] static struct Bytes schemac__scalars_bytes(
-    struct Schemac__Dec *d
-);
+// A string's base64 text, decoded over itself: four characters become three
+// bytes.
+[[maybe_unused]] static struct Bytes schemac__scalars_b64(struct Str s);
 // Return the next value verbatim without modifying its bytes.
 [[maybe_unused]] static struct Raw schemac__scalars_raw(struct Schemac__Dec *d);
 [[maybe_unused]] static void schemac__scalars_skip(struct Schemac__Dec *d);
@@ -423,9 +430,12 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
                                                size_t n,
                                                struct Arena *perm,
                                                struct Arena *scratch) {
-    *d = (struct Schemac__Dec){
-        .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
-    };
+    struct Schemac__Dec empty = {};
+    *d = empty;
+    d->p       = d->base = buf;
+    d->end     = buf + n;
+    d->perm    = perm;
+    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -715,8 +725,10 @@ static void schemac__scalars_scan(struct Schemac__Dec *d) {
                 d->open = SCHEMAC__SCALARS_GROW_TABLE(
                     d, struct Schemac__Open, d->open, d->open_cap);
             d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            d->open[depth++] = (struct Schemac__Open){
-                .slot = d->count_n++, .obj = *p == '{'};
+            struct Schemac__Open open = {};
+            open.slot = d->count_n++;
+            open.obj  = *p == '{';
+            d->open[depth++] = open;
             p++;
             break;
         }
@@ -802,7 +814,7 @@ static struct Schemac__Count *schemac__scalars_container(
             r += 4;
             // Preserve \u0000 as six bytes so C strings round-trip without truncation.
             if (cp == 0) {
-                memcpy(w, r - 6, 6); // w is at or before the backslash
+                memmove(w, r - 6, 6); // w is at or before the backslash
                 w += 6;
                 break;
             }
@@ -827,7 +839,8 @@ static struct Schemac__Count *schemac__scalars_container(
 
     d->p = r + 1; // past the closing quote
     *w   = '\0';  // fits: w is at or before that quote
-    return (struct Str){start, (uint32_t)(w - start)};
+    struct Str s = {start, (uint32_t)(w - start)};
+    return s;
 }
 
 // --- scalars -----------------------------------------------------------------
@@ -1016,7 +1029,10 @@ static const double schemac__scalars_pow10_exact[] = {
     char *start = d->p;
     d->p = schemac__scalars_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
-    if (!memchr(start, '\\', n)) return (struct Str){start + 1, n - 2};
+    if (!memchr(start, '\\', n)) {
+        struct Str s = {start + 1, n - 2};
+        return s;
+    }
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__SCALARS_NEW(d->scratch, char, n);
@@ -1033,16 +1049,14 @@ static const double schemac__scalars_pow10_exact[] = {
     schemac__ws(d);
     const char *start = d->p;
     schemac__scalars_skip(d);
-    return (struct Raw){start, (uint32_t)(d->p - start)};
+    struct Raw r = {start, (uint32_t)(d->p - start)};
+    return r;
 }
 
 // --- base64 ------------------------------------------------------------------
 
-// Decode the JSON string first, as text is, then shrink it in place.
-[[maybe_unused]] static struct Bytes schemac__scalars_bytes(
-    struct Schemac__Dec *d
-) {
-    struct Str s = schemac__scalars_str(d);
+// The JSON string is decoded first, as text is, and then shrunk in place.
+[[maybe_unused]] static struct Bytes schemac__scalars_b64(struct Str s) {
     unsigned char *start = (unsigned char *)s.p, *w = start;
     uint32_t       acc   = 0;
     int            bits  = 0;
@@ -1068,7 +1082,8 @@ static const double schemac__scalars_pow10_exact[] = {
             *w++ = (unsigned char)(acc >> bits);
         }
     }
-    return (struct Bytes){start, (uint32_t)(w - start)};
+    struct Bytes b = {start, (uint32_t)(w - start)};
+    return b;
 }
 
 // --- encoding ----------------------------------------------------------------
@@ -1306,7 +1321,7 @@ static void schemac__scalars_dec_Scalars(
             if (memcmp(k.p, "blob", 4) != 0) goto unknown;
             SCHEMAC__SCALARS_ONCE(seen, 0, 5, k.p);
 #endif
-            out->blob = schemac__scalars_bytes(d);
+            out->blob = schemac__scalars_b64(schemac__scalars_str(d));
             break;
         case 2:
 #if SCHEMAC_VALIDATE

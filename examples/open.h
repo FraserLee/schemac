@@ -54,7 +54,10 @@ struct Arena {
 
 // Fixed arena over caller-owned memory.
 static inline struct Arena arena(void *mem, size_t n) {
-    return (struct Arena){.beg = (char *)mem, .end = (char *)mem + n};
+    struct Arena a = {};
+    a.beg = (char *)mem;
+    a.end = a.beg + n;
+    return a;
 }
 #endif
 
@@ -62,9 +65,10 @@ enum Err {
     OPEN_ERR_SYNTAX = 1,
     OPEN_ERR_DEPTH,
     OPEN_ERR_UTF8,
+    OPEN_ERR_TYPE,
     OPEN_ERR_MISSING,   // a required member was absent
     OPEN_ERR_SPACE,     // the arena ran out
-    OPEN_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
+    OPEN_ERR_DUPLICATE, // a member or a uniqueItems element given twice
 };
 
 #ifdef __cplusplus
@@ -115,7 +119,9 @@ static inline int schemac__heap_grow(struct Arena *a, size_t need) {
 }
 
 static inline struct Arena heap(void) {
-    return (struct Arena){.grow = schemac__heap_grow};
+    struct Arena a = {};
+    a.grow = schemac__heap_grow;
+    return a;
 }
 
 static inline void heap_free(struct Arena *a) {
@@ -225,7 +231,10 @@ struct Schemac__Enc {
 
 // Write to out; use null with zero capacity to measure output.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
-    return (struct Schemac__Enc){.p = out, .cap = cap};
+    struct Schemac__Enc e = {};
+    e.p   = out;
+    e.cap = cap;
+    return e;
 }
 
 static inline void schemac__put(
@@ -318,7 +327,8 @@ struct Schemac__OpenMark { char *p; uint32_t count_at; };
 static inline struct Schemac__OpenMark schemac__open_mark(
     struct Schemac__Dec *d
 ) {
-    return (struct Schemac__OpenMark){d->p, d->count_at};
+    struct Schemac__OpenMark m = {d->p, d->count_at};
+    return m;
 }
 
 static inline void schemac__open_release(
@@ -345,15 +355,45 @@ static inline void schemac__open_keep_end(struct Schemac__Dec *d) {
     struct Schemac__Enc *e, struct Raw r
 );
 
-// Write raw object members except keys in skip. Declared fields have already
-// been written from the struct. Update first to track comma insertion.
+// Write raw object members except keys in skip, however they are escaped, and
+// keys `routed` takes, given self, the key quoted as written and the byte past
+// it; null takes none.
+// Declared fields and bags have already been written from the struct. Update
+// first to track comma insertion.
 [[maybe_unused]] static void schemac__open_enc_raw_except(
     struct Schemac__Enc *e,
     struct Raw r,
     const char *const *skip,
     const uint32_t *lens,
     uint32_t n_skip,
+    bool (*routed)(const void *, const char *, const char *),
+    const void *self,
     int *first
+);
+
+// Reads a scanned string's decoded bytes without writing them: the bytes a
+// decode would leave behind, so lengths and comparisons agree with it.
+struct Schemac__OpenValStr {
+    const char   *p, *end;
+    unsigned char buf[6]; // one code point, or \u0000 as its six bytes
+    uint32_t      n, at;
+};
+
+static inline struct Schemac__OpenValStr schemac__open_val_bytes(
+    const char *p, const char *end
+) {
+    struct Schemac__OpenValStr s = {p + 1, end, {0}, 0, 0}; // past the quote
+    return s;
+}
+
+// The next decoded byte, or -1 at the closing quote.
+[[maybe_unused]] static int32_t schemac__open_val_next(
+    struct Schemac__OpenValStr *s
+);
+
+// Whether a scanned string decodes to exactly these bytes.
+[[maybe_unused]] static bool schemac__open_val_is(
+    const char *p, const char *end, const char *lit, uint32_t n
 );
 
 #ifndef SCHEMAC__SHARED_IMPL
@@ -421,9 +461,12 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
                                                size_t n,
                                                struct Arena *perm,
                                                struct Arena *scratch) {
-    *d = (struct Schemac__Dec){
-        .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
-    };
+    struct Schemac__Dec empty = {};
+    *d = empty;
+    d->p       = d->base = buf;
+    d->end     = buf + n;
+    d->perm    = perm;
+    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -711,8 +754,10 @@ static void schemac__open_scan(struct Schemac__Dec *d) {
                 d->open = SCHEMAC__OPEN_GROW_TABLE(
                     d, struct Schemac__Open, d->open, d->open_cap);
             d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            d->open[depth++] = (struct Schemac__Open){
-                .slot = d->count_n++, .obj = *p == '{'};
+            struct Schemac__Open open = {};
+            open.slot = d->count_n++;
+            open.obj  = *p == '{';
+            d->open[depth++] = open;
             p++;
             break;
         }
@@ -809,7 +854,7 @@ static struct Str schemac__open_str_kept(struct Schemac__Dec *d) {
             r += 4;
             // Preserve \u0000 as six bytes so C strings round-trip without truncation.
             if (cp == 0) {
-                memcpy(w, r - 6, 6); // w is at or before the backslash
+                memmove(w, r - 6, 6); // w is at or before the backslash
                 w += 6;
                 break;
             }
@@ -834,7 +879,8 @@ static struct Str schemac__open_str_kept(struct Schemac__Dec *d) {
 
     d->p = r + 1; // past the closing quote
     *w   = '\0';  // fits: w is at or before that quote
-    return (struct Str){start, (uint32_t)(w - start)};
+    struct Str s = {start, (uint32_t)(w - start)};
+    return s;
 }
 
 // --- scalars -----------------------------------------------------------------
@@ -862,7 +908,10 @@ static struct Str schemac__open_str_kept(struct Schemac__Dec *d) {
     char *start = d->p;
     d->p = schemac__open_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
-    if (!memchr(start, '\\', n)) return (struct Str){start + 1, n - 2};
+    if (!memchr(start, '\\', n)) {
+        struct Str s = {start + 1, n - 2};
+        return s;
+    }
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__OPEN_NEW(d->scratch, char, n);
@@ -877,7 +926,8 @@ static struct Str schemac__open_str_kept(struct Schemac__Dec *d) {
     schemac__ws(d);
     const char *start = d->p;
     schemac__open_skip(d);
-    return (struct Raw){start, (uint32_t)(d->p - start)};
+    struct Raw r = {start, (uint32_t)(d->p - start)};
+    return r;
 }
 
 [[maybe_unused]] static struct Raw schemac__open_keep(struct Schemac__Dec *d) {
@@ -997,6 +1047,8 @@ static const char *schemac__open_raw_copy(
     const char *const *skip,
     const uint32_t *lens,
     uint32_t n_skip,
+    bool (*routed)(const void *, const char *, const char *),
+    const void *self,
     int *first
 ) {
     if (!r.n) return; // nothing was kept
@@ -1004,18 +1056,20 @@ static const char *schemac__open_raw_copy(
     const char *end = r.p + r.n, *p = schemac__open_raw_ws(r.p, end);
     if (p == end || *p != '{') return; // only an object has members to merge
 
-    struct Schemac__Enc sink = {}; // swallows declared members' values
+    struct Schemac__Enc sink = {}; // swallows the values of members already written
     for (p = schemac__open_raw_ws(p + 1, end); p < end && *p == '"';) {
         const char *key = p;
         p = schemac__open_raw_quote(p, end);
         p += p < end;
         uint32_t key_n = (uint32_t)(p - key); // with its quotes
 
-        bool declared = false;
-        for (uint32_t i = 0; i < n_skip && !declared; i++)
-            declared = key_n == lens[i] + 2 &&
-                       memcmp(key + 1, skip[i], lens[i]) == 0;
-        if (!declared) {
+        // The decoder took an escaped key for the name it spells.
+        bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
+        for (uint32_t i = 0; i < n_skip && !held; i++)
+            held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
+                         : schemac__open_val_is(key, p, skip[i], lens[i]);
+        held = held || (routed && routed(self, key, p));
+        if (!held) {
             schemac__enc_next(e, *first);
             *first = 0;
             schemac__put(e, key, key_n);
@@ -1023,11 +1077,64 @@ static const char *schemac__open_raw_copy(
         }
         p = schemac__open_raw_ws(p, end);
         p = schemac__open_raw_ws(p + (p < end), end); // past the colon
-        p = schemac__open_raw_copy(declared ? &sink : e, p, end);
+        p = schemac__open_raw_copy(held ? &sink : e, p, end);
         p = schemac__open_raw_ws(p, end);
         if (p == end || *p != ',') return;
         p = schemac__open_raw_ws(p + 1, end);
     }
+}
+
+[[maybe_unused]] static int32_t schemac__open_val_next(
+    struct Schemac__OpenValStr *s
+) {
+    if (s->at < s->n) return s->buf[s->at++];
+    s->at = s->n = 0;
+    if (s->p >= s->end) return -1;
+
+    unsigned char c = (unsigned char)*s->p;
+    if (c == '"')  return -1;
+    if (c != '\\') { s->p++; return (int32_t)c; }
+
+    char e = s->p[1];
+    s->p += 2;
+    switch (e) {
+    case 'b': return '\b';
+    case 'f': return '\f';
+    case 'n': return '\n';
+    case 'r': return '\r';
+    case 't': return '\t';
+    case 'u': break;
+    default:  return (int32_t)(unsigned char)e; // " \ /
+    }
+
+    uint32_t cp = schemac__open_hex4(s->p);
+    // Decoding preserves \u0000 as six bytes; so does reading it back.
+    if (cp == 0) {
+        memcpy(s->buf, s->p - 2, 6);
+        s->p += 4;
+        s->n  = 6;
+        s->at = 1;
+        return s->buf[0];
+    }
+    s->p += 4;
+    if (cp >= 0xD800 && cp <= 0xDBFF) {
+        cp = 0x10000 + ((cp - 0xD800) << 10) +
+             (schemac__open_hex4(s->p + 2) - 0xDC00);
+        s->p += 6;
+    }
+    s->n  = (uint32_t)(schemac__utf8_put((char *)s->buf, cp) - (char *)s->buf);
+    s->at = 1;
+    return s->buf[0];
+}
+
+[[maybe_unused]] static bool schemac__open_val_is(
+    const char *p, const char *end, const char *lit, uint32_t n
+) {
+    struct Schemac__OpenValStr s = schemac__open_val_bytes(p, end);
+    for (uint32_t i = 0; i < n; i++)
+        if (schemac__open_val_next(&s) != (int32_t)(unsigned char)lit[i])
+            return false;
+    return schemac__open_val_next(&s) < 0;
 }
 
 #ifdef SCHEMAC_DEFAULTS
@@ -1074,6 +1181,9 @@ static void schemac__open_dec_Open(struct Schemac__Dec *d, struct Open *out) {
             SCHEMAC__OPEN_ONCE(seen, 0, 1, k.p);
 #endif
             out->body = schemac__open_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->body.p[0] == '{')) SCHEMAC__OPEN_FAIL(out->body.p, OPEN_ERR_TYPE);
+#endif
             break;
         default:
         unknown:
@@ -1126,7 +1236,7 @@ static void schemac__open_enc_Open(
     static const char *const declared[] = {"kind", "body"};
     static const uint32_t declared_n[] = {4, 4};
     int first = 0;
-    schemac__open_enc_raw_except(e, v->raw, declared, declared_n, 2, &first);
+    schemac__open_enc_raw_except(e, v->raw, declared, declared_n, 2, 0, 0, &first);
     schemac__enc_close(e, '}');
 }
 

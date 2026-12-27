@@ -1395,7 +1395,10 @@ struct Arena {
 
 // Fixed arena over caller-owned memory.
 static inline struct Arena arena(void *mem, size_t n) {
-    return (struct Arena){.beg = (char *)mem, .end = (char *)mem + n};
+    struct Arena a = {};
+    a.beg = (char *)mem;
+    a.end = a.beg + n;
+    return a;
 }
 #endif
 
@@ -1409,7 +1412,7 @@ enum Mcp20241105Err {
     MCP20241105_ERR_RANGE,
     MCP20241105_ERR_AMBIGUOUS, // a union whose branch could not be determined
     MCP20241105_ERR_SPACE,     // the arena ran out
-    MCP20241105_ERR_DUPLICATE, // a declared member given twice, decoding or encoding
+    MCP20241105_ERR_DUPLICATE, // a member or a uniqueItems element given twice
 };
 
 #ifdef __cplusplus
@@ -2170,7 +2173,9 @@ static inline int schemac__heap_grow(struct Arena *a, size_t need) {
 }
 
 static inline struct Arena heap(void) {
-    return (struct Arena){.grow = schemac__heap_grow};
+    struct Arena a = {};
+    a.grow = schemac__heap_grow;
+    return a;
 }
 
 static inline void heap_free(struct Arena *a) {
@@ -2280,7 +2285,10 @@ struct Schemac__Enc {
 
 // Write to out; use null with zero capacity to measure output.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
-    return (struct Schemac__Enc){.p = out, .cap = cap};
+    struct Schemac__Enc e = {};
+    e.p   = out;
+    e.cap = cap;
+    return e;
 }
 
 static inline void schemac__put(
@@ -2375,10 +2383,9 @@ static inline void schemac__mcp20241105_byte(struct Schemac__Dec *d, char c) {
 // Other values may differ by a few ulp due to repeated rounding.
 [[maybe_unused]] static double schemac__mcp20241105_f64(struct Schemac__Dec *d);
 [[maybe_unused]] static int schemac__mcp20241105_bool(struct Schemac__Dec *d);
-// base64, decoded over its own string: four characters become three bytes.
-[[maybe_unused]] static struct Bytes schemac__mcp20241105_bytes(
-    struct Schemac__Dec *d
-);
+// A string's base64 text, decoded over itself: four characters become three
+// bytes.
+[[maybe_unused]] static struct Bytes schemac__mcp20241105_b64(struct Str s);
 // Return the next value verbatim without modifying its bytes.
 [[maybe_unused]] static struct Raw schemac__mcp20241105_raw(
     struct Schemac__Dec *d
@@ -2397,7 +2404,8 @@ struct Schemac__Mcp20241105Mark { char *p; uint32_t count_at; };
 static inline struct Schemac__Mcp20241105Mark schemac__mcp20241105_mark(
     struct Schemac__Dec *d
 ) {
-    return (struct Schemac__Mcp20241105Mark){d->p, d->count_at};
+    struct Schemac__Mcp20241105Mark m = {d->p, d->count_at};
+    return m;
 }
 
 static inline void schemac__mcp20241105_release(
@@ -2450,15 +2458,45 @@ static inline void schemac__mcp20241105_keep_end(struct Schemac__Dec *d) {
     struct Schemac__Enc *e, struct Raw r
 );
 
-// Write raw object members except keys in skip. Declared fields have already
-// been written from the struct. Update first to track comma insertion.
+// Write raw object members except keys in skip, however they are escaped, and
+// keys `routed` takes, given self, the key quoted as written and the byte past
+// it; null takes none.
+// Declared fields and bags have already been written from the struct. Update
+// first to track comma insertion.
 [[maybe_unused]] static void schemac__mcp20241105_enc_raw_except(
     struct Schemac__Enc *e,
     struct Raw r,
     const char *const *skip,
     const uint32_t *lens,
     uint32_t n_skip,
+    bool (*routed)(const void *, const char *, const char *),
+    const void *self,
     int *first
+);
+
+// Reads a scanned string's decoded bytes without writing them: the bytes a
+// decode would leave behind, so lengths and comparisons agree with it.
+struct Schemac__Mcp20241105ValStr {
+    const char   *p, *end;
+    unsigned char buf[6]; // one code point, or \u0000 as its six bytes
+    uint32_t      n, at;
+};
+
+static inline struct Schemac__Mcp20241105ValStr schemac__mcp20241105_val_bytes(
+    const char *p, const char *end
+) {
+    struct Schemac__Mcp20241105ValStr s = {p + 1, end, {0}, 0, 0}; // past the quote
+    return s;
+}
+
+// The next decoded byte, or -1 at the closing quote.
+[[maybe_unused]] static int32_t schemac__mcp20241105_val_next(
+    struct Schemac__Mcp20241105ValStr *s
+);
+
+// Whether a scanned string decodes to exactly these bytes.
+[[maybe_unused]] static bool schemac__mcp20241105_val_is(
+    const char *p, const char *end, const char *lit, uint32_t n
 );
 
 #ifndef SCHEMAC__SHARED_IMPL
@@ -2526,9 +2564,12 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
                                                size_t n,
                                                struct Arena *perm,
                                                struct Arena *scratch) {
-    *d = (struct Schemac__Dec){
-        .p = buf, .end = buf + n, .base = buf, .perm = perm, .scratch = scratch,
-    };
+    struct Schemac__Dec empty = {};
+    *d = empty;
+    d->p       = d->base = buf;
+    d->end     = buf + n;
+    d->perm    = perm;
+    d->scratch = scratch;
 }
 
 #ifndef SCHEMAC_PRETTY
@@ -2818,8 +2859,10 @@ static void schemac__mcp20241105_scan(struct Schemac__Dec *d) {
                 d->open = SCHEMAC__MCP20241105_GROW_TABLE(
                     d, struct Schemac__Open, d->open, d->open_cap);
             d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            d->open[depth++] = (struct Schemac__Open){
-                .slot = d->count_n++, .obj = *p == '{'};
+            struct Schemac__Open open = {};
+            open.slot = d->count_n++;
+            open.obj  = *p == '{';
+            d->open[depth++] = open;
             p++;
             break;
         }
@@ -2929,7 +2972,7 @@ static struct Str schemac__mcp20241105_str_kept(struct Schemac__Dec *d) {
             r += 4;
             // Preserve \u0000 as six bytes so C strings round-trip without truncation.
             if (cp == 0) {
-                memcpy(w, r - 6, 6); // w is at or before the backslash
+                memmove(w, r - 6, 6); // w is at or before the backslash
                 w += 6;
                 break;
             }
@@ -2954,7 +2997,8 @@ static struct Str schemac__mcp20241105_str_kept(struct Schemac__Dec *d) {
 
     d->p = r + 1; // past the closing quote
     *w   = '\0';  // fits: w is at or before that quote
-    return (struct Str){start, (uint32_t)(w - start)};
+    struct Str s = {start, (uint32_t)(w - start)};
+    return s;
 }
 
 // --- scalars -----------------------------------------------------------------
@@ -3142,7 +3186,10 @@ static const double schemac__mcp20241105_pow10_exact[] = {
     char *start = d->p;
     d->p = schemac__mcp20241105_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
-    if (!memchr(start, '\\', n)) return (struct Str){start + 1, n - 2};
+    if (!memchr(start, '\\', n)) {
+        struct Str s = {start + 1, n - 2};
+        return s;
+    }
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__MCP20241105_NEW(d->scratch, char, n);
@@ -3172,7 +3219,8 @@ static const double schemac__mcp20241105_pow10_exact[] = {
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
             char *e = schemac__mcp20241105_str_end(d->p, d->end);
-            found = (struct Str){d->p + 1, (uint32_t)(e - d->p - 2)};
+            found.p = d->p + 1;
+            found.n = (uint32_t)(e - d->p - 2);
             break;
         }
         schemac__mcp20241105_skip(d);
@@ -3222,7 +3270,8 @@ static const double schemac__mcp20241105_pow10_exact[] = {
     schemac__ws(d);
     const char *start = d->p;
     schemac__mcp20241105_skip(d);
-    return (struct Raw){start, (uint32_t)(d->p - start)};
+    struct Raw r = {start, (uint32_t)(d->p - start)};
+    return r;
 }
 
 [[maybe_unused]] static struct Raw schemac__mcp20241105_keep(
@@ -3237,11 +3286,8 @@ static const double schemac__mcp20241105_pow10_exact[] = {
 
 // --- base64 ------------------------------------------------------------------
 
-// Decode the JSON string first, as text is, then shrink it in place.
-[[maybe_unused]] static struct Bytes schemac__mcp20241105_bytes(
-    struct Schemac__Dec *d
-) {
-    struct Str s = schemac__mcp20241105_str(d);
+// The JSON string is decoded first, as text is, and then shrunk in place.
+[[maybe_unused]] static struct Bytes schemac__mcp20241105_b64(struct Str s) {
     unsigned char *start = (unsigned char *)s.p, *w = start;
     uint32_t       acc   = 0;
     int            bits  = 0;
@@ -3267,7 +3313,8 @@ static const double schemac__mcp20241105_pow10_exact[] = {
             *w++ = (unsigned char)(acc >> bits);
         }
     }
-    return (struct Bytes){start, (uint32_t)(w - start)};
+    struct Bytes b = {start, (uint32_t)(w - start)};
+    return b;
 }
 
 // --- encoding ----------------------------------------------------------------
@@ -3432,6 +3479,8 @@ static const char *schemac__mcp20241105_raw_copy(
     const char *const *skip,
     const uint32_t *lens,
     uint32_t n_skip,
+    bool (*routed)(const void *, const char *, const char *),
+    const void *self,
     int *first
 ) {
     if (!r.n) return; // nothing was kept
@@ -3439,18 +3488,20 @@ static const char *schemac__mcp20241105_raw_copy(
     const char *end = r.p + r.n, *p = schemac__mcp20241105_raw_ws(r.p, end);
     if (p == end || *p != '{') return; // only an object has members to merge
 
-    struct Schemac__Enc sink = {}; // swallows declared members' values
+    struct Schemac__Enc sink = {}; // swallows the values of members already written
     for (p = schemac__mcp20241105_raw_ws(p + 1, end); p < end && *p == '"';) {
         const char *key = p;
         p = schemac__mcp20241105_raw_quote(p, end);
         p += p < end;
         uint32_t key_n = (uint32_t)(p - key); // with its quotes
 
-        bool declared = false;
-        for (uint32_t i = 0; i < n_skip && !declared; i++)
-            declared = key_n == lens[i] + 2 &&
-                       memcmp(key + 1, skip[i], lens[i]) == 0;
-        if (!declared) {
+        // The decoder took an escaped key for the name it spells.
+        bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
+        for (uint32_t i = 0; i < n_skip && !held; i++)
+            held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
+                         : schemac__mcp20241105_val_is(key, p, skip[i], lens[i]);
+        held = held || (routed && routed(self, key, p));
+        if (!held) {
             schemac__enc_next(e, *first);
             *first = 0;
             schemac__put(e, key, key_n);
@@ -3458,11 +3509,64 @@ static const char *schemac__mcp20241105_raw_copy(
         }
         p = schemac__mcp20241105_raw_ws(p, end);
         p = schemac__mcp20241105_raw_ws(p + (p < end), end); // past the colon
-        p = schemac__mcp20241105_raw_copy(declared ? &sink : e, p, end);
+        p = schemac__mcp20241105_raw_copy(held ? &sink : e, p, end);
         p = schemac__mcp20241105_raw_ws(p, end);
         if (p == end || *p != ',') return;
         p = schemac__mcp20241105_raw_ws(p + 1, end);
     }
+}
+
+[[maybe_unused]] static int32_t schemac__mcp20241105_val_next(
+    struct Schemac__Mcp20241105ValStr *s
+) {
+    if (s->at < s->n) return s->buf[s->at++];
+    s->at = s->n = 0;
+    if (s->p >= s->end) return -1;
+
+    unsigned char c = (unsigned char)*s->p;
+    if (c == '"')  return -1;
+    if (c != '\\') { s->p++; return (int32_t)c; }
+
+    char e = s->p[1];
+    s->p += 2;
+    switch (e) {
+    case 'b': return '\b';
+    case 'f': return '\f';
+    case 'n': return '\n';
+    case 'r': return '\r';
+    case 't': return '\t';
+    case 'u': break;
+    default:  return (int32_t)(unsigned char)e; // " \ /
+    }
+
+    uint32_t cp = schemac__mcp20241105_hex4(s->p);
+    // Decoding preserves \u0000 as six bytes; so does reading it back.
+    if (cp == 0) {
+        memcpy(s->buf, s->p - 2, 6);
+        s->p += 4;
+        s->n  = 6;
+        s->at = 1;
+        return s->buf[0];
+    }
+    s->p += 4;
+    if (cp >= 0xD800 && cp <= 0xDBFF) {
+        cp = 0x10000 + ((cp - 0xD800) << 10) +
+             (schemac__mcp20241105_hex4(s->p + 2) - 0xDC00);
+        s->p += 6;
+    }
+    s->n  = (uint32_t)(schemac__utf8_put((char *)s->buf, cp) - (char *)s->buf);
+    s->at = 1;
+    return s->buf[0];
+}
+
+[[maybe_unused]] static bool schemac__mcp20241105_val_is(
+    const char *p, const char *end, const char *lit, uint32_t n
+) {
+    struct Schemac__Mcp20241105ValStr s = schemac__mcp20241105_val_bytes(p, end);
+    for (uint32_t i = 0; i < n; i++)
+        if (schemac__mcp20241105_val_next(&s) != (int32_t)(unsigned char)lit[i])
+            return false;
+    return schemac__mcp20241105_val_next(&s) < 0;
 }
 
 #ifdef SCHEMAC_DEFAULTS
@@ -3615,7 +3719,7 @@ static void schemac__mcp20241105_dec_BlobResourceContents(
 #if SCHEMAC_VALIDATE
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
-            out->blob = schemac__mcp20241105_bytes(d);
+            out->blob = schemac__mcp20241105_b64(schemac__mcp20241105_str(d));
             break;
         case 8:
             if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
@@ -3672,6 +3776,9 @@ static void schemac__mcp20241105_dec_CallToolRequest_Params(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->arguments = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->arguments.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->arguments.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 4:
             if (memcmp(k.p, "name", 4) != 0) goto unknown;
@@ -3851,7 +3958,7 @@ static void schemac__mcp20241105_dec_ImageContent(
 #if SCHEMAC_VALIDATE
                 SCHEMAC__MCP20241105_ONCE(seen, 0, 1, k.p);
 #endif
-                out->data = schemac__mcp20241105_bytes(d);
+                out->data = schemac__mcp20241105_b64(schemac__mcp20241105_str(d));
                 break;
             }
             if (memcmp(k.p, "type", 4) != 0) goto unknown;
@@ -4092,6 +4199,9 @@ static void schemac__mcp20241105_dec_CallToolResult(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 7:
             if (k.p[0] == 'c') {
@@ -4334,6 +4444,9 @@ static void schemac__mcp20241105_dec_ClientCapabilities(
                     schemac__ws(d);
                     schemac__mcp20241105_byte(d, ':');
                     out->experimental.v[i].v = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+                    if (!(out->experimental.v[i].v.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->experimental.v[i].v.p, MCP20241105_ERR_TYPE);
+#endif
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -4354,6 +4467,9 @@ static void schemac__mcp20241105_dec_ClientCapabilities(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 2, k.p);
 #endif
             out->sampling = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->sampling.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->sampling.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         default:
         unknown:
@@ -4394,6 +4510,9 @@ static void schemac__mcp20241105_dec_InitializedNotification_Params(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         default:
         unknown:
@@ -6183,6 +6302,9 @@ static void schemac__mcp20241105_dec_Result(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         default:
         unknown:
@@ -6249,6 +6371,9 @@ static void schemac__mcp20241105_dec_CreateMessageResult(
                 SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
                 out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+                if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
                 break;
             }
             if (memcmp(k.p, "model", 5) != 0) goto unknown;
@@ -6382,6 +6507,9 @@ static void schemac__mcp20241105_dec_ListRootsResult(
                 SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
                 out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+                if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
                 break;
             }
             if (memcmp(k.p, "roots", 5) != 0) goto unknown;
@@ -6540,6 +6668,9 @@ static void schemac__mcp20241105_dec_CompleteResult(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 10:
             if (memcmp(k.p, "completion", 10) != 0) goto unknown;
@@ -6825,6 +6956,9 @@ static void schemac__mcp20241105_dec_CreateMessageRequest_Params(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 3, k.p);
 #endif
             out->metadata = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->metadata.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->metadata.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 16:
             if (memcmp(k.p, "modelPreferences", 16) != 0) goto unknown;
@@ -7028,6 +7162,9 @@ static void schemac__mcp20241105_dec_GetPromptResult(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 11:
             if (memcmp(k.p, "description", 11) != 0) goto unknown;
@@ -7233,6 +7370,9 @@ static void schemac__mcp20241105_dec_ServerCapabilities(
                     schemac__ws(d);
                     schemac__mcp20241105_byte(d, ':');
                     out->experimental.v[i].v = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+                    if (!(out->experimental.v[i].v.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->experimental.v[i].v.p, MCP20241105_ERR_TYPE);
+#endif
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -7246,6 +7386,9 @@ static void schemac__mcp20241105_dec_ServerCapabilities(
                 SCHEMAC__MCP20241105_ONCE(seen, 0, 1, k.p);
 #endif
                 out->logging = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+                if (!(out->logging.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->logging.p, MCP20241105_ERR_TYPE);
+#endif
                 break;
             }
             if (memcmp(k.p, "prompts", 7) != 0) goto unknown;
@@ -7308,6 +7451,9 @@ static void schemac__mcp20241105_dec_InitializeResult(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 12:
             if (k.p[0] == 'c') {
@@ -7859,6 +8005,9 @@ static void schemac__mcp20241105_dec_ListPromptsResult(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 10:
             if (memcmp(k.p, "nextCursor", 10) != 0) goto unknown;
@@ -8001,6 +8150,9 @@ static void schemac__mcp20241105_dec_ListResourceTemplatesResult(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 10:
             if (memcmp(k.p, "nextCursor", 10) != 0) goto unknown;
@@ -8151,6 +8303,9 @@ static void schemac__mcp20241105_dec_ListResourcesResult(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 10:
             if (memcmp(k.p, "nextCursor", 10) != 0) goto unknown;
@@ -8288,6 +8443,9 @@ static void schemac__mcp20241105_dec_Tool_InputSchema(
                     schemac__ws(d);
                     schemac__mcp20241105_byte(d, ':');
                     out->properties.v[i].v = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+                    if (!(out->properties.v[i].v.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->properties.v[i].v.p, MCP20241105_ERR_TYPE);
+#endif
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -8428,6 +8586,9 @@ static void schemac__mcp20241105_dec_ListToolsResult(
                 SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
                 out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+                if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
                 break;
             }
             if (memcmp(k.p, "tools", 5) != 0) goto unknown;
@@ -8755,6 +8916,9 @@ static void schemac__mcp20241105_dec_PaginatedResult(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 10:
             if (memcmp(k.p, "nextCursor", 10) != 0) goto unknown;
@@ -8857,6 +9021,9 @@ static void schemac__mcp20241105_dec_ReadResourceResult(
             SCHEMAC__MCP20241105_ONCE(seen, 0, 0, k.p);
 #endif
             out->_meta = schemac__mcp20241105_raw(d);
+#if SCHEMAC_VALIDATE
+            if (!(out->_meta.p[0] == '{')) SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+#endif
             break;
         case 8:
             if (memcmp(k.p, "contents", 8) != 0) goto unknown;
@@ -10680,16 +10847,17 @@ static void schemac__mcp20241105_enc_InitializedNotification_Params(
     const struct Mcp20241105InitializedNotification_Params *v
 ) {
     schemac__enc_open(e, '{');
+    int first = 1;
     if (v->_meta.p) {
         schemac__enc_next(e, 1);
+        first = 0;
         schemac__put(e, "\"_meta\"", 7);
         schemac__enc_colon(e);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     static const char *const declared[] = {"_meta"};
     static const uint32_t declared_n[] = {5};
-    int first = 0;
-    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, &first);
+    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0, &first);
     schemac__enc_close(e, '}');
 }
 
@@ -10867,16 +11035,17 @@ static void schemac__mcp20241105_enc_PingRequest_Params(
     struct Schemac__Enc *e, const struct Mcp20241105PingRequest_Params *v
 ) {
     schemac__enc_open(e, '{');
+    int first = 1;
     if (v->has._meta) {
         schemac__enc_next(e, 1);
+        first = 0;
         schemac__put(e, "\"_meta\"", 7);
         schemac__enc_colon(e);
         schemac__mcp20241105_enc_PingRequest_ParamsMeta(e, &v->_meta);
     }
     static const char *const declared[] = {"_meta"};
     static const uint32_t declared_n[] = {5};
-    int first = 0;
-    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, &first);
+    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0, &first);
     schemac__enc_close(e, '}');
 }
 
@@ -11265,16 +11434,17 @@ static void schemac__mcp20241105_enc_Result(
     struct Schemac__Enc *e, const struct Mcp20241105Result *v
 ) {
     schemac__enc_open(e, '{');
+    int first = 1;
     if (v->_meta.p) {
         schemac__enc_next(e, 1);
+        first = 0;
         schemac__put(e, "\"_meta\"", 7);
         schemac__enc_colon(e);
         schemac__mcp20241105_enc_raw(e, v->_meta);
     }
     static const char *const declared[] = {"_meta"};
     static const uint32_t declared_n[] = {5};
-    int first = 0;
-    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, &first);
+    schemac__mcp20241105_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0, &first);
     schemac__enc_close(e, '}');
 }
 
