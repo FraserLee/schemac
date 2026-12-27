@@ -72,6 +72,8 @@ rt          relative-id-with-directory        {"a":{"v":1},"b":{"v":2},"c":{"v":
 clean       ref-pointer-crosses-id
 clean       dynamic-ref-into-document
 refuse      ref-index-out-of-range            index 4294967296, where the array holds 1
+refuse      ref-chain-is-a-loop               leads back to itself
+refuse      ref-to-itself                     leads back to itself
 rt          ref-percent-encoded               {"a":1,"b":"x"} -> {"a":1,"b":"x"}
 rt          ref-beside-document               {"a":{"b":{"a":{"n":1}},"n":2}} -> {"a":{"b":{"a":{"n":1}},"n":2}}
 rt          base64-padding                    {"a":"QQ=="} -> {"a":"QQ=="}

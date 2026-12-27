@@ -49,13 +49,21 @@ struct Defaulted {
     int32_t          n_decl;
 };
 
+typedef struct Cached Cached;
+struct Cached {
+    Cached                *next;
+    const struct JsSchema *node;
+    TypeId                 id;
+};
+
 typedef struct {
     Ir       *ir;
     Arena    *a; // persists for the run
     Refs     *refs;
 
     // Cache placeholder TypeIds before lowering to break reference cycles.
-    struct { const struct JsSchema *node; TypeId id; } *cache;
+    Cached  **cache;
+    int32_t   depth; // schemas being lowered
 
     // Nonzero while lowering a subschema only to check values against it.
     int32_t   checking;
@@ -381,14 +389,13 @@ static Str enum_member_name(Arena *a, Str value)
 static TypeId *cache_slot(L *l, const struct JsSchema *node)
 {
     uint64_t h = (uint64_t)(uintptr_t)node * 0x9E3779B97F4A7C15u;
-    int32_t  i = (int32_t)((h >> 32) & (CACHE_SLOTS - 1));
-    while (1) {
-        if (!l->cache[i].node || l->cache[i].node == node) {
-            l->cache[i].node = node;
-            return &l->cache[i].id;
-        }
-        i = (i + 1) & (CACHE_SLOTS - 1);
+    Cached **at = &l->cache[(h >> 32) & (CACHE_SLOTS - 1)];
+    while (*at && (*at)->node != node) at = &(*at)->next;
+    if (!*at) {
+        *at         = New(l->a, Cached, 1);
+        (*at)->node = node;
     }
+    return &(*at)->id;
 }
 
 // --- helpers -----------------------------------------------------------------
@@ -2599,6 +2606,17 @@ static struct JsSchema *one_ref(L *l, struct JsSchema *node, Str *base, Str *ref
     return target;
 }
 
+enum { MAX_NEST = 2000 };
+
+[[noreturn]] static void endless_ref(const struct JsObject *o)
+{
+    Str ref = str_of(o->_ref ? o->_ref : o->_dynamicRef);
+    if (!ref.n) die("schemas nested more than %d deep", MAX_NEST);
+    Sb m = diag_msg();
+    sb_fmt(&m, "$ref %S leads back to itself, or over %d deep", ref, MAX_NEST);
+    diag_die(diag_at(ref.p), &m, (Str){0});
+}
+
 static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
 {
     if (node->kind == JS_SCHEMA_BOOLEAN) {
@@ -2612,13 +2630,16 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
     // An $id here rebases every reference below it.
     base = refs_base(l->refs, o, base);
 
-    // Follow lone references to preserve target identity, names and cycle membership.
-    Str              ref, inner = base;
-    struct JsSchema *target = constrains(o) ? nullptr : one_ref(l, node, &inner, &ref);
-    if (target) return used(l, lower(l, target, ref, inner), ref);
-
     TypeId *slot = cache_slot(l, node);
     if (*slot != NO_TYPE) return used(l, *slot, path);
+
+    // Follow lone references to preserve target identity, names and cycle membership.
+    Str ref, inner = base;
+    if (!constrains(o)) {
+        struct JsSchema *target = one_ref(l, node, &inner, &ref);
+        if (target) return *slot = used(l, lower(l, target, ref, inner), ref);
+        if (ref.n && !(o->_ref && o->_dynamicRef)) endless_ref(o);
+    }
 
     // Deduplicate using schema re-encoding in declaration order, independent of input
     // key order.
@@ -2931,7 +2952,13 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
 
     const struct JsObject *use  = keywords(node);
     bool                   told = has_storage(use);
-    if (!told && !layout_referenced(l, node, base)) return lower_type(l, node, path, base);
+    if (!told && !layout_referenced(l, node, base)) {
+        if (l->depth == MAX_NEST) endless_ref(use);
+        l->depth++;
+        TypeId id = lower_type(l, node, path, base);
+        l->depth--;
+        return id;
+    }
 
     TypeId *slot = cache_slot(l, node);
     if (*slot != NO_TYPE) return used(l, *slot, path);
@@ -3029,7 +3056,7 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         .ir      = ir,
         .a       = a,
         .refs    = refs,
-        .cache   = New(a, typeof(*l.cache), CACHE_SLOTS),
+        .cache   = New(a, Cached *, CACHE_SLOTS),
     };
     const struct JsObject *o = keywords(root);
     check_marked(&l);

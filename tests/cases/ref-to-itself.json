@@ -1,0 +1,1 @@
+{"$id":"root","type":"object","properties":{"a":{"$ref":"#/$defs/a"}},"$defs":{"a":{"$ref":"#/$defs/a"}}}
