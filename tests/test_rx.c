@@ -534,9 +534,25 @@ static void test_shared_tables(Arena *a)
     rx_emit(a, &b, &tables, S("z"), S("^\\p{White_Space}*$"));
     Str out = sb_done(&b, a);
     CHECK(count_of(out.p, "static const uint64_t") == 1);
-    CHECK(count_of(out.p, "Unicode Character Database") == 1);
     CHECK(strstr(out.p, "static bool x__set0(uint32_t c)") != NULL);
-    CHECK(out.n < 16000);
+    CHECK(out.n < 16000 + (ptrdiff_t)sizeof ucd_licence);
+}
+
+// Unicode's licence goes with its data: once in a header that has any, whichever
+// way its patterns match, and not in others.
+static void test_licence(Arena *a)
+{
+    RxTable *tables = NULL;
+    Sb       b      = sb_new(a);
+    rx_emit(a, &b, &tables, S("w"), S("^[a-z]+$"));
+    CHECK(tables == NULL);
+    rx_emit(a, &b, &tables, S("x"), S("^\\p{ASCII_Hex_Digit}"));
+    rx_emit(a, &b, &tables, S("y"), S("\\p{L}.{0,40}[^\\p{L}].{400}$"));
+    rx_emit(a, &b, &tables, S("z"), S("^\\p{L}+$"));
+    Str out = sb_done(&b, a);
+    CHECK(strstr(out.p, "y__prog") != NULL);
+    CHECK(count_of(out.p, ucd_licence) == 1);
+    CHECK(strstr(out.p, ucd_licence) > strstr(out.p, "static bool w("));
 }
 
 // Every code point has one general category and one script, and a group of
@@ -606,6 +622,7 @@ int main(int argc, char **argv)
     test_rejects(&a);
     test_cases_compile(&a);
     test_emitted_shape(&a);
+    test_licence(&a);
     test_shared_tables(&a);
     test_properties(&a);
     test_matches_here(&a);

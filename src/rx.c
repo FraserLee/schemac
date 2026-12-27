@@ -1428,7 +1428,7 @@ static void gen_range_test(Sb *b, const Range *r, int32_t n, uint32_t top)
 
 static const char NOTICE[] =
     "// The sets below come from the Unicode Character Database, version " UCD_VERSION ",\n"
-    "// copyright Unicode, Inc.: https://www.unicode.org/license.txt\n";
+    "// under this licence:\n//\n";
 
 struct RxTable {
     RxTable *next;
@@ -1481,7 +1481,6 @@ static Str table_for(Em *e, Set s)
     RxTable *t = *at = New(e->a, RxTable, 1);
     t->set  = s;
     t->name = sb_done(&nb, e->a);
-    if (at == e->tabs) sb_cstr(&e->sets, NOTICE);
     sb_fmt(&e->sets, "static const uint64_t %S__word[] = {", t->name);
     gen_nums(&e->sets, " 0x%llX,", word, nword);
     sb_fmt(&e->sets, "static const uint16_t %S__at[] = {", t->name);
@@ -1952,7 +1951,6 @@ static void gen_sim(Arena *a, Sb *out, Str fn, const Node *root)
     int32_t *off      = New(a, int32_t, g.nlab + 1);
     bool     anchored = g.row[0].op == R_WHEN && g.row[0].a == W_BOL; // no thread restarts
     gen_unit(out, fn);
-    if (root->prop) sb_cstr(out, NOTICE);
     sb_fmt(out, "static const uint32_t %S__set[] = {", fn);
     for (int32_t l = 0; l < g.nlab; l++) {
         off[l + 1] = off[l] + 1 + 2 * g.lab[l].n;
@@ -2095,6 +2093,12 @@ const char *rx_check(Arena *a, Str pat)
 void rx_emit(Arena *a, Sb *b, RxTable **tabs, Str fn_name, Str pat)
 {
     Node *root = parse_or_die(a, pat, "rx_emit");
+    if (root->prop && !*tabs) { // the first in its header; an empty set heads the list
+        *tabs = New(a, RxTable, 1);
+        sb_cstr(b, NOTICE);
+        sb_cstr(b, ucd_licence);
+        sb_ch(b, '\n');
+    }
     sb_fmt(b, "// pattern \"%Q\"\n", pat);
     Arena scratch = *a; // the trial automaton is thrown away; b must not grow meanwhile
     Dfa   d;
