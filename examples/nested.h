@@ -75,7 +75,7 @@ extern "C" {
 
 void decode_Nested(char *buf,
                    size_t n,
-                   struct Arena *perm,
+                   struct Arena *data,
                    struct Arena *scratch,
                    struct Nested *out);
 
@@ -159,7 +159,7 @@ struct Raw { const char *p; uint32_t n; };
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated string in input or perm. Null p means absent.
+// NUL-terminated string in input or data. Null p means absent.
 // An empty string has nonnull p and zero length.
 struct Schemac__Str { char *p; uint32_t n; };
 
@@ -178,7 +178,7 @@ struct Schemac__Open {
 struct Schemac__Dec {
     char *p, *end;
     char *base; // counts are offsets from here
-    struct Arena *perm, *scratch;
+    struct Arena *data, *scratch;
 
     struct Schemac__Count *counts;
     uint32_t count_n, count_cap, count_at;
@@ -194,12 +194,12 @@ struct Schemac__Dec {
 
 // buf is modified during decoding and must outlive all decoded values.
 static inline struct Schemac__Dec schemac__dec(
-    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+    char *buf, size_t n, struct Arena *data, struct Arena *scratch
 ) {
     struct Schemac__Dec d = {};
     d.p = d.base = buf;
     d.end        = buf + n;
-    d.perm       = perm;
+    d.data       = data;
     d.scratch    = scratch;
     return d;
 }
@@ -917,7 +917,7 @@ static void schemac__nested_dec_Lines_Item(
             {
                 uint32_t n = schemac__nested_count(d);
                 out->tags.n = n;
-                out->tags.v = SCHEMAC__NESTED_NEW(d->perm, const char *, n);
+                out->tags.v = SCHEMAC__NESTED_NEW(d->data, const char *, n);
                 schemac__nested_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__nested_byte(d, ',');
@@ -957,7 +957,7 @@ static void schemac__nested_dec_Nested(
             {
                 uint32_t n = schemac__nested_count(d);
                 out->lines.n = n;
-                out->lines.v = SCHEMAC__NESTED_NEW(d->perm, struct Lines_Item, n);
+                out->lines.v = SCHEMAC__NESTED_NEW(d->data, struct Lines_Item, n);
                 schemac__nested_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__nested_byte(d, ',');
@@ -981,10 +981,10 @@ static void schemac__nested_dec_Nested(
 
 void decode_Nested(char *buf,
                    size_t n,
-                   struct Arena *perm,
+                   struct Arena *data,
                    struct Arena *scratch,
                    struct Nested *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
     schemac__nested_dec_Nested(&d, out);
     schemac__nested_dec_finish(&d);
 }

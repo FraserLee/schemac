@@ -69,7 +69,7 @@ extern "C" {
 
 void decode_Point(char *buf,
                   size_t n,
-                  struct Arena *perm,
+                  struct Arena *data,
                   struct Arena *scratch,
                   struct Point *out);
 
@@ -152,7 +152,7 @@ struct Raw { const char *p; uint32_t n; };
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated string in input or perm. Null p means absent.
+// NUL-terminated string in input or data. Null p means absent.
 // An empty string has nonnull p and zero length.
 struct Schemac__Str { char *p; uint32_t n; };
 
@@ -171,7 +171,7 @@ struct Schemac__Open {
 struct Schemac__Dec {
     char *p, *end;
     char *base; // counts are offsets from here
-    struct Arena *perm, *scratch;
+    struct Arena *data, *scratch;
 
     struct Schemac__Count *counts;
     uint32_t count_n, count_cap, count_at;
@@ -187,12 +187,12 @@ struct Schemac__Dec {
 
 // buf is modified during decoding and must outlive all decoded values.
 static inline struct Schemac__Dec schemac__dec(
-    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+    char *buf, size_t n, struct Arena *data, struct Arena *scratch
 ) {
     struct Schemac__Dec d = {};
     d.p = d.base = buf;
     d.end        = buf + n;
-    d.perm       = perm;
+    d.data       = data;
     d.scratch    = scratch;
     return d;
 }
@@ -904,10 +904,10 @@ static void schemac__point_dec_Point(
 
 void decode_Point(char *buf,
                   size_t n,
-                  struct Arena *perm,
+                  struct Arena *data,
                   struct Arena *scratch,
                   struct Point *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
     schemac__point_dec_Point(&d, out);
     schemac__point_dec_finish(&d);
 }

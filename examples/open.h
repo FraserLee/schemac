@@ -76,7 +76,7 @@ extern "C" {
 
 void decode_Open(char *buf,
                  size_t n,
-                 struct Arena *perm,
+                 struct Arena *data,
                  struct Arena *scratch,
                  struct Open *out);
 
@@ -155,7 +155,7 @@ static inline void heap_free(struct Arena *a) {
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated string in input or perm. Null p means absent.
+// NUL-terminated string in input or data. Null p means absent.
 // An empty string has nonnull p and zero length.
 struct Schemac__Str { char *p; uint32_t n; };
 
@@ -174,7 +174,7 @@ struct Schemac__Open {
 struct Schemac__Dec {
     char *p, *end;
     char *base; // counts are offsets from here
-    struct Arena *perm, *scratch;
+    struct Arena *data, *scratch;
 
     struct Schemac__Count *counts;
     uint32_t count_n, count_cap, count_at;
@@ -190,12 +190,12 @@ struct Schemac__Dec {
 
 // buf is modified during decoding and must outlive all decoded values.
 static inline struct Schemac__Dec schemac__dec(
-    char *buf, size_t n, struct Arena *perm, struct Arena *scratch
+    char *buf, size_t n, struct Arena *data, struct Arena *scratch
 ) {
     struct Schemac__Dec d = {};
     d.p = d.base = buf;
     d.end        = buf + n;
-    d.perm       = perm;
+    d.data       = data;
     d.scratch    = scratch;
     return d;
 }
@@ -690,13 +690,13 @@ static struct Schemac__Count *schemac__open_container(struct Schemac__Dec *d) {
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
-    if (d->keep_depth) { // unescape a copy in perm, and leave the input be
+    if (d->keep_depth) { // unescape a copy in data, and leave the input be
         char *start = d->p;
         d->p = schemac__open_str_end(start, d->end);
         uint32_t n = (uint32_t)(d->p - start); // both quotes included
 
         struct Schemac__Dec tmp = *d;
-        tmp.p = (char *)memcpy(SCHEMAC__OPEN_NEW(d->perm, char, n), start, n);
+        tmp.p = (char *)memcpy(SCHEMAC__OPEN_NEW(d->data, char, n), start, n);
         tmp.end        = tmp.p + n;
         tmp.keep_depth = 0;
         struct Schemac__Str s = schemac__open_str(&tmp);
@@ -844,7 +844,7 @@ static struct Schemac__Count *schemac__open_container(struct Schemac__Dec *d) {
 }
 
 // Preserve the raw object for re-encoding. Until schemac__open_keep_end,
-// decode strings and bytes into perm and skip unknown members.
+// decode strings and bytes into data and skip unknown members.
 [[maybe_unused]] static struct Raw schemac__open_keep(struct Schemac__Dec *d) {
     struct Schemac__OpenMark here = schemac__open_mark(d);
     struct Raw r = schemac__open_raw(d);
@@ -1094,10 +1094,10 @@ static void schemac__open_dec_Open(struct Schemac__Dec *d, struct Open *out) {
 
 void decode_Open(char *buf,
                  size_t n,
-                 struct Arena *perm,
+                 struct Arena *data,
                  struct Arena *scratch,
                  struct Open *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);
+    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
     schemac__open_dec_Open(&d, out);
     schemac__open_dec_finish(&d);
 }
