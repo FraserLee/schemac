@@ -5,6 +5,8 @@ CFLAGS ?= -g -O2
 STD    := -std=c23 -Wall -Wextra -Wpedantic
 SAN    := -fsanitize=address,undefined -fno-omit-frame-pointer
 CXXWARN := -Wall -Wextra
+# Tests build with debug info and sanitizers.
+TESTCC   = $(CC) $(STD) -g -O1 $(SAN)
 
 SRC     := $(wildcard src/*.c)
 # Rebuild when #embedded runtime files change.
@@ -37,11 +39,11 @@ bootstrap: build/schemac
 		     exit 1; }
 
 build/test_%: tests/test_%.c $(LIB) | build
-	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ $< $(LIB)
+	$(TESTCC) -Isrc -o $@ $< $(LIB)
 
 # The runtime is standalone: it links against nothing in src.
 build/test_runtime: tests/test_runtime.c runtime/schemac.c | build
-	$(CC) $(STD) -g -O1 $(SAN) -Iruntime -o $@ $^
+	$(TESTCC) -Iruntime -o $@ $^
 
 # Define before check expands its prerequisites; run via tests/examples.sh.
 EXAMPLES := build/ex_server build/ex_client
@@ -102,23 +104,23 @@ build/mcp6.h: build/schemac schemas/mcp/2025-06-18/schema.json
 	./build/schemac -p Mcp6 -o build schemas/mcp/2025-06-18/schema.json
 
 build/mcp_two_versions: tests/mcp_two_versions.c build/mcp.h build/mcp6.h
-	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ $<
+	$(TESTCC) -Ibuild -o $@ $<
 
 # The measured document is included with #embed.
 build/mcp_traffic: tests/mcp_traffic.c tests/mcp_tools_list.json build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/mcp_traffic.c
+	$(TESTCC) -Ibuild -o $@ tests/mcp_traffic.c
 
 # The same messages decoded by the build that assumes they match the schema.
 build/mcp_trusted: tests/mcp_traffic.c tests/mcp_tools_list.json build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/mcp_traffic.c
+	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/mcp_traffic.c
 
 # The Elm layout, which is opt-in.
 build/mcp_layout: tests/layout.c build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -DSCHEMAC_PRETTY -Ibuild -o $@ tests/layout.c
+	$(TESTCC) -DSCHEMAC_PRETTY -Ibuild -o $@ tests/layout.c
 
 # Naming an undecidable union's branch while it is read.
 build/mcp_choose: tests/choose.c build/mcp.h
-	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/choose.c
+	$(TESTCC) -Ibuild -o $@ tests/choose.c
 
 # Check nested enum compatibility in C++17 and C++20.
 build/cxx%: tests/cxx.cpp build/mcp.h
@@ -129,19 +131,19 @@ build/ex.h: build/schemac tests/extras.json
 	./build/schemac -p Ex -o build tests/extras.json
 
 build/extras: tests/extras.c build/ex.h
-	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/extras.c
+	$(TESTCC) -Ibuild -o $@ tests/extras.c
 
 build/meta: tests/meta.c src/js.h
-	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ tests/meta.c
+	$(TESTCC) -Isrc -o $@ tests/meta.c
 
 # The standalone runtime beside a generated header, included in either order.
 build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)
 	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Iruntime $<
-	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -Iruntime -o $@ $< runtime/schemac.c
+	$(TESTCC) -Ibuild -Iruntime -o $@ $< runtime/schemac.c
 
 # Check that only entry points and failure hooks are exported.
 build/two_headers: tests/two_headers.c build/mcp.h build/ex.h
-	$(CC) $(STD) -g -O1 $(SAN) -Ibuild -o $@ tests/two_headers.c
+	$(TESTCC) -Ibuild -o $@ tests/two_headers.c
 	@nm -g $@ 2>/dev/null | grep ' T ' | awk '{print $$3}' \
 		| grep -vE '^_(mcp|ex)_(decode|encode)_|^_schemac_(mcp|ex)_(enc_)?fail_hook$$|^_main$$' \
 		| grep -vE '^__mh_execute_header$$' \
