@@ -26,6 +26,7 @@ static const char *const accepts[] = {
     "(a|b){1000}", "^[0-9a-f]{4000}$", "(a|b)*a(a|b){12}", "[ab]*a[ab]{9}$",
     // Past the automaton's limits, the simulation.
     "a{100000}", ".*a.{30}", "[ab]*a[ab]{10}$", "(a{1000}){100}",
+    "\\u{41}", "[\\u{1F600}-\\u{1F64F}]", "\\u{000010FFFF}",
 };
 
 // The reason is matched as a substring, so these pin down which complaint comes out.
@@ -41,7 +42,10 @@ static const struct { const char *pat, *why; } rejects[] = {
     {"\\p{L}",      "unicode property"},
     {"\\P{L}",      "unicode property"},
     {"[\\p{L}]",    "unicode property"},
-    {"\\u{41}",     "\\u{...}"},
+    {"\\u{}",       "needs hex digits"},
+    {"\\u{41",      "needs hex digits"},
+    {"\\u{110000}", "past U+10FFFF"},
+    {"\\u{D83D}\\u{DE00}", "lone surrogate"}, // two code points, never a pair
     {"\\uD800",     "lone surrogate"},
     {"\\uDC00x",    "lone surrogate"},
     {"\\q",         "not a supported escape"},
@@ -200,6 +204,8 @@ static const struct { const char *pat, *subj; int n; bool want; } cases[] = {
     {"a\\?\\?\\(", "xa?\?(", -1, true},  // no trigraph in the emitted literal
     {"^.{3}$",   "\xc3\xa9\xf0\x9f\x98\x80x", -1, true},
     {"^.{3}$",   "\xc3\xa9\xf0\x9f\x98x",      -1, false},
+
+    {"^\\u{1F600}$", "\xf0\x9f\x98\x80", -1, true}, {"^[\\u{41}-\\u{0043}]$", "B", -1, true},
 
     // too large an automaton, so simulated
     {"^a{20000}$", "aaaa",   -1, false}, {"a{20000}|b", "ab",     -1, true},

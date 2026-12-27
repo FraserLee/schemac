@@ -240,7 +240,18 @@ static bool esc_cp(P *ps, uint32_t *cp)
         *cp = (uint32_t)(*ps->p++ & 31);
         return true;
     case 'u': {
-        if (peek(ps) == '{') return bad(ps, "\\u{...} is not supported");
+        if (eat(ps, '{')) {
+            uint32_t d;
+            *cp = 0;
+            do {
+                if (!hex_digits(ps, 1, &d)) return bad(ps, "\\u{...} needs hex digits");
+                *cp = *cp * 16 + d;
+                if (*cp > 0x10FFFF) return bad(ps, "\\u{...} is past U+10FFFF");
+            } while (!eat(ps, '}'));
+            if (*cp >= 0xD800 && *cp <= 0xDFFF)
+                return bad(ps, "a lone surrogate escape cannot be matched");
+            return true;
+        }
         if (!hex_digits(ps, 4, cp)) return bad(ps, "\\u needs four hex digits");
         if (*cp >= 0xD800 && *cp <= 0xDBFF) {
             const char *save = ps->p;
