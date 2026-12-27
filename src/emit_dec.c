@@ -630,24 +630,18 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     if (n_dep_names) sb_fmt(d->b, "%suint64_t dep_seen = 0;\n", ind);
     if (t->st.has_min_props || t->st.has_max_props)
         sb_fmt(d->b, "%suint32_t n_props = 0;\n", ind);
-    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     // Save the enclosing object for union choosers.
     if (d->choosers) {
         sb_fmt(d->b, "%sstruct Raw outer = d->obj;\n", ind);
         sb_fmt(d->b, "%sd->obj = %S_extent(d);\n", ind, d->fn);
     }
-    sb_fmt(d->b, "%s%S_byte(d, '{');\n", ind, d->fn);
-    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%swhile (d->p < d->end && *d->p != '}') {\n", ind);
+    sb_fmt(d->b, "%sfor (struct Str k = %S_first_key(d); k.p; k = %S_next_key(d)) {\n",
+           ind, d->fn, d->fn);
     // Read keys even without declared fields if dependencies reference them.
     bool keyless = !t->st.n && !t->st.n_routes && t->st.extra == NO_TYPE;
     if (keyless && t->st.closed)
-        sb_fmt(d->b, "%s    if (SCHEMAC_VALIDATE) %S_FAIL(d->p, %S_ERR_UNKNOWN);\n",
+        sb_fmt(d->b, "%s    if (SCHEMAC_VALIDATE) %S_FAIL(k.p, %S_ERR_UNKNOWN);\n",
                ind, d->mac, d->screaming);
-    if (keyless && !n_dep_names)
-        sb_fmt(d->b, "%s    %S_key(d);\n", ind, d->fn);
-    else
-        sb_fmt(d->b, "%s    struct Str k = %S_key(d);\n", ind, d->fn);
     if (t->st.has_min_props || t->st.has_max_props)
         sb_fmt(d->b, "%s    n_props++;\n", ind);
     for (int32_t i = 0; i < n_dep_names; i++)
@@ -655,9 +649,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                      "%s        dep_seen |= %S;\n",
                ind, (int)dep_names[i].n, dep_names[i], (int)dep_names[i].n, ind,
                hex64(d, UINT64_C(1) << i));
-    sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
-
     const char *body = fmt(d, t->st.n ? "$        " : "$    ", str_from(ind),
                            (Str){0}).p;
     if (t->st.n) sb_fmt(d->b, "%s    switch (k.n) {\n", ind);
@@ -704,15 +695,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     if (t->st.n_routes) sb_fmt(d->b, "%s}\n", body);
     if (t->st.n) sb_fmt(d->b, "%s    }\n", ind);
 
-    sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%s    if (d->p >= d->end || *d->p != ',') break;\n", ind);
-    sb_fmt(d->b, "%s    d->p++;\n", ind);
-    sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
-    // Reject trailing commas before the closing brace.
-    check(d, fmt(d, "$    ", str_from(ind), (Str){0}).p,
-          S("d->p < d->end && *d->p == '}'"), S("d->p"), "SYNTAX");
     sb_fmt(d->b, "%s}\n", ind);
-    sb_fmt(d->b, "%s%S_byte(d, '}');\n", ind, d->fn);
 
     // Check required members at object close using the presence mask.
     if (n_required) {

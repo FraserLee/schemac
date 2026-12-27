@@ -113,8 +113,16 @@ SCHEMAC__API void schemac__skip(struct Schemac__Dec *d);
 SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t n);
 //#end
 
-// Keys may lack a NUL terminator. Escaped keys use scratch.
+// Read an object key and its colon without modifying input. Escaped keys use
+// scratch. The result is not guaranteed to be NUL-terminated.
 SCHEMAC__API struct Str schemac__key(struct Schemac__Dec *d);
+
+//#opt schemac__first_key
+// Walk an object by its keys, each leaving the cursor at the member's value.
+// Past the last member, step over the brace and return a null key.
+SCHEMAC__API struct Str schemac__first_key(struct Schemac__Dec *d);
+SCHEMAC__API struct Str schemac__next_key(struct Schemac__Dec *d);
+//#end
 
 //#opt schemac__mark
 // Saved parse and count cursors for rereading a value.

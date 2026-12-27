@@ -552,6 +552,8 @@ SCHEMAC__API struct Str schemac__key(struct Schemac__Dec *d) {
     char *start = d->p;
     d->p = schemac__str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    schemac__ws(d);
+    schemac__byte(d, ':');
     if (!memchr(start, '\\', n)) {
         struct Str s = {start + 1, n - 2};
         return s;
@@ -565,6 +567,29 @@ SCHEMAC__API struct Str schemac__key(struct Schemac__Dec *d) {
     tmp.end = copy + n;
     return schemac__str(&tmp);
 }
+
+//#opt schemac__first_key
+SCHEMAC__API struct Str schemac__first_key(struct Schemac__Dec *d) {
+    schemac__ws(d);
+    schemac__byte(d, '{');
+    schemac__ws(d);
+    if (d->p >= d->end || *d->p != '}') return schemac__key(d);
+    d->p++;
+    struct Str none = {};
+    return none;
+}
+
+SCHEMAC__API struct Str schemac__next_key(struct Schemac__Dec *d) {
+    schemac__ws(d);
+    if (d->p < d->end && *d->p == ',') {
+        d->p++;
+        return schemac__key(d);
+    }
+    schemac__byte(d, '}');
+    struct Str none = {};
+    return none;
+}
+//#end
 
 //#opt schemac__peek_tag
 SCHEMAC__API struct Str schemac__peek_tag(
@@ -580,8 +605,6 @@ SCHEMAC__API struct Str schemac__peek_tag(
     for (uint32_t i = 0; i < n; i++) {
         schemac__ws(d);
         struct Str k = schemac__key(d);
-        schemac__ws(d);
-        schemac__byte(d, ':');
         schemac__ws(d);
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
@@ -616,8 +639,6 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
     for (uint32_t i = 0; i < n; i++) {
         schemac__ws(d);
         struct Str k = schemac__key(d);
-        schemac__ws(d);
-        schemac__byte(d, ':');
         for (uint32_t j = 0; j < n_keys; j++)
             if (k.n == lens[j] && memcmp(k.p, keys[j], k.n) == 0)
                 seen |= UINT64_C(1) << j;
@@ -1048,8 +1069,6 @@ SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
     for (uint32_t i = 0; i < n; i++) {
         schemac__ws(d);
         struct Str k = schemac__key(d);
-        schemac__ws(d);
-        schemac__byte(d, ':');
         schemac__ws(d);
         if (k.n == key_n && memcmp(k.p, key, key_n) == 0) return true;
         schemac__skip(d);

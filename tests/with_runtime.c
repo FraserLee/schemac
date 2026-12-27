@@ -26,7 +26,7 @@ int main(void)
     ex_decode_labelled(buf, sizeof buf - 1, &perm, &scratch, &v);
     CHECK(strcmp(v.name, "n") == 0);
 
-    char key[] = "\"k\"";
+    char key[] = "\"k\":";
     struct Schemac__Dec d;
     schemac__dec_init(&d, key, sizeof key - 1, &perm, &scratch);
     struct Str k = schemac__key(&d);

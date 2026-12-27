@@ -62,8 +62,6 @@ static void test_the_scan_runs_only_where_it_is_asked_to(void)
     CHECK(k.p[0] == 'a');
     // Reading an object key needs no scan.
     CHECK(d.count_n == 0);
-    schemac__ws(&d);
-    schemac__byte(&d, ':');
 
     CHECK(schemac__count(&d) == 3);
     CHECK(d.count_n == 1);
@@ -74,16 +72,12 @@ static void test_the_scan_runs_only_where_it_is_asked_to(void)
     schemac__ws(&d);
     schemac__byte(&d, ',');
     schemac__key(&d);
-    schemac__ws(&d);
-    schemac__byte(&d, ':');
     schemac__skip(&d);
     CHECK(d.count_n == 3);
 
     schemac__ws(&d);
     schemac__byte(&d, ',');
     schemac__key(&d);
-    schemac__ws(&d);
-    schemac__byte(&d, ':');
     CHECK(schemac__str(&d).n == 1);
     schemac__ws(&d);
     schemac__byte(&d, '}');
@@ -98,8 +92,6 @@ static void test_string_is_scanned_before_it_is_rewritten(void)
 
     schemac__byte(&d, '{');
     schemac__key(&d);
-    schemac__ws(&d);
-    schemac__byte(&d, ':');
     struct Str s = schemac__str(&d);
     CHECK(s.n == 5);
     CHECK(memcmp(s.p, "hello", 5) == 0);
@@ -107,8 +99,6 @@ static void test_string_is_scanned_before_it_is_rewritten(void)
     schemac__ws(&d);
     schemac__byte(&d, ',');
     schemac__key(&d);
-    schemac__ws(&d);
-    schemac__byte(&d, ':');
     struct Str e = schemac__str(&d);
     CHECK(e.n == 3);
     CHECK(memcmp(e.p, "a\nb", 3) == 0);
@@ -125,14 +115,10 @@ static void test_counts_are_positional(void)
 
     schemac__byte(&d, '{');
     schemac__key(&d);
-    schemac__ws(&d);
-    schemac__byte(&d, ':');
     schemac__skip(&d); // consumes nothing from the count stream
     schemac__ws(&d);
     schemac__byte(&d, ',');
     schemac__key(&d);
-    schemac__ws(&d);
-    schemac__byte(&d, ':');
 
     CHECK(schemac__count(&d) == 1);
 }
@@ -455,7 +441,6 @@ static void test_keep_decodes_without_rewriting(void)
     schemac__byte(&d, '{');
     struct Str k = schemac__key(&d);
     CHECK(k.n == 1 && k.p[0] == 's');
-    schemac__byte(&d, ':');
     struct Str v = schemac__str(&d);
     schemac__byte(&d, '}');
     schemac__keep_end(&d);
@@ -473,7 +458,6 @@ static void test_keep_covers_base64(void)
     struct Raw raw = schemac__keep(&d);
     schemac__byte(&d, '{');
     schemac__key(&d);
-    schemac__byte(&d, ':');
     struct Bytes b = schemac__b64(schemac__str(&d));
     schemac__byte(&d, '}');
     schemac__keep_end(&d);
@@ -486,7 +470,7 @@ static void test_keep_covers_base64(void)
 static void test_retained_keys_outlive_scratch(void)
 {
     // Retained keys must outlive scratch storage.
-    WITH("\"a\\nb\"", d);
+    WITH("\"a\\nb\":", d);
     const char *k = schemac__key_cstr(&d, schemac__key(&d));
     CHECK(strcmp(k, "a\nb") == 0);
     CHECK(k < scratch_mem || k >= scratch_mem + sizeof scratch_mem);
