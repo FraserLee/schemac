@@ -235,7 +235,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         }
         // Byte count bounds code point count.
         const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
-        sb_fmt(d->b, "%s{\n%sstruct Str s = %S_str(d);\n", ind, in, d->fn);
+        sb_fmt(d->b, "%s{\n%sstruct Schemac__Str s = %S_str(d);\n", ind, in, d->fn);
         Sb c = sb_new(d->a);
         if (t->str.min_len > 0)
             sb_fmt(&c, "s.n < %l || %S_cp_count(d, s, %l) < %l",
@@ -259,7 +259,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         }
         // Apply constraints before decoding base64.
         const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
-        sb_fmt(d->b, "%s{\n%sstruct Str s = %S_str(d);\n", ind, in, d->fn);
+        sb_fmt(d->b, "%s{\n%sstruct Schemac__Str s = %S_str(d);\n", ind, in, d->fn);
         Sb c = sb_new(d->a);
         if (t->str.min_len > 0) sb_fmt(&c, "s.n < %l", t->str.min_len);
         if (t->str.has_max_len)
@@ -332,7 +332,7 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
     Type *t  = ir_at(d->ir, id);
     Str   up = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
 
-    sb_fmt(d->b, "%sstruct Str s = %S_str(d);\n", ind, d->fn);
+    sb_fmt(d->b, "%sstruct Schemac__Str s = %S_str(d);\n", ind, d->fn);
 
     // Use object-key dispatch planning for enum constants.
     int32_t byte = ir_min_byte(t->en.values, t->en.n);
@@ -526,7 +526,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s    %S.k = %S_str(d).p;\n", ind, at, d->fn);
     } else {
         Str re = schemac_matcher(d->rx, t->map.key);
-        sb_fmt(d->b, "%s    struct Str k = %S_str(d);\n", ind, d->fn);
+        sb_fmt(d->b, "%s    struct Schemac__Str k = %S_str(d);\n", ind, d->fn);
         if (sieve) {
             sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
             sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
@@ -780,7 +780,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%sstruct Raw outer = d->obj;\n", ind);
         sb_fmt(d->b, "%sd->obj = %S_extent(d);\n", ind, d->fn);
     }
-    sb_fmt(d->b, "%sfor (struct Str k = %S_first_key(d); k.p; k = %S_next_key(d)) {\n",
+    sb_fmt(d->b, "%sfor (struct Schemac__Str k = %S_first_key(d); k.p; k = %S_next_key(d)) {\n",
            ind, d->fn, d->fn);
     // Read keys even without declared fields if dependencies reference them.
     bool keyless = !t->st.n && !t->st.n_routes && t->st.extra == NO_TYPE;
@@ -1090,7 +1090,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     if (t->un.disc == DISC_TAG) {
         // Probe the shared member for a nested tag, then rewind.
         if (t->un.nest_key.n) {
-            sb_fmt(d->b, "%sstruct Str tag = {};\n%s{\n", ind, ind);
+            sb_fmt(d->b, "%sstruct Schemac__Str tag = {};\n%s{\n", ind, ind);
             sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind,
                    d->ty, d->fn);
             sb_fmt(d->b, "%s    if (%S_enter(d, \"%Q\", %d))\n"
@@ -1099,7 +1099,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
                    ind, d->fn, t->un.disc_prop, (int)t->un.disc_prop.n);
             sb_fmt(d->b, "%s    %S_release(d, here);\n%s}\n", ind, d->fn, ind);
         } else {
-            sb_fmt(d->b, "%sstruct Str tag = %S_peek_tag(d, \"%Q\", %d);\n",
+            sb_fmt(d->b, "%sstruct Schemac__Str tag = %S_peek_tag(d, \"%Q\", %d);\n",
                    ind, d->fn, t->un.disc_prop,
                    (int)t->un.disc_prop.n);
         }

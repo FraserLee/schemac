@@ -18,7 +18,7 @@ static void scan_ws(void)     { }
 static int  skip_string(void) { return 0; }
 typedef struct { int x; } Count;
 typedef struct { int x; } Arena;
-typedef struct { int x; } Str;
+struct Str { int x; };
 
 int main(void)
 {
@@ -32,7 +32,7 @@ int main(void)
 
     Count c = {hex4(1)};
     Arena a = {0};
-    Str   s = {0};
+    struct Str s = {0};
     scan_ws();
 
     if (!tool.title && c.x == 1 && a.x == 0 && s.x == 0 &&

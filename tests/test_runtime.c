@@ -55,7 +55,7 @@ static void test_the_scan_runs_only_where_it_is_asked_to(void)
     CHECK(d.count_n == 0);
 
     schemac__byte(&d, '{');
-    struct Str k = schemac__key(&d);
+    struct Schemac__Str k = schemac__key(&d);
     CHECK(k.n == 1);
     CHECK(k.p[0] == 'a');
     // Reading an object key needs no scan.
@@ -90,14 +90,14 @@ static void test_string_is_scanned_before_it_is_rewritten(void)
 
     schemac__byte(&d, '{');
     schemac__key(&d);
-    struct Str s = schemac__str(&d);
+    struct Schemac__Str s = schemac__str(&d);
     CHECK(s.n == 5);
     CHECK(memcmp(s.p, "hello", 5) == 0);
 
     schemac__ws(&d);
     schemac__byte(&d, ',');
     schemac__key(&d);
-    struct Str e = schemac__str(&d);
+    struct Schemac__Str e = schemac__str(&d);
     CHECK(e.n == 3);
     CHECK(memcmp(e.p, "a\nb", 3) == 0);
 
@@ -150,7 +150,7 @@ static void test_unescape_in_place(void)
 
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         WITH(cases[i].text, d);
-        struct Str s = schemac__str(&d);
+        struct Schemac__Str s = schemac__str(&d);
         CHECK(s.n == cases[i].n);
         CHECK(memcmp(s.p, cases[i].want, s.n) == 0);
         CHECK(s.p[s.n] == '\0');
@@ -166,7 +166,7 @@ static void test_raw_is_untouched(void)
 
     CHECK(schemac__count(&d) == 2);
     schemac__byte(&d, '{');
-    struct Str k1 = schemac__str(&d);
+    struct Schemac__Str k1 = schemac__str(&d);
     CHECK(k1.n == 4 && memcmp(k1.p, "keep", 4) == 0);
     schemac__byte(&d, ':');
 
@@ -177,10 +177,10 @@ static void test_raw_is_untouched(void)
     CHECK(memchr(raw.p, '\n', raw.n) == NULL);
 
     schemac__byte(&d, ',');
-    struct Str k2 = schemac__str(&d);
+    struct Schemac__Str k2 = schemac__str(&d);
     CHECK(k2.n == 4 && memcmp(k2.p, "then", 4) == 0);
     schemac__byte(&d, ':');
-    struct Str v = schemac__str(&d);
+    struct Schemac__Str v = schemac__str(&d);
     CHECK(v.n == 1 && v.p[0] == 'x');
 }
 
@@ -560,9 +560,9 @@ static void test_keep_decodes_without_rewriting(void)
     CHECK(raw.p == d.base && raw.n == strlen(text));
 
     schemac__byte(&d, '{');
-    struct Str k = schemac__key(&d);
+    struct Schemac__Str k = schemac__key(&d);
     CHECK(k.n == 1 && k.p[0] == 's');
-    struct Str v = schemac__str(&d);
+    struct Schemac__Str v = schemac__str(&d);
     schemac__byte(&d, '}');
     schemac__keep_end(&d);
 
@@ -715,7 +715,7 @@ static void test_the_typed_readers_check_what_they_read(void)
 
     {
         WITH("\"\xc3\xa9\xe2\x82\xac\xf0\x9f\x92\xa9\"", d);
-        struct Str s = schemac__str(&d);
+        struct Schemac__Str s = schemac__str(&d);
         CHECK(s.n == 9);
         CHECK(memcmp(s.p, "\xc3\xa9\xe2\x82\xac\xf0\x9f\x92\xa9", 9) == 0);
     }

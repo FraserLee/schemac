@@ -462,7 +462,7 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
 
 bool ir_reserved(Str bare)
 {
-    static const char *mine[] = {"Str", "Bytes", "Raw", "Arena", "Err", "Heap"};
+    static const char *mine[] = {"Bytes", "Raw", "Arena", "Err", "Heap"};
     for (size_t i = 0; i < sizeof mine / sizeof *mine; i++)
         if (str_eq(bare, str_from(mine[i]))) return true;
     return false;

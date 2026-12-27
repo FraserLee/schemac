@@ -1,4 +1,4 @@
-// Both include orders must share Str and Arena.
+// Both include orders must share Schemac__Str and Arena.
 #ifdef RUNTIME_FIRST
 #include "defaults.h"
 #include "ex.h"
@@ -28,7 +28,7 @@ int main(void)
 
     char key[] = "\"k\":";
     struct Schemac__Dec d = schemac__dec(key, sizeof key - 1, &perm, &scratch);
-    struct Str k = schemac__key(&d);
+    struct Schemac__Str k = schemac__key(&d);
     CHECK(k.n == 1 && k.p[0] == 'k');
 
     heap_free(&perm);
