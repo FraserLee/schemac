@@ -1,0 +1,1 @@
+{"type":"object","properties":{"id":{"type":"integer"}},"patternProperties":{"^x":{"const":"on"},"^y":{"enum":["off"]}}}

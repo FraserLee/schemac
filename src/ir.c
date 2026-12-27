@@ -635,7 +635,10 @@ void ir_assign_names(Ir *ir)
     bool *held = New(ir->a, bool, ir->n);
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->kind == T_STRUCT) held[t->st.extra] = true;
+        if (t->kind == T_STRUCT) {
+            held[t->st.extra] = true;
+            for (int32_t i = 0; i < t->st.n_routes; i++) held[t->st.routes[i].type] = true;
+        }
         if (t->kind == T_TUPLE) held[t->tup.rest] = true;
     }
 
