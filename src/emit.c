@@ -50,6 +50,10 @@ static const char defaults_c[] = {
 #embed "../runtime/defaults.c"
     , 0
 };
+static const char defaults_enc_c[] = {
+#embed "../runtime/defaults_enc.c"
+    , 0
+};
 
 typedef struct {
     Ir   *ir;
@@ -1274,10 +1278,15 @@ Str emit_header(Ir *ir, Arena *a)
     n_opt = runtime_opts(runtime_h, opts, n_opt);
     n_opt = runtime_opts(runtime_c, opts, n_opt);
     n_opt = runtime_opts(err_h, opts, n_opt);
-    n_opt = runtime_opts(defaults_c, opts, n_opt);
+    n_opt = runtime_opts(hooks_h, opts, n_opt);
+    n_opt = runtime_opts(defaults_enc_c, opts, n_opt);
     const char *srcs[] = {values_h,  arena_h, shared_h,   shared_c,  runtime_h,
-                          runtime_c, err_h,   defaults_h, defaults_c};
-    runtime_keep(a, opts, n_opt, code, &sp, srcs, 9);
+                          runtime_c, err_h,   hooks_h,   defaults_h, defaults_c,
+                          defaults_enc_c};
+    runtime_keep(a, opts, n_opt, code, &sp, srcs, 11);
+    bool enc_fails = false;
+    for (int32_t i = 0; i < n_opt; i++)
+        enc_fails |= opts[i].want && str_eq(opts[i].sym, S("SCHEMAC__ENC_FAIL"));
 
     Sb cmd = sb_new(a);
     schemac_comment(&cmd, ir->command);
@@ -1301,11 +1310,12 @@ Str emit_header(Ir *ir, Arena *a)
         "\n"
         "   Without SCHEMAC_DEFAULTS, define:\n"
         "\n"
-        "       [[noreturn]] void %S_fail_hook(const char *at, enum %SErr err);\n"
-        "       [[noreturn]] void %S_enc_fail_hook(const char *what, enum %SErr err);\n"
-        "*/\n",
-        lower, SCHEMAC_VERSION, command, e.screaming, lower,
-        nm.hook, e.prefix, nm.hook, e.prefix);
+        "       [[noreturn]] void %S_fail_hook(const char *at, enum %SErr err);\n",
+        lower, SCHEMAC_VERSION, command, e.screaming, lower, nm.hook, e.prefix);
+    if (enc_fails)
+        sb_fmt(&e.b, "       [[noreturn]] void %S_enc_fail_hook(const char *what, "
+                     "enum %SErr err);\n", nm.hook, e.prefix);
+    sb_cstr(&e.b, "*/\n");
 
     sb_fmt(&e.b, "#ifndef SCHEMAC_%S_H\n#define SCHEMAC_%S_H\n\n",
            e.screaming, e.screaming);
@@ -1372,7 +1382,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "\n" EXTERN_C_BEGIN "\n");
     sb_str(&e.b, protos);
     sb_ch(&e.b, '\n');
-    emit_runtime(&e.b, hooks_h, &sp, opts, 0);
+    emit_runtime(&e.b, hooks_h, &sp, opts, n_opt);
     sb_cstr(&e.b, "\n" EXTERN_C_END);
 
     sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
@@ -1396,6 +1406,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_ch(&e.b, '\n');
     sb_cstr(&e.b, "#ifdef SCHEMAC_DEFAULTS\n");
     emit_runtime(&e.b, defaults_c, &sp, opts, n_opt);
+    if (enc_fails) emit_runtime(&e.b, defaults_enc_c, &sp, opts, n_opt);
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_str(&e.b, code);
