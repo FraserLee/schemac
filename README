@@ -142,7 +142,7 @@ Output:
         struct { bool position : 1; bool resistances : 1; } has;
     };
 
-    void   decode_Monster(char *buf, size_t n, struct Arena *perm,
+    void   decode_Monster(char *buf, size_t n, struct Arena *data,
                           struct Arena *scratch, struct Monster *out);
     size_t encode_Monster(const struct Monster *v, char *out, size_t cap);
 

@@ -174,7 +174,7 @@ Neither may return.
 The decode hook receives the input position and error code.
 The encode hook receives the value name and error code.
 .Ss Decoding
-Decoders take a writable input buffer, its length, permanent and scratch
+Decoders take a writable input buffer, its length, data and scratch
 arenas, and an output pointer.
 They modify the input while unescaping strings and decoding base64.
 Both
@@ -185,9 +185,9 @@ decode to the six literal characters
 .Ql \eu0000
 and encode as
 .Ql \eu0000 .
-Keep the input and permanent allocations alive while using decoded values.
+Keep the input and the data arena alive while using decoded values.
 For objects retained as raw JSON, the decoder copies strings and bytes
-into the permanent arena to preserve the input.
+into the data arena to preserve the input.
 .Ss Encoding
 Encoders allocate nothing and return the full required byte count,
 writing at most the supplied capacity.
@@ -226,12 +226,12 @@ schemac -p Ex -o src examples/shape.json
 #define SCHEMAC_VALIDATE 1
 #include "ex.h"
 
-struct Arena perm = heap(), scratch = heap();
+struct Arena data = heap(), scratch = heap();
 struct ExShape shape;
-ex_decode_shape(json, len, &perm, &scratch, &shape);
+ex_decode_shape(json, len, &data, &scratch, &shape);
 size_t needed = ex_encode_shape(&shape, out, capacity);
 heap_free(&scratch);
-heap_free(&perm);
+heap_free(&data);
 .Ed
 .Pp
 Load two external schemas.

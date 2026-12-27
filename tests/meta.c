@@ -26,18 +26,18 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err)
     abort();
 }
 
-static char perm_mem[1 << 22], scratch_mem[1 << 22];
+static char data_mem[1 << 22], scratch_mem[1 << 22];
 static char buf[1 << 16];
 
 static struct JsSchema decode(const char *text)
 {
-    struct Arena perm = arena(perm_mem, sizeof perm_mem);
+    struct Arena data = arena(data_mem, sizeof data_mem);
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
     size_t  n       = strlen(text);
     memcpy(buf, text, n + 1);
 
     struct JsSchema s = {0};
-    js_decode_schema(buf, n, &perm, &scratch, &s);
+    js_decode_schema(buf, n, &data, &scratch, &s);
     return s;
 }
 
@@ -76,10 +76,10 @@ int main(void)
         fclose(f);
         buf[n] = 0;
 
-        struct Arena perm = arena(perm_mem, sizeof perm_mem);
+        struct Arena data = arena(data_mem, sizeof data_mem);
         struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
         struct JsSchema s = {0};
-        js_decode_schema(buf, n, &perm, &scratch, &s);
+        js_decode_schema(buf, n, &data, &scratch, &s);
         CHECK(s.kind == JS_SCHEMA_OBJECT);
         checks++;
     }

@@ -35,11 +35,11 @@ void schemac_in_enc_fail_hook(const char *what, enum InErr err)
     abort();
 }
 
-static char perm_mem[1 << 16], scratch_mem[1 << 16];
+static char data_mem[1 << 16], scratch_mem[1 << 16];
 static char buf[4096], out[4096];
 
 #define LOAD(text)                                                             \
-    struct Arena perm = arena(perm_mem, sizeof perm_mem);                      \
+    struct Arena data = arena(data_mem, sizeof data_mem);                      \
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);             \
     size_t  len     = strlen(text);                                            \
     memcpy(buf, (text), len)
@@ -57,7 +57,7 @@ static char buf[4096], out[4096];
 #define DECODE_REJECTS(kind, text, err)                                        \
     do {                                                                       \
         LOAD(text);                                                            \
-        REJECTS(in_decode_##kind(buf, len, &perm, &scratch, &(kind##_t){}), err); \
+        REJECTS(in_decode_##kind(buf, len, &data, &scratch, &(kind##_t){}), err); \
     } while (0)
 
 typedef struct InEntity entity_t;
@@ -110,7 +110,7 @@ static void test_round_trip(void)
         "\"kids\":[{\"name\":\"kid\",\"position\":[0,0,0]}]}";
     LOAD(text);
     struct InEntity v;
-    in_decode_entity(buf, len, &perm, &scratch, &v);
+    in_decode_entity(buf, len, &data, &scratch, &v);
 
     CHECK(strcmp(v.name, "0123456789012345678901234567890") == 0);
     CHECK(strcmp(v.title, "T") == 0);
@@ -135,7 +135,7 @@ static void test_absent(void)
 {
     LOAD(ENTITY(",\"note\":null"));
     struct InEntity v;
-    in_decode_entity(buf, len, &perm, &scratch, &v);
+    in_decode_entity(buf, len, &data, &scratch, &v);
     CHECK(!v.has.nick && !v.has.velocity && !v.has.scores && !v.has.digest);
     CHECK(!v.title && !v.allIds.v && !v.words.v);
     CHECK(v.has.note && v.is_null.note);
@@ -147,7 +147,7 @@ static void test_capacity_is_bytes(void)
 {
     LOAD(ENTITY(",\"initials\":\"\\u00e9a\""));
     struct InEntity v;
-    in_decode_entity(buf, len, &perm, &scratch, &v);
+    in_decode_entity(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v.initials, "\xc3\xa9" "a") == 0);
     DECODE_REJECTS(entity, ENTITY(",\"initials\":\"\\u00e9\\u00e9\""), IN_ERR_RANGE);
 }
@@ -158,7 +158,7 @@ static void test_base64(void)
 #define A40 "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     LOAD(ENTITY(",\"sha256\":\"" A40 "AAE=\",\"unpadded\":\"AAECAwQFBg\""));
     struct InEntity v;
-    in_decode_entity(buf, len, &perm, &scratch, &v);
+    in_decode_entity(buf, len, &data, &scratch, &v);
     CHECK(v.sha256.n == 32 && v.sha256.v[31] == 1);
     CHECK(v.unpadded.n == 7 && memcmp(v.unpadded.v, "\0\1\2\3\4\5\6", 7) == 0);
     ENCODES(entity, &v, ENTITY(",\"sha256\":\"" A40 "AAE=\","
@@ -212,21 +212,21 @@ static void test_recursion_union_map(void)
     {
         LOAD("{\"both\":[{\"both\":[{},{}]},{}]}");
         struct InTree v;
-        in_decode_tree(buf, len, &perm, &scratch, &v);
+        in_decode_tree(buf, len, &data, &scratch, &v);
         CHECK(v.has.both && v.both[0]->has.both && !v.both[1]->has.both);
         ENCODES(tree, &v, "{\"both\":[{\"both\":[{},{}]},{}]}");
     }
     {
         LOAD("[3,4]");
         struct InEither v;
-        in_decode_either(buf, len, &perm, &scratch, &v);
+        in_decode_either(buf, len, &data, &scratch, &v);
         CHECK(v.kind == IN_EITHER_ARRAY && v.array[1] == 4);
         ENCODES(either, &v, "[3,4]");
     }
     {
         LOAD("{\"a\":\"1234567\"}");
         struct InLabels v;
-        in_decode_labels(buf, len, &perm, &scratch, &v);
+        in_decode_labels(buf, len, &data, &scratch, &v);
         CHECK(v.n == 1 && strcmp(v.v[0].v, "1234567") == 0);
         ENCODES(labels, &v, "{\"a\":\"1234567\"}");
     }
@@ -241,7 +241,7 @@ static void test_kept(void)
         "\"t_1\":\"\\u0041\",\"z\":0}";
     LOAD(text);
     struct InKept v;
-    in_decode_kept(buf, len, &perm, &scratch, &v);
+    in_decode_kept(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v.name, "A") == 0);
     CHECK(strcmp(v.text, "\t") == 0);
     CHECK(v.pattern.n == 1 && strcmp(v.pattern.v[0].v, "A") == 0);
@@ -259,7 +259,7 @@ static void test_mixed(void)
 {
     LOAD(MIXED);
     struct InMixed v;
-    in_decode_mixed(buf, len, &perm, &scratch, &v);
+    in_decode_mixed(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v.code, "h\u00e9") == 0 && sizeof v.code == 5);
     CHECK(strcmp(v.text, "a\"\n") == 0);
     CHECK(v.set.n == 2 && v.set.v[1] == 3 && v.pair[1] == 2);
@@ -278,7 +278,7 @@ static void test_sieve(void)
     {
         LOAD("{\"a\":0,\"x1\":1,\"b\":0,\"x2\":2,\"c\":0}");
         struct InSieve v;
-        in_decode_sieve(buf, len, &perm, &scratch, &v);
+        in_decode_sieve(buf, len, &data, &scratch, &v);
         CHECK(v.n == 2 && v.v[1].v == 2);
         ENCODES(sieve, &v, "{\"x1\":1,\"x2\":2}");
     }
@@ -293,7 +293,7 @@ static void test_narrowed(void)
 {
     LOAD(NARROWED);
     struct InNarrowed v;
-    in_decode_narrowed(buf, len, &perm, &scratch, &v);
+    in_decode_narrowed(buf, len, &data, &scratch, &v);
     static_assert(_Generic(v.few.v, int64_t *: 1) && _Generic(v.positive.v, int64_t *: 1));
     static_assert(sizeof v.tag == 8);
     CHECK(v.few.n == 2 && v.positive.v[0] == 3 && strcmp(v.tag, "xy") == 0);
@@ -320,19 +320,19 @@ static bool takes(void (*decode)(size_t len, struct Arena *, struct Arena *),
     LOAD(text);
     trapped = 1;
     bool ok = setjmp(trap) == 0;
-    if (ok) decode(len, &perm, &scratch);
+    if (ok) decode(len, &data, &scratch);
     trapped = 0;
     return ok;
 }
 
-static void as_mixed(size_t len, struct Arena *perm, struct Arena *scratch)
+static void as_mixed(size_t len, struct Arena *data, struct Arena *scratch)
 {
-    in_decode_mixed(buf, len, perm, scratch, &(struct InMixed){});
+    in_decode_mixed(buf, len, data, scratch, &(struct InMixed){});
 }
 
-static void as_boxed(size_t len, struct Arena *perm, struct Arena *scratch)
+static void as_boxed(size_t len, struct Arena *data, struct Arena *scratch)
 {
-    in_decode_boxed(buf, len, perm, scratch, &(struct InBoxed){});
+    in_decode_boxed(buf, len, data, scratch, &(struct InBoxed){});
 }
 
 // The decoder that fills the storage and the validator that checks a raw one agree.

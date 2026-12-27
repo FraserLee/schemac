@@ -79,7 +79,7 @@ static void ask_add(int64_t a, int64_t b)
 
 int main(void)
 {
-    struct Arena perm    = heap();
+    struct Arena data    = heap();
     struct Arena scratch = heap();
 
     ask_discover();
@@ -89,7 +89,7 @@ int main(void)
     size_t n = receive();
 
     struct McpDiscoverResultResponse discover = {0};
-    mcp_decode_discover_result_response(line, n, &perm, &scratch, &discover);
+    mcp_decode_discover_result_response(line, n, &data, &scratch, &discover);
 
     // Reserve stdout for protocol messages.
     fprintf(stderr, "server speaks %s, offers tools: %s\n",
@@ -98,7 +98,7 @@ int main(void)
 
     n = receive();
     struct McpListToolsResultResponse tools = {0};
-    mcp_decode_list_tools_result_response(line, n, &perm, &scratch, &tools);
+    mcp_decode_list_tools_result_response(line, n, &data, &scratch, &tools);
 
     for (uint32_t i = 0; i < tools.result.tools.n; i++) {
         const struct McpTool *t = &tools.result.tools.v[i];
@@ -109,7 +109,7 @@ int main(void)
 
     n = receive();
     struct McpCallToolResultResponse called = {0};
-    mcp_decode_call_tool_result_response(line, n, &perm, &scratch, &called);
+    mcp_decode_call_tool_result_response(line, n, &data, &scratch, &called);
     assert(called.result.kind
            == MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT);
 
@@ -118,6 +118,6 @@ int main(void)
             result->content.v[0].text_content.text,
             result->isError ? " (error)" : "");
 
-    heap_free(&perm);
+    heap_free(&data);
     heap_free(&scratch);
 }

@@ -31,11 +31,11 @@ void schemac_ex_enc_fail_hook(const char *what, enum ExErr err)
     abort();
 }
 
-static char perm_mem[1 << 20], scratch_mem[1 << 20];
+static char data_mem[1 << 20], scratch_mem[1 << 20];
 static char buf[8192], out[8192];
 
 #define LOAD(text)                                                             \
-    struct Arena perm = arena(perm_mem, sizeof perm_mem);                      \
+    struct Arena data = arena(data_mem, sizeof data_mem);                      \
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);             \
     size_t  len     = strlen(text);                                            \
     memcpy(buf, (text), len + 1)
@@ -54,7 +54,7 @@ static void test_typed_extras(void)
     LOAD("{\"name\":\"n\",\"vendor\":\"x\",\"other\":\"y\"}");
 
     struct ExLabelled v = {0};
-    ex_decode_labelled(buf, len, &perm, &scratch, &v);
+    ex_decode_labelled(buf, len, &data, &scratch, &v);
 
     CHECK(v.extra.n == 2);
     CHECK(strcmp(v.extra.v[0].k, "vendor") == 0);
@@ -76,7 +76,7 @@ static void test_bounds_and_widths(void)
     {
         LOAD("{\"score\":5,\"tags\":[\"a\",\"b\"],\"small\":7,\"when\":1700000000}");
         struct ExBounded v = {0};
-        ex_decode_bounded(buf, len, &perm, &scratch, &v);
+        ex_decode_bounded(buf, len, &data, &scratch, &v);
         CHECK(v.score == 5);
         CHECK(v.tags.n == 2);
         CHECK(v.small == 7);
@@ -85,13 +85,13 @@ static void test_bounds_and_widths(void)
     {
         LOAD("{\"score\":11}");
         struct ExBounded v = {0};
-        REJECTS(ex_decode_bounded(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_bounded(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_RANGE);
     }
     {
         LOAD("{\"score\":5,\"tags\":[\"a\",\"b\",\"c\",\"d\"]}");
         struct ExBounded v = {0};
-        REJECTS(ex_decode_bounded(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_bounded(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_RANGE);
     }
 }
@@ -102,14 +102,14 @@ static void test_absent_null_and_value(void)
     {
         LOAD("{\"score\":1}");
         struct ExBounded v = {0};
-        ex_decode_bounded(buf, len, &perm, &scratch, &v);
+        ex_decode_bounded(buf, len, &data, &scratch, &v);
         CHECK(!v.maybe);
         CHECK(!v.is_null.maybe);
     }
     {
         LOAD("{\"score\":1,\"maybe\":null}");
         struct ExBounded v = {0};
-        ex_decode_bounded(buf, len, &perm, &scratch, &v);
+        ex_decode_bounded(buf, len, &data, &scratch, &v);
         CHECK(!v.maybe);
         CHECK(v.is_null.maybe);
 
@@ -120,7 +120,7 @@ static void test_absent_null_and_value(void)
     {
         LOAD("{\"score\":1,\"maybe\":\"here\"}");
         struct ExBounded v = {0};
-        ex_decode_bounded(buf, len, &perm, &scratch, &v);
+        ex_decode_bounded(buf, len, &data, &scratch, &v);
         CHECK(v.maybe);
         CHECK(!v.is_null.maybe);
         CHECK(strcmp(v.maybe, "here") == 0);
@@ -129,7 +129,7 @@ static void test_absent_null_and_value(void)
 
 static void decode_wide_int(void)
 {
-    struct Arena p2 = arena(perm_mem, sizeof perm_mem);
+    struct Arena p2 = arena(data_mem, sizeof data_mem);
     struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
     const char *text = "{\"narrow\":4294967297}";
     size_t n = strlen(text);
@@ -142,7 +142,7 @@ static void decode_empty_tuple(void)
 {
     LOAD("[]");
     struct ExTuple bad;
-    ex_decode_tuple(buf, len, &perm, &scratch, &bad);
+    ex_decode_tuple(buf, len, &data, &scratch, &bad);
 }
 
 static void test_tuple(void)
@@ -150,7 +150,7 @@ static void test_tuple(void)
     LOAD("[\"head\",7,true,false]");
 
     struct ExTuple v = {0};
-    ex_decode_tuple(buf, len, &perm, &scratch, &v);
+    ex_decode_tuple(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v._0, "head") == 0);
     CHECK(v._1 == 7);
     CHECK(v.n == 2);
@@ -165,7 +165,7 @@ static void test_tuple(void)
     {
         LOAD("[\"head\"]");
         memset(&v, 0xbe, sizeof v);
-        ex_decode_tuple(buf, len, &perm, &scratch, &v);
+        ex_decode_tuple(buf, len, &data, &scratch, &v);
         CHECK(v.n == 1);
         CHECK(strcmp(v._0, "head") == 0);
         CHECK(v._1 == 0);
@@ -198,7 +198,7 @@ static void test_pattern_properties(void)
     {
         LOAD("{\"id\":\"a\",\"x-trace\":\"t\",\"other\":1}");
         struct ExPatterns v = {0};
-        ex_decode_patterns(buf, len, &perm, &scratch, &v);
+        ex_decode_patterns(buf, len, &data, &scratch, &v);
         CHECK(strcmp(v.id, "a") == 0);
         CHECK(v.pattern.n == 1);
         CHECK(strcmp(v.pattern.v[0].k, "x-trace") == 0);
@@ -208,7 +208,7 @@ static void test_pattern_properties(void)
     {
         LOAD("{\"id\":\"a\",\"x-trace\":\"t\",\"n\":5,\"x-b\":\"u\",\"\\u0078-c\":\"w\"}");
         struct ExRoutes v = {0};
-        ex_decode_routes(buf, len, &perm, &scratch, &v);
+        ex_decode_routes(buf, len, &data, &scratch, &v);
         CHECK(strcmp(v.id, "a") == 0);
         CHECK(v.pattern.n == 3);
         CHECK(strcmp(v.pattern.v[1].k, "x-b") == 0);
@@ -223,13 +223,13 @@ static void test_pattern_properties(void)
     {
         LOAD("{\"x-a\":1}");
         struct ExRoutes v = {0};
-        REJECTS(ex_decode_routes(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_routes(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_SYNTAX);
     }
     {
         LOAD("{\"xa\":\"s\"}");
         struct ExRoutes v = {0};
-        REJECTS(ex_decode_routes(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_routes(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_TYPE);
     }
 
@@ -237,7 +237,7 @@ static void test_pattern_properties(void)
     {
         LOAD("{\"ab\":1,\"cb\":5,\"a\":-2}");
         struct ExOverlap v = {0};
-        ex_decode_overlap(buf, len, &perm, &scratch, &v);
+        ex_decode_overlap(buf, len, &data, &scratch, &v);
         CHECK(v.pattern.n == 2 && v.pattern.v[0].v == 1 && v.pattern.v[1].v == -2);
         CHECK(v.pattern_2.n == 1 && strcmp(v.pattern_2.v[0].k, "cb") == 0);
         encode_into(ex_encode_overlap(&v, out, sizeof out));
@@ -246,19 +246,19 @@ static void test_pattern_properties(void)
     {
         LOAD("{\"ab\":-1}");
         struct ExOverlap v = {0};
-        REJECTS(ex_decode_overlap(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_overlap(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_SCHEMA);
     }
     {
         LOAD("{\"a\":\"s\"}");
         struct ExOverlap v = {0};
-        REJECTS(ex_decode_overlap(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_overlap(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_TYPE);
     }
     {
         LOAD("{\"zz\":1}"); // additionalProperties: false
         struct ExOverlap v = {0};
-        REJECTS(ex_decode_overlap(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_overlap(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_UNKNOWN);
     }
 
@@ -266,7 +266,7 @@ static void test_pattern_properties(void)
     {
         LOAD("{\"x-id\":\"abc\",\"x-n\":\"ab\"}");
         struct ExClaimed v = {0};
-        ex_decode_claimed(buf, len, &perm, &scratch, &v);
+        ex_decode_claimed(buf, len, &data, &scratch, &v);
         CHECK(strcmp(v.x_id, "abc") == 0);
         CHECK(v.pattern.n == 1 && strcmp(v.pattern.v[0].v, "ab") == 0);
         CHECK(v.pattern_2.n == 0);
@@ -274,19 +274,19 @@ static void test_pattern_properties(void)
     {
         LOAD("{\"x-id\":\"abcd\"}");
         struct ExClaimed v = {0};
-        REJECTS(ex_decode_claimed(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_claimed(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_SCHEMA);
     }
     {
         LOAD("{\"x-n\":\"a\"}");
         struct ExClaimed v = {0};
-        REJECTS(ex_decode_claimed(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_claimed(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_SCHEMA);
     }
     {
         LOAD("{\"x-n\":\"abcd\"}");
         struct ExClaimed v = {0};
-        REJECTS(ex_decode_claimed(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_claimed(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_RANGE);
     }
 
@@ -294,7 +294,7 @@ static void test_pattern_properties(void)
     {
         LOAD("{\"a\":\"1\",\"xy\":\"2\",\"\\u0078z\":\"3\",\"q\":[1]}");
         struct ExEchoed v = {0};
-        ex_decode_echoed(buf, len, &perm, &scratch, &v);
+        ex_decode_echoed(buf, len, &data, &scratch, &v);
         CHECK(v.pattern.n == 2);
         v.pattern.v[0].v = "9";
         encode_into(ex_encode_echoed(&v, out, sizeof out));
@@ -304,19 +304,19 @@ static void test_pattern_properties(void)
     {
         LOAD("{\"ab\":1,\"cd\":2}");
         struct ExWords v = {0};
-        ex_decode_words(buf, len, &perm, &scratch, &v);
+        ex_decode_words(buf, len, &data, &scratch, &v);
         CHECK(v.n == 2 && strcmp(v.v[1].k, "cd") == 0 && v.v[1].v == 2);
     }
     {
         LOAD("{\"ab\":1,\"AB\":2}");
         struct ExWords v = {0};
-        REJECTS(ex_decode_words(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_words(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_UNKNOWN);
     }
     {
         LOAD("{\"ab\":1,\"CD\":\"x\",\"ef\":3}");
         struct ExSifted v = {0};
-        ex_decode_sifted(buf, len, &perm, &scratch, &v);
+        ex_decode_sifted(buf, len, &data, &scratch, &v);
         CHECK(v.n == 2 && strcmp(v.v[1].k, "ef") == 0);
         encode_into(ex_encode_sifted(&v, out, sizeof out));
         CHECK(strcmp(out, "{\"ab\":1,\"ef\":3}") == 0);
@@ -327,7 +327,7 @@ static void decode_cond(const char *text)
 {
     LOAD(text);
     struct ExCond v = {0};
-    ex_decode_cond(buf, len, &perm, &scratch, &v);
+    ex_decode_cond(buf, len, &data, &scratch, &v);
 }
 
 // propertyNames checks decoded keys.
@@ -336,20 +336,20 @@ static void test_property_names(void)
     {
         LOAD("{\"id\":\"a\",\"abcde\":1,\"\\u0061bcde\":2,\"tally\":{\"ab\":3}}");
         struct ExTerse v = {0};
-        ex_decode_terse(buf, len, &perm, &scratch, &v);
+        ex_decode_terse(buf, len, &data, &scratch, &v);
         CHECK(strcmp(v.id, "a") == 0);
         CHECK(v.tally.n == 1 && v.tally.v[0].v == 3);
     }
     {
         LOAD("{\"abcdef\":1}");
         struct ExTerse v = {0};
-        REJECTS(ex_decode_terse(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_terse(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_SCHEMA);
     }
     {
         LOAD("{\"tally\":{\"abcd\":1}}");
         struct ExTerse v = {0};
-        REJECTS(ex_decode_terse(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_terse(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_SCHEMA);
     }
 }
@@ -360,25 +360,25 @@ static void test_byte_pattern(void)
     {
         LOAD("{\"b\":\"ZGk=\"}");
         struct ExCoded v = {0};
-        ex_decode_coded(buf, len, &perm, &scratch, &v);
+        ex_decode_coded(buf, len, &data, &scratch, &v);
         CHECK(v.b.n == 2 && memcmp(v.b.p, "di", 2) == 0);
     }
     {
         LOAD("{\"b\":\"aGk=\"}");
         struct ExCoded v = {0};
-        REJECTS(ex_decode_coded(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_coded(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_PATTERN);
     }
     {
         LOAD("{\"b\":\"aGkhaGkhaGk=\"}");
         struct ExCoded v = {0};
-        REJECTS(ex_decode_coded(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_coded(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_RANGE);
     }
     {
         LOAD("{\"b\":\"Z?k=\"}");
         struct ExCoded v = {0};
-        REJECTS(ex_decode_coded(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_coded(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_TYPE);
     }
 }
@@ -389,7 +389,7 @@ static void test_conditional_members_are_optional(void)
     LOAD("{\"kind\":\"x\",\"xdata\":\"here\"}");
 
     struct ExCond v = {0};
-    ex_decode_cond(buf, len, &perm, &scratch, &v);
+    ex_decode_cond(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v.kind, "x") == 0);
     CHECK(v.xdata);
     CHECK(!v.has.ydata);
@@ -408,7 +408,7 @@ static void test_null_is_a_branch(void)
     {
         LOAD("\"here\"");
         struct ExMaybe v = {0};
-        ex_decode_maybe(buf, len, &perm, &scratch, &v);
+        ex_decode_maybe(buf, len, &data, &scratch, &v);
         CHECK(v.kind == EX_MAYBE_STRING);
         CHECK(strcmp(v.string, "here") == 0);
         size_t need = ex_encode_maybe(&v, out, sizeof out);
@@ -418,7 +418,7 @@ static void test_null_is_a_branch(void)
     {
         LOAD("null");
         struct ExMaybe v = {0};
-        ex_decode_maybe(buf, len, &perm, &scratch, &v);
+        ex_decode_maybe(buf, len, &data, &scratch, &v);
         CHECK(v.kind == EX_MAYBE_NULL);
         size_t need = ex_encode_maybe(&v, out, sizeof out);
         out[need] = 0;
@@ -427,7 +427,7 @@ static void test_null_is_a_branch(void)
     {
         LOAD("[1,null,3]");
         struct ExMaybeItems v = {0};
-        ex_decode_maybe_items(buf, len, &perm, &scratch, &v);
+        ex_decode_maybe_items(buf, len, &data, &scratch, &v);
         CHECK(v.n == 3);
         CHECK(v.v[1].kind == EX_MAYBE_ITEMS_ITEM_NULL);
         size_t need = ex_encode_maybe_items(&v, out, sizeof out);
@@ -442,7 +442,7 @@ static void test_null_everywhere(void)
     LOAD("{\"member\":null,\"items\":[\"a\",null],\"vals\":{\"k\":null}}");
 
     struct ExNullPositions v = {0};
-    ex_decode_null_positions(buf, len, &perm, &scratch, &v);
+    ex_decode_null_positions(buf, len, &data, &scratch, &v);
     CHECK(!v.member);
     CHECK(v.is_null.member);
     // Deduplication can change the type name; check the selected branches.
@@ -463,7 +463,7 @@ static void test_hostile_schema_text(void)
          "\"a*/ int injected; /*b\":\"three\",\"quoted\":\"nl \\na\","
          "\"tied\":\"q'x\"}");
     struct ExHostile v = {0};
-    ex_decode_hostile(buf, len, &perm, &scratch, &v);
+    ex_decode_hostile(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v.a_b, "one") == 0);
     CHECK(v.back_slash);
     CHECK(strcmp(v.back_slash, "two") == 0);
@@ -486,7 +486,7 @@ static void test_hostile_schema_text(void)
         LOAD("{\"a\\\"b\":\"x\",\"a*/ int injected; /*b\":\"y\","
              "\"tied\":\"q\\\\x\"}");
         struct ExHostile w = {0};
-        ex_decode_hostile(buf, len, &perm, &scratch, &w);
+        ex_decode_hostile(buf, len, &data, &scratch, &w);
         CHECK(w.tied == EX_HOSTILE_TIED_Q_X_2);
     }
 }
@@ -497,7 +497,7 @@ static void test_hostile_enum_nul_round_trips(void)
     LOAD("{\"a\\\"b\":\"x\",\"a*/ int injected; /*b\":\"y\","
          "\"quoted\":\"nul \\u0000a\"}");
     struct ExHostile v = {0};
-    ex_decode_hostile(buf, len, &perm, &scratch, &v);
+    ex_decode_hostile(buf, len, &data, &scratch, &v);
     CHECK(v.has.quoted);
     CHECK(v.quoted == EX_HOSTILE_QUOTED_NUL_U0000A);
 
@@ -545,7 +545,7 @@ static void test_pinned_members(void)
     {
         LOAD(full);
         struct ExPinned v = {0};
-        ex_decode_pinned(buf, len, &perm, &scratch, &v);
+        ex_decode_pinned(buf, len, &data, &scratch, &v);
         CHECK(v.has.maybe);
         CHECK(strcmp(v.name, "n") == 0);
     }
@@ -578,7 +578,7 @@ static void test_pinned_members(void)
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         LOAD(bad[i].text);
         struct ExPinned v;
-        REJECTS(ex_decode_pinned(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_pinned(buf, len, &data, &scratch, &v));
         CHECK(last_err == bad[i].err);
     }
 }
@@ -588,7 +588,7 @@ static void test_tag_only_branch(void)
     {
         LOAD("{\"kind\":\"goblin\"}");
         struct ExBeast v = {0};
-        ex_decode_beast(buf, len, &perm, &scratch, &v);
+        ex_decode_beast(buf, len, &data, &scratch, &v);
         CHECK(v.kind == EX_BEAST_GOBLIN);
         size_t n = ex_encode_beast(&v, out, sizeof out);
         out[n] = 0;
@@ -597,7 +597,7 @@ static void test_tag_only_branch(void)
     {
         LOAD("{\"kind\":\"slime\",\"size\":3}");
         struct ExBeast v = {0};
-        ex_decode_beast(buf, len, &perm, &scratch, &v);
+        ex_decode_beast(buf, len, &data, &scratch, &v);
         CHECK(v.kind == EX_BEAST_SLIME && v.slime.size == 3);
     }
 }
@@ -607,7 +607,7 @@ static void test_scalar_bounds(void)
     {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\"}");
         struct ExLimits v = {0};
-        ex_decode_limits(buf, len, &perm, &scratch, &v);
+        ex_decode_limits(buf, len, &data, &scratch, &v);
         CHECK(v.half == 0.5);
         CHECK(v.even == 4);
         CHECK(strcmp(v.name, "ab") == 0);
@@ -615,77 +615,77 @@ static void test_scalar_bounds(void)
     {
         LOAD("{\"half\":0,\"even\":4,\"name\":\"ab\"}");
         struct ExLimits v = {0};
-        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_limits(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"half\":10,\"even\":4,\"name\":\"ab\"}");
         struct ExLimits v = {0};
-        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_limits(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"half\":0.3,\"even\":4,\"name\":\"ab\"}");
         struct ExLimits v = {0};
-        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_limits(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"half\":0.5,\"even\":3,\"name\":\"ab\"}");
         struct ExLimits v = {0};
-        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_limits(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"a\"}");
         struct ExLimits v = {0};
-        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_limits(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"abcdef\"}");
         struct ExLimits v = {0};
-        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_limits(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"\\u00e9\\u00e9\"}");
         struct ExLimits v = {0};
-        ex_decode_limits(buf, len, &perm, &scratch, &v);
+        ex_decode_limits(buf, len, &data, &scratch, &v);
         CHECK(strlen(v.name) == 4);
     }
     {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"\\u00e9\"}");
         struct ExLimits v = {0};
-        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_limits(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"half\":0.5,\"even\":4,"
              "\"name\":\"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\"}");
         struct ExLimits v = {0};
-        ex_decode_limits(buf, len, &perm, &scratch, &v);
+        ex_decode_limits(buf, len, &data, &scratch, &v);
         CHECK(strlen(v.name) == 10);
     }
     {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"blob\":\"aGk=\"}");
         struct ExLimits v = {0};
-        ex_decode_limits(buf, len, &perm, &scratch, &v);
+        ex_decode_limits(buf, len, &data, &scratch, &v);
         CHECK(v.blob.n == 2 && memcmp(v.blob.p, "hi", 2) == 0);
     }
     {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"blob\":\"aA\"}");
         struct ExLimits v = {0};
-        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_limits(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"blob\":\"aGVsbG8gd29y\"}");
         struct ExLimits v = {0};
-        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_limits(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"tag\":\"\\u0078-a\"}");
         struct ExLimits v = {0};
-        ex_decode_limits(buf, len, &perm, &scratch, &v);
+        ex_decode_limits(buf, len, &data, &scratch, &v);
         CHECK(strcmp(v.tag, "x-a") == 0);
     }
     {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"tag\":\"y-a\"}");
         struct ExLimits v = {0};
-        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_limits(buf, len, &data, &scratch, &v));
         CHECK(last_err == EX_ERR_PATTERN);
     }
 }
@@ -695,34 +695,34 @@ static void test_object_counts_and_dependencies(void)
     {
         LOAD("{\"a\":\"x\",\"b\":\"y\"}");
         struct ExCounted v = {0};
-        ex_decode_counted(buf, len, &perm, &scratch, &v);
+        ex_decode_counted(buf, len, &data, &scratch, &v);
         CHECK(strcmp(v.a, "x") == 0);
     }
     { // Undeclared members count towards the total.
         LOAD("{\"a\":\"x\"}");
         struct ExCounted v = {0};
-        REJECTS(ex_decode_counted(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_counted(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"a\":\"x\",\"b\":1,\"c\":2,\"d\":3}");
         struct ExCounted v = {0};
-        REJECTS(ex_decode_counted(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_counted(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"a\":\"x\",\"b\":\"y\"}");
         struct ExDepReq v = {0};
-        ex_decode_dep_req(buf, len, &perm, &scratch, &v);
+        ex_decode_dep_req(buf, len, &data, &scratch, &v);
         CHECK(strcmp(v.b, "y") == 0);
     }
     {
         LOAD("{\"a\":\"x\"}");
         struct ExDepReq v = {0};
-        REJECTS(ex_decode_dep_req(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_dep_req(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"b\":\"y\"}");
         struct ExDepReq v = {0};
-        ex_decode_dep_req(buf, len, &perm, &scratch, &v);
+        ex_decode_dep_req(buf, len, &data, &scratch, &v);
         CHECK(!v.a);
     }
 }
@@ -733,29 +733,29 @@ static void test_numeric_and_boolean_enums(void)
     {
         LOAD("{\"grade\":2,\"ratio\":1.5,\"flag\":true}");
         struct ExPicked v = {0};
-        ex_decode_picked(buf, len, &perm, &scratch, &v);
+        ex_decode_picked(buf, len, &data, &scratch, &v);
         CHECK(v.grade == 2);
         CHECK(v.ratio == 1.5);
     }
     {
         LOAD("{\"grade\":4,\"ratio\":1.5,\"flag\":true}");
         struct ExPicked v = {0};
-        REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_picked(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"grade\":0,\"ratio\":1.5,\"flag\":true}");
         struct ExPicked v = {0};
-        REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_picked(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"grade\":2,\"ratio\":2.5,\"flag\":true}");
         struct ExPicked v = {0};
-        REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_picked(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"grade\":2,\"ratio\":1.5,\"flag\":false}");
         struct ExPicked v = {0};
-        REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_picked(buf, len, &data, &scratch, &v));
     }
 }
 
@@ -763,7 +763,7 @@ static void decode_unique(const char *text)
 {
     LOAD(text);
     struct ExUnique v = {0};
-    ex_decode_unique(buf, len, &perm, &scratch, &v);
+    ex_decode_unique(buf, len, &data, &scratch, &v);
 }
 
 // uniqueItems compares JSON values before conversion to C.
@@ -775,7 +775,7 @@ static void test_unique_items(void)
              "\"mixed\":[1,\"1\",true,null,[1,2],[2,1],{\"a\":1}],"
              "\"dups\":[\"x\",\"x\"]}");
         struct ExUnique v = {0};
-        ex_decode_unique(buf, len, &perm, &scratch, &v);
+        ex_decode_unique(buf, len, &data, &scratch, &v);
         CHECK(v.names.n == 2);
         CHECK(strcmp(v.names.v[1], "b") == 0);
         CHECK(v.scores.n == 3);
@@ -786,7 +786,7 @@ static void test_unique_items(void)
     {
         LOAD("{\"pair\":[1,2]}");
         struct ExUnique v = {0};
-        ex_decode_unique(buf, len, &perm, &scratch, &v);
+        ex_decode_unique(buf, len, &data, &scratch, &v);
         CHECK(v.pair._0 == 1);
     }
 
@@ -817,7 +817,7 @@ static void test_compound_const_and_mixed_enum(void)
     {
         LOAD("{\"shape\":{ \"b\" : [2,3], \"a\":1},\"any\":\"a\"}");
         struct ExFixed v = {0};
-        ex_decode_fixed(buf, len, &perm, &scratch, &v);
+        ex_decode_fixed(buf, len, &data, &scratch, &v);
         size_t n = ex_encode_fixed(&v, out, sizeof out);
         out[n] = 0;
         CHECK(strcmp(out, "{\"shape\":{\"a\":1,\"b\":[2,3]},\"any\":\"a\"}") == 0);
@@ -825,32 +825,32 @@ static void test_compound_const_and_mixed_enum(void)
     {
         LOAD("{\"shape\":{\"b\":[2,3],\"a\":1.0},\"any\":1}");
         struct ExFixed v = {0};
-        ex_decode_fixed(buf, len, &perm, &scratch, &v);
+        ex_decode_fixed(buf, len, &data, &scratch, &v);
     }
     {
         LOAD("{\"shape\":{ \"a\" : 1 , \"b\" : [ 2 , 3 ] },\"any\":true}");
         struct ExFixed v = {0};
-        ex_decode_fixed(buf, len, &perm, &scratch, &v);
+        ex_decode_fixed(buf, len, &data, &scratch, &v);
     }
     {
         LOAD("{\"shape\":{\"a\":1,\"b\":[2,3]},\"any\":null}");
         struct ExFixed v = {0};
-        ex_decode_fixed(buf, len, &perm, &scratch, &v);
+        ex_decode_fixed(buf, len, &data, &scratch, &v);
     }
     {
         LOAD("{\"shape\":{\"a\":1,\"b\":[3,2]},\"any\":\"a\"}");
         struct ExFixed v = {0};
-        REJECTS(ex_decode_fixed(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_fixed(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"shape\":{\"a\":2,\"b\":[2,3]},\"any\":\"a\"}");
         struct ExFixed v = {0};
-        REJECTS(ex_decode_fixed(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_fixed(buf, len, &data, &scratch, &v));
     }
     {
         LOAD("{\"shape\":{\"a\":1,\"b\":[2,3]},\"any\":\"b\"}");
         struct ExFixed v = {0};
-        REJECTS(ex_decode_fixed(buf, len, &perm, &scratch, &v));
+        REJECTS(ex_decode_fixed(buf, len, &data, &scratch, &v));
     }
 }
 
@@ -858,7 +858,7 @@ static void decode_negations(const char *text)
 {
     LOAD(text);
     struct ExNegations v = {0};
-    ex_decode_negations(buf, len, &perm, &scratch, &v);
+    ex_decode_negations(buf, len, &data, &scratch, &v);
 }
 
 // Check not against the original bytes before decoding.
@@ -867,7 +867,7 @@ static void test_negation(void)
     {
         LOAD("{\"notx\":\"y\",\"neither\":3,\"nota\":\"bc\",\"deep\":[1]}");
         struct ExNegations v = {0};
-        ex_decode_negations(buf, len, &perm, &scratch, &v);
+        ex_decode_negations(buf, len, &data, &scratch, &v);
         CHECK(strcmp(v.notx, "y") == 0);
         CHECK(v.neither == 3);
         CHECK(strcmp(v.nota, "bc") == 0);
@@ -904,7 +904,7 @@ static void decode_typeless(const char *text)
 {
     LOAD(text);
     struct ExTypeless v = {0};
-    ex_decode_typeless(buf, len, &perm, &scratch, &v);
+    ex_decode_typeless(buf, len, &data, &scratch, &v);
 }
 
 // Without type, each keyword constrains only values of the applicable type.
@@ -914,7 +914,7 @@ static void test_typeless(void)
         LOAD("{\"min\":5,\"pat\":\"ab\",\"len\":\"ab\",\"both\":0,\"cfg\":{},"
              "\"need\":{\"a\":1},\"count\":{\"a\":1,\"b\":2},\"list\":[1,2]}");
         struct ExTypeless v = {0};
-        ex_decode_typeless(buf, len, &perm, &scratch, &v);
+        ex_decode_typeless(buf, len, &data, &scratch, &v);
         CHECK(v.min.n == 1 && v.min.p[0] == '5');
         CHECK(v.list.n == 2 && v.list.v[1] == 2);
     }
@@ -949,7 +949,7 @@ static void decode_rules(const char *text)
 {
     LOAD(text);
     struct ExRules v = {0};
-    ex_decode_rules(buf, len, &perm, &scratch, &v);
+    ex_decode_rules(buf, len, &data, &scratch, &v);
 }
 
 // required can name undeclared keys. A map with required keys uses a struct.
@@ -958,7 +958,7 @@ static void test_rules_over_undeclared_names(void)
     {
         LOAD("{\"dict\":{\"k\":1,\"j\":2},\"held\":{\"x\":1,\"y\":2}}");
         struct ExRules v = {0};
-        ex_decode_rules(buf, len, &perm, &scratch, &v);
+        ex_decode_rules(buf, len, &data, &scratch, &v);
         CHECK(v.dict.extra.n == 2 && v.dict.extra.v[0].v == 1);
         CHECK(v.held.x == 1);
     }
@@ -972,7 +972,7 @@ static void decode_conditions(const char *text)
 {
     LOAD(text);
     struct ExConditions v = {0};
-    ex_decode_conditions(buf, len, &perm, &scratch, &v);
+    ex_decode_conditions(buf, len, &data, &scratch, &v);
 }
 
 static void test_conditions(void)
@@ -1005,7 +1005,7 @@ static void decode_composed(const char *text)
 {
     LOAD(text);
     struct ExComposed v = {0};
-    ex_decode_composed(buf, len, &perm, &scratch, &v);
+    ex_decode_composed(buf, len, &data, &scratch, &v);
 }
 
 // The validator enforces allOf constraints that the C layout cannot express.
@@ -1058,7 +1058,7 @@ static void test_composition(void)
     {
         LOAD("{\"short2\":\"ab\",\"capped\":4,\"nmin\":3}");
         struct ExComposed v = {0};
-        ex_decode_composed(buf, len, &perm, &scratch, &v);
+        ex_decode_composed(buf, len, &data, &scratch, &v);
         CHECK(strcmp(v.short2, "ab") == 0);
         CHECK(v.capped == 4);
     }
@@ -1076,25 +1076,25 @@ static size_t nested(const char *open, const char *mid, const char *close, int d
 
 static void test_recursion_is_bounded(void)
 {
-    struct Arena perm = arena(perm_mem, sizeof perm_mem);
+    struct Arena data = arena(data_mem, sizeof data_mem);
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
 
     size_t len = nested("{\"next\":", "{}", "}", SCHEMAC_MAX_DEPTH - 1);
     struct ExChain chain = {0};
-    ex_decode_chain(buf, len, &perm, &scratch, &chain);
+    ex_decode_chain(buf, len, &data, &scratch, &chain);
     CHECK(ex_encode_chain(&chain, out, sizeof out) == len);
 
     len = nested("{\"next\":", "{}", "}", SCHEMAC_MAX_DEPTH);
-    REJECTS(ex_decode_chain(buf, len, &perm, &scratch, &chain));
+    REJECTS(ex_decode_chain(buf, len, &data, &scratch, &chain));
     CHECK(last_err == EX_ERR_DEPTH);
 
     len = nested("[", "null", "]", SCHEMAC_MAX_DEPTH);
     struct ExNest nest = {0};
-    ex_decode_nest(buf, len, &perm, &scratch, &nest);
+    ex_decode_nest(buf, len, &data, &scratch, &nest);
     CHECK(ex_encode_nest(&nest, out, sizeof out) == len);
 
     len = nested("[", "null", "]", SCHEMAC_MAX_DEPTH + 1);
-    REJECTS(ex_decode_nest(buf, len, &perm, &scratch, &nest));
+    REJECTS(ex_decode_nest(buf, len, &data, &scratch, &nest));
     CHECK(last_err == EX_ERR_DEPTH);
 
     // A caller can build what no document decodes to.

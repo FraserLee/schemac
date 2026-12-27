@@ -10,7 +10,7 @@
 
 #include "check.h"
 
-static char perm_mem[1 << 20], scratch_mem[1 << 20];
+static char data_mem[1 << 20], scratch_mem[1 << 20];
 static char buf[4096], out[4096];
 
 static void check_layout(size_t need, const char *want)
@@ -27,10 +27,10 @@ int main(void)
     size_t len = strlen(msg);
     memcpy(buf, msg, len + 1);
 
-    struct Arena perm    = arena(perm_mem, sizeof perm_mem);
+    struct Arena data    = arena(data_mem, sizeof data_mem);
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
     struct McpTool  tool    = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
 
     size_t need = mcp_encode_tool(&tool, out, sizeof out);
     check_layout(need, "{ \"inputSchema\": { \"type\": \"object\"\n"
@@ -44,7 +44,7 @@ int main(void)
     check_layout(keys_encode_bag(&bag, out, sizeof out), "{ }");
 
     len = (size_t)snprintf(buf, sizeof buf, "{\"a\":\"x\",\"y\":\"z\",\"bb\":2}");
-    keys_decode_bag(buf, len, &perm, &scratch, &bag);
+    keys_decode_bag(buf, len, &data, &scratch, &bag);
     check_layout(keys_encode_bag(&bag, out, sizeof out),
                  "{ \"a\": \"x\"\n, \"bb\": 2\n, \"y\": \"z\"\n}");
 

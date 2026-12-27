@@ -950,7 +950,7 @@ static bool has_long_number(Str text)
 
 struct JsSchema *schema_read(Arena *a, Str text, const char *path)
 {
-    struct Arena     perm    = {.grow = arena_grow, .grow_ctx = a};
+    struct Arena     data    = {.grow = arena_grow, .grow_ctx = a};
     struct Arena     scratch = {.grow = arena_grow, .grow_ctx = a};
     struct JsSchema *doc     = New(a, struct JsSchema, 1);
 
@@ -960,7 +960,7 @@ struct JsSchema *schema_read(Arena *a, Str text, const char *path)
     memcpy(pristine.p, text.p, (size_t)text.n);
     diag_document(a, path, text, pristine);
 
-    js_decode_schema(text.p, (size_t)text.n, &perm, &scratch, doc);
+    js_decode_schema(text.p, (size_t)text.n, &data, &scratch, doc);
 
     if (has_long_number(pristine)) refs_bounds(a, pristine.p, doc);
 

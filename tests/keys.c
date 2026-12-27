@@ -28,11 +28,11 @@ void schemac_keys_enc_fail_hook(const char *what, enum KeysErr err)
     abort();
 }
 
-static char perm_mem[1 << 16], scratch_mem[1 << 16];
+static char data_mem[1 << 16], scratch_mem[1 << 16];
 static char buf[1024];
 
 #define LOAD(text)                                                             \
-    struct Arena perm = arena(perm_mem, sizeof perm_mem);                      \
+    struct Arena data = arena(data_mem, sizeof data_mem);                      \
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);             \
     size_t  len     = strlen(text);                                            \
     memcpy(buf, (text), len + 1)
@@ -51,7 +51,7 @@ static void test_closed_declared(void)
 {
     LOAD("{\"abd\":[\"q\"],\"bbc\":3,\"abc\":\"s\"}");
     struct KeysClosed v;
-    keys_decode_closed(buf, len, &perm, &scratch, &v);
+    keys_decode_closed(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v.abc, "s") == 0);
     CHECK(v.bbc == 3);
     CHECK(v.abd.n == 1 && strcmp(v.abd.v[0], "q") == 0);
@@ -63,7 +63,7 @@ static void test_lengths_skips_lookalikes(void)
     LOAD("{\"x\":{\"y\":[1]},\"zc\":\"t\",\"bz\":[1],\"a\":\"s\",\"bb\":3,"
          "\"bc\":[\"q\"]}");
     struct KeysLengths v;
-    keys_decode_lengths(buf, len, &perm, &scratch, &v);
+    keys_decode_lengths(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v.a, "s") == 0);
     CHECK(v.bb == 3);
     CHECK(v.bc.n == 1 && strcmp(v.bc.v[0], "q") == 0);
@@ -75,7 +75,7 @@ static void test_open_skips_lookalikes(void)
     LOAD("{\"abz\":{\"x\":[1]},\"zzz\":[true],\"abc\":\"s\",\"bbc\":3,"
          "\"abd\":[\"q\"],\"acc\":null}");
     struct KeysOpen v;
-    keys_decode_open(buf, len, &perm, &scratch, &v);
+    keys_decode_open(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v.abc, "s") == 0);
     CHECK(v.bbc == 3);
     CHECK(v.abd.n == 1 && strcmp(v.abd.v[0], "q") == 0);
@@ -85,7 +85,7 @@ static void test_bag_keeps_lookalikes(void)
 {
     LOAD("{\"x\":\"t\",\"a\":\"s\",\"zb\":\"u\"}");
     struct KeysBag v;
-    keys_decode_bag(buf, len, &perm, &scratch, &v);
+    keys_decode_bag(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v.a, "s") == 0);
     CHECK(!v.has.bb);
     CHECK(v.extra.n == 2);
@@ -97,7 +97,7 @@ static void test_routes_keep_lookalikes(void)
 {
     LOAD("{\"zbc\":\"t\",\"abc\":\"s\"}");
     struct KeysRouted v;
-    keys_decode_routed(buf, len, &perm, &scratch, &v);
+    keys_decode_routed(buf, len, &data, &scratch, &v);
     CHECK(strcmp(v.abc, "s") == 0);
     CHECK(!v.has.bbc);
     CHECK(v.pattern.n == 1 && strcmp(v.pattern.v[0].k, "zbc") == 0);
@@ -107,7 +107,7 @@ static void test_integers_by_value(void)
 {
     LOAD("{\"i\":-9007199254740993.0,\"u\":1844674407370955161.5E+1,\"w\":4e2,\"c\":7.0}");
     struct KeysNumbers v;
-    keys_decode_numbers(buf, len, &perm, &scratch, &v);
+    keys_decode_numbers(buf, len, &data, &scratch, &v);
     CHECK(v.i == -9007199254740993);
     CHECK(v.u == UINT64_MAX);
     CHECK(v.w == 400);
@@ -129,7 +129,7 @@ static void test_short_prefix(void)
         LOAD(text[i]);
         struct KeysPrefix v;
         memset(&v, 0xbe, sizeof v);
-        keys_decode_prefix(buf, len, &perm, &scratch, &v);
+        keys_decode_prefix(buf, len, &data, &scratch, &v);
         CHECK(v.n == (i < 3 ? i : 3));
         CHECK(i ? strcmp(v._0, "a") == 0 : !v._0);
         CHECK(v._1 == (i > 1 ? 2 : 0));
@@ -150,7 +150,7 @@ static void test_enum_values_alike_for_long(void)
     char text[sizeof buf];
     memcpy(text, buf, len);
     struct KeysRepeats v;
-    keys_decode_repeats(buf, len, &perm, &scratch, &v);
+    keys_decode_repeats(buf, len, &data, &scratch, &v);
     CHECK(keys_encode_repeats(&v, buf, sizeof buf) == len && !memcmp(buf, text, len));
 }
 
@@ -159,7 +159,7 @@ static void test_the_last_duplicate_wins(void)
 {
     LOAD("{\"n\":null,\"n\":5}");
     struct KeysRepeats v;
-    keys_decode_repeats(buf, len, &perm, &scratch, &v);
+    keys_decode_repeats(buf, len, &data, &scratch, &v);
     CHECK(!v.is_null.n && v.n == 5);
 }
 #endif
@@ -170,11 +170,11 @@ static void test_closed_rejects_lookalikes(void)
     struct KeysClosed v;
     {
         LOAD("{\"abc\":\"s\",\"abz\":\"t\"}");
-        REJECTS(keys_decode_closed(buf, len, &perm, &scratch, &v), KEYS_ERR_UNKNOWN);
+        REJECTS(keys_decode_closed(buf, len, &data, &scratch, &v), KEYS_ERR_UNKNOWN);
     }
     {
         LOAD("{\"zbc\":1}");
-        REJECTS(keys_decode_closed(buf, len, &perm, &scratch, &v), KEYS_ERR_UNKNOWN);
+        REJECTS(keys_decode_closed(buf, len, &data, &scratch, &v), KEYS_ERR_UNKNOWN);
     }
 }
 #endif

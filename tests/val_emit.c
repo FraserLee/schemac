@@ -61,12 +61,12 @@ int main(int argc, char **argv)
         if (!wanted(&ir, t, names, n_names)) continue;
         Str dec = schemac_entry(&ir, &a, "decode", t->name);
         sb_fmt(&b, "static void %S_run(char *buf, size_t n)\n{\n", dec);
-        sb_cstr(&b, "    struct Arena perm = arena(val_perm,"
+        sb_cstr(&b, "    struct Arena data = arena(val_perm,"
                     " sizeof val_perm);\n");
         sb_cstr(&b, "    struct Arena scratch = arena(val_scratch,"
                     " sizeof val_scratch);\n");
         sb_fmt(&b, "    struct %S out = {0};\n", t->name);
-        sb_fmt(&b, "    %S(buf, n, &perm, &scratch, &out);\n}\n\n", dec);
+        sb_fmt(&b, "    %S(buf, n, &data, &scratch, &out);\n}\n\n", dec);
     }
 
     sb_fmt(&b, "static const struct ValCase %S_cases[] = {\n", lower);

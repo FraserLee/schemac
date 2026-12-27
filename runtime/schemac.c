@@ -354,13 +354,13 @@ SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d) {
 SCHEMAC__API struct Schemac__Str schemac__str(struct Schemac__Dec *d) {
     schemac__ws(d);
 //#opt schemac__keep
-    if (d->keep_depth) { // unescape a copy in perm, and leave the input be
+    if (d->keep_depth) { // unescape a copy in data, and leave the input be
         char *start = d->p;
         d->p = schemac__str_end(start, d->end);
         uint32_t n = (uint32_t)(d->p - start); // both quotes included
 
         struct Schemac__Dec tmp = *d;
-        tmp.p = (char *)memcpy(SCHEMAC__NEW(d->perm, char, n), start, n);
+        tmp.p = (char *)memcpy(SCHEMAC__NEW(d->data, char, n), start, n);
         tmp.end        = tmp.p + n;
         tmp.keep_depth = 0;
         struct Schemac__Str s = schemac__str(&tmp);
@@ -1353,7 +1353,7 @@ SCHEMAC__API struct Raw schemac__raw(struct Schemac__Dec *d) {
 
 //#opt schemac__keep
 // Preserve the raw object for re-encoding. Until schemac__keep_end,
-// decode strings and bytes into perm and skip unknown members.
+// decode strings and bytes into data and skip unknown members.
 SCHEMAC__API struct Raw schemac__keep(struct Schemac__Dec *d) {
     struct Schemac__Mark here = schemac__mark(d);
     struct Raw r = schemac__raw(d);

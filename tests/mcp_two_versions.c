@@ -15,7 +15,7 @@ static char buf[1 << 14];
 
 int main(void)
 {
-    struct Arena perm    = heap();
+    struct Arena data    = heap();
     struct Arena scratch = heap();
 
     static const char init[] =
@@ -25,13 +25,13 @@ int main(void)
     memcpy(buf, init, sizeof init);
 
     struct Mcp20250618InitializeRequest req = {0};
-    mcp20250618_decode_initialize_request(buf, sizeof init - 1, &perm, &scratch,
+    mcp20250618_decode_initialize_request(buf, sizeof init - 1, &data, &scratch,
                                           &req);
 
     CHECK(strcmp(req.params.protocolVersion, "2025-06-18") == 0);
     CHECK(strcmp(req.params.clientInfo.name, "probe") == 0);
 
-    struct Arena perm2    = heap();
+    struct Arena data2    = heap();
     struct Arena scratch2 = heap();
 
     static const char tool[] =
@@ -39,7 +39,7 @@ int main(void)
     memcpy(buf, tool, sizeof tool);
 
     struct McpTool t = {0};
-    mcp_decode_tool(buf, sizeof tool - 1, &perm2, &scratch2, &t);
+    mcp_decode_tool(buf, sizeof tool - 1, &data2, &scratch2, &t);
     CHECK(strcmp(t.name, "add") == 0);
 
     // An empty array is present, though it is all a heap arena has yet held.
@@ -50,9 +50,9 @@ int main(void)
     CHECK(mcp_encode_annotations(&ann, buf, sizeof buf) == sizeof empty - 1);
     heap_free(&fresh);
 
-    heap_free(&perm);
+    heap_free(&data);
     heap_free(&scratch);
-    heap_free(&perm2);
+    heap_free(&data2);
     heap_free(&scratch2);
     return check_report();
 }

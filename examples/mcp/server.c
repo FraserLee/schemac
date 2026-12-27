@@ -61,14 +61,14 @@ static void reply_tools(struct McpRequestId id)
 }
 
 static void reply_call(const struct McpCallToolRequest *req,
-                       struct Arena *perm, struct Arena *scratch)
+                       struct Arena *data, struct Arena *scratch)
 {
     assert(strcmp(req->params.name, "add") == 0);
 
     // Copy the raw arguments into writable memory for decoding.
     struct McpJSONObject args = {0};
     mcp_decode_json_object((char *)req->params.arguments.p,
-                           req->params.arguments.n, perm, scratch, &args);
+                           req->params.arguments.n, data, scratch, &args);
 
     int64_t a = 0, b = 0;
     for (uint32_t i = 0; i < args.n; i++) {
@@ -102,10 +102,10 @@ int main(void)
         if (!n) continue;
         line[n] = 0;
 
-        struct Arena            perm    = heap();
+        struct Arena            data    = heap();
         struct Arena            scratch = heap();
         struct McpClientRequest req     = {0};
-        mcp_decode_client_request(line, n, &perm, &scratch, &req);
+        mcp_decode_client_request(line, n, &data, &scratch, &req);
 
         switch (req.kind) {
         case MCP_CLIENT_REQUEST_DISCOVER_REQUEST:
@@ -113,13 +113,13 @@ int main(void)
         case MCP_CLIENT_REQUEST_LIST_TOOLS_REQUEST:
             reply_tools(req.list_tools_request.id);              break;
         case MCP_CLIENT_REQUEST_CALL_TOOL_REQUEST:
-            reply_call(&req.call_tool_request, &perm, &scratch); break;
+            reply_call(&req.call_tool_request, &data, &scratch); break;
         default:
             fprintf(stderr, "server: request kind %d unimplemented\n",
                     (int)req.kind);
         }
 
-        heap_free(&perm);
+        heap_free(&data);
         heap_free(&scratch);
     }
 }

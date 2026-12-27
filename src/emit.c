@@ -2270,7 +2270,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     // Allocate even empty arrays to distinguish [] from absence.
     if (!t->cap) {
         Type *e = ir_at(d->ir, t->arr.elem);
-        sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, ", ind, m, d->mac);
+        sb_fmt(d->b, "%s%Sv = %S_NEW(d->data, ", ind, m, d->mac);
         if (schemac_c_array(e)) sb_fmt(d->b, "__typeof__(*%Sv)", m);
         else schemac_emit_ref(d->ir, d->b, t->arr.elem, ind);
         sb_cstr(d->b, ", n);\n");
@@ -2329,7 +2329,7 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
         if (brief) sb_fmt(d->b, "%s%Srest.n = n > %d ? n - %d : 0;\n", ind, m,
                           (int)t->tup.n, (int)t->tup.n);
         else       sb_fmt(d->b, "%s%Srest.n = n - %d;\n", ind, m, (int)t->tup.n);
-        sb_fmt(d->b, "%s%Srest.v = %S_NEW(d->perm, __typeof__(*%Srest.v), %Srest.n);\n",
+        sb_fmt(d->b, "%s%Srest.v = %S_NEW(d->data, __typeof__(*%Srest.v), %Srest.n);\n",
                ind, m, d->mac, m, m);
         sb_fmt(d->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
         sb_fmt(d->b, "%s    %S_byte(d, ',');\n", ind, d->fn);
@@ -2362,7 +2362,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
     check_bounds(d, t->map.min_props, t->map.max_props, sieve ? 0 : t->cap, ind);
     sb_fmt(d->b, "%s%Sn = %s;\n", ind, m, sieve ? "0" : "n");
     if (!t->cap)
-        sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, __typeof__(*%Sv), n);\n",
+        sb_fmt(d->b, "%s%Sv = %S_NEW(d->data, __typeof__(*%Sv), n);\n",
                ind, m, d->mac, m);
     sb_fmt(d->b, "%s%S_byte(d, '{');\n", ind, d->fn);
     sb_fmt(d->b, "%sfor (uint32_t %S = 0; %S < n; %S++) {\n", ind, i, i, i);
@@ -2511,7 +2511,7 @@ static void key_split(D *d, Type *t, Str m, Str unknown, const int32_t *ix,
 
 static void bag_new(D *d, Str m, Str bag, const char *ind)
 {
-    sb_fmt(d->b, "%s%S%S.v = %S_NEW(d->perm, __typeof__(*%S%S.v), %S_count(d));\n",
+    sb_fmt(d->b, "%s%S%S.v = %S_NEW(d->data, __typeof__(*%S%S.v), %S_count(d));\n",
            ind, m, bag, d->mac, m, bag, d->fn);
 }
 
@@ -3316,7 +3316,7 @@ static void decode_member(D *d, TypeId id, bool boxed, Str lv, const char *ind,
                           bool fresh)
 {
     if (boxed) {
-        sb_fmt(d->b, "%s%S = %S_NEW(d->perm, struct %S, 1);\n", ind, lv, d->mac,
+        sb_fmt(d->b, "%s%S = %S_NEW(d->data, struct %S, 1);\n", ind, lv, d->mac,
                ir_at(d->ir, id)->name);
         lv = fmt(d, "(*$)", lv, (Str){0});
     }
@@ -3466,10 +3466,10 @@ static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(b, "void %S(char *buf, size_t n, struct Arena *perm, "
+        sb_fmt(b, "void %S(char *buf, size_t n, struct Arena *data, "
                   "struct Arena *scratch, struct %S *out)\n{\n",
                schemac_entry(ir, a, "decode", t->name), t->name);
-        sb_cstr(b, "    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);\n");
+        sb_cstr(b, "    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);\n");
         sb_fmt(b, "    %S(&d, out);\n    %S_dec_finish(&d);\n}\n\n",
                dec_fn(&d, id), d.fn);
     }
@@ -4687,7 +4687,7 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(&e.b, "void %S(char *buf, size_t n, struct Arena *perm, "
+        sb_fmt(&e.b, "void %S(char *buf, size_t n, struct Arena *data, "
                      "struct Arena *scratch, struct %S *out);\n",
                schemac_entry(ir, a, "decode", t->name), t->name);
     }

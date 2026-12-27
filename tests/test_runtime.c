@@ -34,20 +34,20 @@ void schemac_enc_fail_hook(const char *what, enum SchemacErr err)
 static char  heap[1 << 20], scratch_mem[1 << 20];
 static char  input[4096];
 
-static struct Schemac__Dec open(const char *text, struct Arena *perm,
+static struct Schemac__Dec open(const char *text, struct Arena *data,
                                 struct Arena *scratch)
 {
     size_t n = strlen(text);
     memcpy(input, text, n + 1);
-    *perm    = arena(heap, sizeof heap);
+    *data    = arena(heap, sizeof heap);
     *scratch = arena(scratch_mem, sizeof scratch_mem);
 
-    return schemac__dec(input, n, perm, scratch);
+    return schemac__dec(input, n, data, scratch);
 }
 
 #define WITH(text, d)                                                          \
-    struct Arena perm, scratch; \
-    struct Schemac__Dec d = open((text), &perm, &scratch)
+    struct Arena data, scratch; \
+    struct Schemac__Dec d = open((text), &data, &scratch)
 
 static void test_the_scan_runs_only_where_it_is_asked_to(void)
 {
@@ -126,8 +126,8 @@ static void test_the_scan_still_rejects_a_bad_tail(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        struct Arena perm, scratch;
-        struct Schemac__Dec   d = open("{\"a\":1} trailing", &perm, &scratch);
+        struct Arena data, scratch;
+        struct Schemac__Dec   d = open("{\"a\":1} trailing", &data, &scratch);
         schemac__skip(&d);
         schemac__dec_finish(&d);
         failures++;
@@ -659,9 +659,9 @@ static void test_accepts_just_under_the_depth_limit(void)
     deep[levels] = '1';
     for (int i = 0; i < levels; i++) deep[levels + 1 + i] = ']';
 
-    struct Arena perm    = arena(heap, sizeof heap);
+    struct Arena data    = arena(heap, sizeof heap);
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
-    struct Schemac__Dec d = schemac__dec(deep, strlen(deep), &perm, &scratch);
+    struct Schemac__Dec d = schemac__dec(deep, strlen(deep), &data, &scratch);
     schemac__skip(&d);
     schemac__dec_finish(&d);
     CHECK(true);
@@ -733,8 +733,8 @@ static void test_rejects(void)
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {
-            struct Arena perm, scratch;
-            struct Schemac__Dec   d = open(bad[i], &perm, &scratch);
+            struct Arena data, scratch;
+            struct Schemac__Dec   d = open(bad[i], &data, &scratch);
             schemac__skip(&d);
             schemac__dec_finish(&d);
             failures++;
@@ -750,10 +750,10 @@ static void test_rejects(void)
         static char deep[2 * SCHEMAC_MAX_DEPTH + 8];
         for (int i = 0; i < SCHEMAC_MAX_DEPTH + 2; i++) deep[i] = '[';
         for (int i = 0; i < SCHEMAC_MAX_DEPTH + 2; i++) deep[SCHEMAC_MAX_DEPTH + 2 + i] = ']';
-        struct Arena perm    = arena(heap, sizeof heap);
+        struct Arena data    = arena(heap, sizeof heap);
         struct Arena scratch =
             arena(scratch_mem, sizeof scratch_mem);
-        struct Schemac__Dec d = schemac__dec(deep, strlen(deep), &perm, &scratch);
+        struct Schemac__Dec d = schemac__dec(deep, strlen(deep), &data, &scratch);
         schemac__skip(&d);
         failures++;
         fprintf(stderr, "\n  accepted input past the depth limit");

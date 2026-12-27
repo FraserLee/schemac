@@ -31,20 +31,20 @@ void schemac_members_enc_fail_hook(const char *what, enum MembersErr err)
     abort();
 }
 
-static char         perm_mem[1 << 16], scratch_mem[1 << 16];
+static char         data_mem[1 << 16], scratch_mem[1 << 16];
 static char         buf[1024], out[1024];
-static struct Arena perm, scratch;
+static struct Arena data, scratch;
 
 static size_t load(const char *text)
 {
-    perm    = arena(perm_mem, sizeof perm_mem);
+    data    = arena(data_mem, sizeof data_mem);
     scratch = arena(scratch_mem, sizeof scratch_mem);
     memcpy(buf, text, strlen(text) + 1);
     return strlen(text);
 }
 
 #define DECODE(name, text, v)                                                  \
-    members_decode_##name(buf, load(text), &perm, &scratch, (v))
+    members_decode_##name(buf, load(text), &data, &scratch, (v))
 #define ENCODES(name, v, text)                                                 \
     CHECK((out[members_encode_##name((v), out, sizeof out)] = 0,               \
            strcmp(out, (text)) == 0))
@@ -143,7 +143,7 @@ static void test_indirect(void)
     DECODE(pointers, text, &v);
     CHECK(v.need->y == 2 && v.may->y == 4 && v.held.y == 6);
     CHECK(v.null->y == 8 && v.any.vec2->x == 9);
-    CHECK((char *)v.need >= perm_mem && (char *)v.need < perm.beg);
+    CHECK((char *)v.need >= data_mem && (char *)v.need < data.beg);
     ENCODES(pointers, &v, text);
 
     text = "{\"need\":{\"x\":1,\"y\":2},\"null\":null}";
@@ -220,7 +220,7 @@ static void test_discard(void)
         "\"any\":[1,{\"b\":2}],\"itself\":{\"a_number\":3,\"itself\":{}},\"z\":2}";
     v = (struct MembersDiscards){};
     DECODE(discards, text, &v);
-    CHECK(v.a == 1 && v.z == 2 && perm.beg == perm_mem);
+    CHECK(v.a == 1 && v.z == 2 && data.beg == data_mem);
     ENCODES(discards, &v, "{\"a\":1,\"z\":2}");
     DECODE(discards, "{\"a_null\":4}", &v);
     ENCODES(discards, &v, "{}");

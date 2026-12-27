@@ -23,12 +23,12 @@ struct Str { int x; };
 int main(void)
 {
     char msg[] = "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"}}";
-    static char perm_mem[1 << 18], scratch_mem[1 << 18];
+    static char data_mem[1 << 18], scratch_mem[1 << 18];
 
-    struct Arena   perm    = arena(perm_mem, sizeof perm_mem);
+    struct Arena   data    = arena(data_mem, sizeof data_mem);
     struct Arena   scratch = arena(scratch_mem, sizeof scratch_mem);
     struct McpTool tool    = {0};
-    mcp_decode_tool(msg, sizeof msg - 1, &perm, &scratch, &tool);
+    mcp_decode_tool(msg, sizeof msg - 1, &data, &scratch, &tool);
 
     Count c = {hex4(1)};
     Arena a = {0};

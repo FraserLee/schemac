@@ -35,11 +35,11 @@ void schemac_mcp_enc_fail_hook(const char *what, enum McpErr err)
     abort();
 }
 
-static char perm_mem[1 << 22], scratch_mem[1 << 22];
+static char data_mem[1 << 22], scratch_mem[1 << 22];
 static char buf[1 << 16];
 
 #define LOAD(text)                                                             \
-    struct Arena perm = arena(perm_mem, sizeof perm_mem);                      \
+    struct Arena data = arena(data_mem, sizeof data_mem);                      \
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);             \
     size_t   len     = strlen(text);                                           \
     memcpy(buf, (text), len + 1)
@@ -59,7 +59,7 @@ static void test_initialize_request(void)
     LOAD(msg);
 
     struct McpJSONRPCMessage m;
-    mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
+    mcp_decode_jsonrpc_message(buf, len, &data, &scratch, &m);
 
     // The id member distinguishes requests from notifications.
     CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_REQUEST);
@@ -75,7 +75,7 @@ static void test_notification_has_no_id(void)
     LOAD(msg);
 
     struct McpJSONRPCMessage m;
-    mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
+    mcp_decode_jsonrpc_message(buf, len, &data, &scratch, &m);
     CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION);
     CHECK(strcmp(m.jsonrpc_notification.method, "notifications/initialized") == 0);
 }
@@ -88,7 +88,7 @@ static void test_error_response(void)
     LOAD(msg);
 
     struct McpJSONRPCMessage m;
-    mcp_decode_jsonrpc_message(buf, len, &perm, &scratch, &m);
+    mcp_decode_jsonrpc_message(buf, len, &data, &scratch, &m);
     CHECK(m.kind == MCP_JSONRPC_MESSAGE_JSONRPC_ERROR_RESPONSE);
     CHECK(m.jsonrpc_error_response.error.code == -32601);
     CHECK(strcmp(m.jsonrpc_error_response.error.message, "Method not found") == 0);
@@ -103,7 +103,7 @@ static void test_tool_with_optionals(void)
     LOAD(msg);
 
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
 
     CHECK(strcmp(tool.name, "get_weather") == 0);
     CHECK(tool.title);
@@ -120,7 +120,7 @@ static void test_content_block_tag_last(void)
     LOAD(msg);
 
     struct McpContentBlock c;
-    mcp_decode_content_block(buf, len, &perm, &scratch, &c);
+    mcp_decode_content_block(buf, len, &data, &scratch, &c);
     CHECK(c.kind == MCP_CONTENT_BLOCK_TEXT_CONTENT);
     CHECK(strcmp(c.text_content.text, "hello") == 0);
 }
@@ -134,7 +134,7 @@ static void test_call_tool_result_with_content(void)
     LOAD(msg);
 
     struct McpCallToolResult r = {0};
-    mcp_decode_call_tool_result(buf, len, &perm, &scratch, &r);
+    mcp_decode_call_tool_result(buf, len, &data, &scratch, &r);
 
     CHECK(r.content.n == 2);
     CHECK(r.content.v[0].kind == MCP_CONTENT_BLOCK_TEXT_CONTENT);
@@ -149,7 +149,7 @@ static void test_escapes_and_unicode(void)
     LOAD(msg);
 
     struct McpContentBlock c;
-    mcp_decode_content_block(buf, len, &perm, &scratch, &c);
+    mcp_decode_content_block(buf, len, &data, &scratch, &c);
     CHECK(strcmp(c.text_content.text,
                 "tab\there \xe2\x82\xac \xf0\x9f\x98\x80 \"q\"") == 0);
     CHECK(c.text_content.text >= buf && c.text_content.text < buf + len);
@@ -164,7 +164,7 @@ static void test_meta_passes_through_verbatim(void)
     LOAD(msg);
 
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
     CHECK(tool._meta.p);
     CHECK(raweq(tool._meta, "{\"trace\":\"a\\nb\",\"depth\":3}"));
     CHECK(memchr(tool._meta.p, '\n', tool._meta.n) == NULL);
@@ -177,7 +177,7 @@ static void test_base64_blob(void)
     LOAD(msg);
 
     struct McpContentBlock c;
-    mcp_decode_content_block(buf, len, &perm, &scratch, &c);
+    mcp_decode_content_block(buf, len, &data, &scratch, &c);
     CHECK(c.kind == MCP_CONTENT_BLOCK_IMAGE_CONTENT);
     CHECK(c.image_content.data.n == 5);
     CHECK(memcmp(c.image_content.data.p, "hello", 5) == 0);
@@ -191,7 +191,7 @@ static void test_unknown_keys_are_skipped(void)
     LOAD(msg);
 
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
     CHECK(strcmp(tool.name, "t") == 0);
 }
 
@@ -206,7 +206,7 @@ static void test_unknown_keys_like_declared_ones(void)
     LOAD(msg);
 
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
     CHECK(strcmp(tool.name, "t") == 0);
     CHECK(!tool.title);
     CHECK(!tool.icons.v);
@@ -221,13 +221,13 @@ static void test_near_miss_key_is_unknown(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        struct Arena perm = arena(perm_mem, sizeof perm_mem);
+        struct Arena data = arena(data_mem, sizeof data_mem);
         struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
         const char *msg = "{\"nQme\":\"x\",\"inputSchema\":{\"type\":\"object\"}}";
         size_t   n = strlen(msg);
         memcpy(buf, msg, n + 1);
         struct McpTool tool = {0};
-        mcp_decode_tool(buf, n, &perm, &scratch, &tool);
+        mcp_decode_tool(buf, n, &data, &scratch, &tool);
         failures++;
         fprintf(stderr, "\n  took a near-miss key for `name`");
     } else {
@@ -241,13 +241,13 @@ static void test_missing_required_member(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        struct Arena perm = arena(perm_mem, sizeof perm_mem);
+        struct Arena data = arena(data_mem, sizeof data_mem);
         struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
         const char *msg = "{\"title\":\"no name or schema here\"}";
         size_t   n = strlen(msg);
         memcpy(buf, msg, n + 1);
         struct McpTool tool = {0};
-        mcp_decode_tool(buf, n, &perm, &scratch, &tool);
+        mcp_decode_tool(buf, n, &data, &scratch, &tool);
         failures++;
         fprintf(stderr, "\n  accepted a message missing required members");
     } else {
@@ -273,10 +273,10 @@ static void test_truncated_input_stays_in_bounds(void)
             size_t   n     = strlen(cut[i]);
             char    *exact = (char *)malloc(n);
             memcpy(exact, cut[i], n);
-            struct Arena   perm    = arena(perm_mem, sizeof perm_mem);
+            struct Arena   data    = arena(data_mem, sizeof data_mem);
             struct Arena   scratch = arena(scratch_mem, sizeof scratch_mem);
             struct McpTool tool    = {0};
-            mcp_decode_tool(exact, n, &perm, &scratch, &tool);
+            mcp_decode_tool(exact, n, &data, &scratch, &tool);
             free(exact);
             failures++;
             fprintf(stderr, "\n  accepted truncated input: %s", cut[i]);
@@ -294,7 +294,7 @@ static void test_duplicate_declared_member(void)
         LOAD("{\"name\":\"first\",\"name\":\"second\","
              "\"inputSchema\":{\"type\":\"object\"}}");
         struct McpTool tool = {0};
-        mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+        mcp_decode_tool(buf, len, &data, &scratch, &tool);
         failures++;
         fprintf(stderr, "\n  took %s from a member written twice", tool.name);
     } else {
@@ -309,7 +309,7 @@ static void test_duplicate_declared_member(void)
     LOAD("{\"name\":\"first\",\"name\":\"second\","
          "\"inputSchema\":{\"type\":\"object\"}}");
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
     CHECK(strcmp(tool.name, "second") == 0);
 }
 #endif
@@ -320,7 +320,7 @@ static void test_escaped_key(void)
     LOAD("{\"\\u006eame\":\"t\",\"inputSchema\":{\"type\":\"object\"}}");
 
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
     CHECK(strcmp(tool.name, "t") == 0);
 }
 
@@ -336,12 +336,12 @@ static void test_rejects_malformed(void)
         checks++;
         trapped = 1;
         if (setjmp(trap) == 0) {
-            struct Arena perm    = arena(perm_mem, sizeof perm_mem);
+            struct Arena data    = arena(data_mem, sizeof data_mem);
             struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
             size_t   n       = strlen(bad[i]);
             memcpy(buf, bad[i], n + 1);
             struct McpTool tool = {0};
-            mcp_decode_tool(buf, n, &perm, &scratch, &tool);
+            mcp_decode_tool(buf, n, &data, &scratch, &tool);
             failures++;
             fprintf(stderr, "\n  accepted malformed message: %s", bad[i]);
         }
@@ -359,7 +359,7 @@ static void test_open_object_keeps_its_bytes(void)
     LOAD(msg);
 
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
 
     CHECK(raweq(tool.inputSchema.raw,
                 "{\"type\":\"object\",\"$schema\":\"a\\nb\","
@@ -376,7 +376,7 @@ static void test_duplicate_undeclared_member_is_kept(void)
          "\"vendorThing\":1,\"vendorThing\":2}}");
 
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
     CHECK(raweq(tool.inputSchema.raw,
                 "{\"type\":\"object\",\"vendorThing\":1,\"vendorThing\":2}"));
 }
@@ -395,16 +395,16 @@ static const char tools_list[] = {
 static size_t decode_tools_list(void)
 {
     size_t len = sizeof tools_list - 1;
-    struct Arena perm    = arena(perm_mem, sizeof perm_mem);
+    struct Arena data    = arena(data_mem, sizeof data_mem);
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
     memcpy(buf, tools_list, len + 1);
 
     struct McpListToolsResultResponse r;
-    mcp_decode_list_tools_result_response(buf, len, &perm, &scratch, &r);
+    mcp_decode_list_tools_result_response(buf, len, &data, &scratch, &r);
     CHECK(r.result.tools.n == PEAK_TOOLS);
     CHECK(strcmp(r.result.tools.v[PEAK_TOOLS - 1].name, "tool_052_workspace") == 0);
 
-    return (size_t)(perm.beg - perm_mem) + (size_t)(scratch.beg - scratch_mem);
+    return (size_t)(data.beg - data_mem) + (size_t)(scratch.beg - scratch_mem);
 }
 
 static void test_peak_memory(void)
@@ -433,14 +433,14 @@ static void test_roundtrip_tool(void)
     LOAD(msg);
 
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
 
     size_t need = mcp_encode_tool(&tool, out, sizeof out);
     CHECK(need > 0 && need < sizeof out);
     out[need] = 0;
 
     // Compare decoded values; encoding normalizes member order and whitespace.
-    struct Arena p2 = arena(perm_mem, sizeof perm_mem);
+    struct Arena p2 = arena(data_mem, sizeof data_mem);
     struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
     struct McpTool back = {0};
@@ -463,7 +463,7 @@ static void test_open_object_survives_a_round_trip(void)
     LOAD(msg);
 
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
 
     size_t need = mcp_encode_tool(&tool, out, sizeof out);
     out[need] = 0;
@@ -479,7 +479,7 @@ static void test_open_object_survives_a_round_trip(void)
         object_types++;
     CHECK(object_types == 1);
 
-    struct Arena p2 = arena(perm_mem, sizeof perm_mem);
+    struct Arena p2 = arena(data_mem, sizeof data_mem);
     struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
     struct McpTool back = {0};
@@ -497,12 +497,12 @@ static void test_roundtrip_union_and_array(void)
     LOAD(msg);
 
     struct McpCallToolResult r = {0};
-    mcp_decode_call_tool_result(buf, len, &perm, &scratch, &r);
+    mcp_decode_call_tool_result(buf, len, &data, &scratch, &r);
 
     size_t need = mcp_encode_call_tool_result(&r, out, sizeof out);
     out[need] = 0;
 
-    struct Arena p2 = arena(perm_mem, sizeof perm_mem);
+    struct Arena p2 = arena(data_mem, sizeof data_mem);
     struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
     struct McpCallToolResult back = {0};
@@ -522,7 +522,7 @@ static void test_encoder_reports_length_without_writing(void)
     LOAD(msg);
 
     struct McpTool tool = {0};
-    mcp_decode_tool(buf, len, &perm, &scratch, &tool);
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
 
     size_t need = mcp_encode_tool(&tool, NULL, 0);
     CHECK(need > 0);
@@ -546,7 +546,7 @@ static void test_pinned_members(void)
     CHECK(strcmp(out, want) == 0);
 
     LOAD(want);
-    mcp_decode_tool_list_changed_notification(buf, len, &perm, &scratch, &note);
+    mcp_decode_tool_list_changed_notification(buf, len, &data, &scratch, &note);
     CHECK(!note.has.params);
 
 #if SCHEMAC_VALIDATE
@@ -561,7 +561,7 @@ static void test_pinned_members(void)
         trapped = 1;
         if (setjmp(trap) == 0) {
             LOAD(bad[i]);
-            mcp_decode_tool_list_changed_notification(buf, len, &perm, &scratch,
+            mcp_decode_tool_list_changed_notification(buf, len, &data, &scratch,
                                                       &note);
             failures++;
             fprintf(stderr, "\n  accepted %s", bad[i]);
