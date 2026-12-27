@@ -483,7 +483,11 @@ static void emit_doc(E *e, Str doc, const char *indent)
 static const char *num_ctype(NumRepr r)
 {
     switch (r) {
+    case NUM_I8:  return "int8_t";
+    case NUM_I16: return "int16_t";
     case NUM_I32: return "int32_t";
+    case NUM_U8:  return "uint8_t";
+    case NUM_U16: return "uint16_t";
     case NUM_U32: return "uint32_t";
     case NUM_U64: return "uint64_t";
     case NUM_F64: return "double";

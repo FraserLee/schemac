@@ -17,6 +17,7 @@ GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_choose build/extras build/meta build/two_headers \
            build/with_runtime build/keys build/keys_trusted \
            build/inline build/inline_trusted \
+           build/members build/members_trusted \
            build/rx_match build/rx_cxx17 build/rx_cxx20 build/rx_sim build/rx_diff
 
 .PHONY: all check clean bootstrap
@@ -227,6 +228,15 @@ build/inline: tests/inline.c build/in.h
 
 build/inline_trusted: tests/inline.c build/in.h
 	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/inline.c
+
+build/members.h: build/schemac tests/members.json
+	./build/schemac -p Members -o build tests/members.json
+
+build/members: tests/members.c build/members.h
+	$(TESTCC) -Ibuild -o $@ tests/members.c
+
+build/members_trusted: tests/members.c build/members.h
+	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/members.c
 
 build/meta: tests/meta.c src/js.h
 	$(TESTCC) -Isrc -o $@ tests/meta.c

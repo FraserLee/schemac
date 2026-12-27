@@ -357,12 +357,46 @@ SCHEMAC__API uint64_t schemac__u64(struct Schemac__Dec *d) {
 }
 //#end
 
+//#opt schemac__i8
+SCHEMAC__API int8_t schemac__i8(struct Schemac__Dec *d) {
+    int64_t v = schemac__i64(d);
+    if (SCHEMAC_VALIDATE && (v < INT8_MIN || v > INT8_MAX))
+        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
+    return (int8_t)v;
+}
+//#end
+
+//#opt schemac__i16
+SCHEMAC__API int16_t schemac__i16(struct Schemac__Dec *d) {
+    int64_t v = schemac__i64(d);
+    if (SCHEMAC_VALIDATE && (v < INT16_MIN || v > INT16_MAX))
+        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
+    return (int16_t)v;
+}
+//#end
+
 //#opt schemac__i32
 SCHEMAC__API int32_t schemac__i32(struct Schemac__Dec *d) {
     int64_t v = schemac__i64(d);
     if (SCHEMAC_VALIDATE && (v < INT32_MIN || v > INT32_MAX))
         SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
     return (int32_t)v;
+}
+//#end
+
+//#opt schemac__u8
+SCHEMAC__API uint8_t schemac__u8(struct Schemac__Dec *d) {
+    uint64_t v = schemac__u64(d);
+    if (SCHEMAC_VALIDATE && v > UINT8_MAX) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
+    return (uint8_t)v;
+}
+//#end
+
+//#opt schemac__u16
+SCHEMAC__API uint16_t schemac__u16(struct Schemac__Dec *d) {
+    uint64_t v = schemac__u64(d);
+    if (SCHEMAC_VALIDATE && v > UINT16_MAX) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
+    return (uint16_t)v;
 }
 //#end
 

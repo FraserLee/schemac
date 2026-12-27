@@ -147,26 +147,21 @@ static void emit_value(V *v, TypeId id, Str from)
 static void emit_int(V *v, TypeId id)
 {
     Type *t   = ir_at(v->ir, id);
-    bool  sign = t->num.repr == NUM_I64 || t->num.repr == NUM_I32;
+    bool  sign = !num_is_unsigned(t->num.repr);
 
     sb_cstr(v->b, "    uint64_t mag;\n    bool     neg;\n");
     sb_fmt(v->b, "    const char *q = %S_val_int(p, end, %s, &mag, &neg);\n",
            v->fn, sign ? "true" : "false");
     sb_cstr(v->b, "    if (!q) return NULL;\n");
 
-    switch (t->num.repr) {
-    case NUM_I64:
-        sb_cstr(v->b, "    if (mag > (uint64_t)INT64_MAX + neg) return NULL;\n");
-        break;
-    case NUM_I32:
-        sb_cstr(v->b, "    if (mag > (uint64_t)INT32_MAX + neg) return NULL;\n");
-        break;
-    case NUM_U32:
-        sb_cstr(v->b, "    if (mag > UINT32_MAX) return NULL;\n");
-        break;
-    default:
-        break;
-    }
+    static const char *const top[] = {
+        [NUM_I64] = "(uint64_t)INT64_MAX + neg", [NUM_I32] = "(uint64_t)INT32_MAX + neg",
+        [NUM_I16] = "(uint64_t)INT16_MAX + neg", [NUM_I8]  = "(uint64_t)INT8_MAX + neg",
+        [NUM_U32] = "UINT32_MAX",                [NUM_U16] = "UINT16_MAX",
+        [NUM_U8]  = "UINT8_MAX",                 [NUM_U64] = nullptr,
+    };
+    if (top[t->num.repr])
+        sb_fmt(v->b, "    if (mag > %s) return NULL;\n", top[t->num.repr]);
 
     if (needs_value(t))
         emit_value(v, id, sign ? S("(neg ? (int64_t)(~mag + 1) : (int64_t)mag)")

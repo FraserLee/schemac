@@ -31,7 +31,16 @@ typedef enum : uint8_t {
     NUM_U64,
     NUM_F64, // the default for `number`
     NUM_F32,
+    NUM_I8,
+    NUM_I16,
+    NUM_U8,
+    NUM_U16,
 } NumRepr;
+
+static inline bool num_is_unsigned(NumRepr r)
+{
+    return r == NUM_U8 || r == NUM_U16 || r == NUM_U32 || r == NUM_U64;
+}
 
 // Definition name and source offset for diagnostics.
 typedef struct {

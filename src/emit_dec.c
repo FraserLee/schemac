@@ -3,6 +3,7 @@
 #include "rx.h"
 
 #include <assert.h>
+#include <math.h>
 #include <string.h>
 
 typedef struct {
@@ -90,6 +91,20 @@ static void check(D *d, const char *ind, Str bad, Str at, const char *err)
 
 // --- scalars -----------------------------------------------------------------
 
+// Each reader checks its type's range, so only tighter bounds need code.
+static const struct { const char *name; double min, max; } num_reader[] = {
+    [NUM_I8]  = {"i8",  INT8_MIN,  INT8_MAX},
+    [NUM_I16] = {"i16", INT16_MIN, INT16_MAX},
+    [NUM_I32] = {"i32", INT32_MIN, INT32_MAX},
+    [NUM_I64] = {"i64", -INFINITY, INFINITY},
+    [NUM_U8]  = {"u8",  0,         UINT8_MAX},
+    [NUM_U16] = {"u16", 0,         UINT16_MAX},
+    [NUM_U32] = {"u32", 0,         UINT32_MAX},
+    [NUM_U64] = {"u64", 0,         INFINITY},
+    [NUM_F32] = {"i64", -INFINITY, INFINITY},
+    [NUM_F64] = {"i64", -INFINITY, INFINITY},
+};
+
 // Keep the string s, whose text lies in the input, NUL-terminated.
 static void store_text(D *d, const Type *t, Str lv, Str s, const char *ind)
 {
@@ -116,21 +131,13 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         return;
     case T_INT:
     case T_NUM: {
-        bool        is_u   = t->num.repr == NUM_U32 || t->num.repr == NUM_U64;
-        bool        is32   = t->num.repr == NUM_I32;
-        bool        narrow = is32 || t->num.repr == NUM_U32;
-        const char *reader = t->kind == T_NUM ? "f64" : is_u ? "u64" : "i64";
-        // The readers return the member's type, except for float.
+        auto r = &num_reader[t->num.repr];
         sb_fmt(d->b, "%s%S = %s%S_%s(d);\n", ind, lv,
                t->num.repr == NUM_F32 ? "(float)" : "", d->fn,
-               narrow ? is32 ? "i32" : "u32" : reader);
+               t->kind == T_NUM ? "f64" : r->name);
 
-        // A 32-bit reader holds its value to the type's range, so only tighter
-        // bounds are left to check.
-        double top = is32 ? INT32_MAX : UINT32_MAX;
-        bool lo = t->num.has_min && !(is_u && t->num.min <= 0) &&
-                  !(is32 && t->num.min <= INT32_MIN);
-        bool hi = t->num.has_max && !(narrow && t->num.max >= top);
+        bool lo = t->num.has_min && t->num.min > r->min;
+        bool hi = t->num.has_max && t->num.max < r->max;
         Sb   c  = sb_new(d->a);
         if (lo && hi && t->num.min == t->num.max) {
             sb_fmt(&c, "%S != %f", lv, t->num.min);
@@ -138,9 +145,9 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             if (lo) sb_fmt(&c, "%S < %f", lv, t->num.min);
             if (hi) sb_fmt(&c, "%s%S > %f", lo ? " || " : "", lv, t->num.max);
         }
-        if (t->num.has_emin && !(is32 && t->num.emin < INT32_MIN))
+        if (t->num.has_emin && t->num.emin >= r->min)
             sb_fmt(&c, "%s%S <= %f", c.len ? " || " : "", lv, t->num.emin);
-        if (t->num.has_emax && !(narrow && t->num.emax > top))
+        if (t->num.has_emax && t->num.emax <= r->max)
             sb_fmt(&c, "%s%S >= %f", c.len ? " || " : "", lv, t->num.emax);
         if (t->num.has_mult)
             sb_fmt(&c, "%s!%S_multiple_of((double)%S, %f)", c.len ? " || " : "",
@@ -1230,7 +1237,7 @@ static void decode_pinned(D *d, TypeId id, const char *ind)
     switch (t->kind) {
     case T_INT:
     case T_NUM: {
-        bool is_u = t->num.repr == NUM_U32 || t->num.repr == NUM_U64;
+        bool is_u = num_is_unsigned(t->num.repr);
         sb_fmt(d->b, "if (%S_%s(d) != %f) {\n%s%S_FAIL(d->p, %S_ERR_RANGE);\n",
                d->fn, t->kind == T_NUM ? "f64" : is_u ? "u64" : "i64",
                t->num.n_allowed ? t->num.allowed[0] : t->num.min, in, d->mac,

@@ -1,0 +1,16 @@
+{
+    "$defs": {
+        "Widths": {
+            "type": "object",
+            "properties": {
+                "i8":  {"type": "integer", "format": "int8"},
+                "i16": {"type": "integer", "format": "int16"},
+                "u8":  {"type": "integer", "format": "uint8"},
+                "u16": {"type": "integer", "format": "uint16"},
+                "volume": {"type": "integer", "format": "uint8", "maximum": 100},
+                "ratio": {"type": "number", "format": "uint8"},
+                "bytes": {"type": "array", "items": {"type": "integer", "format": "uint8"}}
+            }
+        }
+    }
+}

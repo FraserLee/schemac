@@ -70,8 +70,20 @@ SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d);
 //#opt schemac__u64
 SCHEMAC__API uint64_t schemac__u64(struct Schemac__Dec *d);
 //#end
+//#opt schemac__i8
+SCHEMAC__API int8_t schemac__i8(struct Schemac__Dec *d);
+//#end
+//#opt schemac__i16
+SCHEMAC__API int16_t schemac__i16(struct Schemac__Dec *d);
+//#end
 //#opt schemac__i32
 SCHEMAC__API int32_t schemac__i32(struct Schemac__Dec *d);
+//#end
+//#opt schemac__u8
+SCHEMAC__API uint8_t schemac__u8(struct Schemac__Dec *d);
+//#end
+//#opt schemac__u16
+SCHEMAC__API uint16_t schemac__u16(struct Schemac__Dec *d);
 //#end
 //#opt schemac__u32
 SCHEMAC__API uint32_t schemac__u32(struct Schemac__Dec *d);

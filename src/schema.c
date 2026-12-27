@@ -486,7 +486,12 @@ static NumRepr num_repr_of(const struct JsObject *o, bool is_integer)
     if (str_eq(f, S("double")))    return NUM_F64;
     // Represent epoch timestamps as integers.
     if (str_eq(f, S("unix-time"))) return NUM_I64;
-    return is_integer ? NUM_I64 : NUM_F64;
+    if (!is_integer) return NUM_F64;
+    if (str_eq(f, S("int8")))      return NUM_I8;
+    if (str_eq(f, S("int16")))     return NUM_I16;
+    if (str_eq(f, S("uint8")))     return NUM_U8;
+    if (str_eq(f, S("uint16")))    return NUM_U16;
+    return NUM_I64;
 }
 
 static void lower_num_bounds(Type *t, const struct JsObject *o)
