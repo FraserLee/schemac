@@ -258,25 +258,23 @@ static void test_explicit_discriminator_wins(Arena *a)
     CHECK(disc_is(variant(u, "second"), S("second")));
 }
 
-static void test_key_dispatch(Arena *a)
+static int32_t split(const char *const *keys, int32_t n)
 {
-    Ir ir = lower_text(a,
-        "{\"$defs\":{"
-        "  \"Lens\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"},"
-        "           \"bb\":{\"type\":\"string\"},\"ccc\":{\"type\":\"string\"}}},"
-        "  \"Byte0\":{\"type\":\"object\",\"properties\":{\"aa\":{\"type\":\"string\"},"
-        "            \"bb\":{\"type\":\"string\"}}},"
-        "  \"Byte2\":{\"type\":\"object\",\"properties\":{\"aax\":{\"type\":\"string\"},"
-        "            \"aay\":{\"type\":\"string\"}}},"
-        "  \"Hard\":{\"type\":\"object\",\"properties\":{\"abc\":{\"type\":\"string\"},"
-        "           \"bbc\":{\"type\":\"string\"},\"abd\":{\"type\":\"string\"}}},"
-        "  \"One\":{\"type\":\"object\",\"properties\":{\"only\":{\"type\":\"string\"}}}"
-        "}}");
-    CHECK(by_name(&ir, "TLens")->st.key_byte  == -1); // length alone
-    CHECK(by_name(&ir, "TByte0")->st.key_byte ==  0);
-    CHECK(by_name(&ir, "TByte2")->st.key_byte ==  2);
-    CHECK(by_name(&ir, "THard")->st.key_byte  == -2); // no single byte works
-    CHECK(by_name(&ir, "TOne")->st.key_byte   == -1);
+    Str s[8];
+    for (int32_t i = 0; i < n; i++) s[i] = str_from(keys[i]);
+    return ir_split_byte(s, n);
+}
+
+static void test_key_split(void)
+{
+    CHECK(split((const char *[]){"aa", "bb"}, 2) == 0);
+    CHECK(split((const char *[]){"aax", "aay"}, 2) == 2);
+    // No byte settles all three: the first that splits off one, then the next.
+    CHECK(split((const char *[]){"abc", "bbc", "abd"}, 3) == 0);
+    CHECK(split((const char *[]){"abc", "abd"}, 2) == 2);
+    // The most groups wins, then the smallest largest group.
+    CHECK(split((const char *[]){"ab", "ac", "bd"}, 3) == 1);
+    CHECK(split((const char *[]){"ac1", "ac2", "ad1", "bd1"}, 4) == 1);
 }
 
 int main(void)
@@ -294,7 +292,7 @@ int main(void)
     test_ambiguous(&a);
     test_all_alike_is_undecidable(&a);
     test_explicit_discriminator_wins(&a);
-    test_key_dispatch(&a);
+    test_key_split();
 
     return check_report();
 }

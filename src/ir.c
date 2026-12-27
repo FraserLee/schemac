@@ -591,9 +591,6 @@ void ir_dump(Ir *ir, Sb *b)
                 dump_ref(ir, b, t->st.extra);
                 sb_ch(b, '\n');
             }
-            if (t->st.key_byte == -2)     sb_cstr(b, "      <keys: compare>\n");
-            else if (t->st.key_byte >= 0)  sb_fmt(b, "      <keys: len + byte %d>\n",
-                                                  (int)t->st.key_byte);
             if (t->st.keep_raw) sb_cstr(b, "      <keeps raw>\n");
             if (t->st.closed)   sb_cstr(b, "      <closed>\n");
             break;

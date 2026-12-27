@@ -2,6 +2,7 @@
 // selection, never for input rejection.
 #include "ir.h"
 
+#include <assert.h>
 #include <string.h>
 
 // --- minimum differentiation -------------------------------------------------
@@ -33,12 +34,27 @@ int8_t ir_min_byte(const Str *values, int32_t n)
 
 // --- key dispatch ------------------------------------------------------------
 
-// Dispatch keys by length and, where sufficient, one byte.
-static void plan_keys(Ir *ir, Type *t)
+// The offset whose byte sorts same-length keys into the most groups, the
+// largest group smallest on a tie. Splitting each group again until one key is
+// left hashes the declared keys perfectly.
+int32_t ir_split_byte(const Str *keys, int32_t n)
 {
-    Str *names = New(ir->a, Str, t->st.n);
-    for (int32_t i = 0; i < t->st.n; i++) names[i] = t->st.fields[i].json;
-    t->st.key_byte = ir_min_byte(names, t->st.n);
+    int32_t best = -1, best_groups = 1, best_big = n;
+    for (ptrdiff_t at = 0; at < keys[0].n; at++) {
+        int32_t count[256] = {0}, groups = 0, big = 0;
+        for (int32_t i = 0; i < n; i++) {
+            int32_t c = ++count[(uint8_t)keys[i].p[at]];
+            groups += c == 1;
+            if (c > big) big = c;
+        }
+        if (groups > best_groups || (groups == best_groups && big < best_big)) {
+            best        = (int32_t)at;
+            best_groups = groups;
+            best_big    = big;
+        }
+    }
+    assert(best >= 0); // distinct keys differ somewhere
+    return best;
 }
 
 // --- union dispatch ----------------------------------------------------------
@@ -322,7 +338,6 @@ void ir_plan_dispatch(Ir *ir)
 {
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->kind == T_STRUCT)     plan_keys(ir, t);
-        else if (t->kind == T_UNION) plan_union(ir, t);
+        if (t->kind == T_UNION) plan_union(ir, t);
     }
 }

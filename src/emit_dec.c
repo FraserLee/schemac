@@ -307,7 +307,71 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 
 // --- objects -----------------------------------------------------------------
 
-// Dispatches on key length, then on the one byte that settles the ties.
+// Decode field j, once the key's hash has narrowed it to that one. Validation
+// confirms the whole key and rejects duplicates using the presence mask.
+static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
+                    const char *in, bool fresh)
+{
+    Field *f = &t->st.fields[j];
+    sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
+                 "%sif (memcmp(k.p, \"%Q\", %d) != 0) goto %S;\n"
+                 "%s%S_ONCE(seen, %d, %d, k.p);\n#endif\n",
+           in, f->json, (int)f->json.n, unknown, in, d->mac, j / 64, j % 64);
+
+    Str target = fmt(d, "$@", m, f->cname);
+    if (f->nullable) {
+        // Track null on required members to distinguish it from zero or empty
+        // values.
+        sb_fmt(d->b, "%sif (%S_is_null(d)) {\n", in, d->fn);
+        sb_fmt(d->b, "%s    %Sis_null.%S = true;\n", in, m, f->cname);
+        sb_fmt(d->b, "%s} else {\n", in);
+        decode_into(d, f->type, target,
+                    fmt(d, "$    ", str_from(in), (Str){0}).p, true);
+        sb_fmt(d->b, "%s}\n", in);
+    } else {
+        decode_into(d, f->type, target, in, fresh);
+    }
+
+    if (!f->required && !schemac_absent_at(d->ir, f->type))
+        sb_fmt(d->b, "%s%Shas.%S = true;\n", in, m, f->cname);
+    sb_fmt(d->b, "%sbreak;\n", in);
+}
+
+// Narrow fields of one key length to one, a byte at a time. The last group is
+// reached untested, by every key that fails the tests before it.
+static void key_split(D *d, Type *t, Str m, Str unknown, const int32_t *ix,
+                      int32_t n, const char *in, bool fresh)
+{
+    if (n == 1) {
+        key_arm(d, t, m, unknown, ix[0], in, fresh);
+        return;
+    }
+    Str *keys = New(d->a, Str, n);
+    for (int32_t i = 0; i < n; i++) keys[i] = t->st.fields[ix[i]].json;
+    int32_t     at   = ir_split_byte(keys, n);
+    const char *deep = fmt(d, "$    ", str_from(in), (Str){0}).p;
+    bool       *done = New(d->a, bool, n);
+    for (int32_t i = 0, left = n; i < n; i++) {
+        if (done[i]) continue;
+        int32_t *group = New(d->a, int32_t, n), n_group = 0;
+        for (int32_t j = i; j < n; j++)
+            if (keys[j].p[at] == keys[i].p[at]) {
+                done[j]          = true;
+                group[n_group++] = ix[j];
+            }
+        left -= n_group;
+        if (!left) {
+            key_split(d, t, m, unknown, group, n_group, in, fresh);
+            break;
+        }
+        sb_fmt(d->b, "%sif (k.p[%d] == '%Q') {\n", in, (int)at,
+               (Str){&keys[i].p[at], 1});
+        key_split(d, t, m, unknown, group, n_group, deep, true);
+        sb_fmt(d->b, "%s}\n", in);
+    }
+}
+
+// Dispatches on key length, then on the bytes that settle the ties.
 static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
     Type   *t     = ir_at(d->ir, id);
@@ -365,72 +429,32 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
 
-    // Group the fields by key length so the switch has one arm per length. When
-    // lengths alone settle the key, the label is reached only to reject a key that
-    // validation finds misspelt.
-    bool        arm  = t->st.key_byte == -1;
+    // One switch arm per key length, where key_split narrows the fields of
+    // that length to one.
     const char *body = fmt(d, t->st.n ? "$        " : "$    ", str_from(ind),
                            (Str){0}).p;
     if (t->st.n) sb_fmt(d->b, "%s    switch (k.n) {\n", ind);
-    bool *emitted = New(d->a, bool, t->st.n ? t->st.n : 1);
+    bool    *emitted = New(d->a, bool, t->st.n ? t->st.n : 1);
+    int32_t *same    = New(d->a, int32_t, t->st.n ? t->st.n : 1);
     for (int32_t i = 0; i < t->st.n; i++) {
         if (emitted[i]) continue;
-        ptrdiff_t len = t->st.fields[i].json.n;
-        sb_fmt(d->b, "%s    case %d:\n", ind, (int)len);
-
-        for (int32_t j = i; j < t->st.n; j++) {
-            Field *f = &t->st.fields[j];
-            if (f->json.n != len) continue;
-            emitted[j] = true;
-
-            const char *in = arm ? body : fmt(d, "$    ", str_from(body), (Str){0}).p;
-            if (t->st.key_byte >= 0)
-                sb_fmt(d->b, "%sif (k.p[%d] == '%Q') {\n",
-                       body, (int)t->st.key_byte,
-                       (Str){&f->json.p[t->st.key_byte], 1});
-            else if (t->st.key_byte == -2)
-                sb_fmt(d->b, "%sif (memcmp(k.p, \"%Q\", %d) == 0) {\n",
-                       body, f->json, (int)len);
-
-            // Under validation, confirm the full key and reject duplicates using the
-            // presence mask.
-            sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
-            if (t->st.key_byte != -2)
-                sb_fmt(d->b, "%sif (memcmp(k.p, \"%Q\", %d) != 0) goto %S;\n",
-                       in, f->json, (int)len, unknown);
-            sb_fmt(d->b, "%s%S_ONCE(seen, %d, %d, k.p);\n"
-                         "#endif\n",
-                   in, d->mac, j / 64, j % 64);
-
-            Str target = fmt(d, "$@", m, f->cname);
-            if (f->nullable) {
-                // Track null on required members to distinguish it from zero or empty
-                // values.
-                sb_fmt(d->b, "%sif (%S_is_null(d)) {\n", in, d->fn);
-                sb_fmt(d->b, "%s    %Sis_null.%S = true;\n", in, m, f->cname);
-                sb_fmt(d->b, "%s} else {\n", in);
-                decode_into(d, f->type, target,
-                            fmt(d, "$    ", str_from(in), (Str){0}).p, true);
-                sb_fmt(d->b, "%s}\n", in);
-            } else {
-                decode_into(d, f->type, target, in, !arm);
+        ptrdiff_t len    = t->st.fields[i].json.n;
+        int32_t   n_same = 0;
+        for (int32_t j = i; j < t->st.n; j++)
+            if (t->st.fields[j].json.n == len) {
+                emitted[j]     = true;
+                same[n_same++] = j;
             }
-
-            if (!f->required && !schemac_absent_at(d->ir, f->type))
-                sb_fmt(d->b, "%s%Shas.%S = true;\n", in, m, f->cname);
-            sb_fmt(d->b, "%sbreak;\n", in);
-            if (!arm) sb_fmt(d->b, "%s}\n", body);
-        }
-        // A key of the right length that matched no field.
-        if (!arm) sb_fmt(d->b, "%sgoto %S;\n", body, unknown);
+        sb_fmt(d->b, "%s    case %d:\n", ind, (int)len);
+        key_split(d, t, m, unknown, same, n_same, body, false);
     }
     if (t->st.n) sb_fmt(d->b, "%s    default:\n", ind);
-    if (!arm)         sb_fmt(d->b, "%s    %S:\n", ind, unknown);
-    else if (t->st.n) sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    %S:\n", ind, unknown);
+    // Only validation finds a key misspelt.
+    if (t->st.n) sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    %S:\n", ind, unknown);
 
     // Skip unknown keys; omitted additionalProperties permits them.
     if (t->st.extra != NO_TYPE) {
-        if (arm && t->st.n) sb_cstr(d->b, "#endif\n");
+        if (t->st.n) sb_cstr(d->b, "#endif\n");
         // schemac_key leaves input unchanged for union probing; terminate keys retained
         // here.
         sb_fmt(d->b, "%s%Sextra.v[%Sextra.n].k = %S_key_cstr(d, k);\n",
@@ -439,12 +463,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                     !t->st.n);
         sb_fmt(d->b, "%s%Sextra.n++;\n", body, m);
     } else if (t->st.closed && t->st.n) {
-        if (!arm) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
         sb_fmt(d->b, "%s%S_FAIL(k.p, %S_ERR_UNKNOWN);\n#endif\n",
                body, d->mac, d->screaming);
         sb_fmt(d->b, "%s%S_skip(d);\n", body, d->fn);
     } else {
-        if (arm && t->st.n) sb_cstr(d->b, "#endif\n");
+        if (t->st.n) sb_cstr(d->b, "#endif\n");
         sb_fmt(d->b, "%s%S_skip(d);\n", body, d->fn);
     }
     if (t->st.n) sb_fmt(d->b, "%s    }\n", ind);

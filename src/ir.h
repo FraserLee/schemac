@@ -98,9 +98,6 @@ typedef struct {
             TypeId   extra; // typed map tail, or NO_TYPE
             bool     keep_raw; // also keep the whole object verbatim
             bool     closed; // additionalProperties: false
-            // Key dispatch: -1 for length, byte offset for ties, -2 for full
-            // comparison.
-            int8_t   key_byte;
         } st;
 
         struct { // T_UNION
@@ -177,12 +174,16 @@ void    ir_assign_names (Ir *ir);
 
 void    ir_add_alias (Ir *ir, TypeId id, Str name, const char *at);
 
-// Plan union and object-key dispatch; report inseparable unions.
+// Plan union dispatch; report inseparable unions.
 void    ir_plan_dispatch (Ir *ir);
 
 // String dispatch: -1 for distinct lengths, byte offset to break ties, -2 for full
 // comparison.
 int8_t  ir_min_byte (const Str *values, int32_t n);
+
+// Object-key dispatch: the byte offset that best splits n distinct keys of one
+// length.
+int32_t ir_split_byte (const Str *keys, int32_t n);
 
 void    ir_dump     (Ir *ir, Sb *out);
 
