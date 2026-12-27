@@ -154,6 +154,16 @@ static void test_enum_values_alike_for_long(void)
     CHECK(keys_encode_repeats(&v, buf, sizeof buf) == len && !memcmp(buf, text, len));
 }
 
+#if !SCHEMAC_VALIDATE
+static void test_the_last_duplicate_wins(void)
+{
+    LOAD("{\"n\":null,\"n\":5}");
+    struct KeysRepeats v;
+    keys_decode_repeats(buf, len, &perm, &scratch, &v);
+    CHECK(!v.is_null.n && v.n == 5);
+}
+#endif
+
 #if SCHEMAC_VALIDATE
 static void test_closed_rejects_lookalikes(void)
 {
@@ -181,6 +191,8 @@ int main(void)
     test_enum_values_alike_for_long();
 #if SCHEMAC_VALIDATE
     test_closed_rejects_lookalikes();
+#else
+    test_the_last_duplicate_wins();
 #endif
     return check_report();
 }

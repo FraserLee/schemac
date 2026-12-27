@@ -565,11 +565,8 @@ static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
     } else if (f->nullable) {
         // Required nullable fields need a null bit to distinguish null from
         // zero.
-        sb_fmt(d->b, "%sif (%S_is_null(d)) {\n", in, d->fn);
-        sb_fmt(d->b, "%s    %Sis_null.%S = true;\n", in, m, f->cname);
-        sb_fmt(d->b, "%s} else {\n", in);
-        if (f->apply_default && f->default_json.p[0] == 'n')
-            sb_fmt(d->b, "%s    %Sis_null.%S = false;\n", in, m, f->cname);
+        sb_fmt(d->b, "%s%Sis_null.%S = %S_is_null(d);\n", in, m, f->cname, d->fn);
+        sb_fmt(d->b, "%sif (!%Sis_null.%S) {\n", in, m, f->cname);
         decode_member(d, f->type, f->boxed, target,
                       fmt(d, "$    ", str_from(in), (Str){0}).p, true);
         sb_fmt(d->b, "%s}\n", in);
