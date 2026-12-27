@@ -27,8 +27,7 @@ int main(void)
     CHECK(strcmp(v.name, "n") == 0);
 
     char key[] = "\"k\":";
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, key, sizeof key - 1, &perm, &scratch);
+    struct Schemac__Dec d = schemac__dec(key, sizeof key - 1, &perm, &scratch);
     struct Str k = schemac__key(&d);
     CHECK(k.n == 1 && k.p[0] == 'k');
 

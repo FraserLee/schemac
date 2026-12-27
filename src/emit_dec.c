@@ -1428,8 +1428,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
         sb_fmt(b, "void %S(char *buf, size_t n, struct Arena *perm, "
                   "struct Arena *scratch, struct %S *out)\n{\n",
                schemac_entry(ir, a, "decode", t->name), t->name);
-        sb_cstr(b, "    struct Schemac__Dec d;\n"
-                   "    schemac__dec_init(&d, buf, n, perm, scratch);\n");
+        sb_cstr(b, "    struct Schemac__Dec d = schemac__dec(buf, n, perm, scratch);\n");
         sb_fmt(b, "    %S(&d, out);\n    %S_dec_finish(&d);\n}\n\n",
                dec_fn(&d, id), d.fn);
     }

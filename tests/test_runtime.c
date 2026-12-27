@@ -42,9 +42,7 @@ static struct Schemac__Dec open(const char *text, struct Arena *perm,
     *perm    = arena(heap, sizeof heap);
     *scratch = arena(scratch_mem, sizeof scratch_mem);
 
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, input, n, perm, scratch);
-    return d;
+    return schemac__dec(input, n, perm, scratch);
 }
 
 #define WITH(text, d)                                                          \
@@ -540,8 +538,7 @@ static void test_accepts_just_under_the_depth_limit(void)
 
     struct Arena perm    = arena(heap, sizeof heap);
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
-    struct Schemac__Dec d;
-    schemac__dec_init(&d, deep, strlen(deep), &perm, &scratch);
+    struct Schemac__Dec d = schemac__dec(deep, strlen(deep), &perm, &scratch);
     schemac__skip(&d);
     schemac__dec_finish(&d);
     CHECK(true);
@@ -633,8 +630,7 @@ static void test_rejects(void)
         struct Arena perm    = arena(heap, sizeof heap);
         struct Arena scratch =
             arena(scratch_mem, sizeof scratch_mem);
-        struct Schemac__Dec   d;
-        schemac__dec_init(&d, deep, strlen(deep), &perm, &scratch);
+        struct Schemac__Dec d = schemac__dec(deep, strlen(deep), &perm, &scratch);
         schemac__skip(&d);
         failures++;
         fprintf(stderr, "\n  accepted input past the depth limit");

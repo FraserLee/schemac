@@ -56,19 +56,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
     return w;
 }
 
-SCHEMAC__API void schemac__dec_init(struct Schemac__Dec *d,
-                                    char *buf,
-                                    size_t n,
-                                    struct Arena *perm,
-                                    struct Arena *scratch) {
-    struct Schemac__Dec empty = {};
-    *d = empty;
-    d->p       = d->base = buf;
-    d->end     = buf + n;
-    d->perm    = perm;
-    d->scratch = scratch;
-}
-
 #ifndef SCHEMAC_PRETTY
 
 SCHEMAC__API void schemac__enc_open(struct Schemac__Enc *e, char open)   { schemac__putc(e, open); }
