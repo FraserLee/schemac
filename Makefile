@@ -1,7 +1,5 @@
 # Requires GNU make.
 
-CC     ?= cc
-CXX    ?= c++
 CFLAGS ?= -g -O2
 # Keep required flags separate from user-supplied CFLAGS.
 STD    := -std=c23 -Wall -Wextra -Wpedantic
