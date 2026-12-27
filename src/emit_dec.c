@@ -4,10 +4,11 @@
 #include <string.h>
 
 typedef struct {
-    Ir    *ir;
-    Arena *a;
-    Sb    *b;
-    Str    tag, screaming, fn, mac, ty, lower;
+    Ir      *ir;
+    Arena   *a;
+    Sb      *b;
+    Patterns rx;
+    Str      tag, screaming, fn, mac, ty, lower;
     // Whether any union here can be chosen, and so whether objects must note
     // themselves for a chooser to read siblings from.
     bool   choosers;
@@ -158,7 +159,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     }
     case T_STR: {
         // Strings are terminated in place; members store only the pointer.
-        if (t->str.min_len <= 0 && !t->str.has_max_len) {
+        if (t->str.min_len <= 0 && !t->str.has_max_len && !t->str.pattern.n) {
             sb_fmt(d->b, "%s%S = %S_str(d).p;\n", ind, lv, d->fn);
             return;
         }
@@ -174,10 +175,19 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(&c, "%s(s.n > %l && %S_cp_count(s.p, s.n, %l) > %l)",
                    t->str.min_len > 0 ? " || " : "", t->str.max_len, d->fn,
                    t->str.max_len + 1, t->str.max_len);
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
-                     "%s    if (%S) %S_FAIL(s.p, %S_ERR_RANGE);\n"
-                     "#endif\n",
-               ind, sb_done(&c, d->a), d->mac, d->screaming);
+        Str cond = sb_done(&c, d->a);
+        if (cond.n)
+            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
+                         "%s    if (%S) %S_FAIL(s.p, %S_ERR_RANGE);\n"
+                         "#endif\n",
+                   ind, cond, d->mac, d->screaming);
+        // The matcher reads the unescaped text, so a \\u0041 in the document is
+        // matched as the A it stands for.
+        if (t->str.pattern.n)
+            sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
+                         "%s    if (!%S(s.p, s.n)) %S_FAIL(s.p, %S_ERR_PATTERN);\n"
+                         "#endif\n",
+                   ind, schemac_matcher(d->rx, t->str.pattern), d->mac, d->screaming);
         sb_fmt(d->b, "%s    %S = s.p;\n%s}\n", ind, lv, ind);
         return;
     }
@@ -1252,11 +1262,11 @@ CodecOrder schemac_codec_order(Ir *ir, Arena *a)
 
 // --- entry -------------------------------------------------------------------
 
-void emit_decoders(Ir *ir, Arena *a, Sb *b)
+void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
 {
     Names nm = schemac_names(ir, a);
     D     d  = {
-        .ir = ir, .a = a, .b = b, .tag = nm.tag,
+        .ir = ir, .a = a, .b = b, .rx = rx, .tag = nm.tag,
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
         .lower = nm.lower,
     };

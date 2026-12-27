@@ -1,4 +1,6 @@
 #include "emit.h"
+#include "diag.h"
+#include "rx.h"
 
 #include <assert.h>
 #include <string.h>
@@ -896,6 +898,45 @@ static void emit_def(E *e, TypeId id)
     }
 }
 
+// --- patterns ----------------------------------------------------------------
+
+// The pattern's text lies in the schema document, so a diagnostic points at it.
+static void add_pattern(Patterns *ps, Arena *a, Str fn, Str pattern)
+{
+    for (int32_t i = 0; i < ps->n; i++)
+        if (str_eq(ps->at[i].pattern, pattern)) return;
+
+    const char *why = rx_check(a, pattern);
+    if (why) {
+        Sb m = diag_msg();
+        sb_fmt(&m, "pattern %S: %s", pattern, why);
+        diag_die(diag_at(pattern.p), &m, (Str){0});
+    }
+    Sb nb = sb_new(a);
+    sb_fmt(&nb, "%S_re_%d", fn, ps->n);
+    ps->at[ps->n++] = (Rx){pattern, sb_done(&nb, a)};
+}
+
+Patterns schemac_patterns(Ir *ir, Arena *a)
+{
+    Patterns ps = {.at = New(a, Rx, ir->n)};
+    Str      fn = schemac_names(ir, a).fn;
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if ((t->kind == T_STR || t->kind == T_BYTES) && t->str.pattern.n)
+            add_pattern(&ps, a, fn, t->str.pattern);
+    }
+    return ps;
+}
+
+Str schemac_matcher(Patterns ps, Str pattern)
+{
+    int32_t i = 0;
+    while (i < ps.n && !str_eq(ps.at[i].pattern, pattern)) i++;
+    assert(i < ps.n); // every pattern the table holds was compiled
+    return ps.at[i].fn;
+}
+
 // --- header ------------------------------------------------------------------
 
 // Whether the public types need <stdint.h>.
@@ -941,9 +982,16 @@ Str emit_header(Ir *ir, Arena *a)
     };
     Str lower = nm.lower;
 
-    // Emit codecs first to find runtime dependencies.
-    Sb gen = sb_new(a);
-    emit_decoders(ir, a, &gen);
+    // Emit codecs first to find runtime dependencies, behind the matchers they
+    // call.
+    Sb       gen = sb_new(a);
+    Patterns rx  = schemac_patterns(ir, a);
+    RxTable *tables = NULL;
+    for (int32_t i = 0; i < rx.n; i++) {
+        rx_emit(a, &gen, &tables, rx.at[i].fn, rx.at[i].pattern);
+        sb_ch(&gen, '\n');
+    }
+    emit_decoders(ir, a, &gen, rx);
     emit_encoders(ir, a, &gen);
     Str code = sb_done(&gen, a);
 

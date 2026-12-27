@@ -21,6 +21,9 @@ enum SchemacErr {
 //#opt SCHEMAC_ERR_ENUM
     SCHEMAC_ERR_ENUM,
 //#end
+//#opt SCHEMAC_ERR_PATTERN
+    SCHEMAC_ERR_PATTERN, // a string that its schema's pattern does not match
+//#end
 //#opt SCHEMAC_ERR_RANGE
     SCHEMAC_ERR_RANGE,
 //#end

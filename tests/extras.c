@@ -487,6 +487,18 @@ static void test_scalar_bounds(void)
         struct ExLimits v = {0};
         REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
     }
+    { // A pattern reads the decoded text: \u0078 is the x it stands for.
+        LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"tag\":\"\\u0078-a\"}");
+        struct ExLimits v = {0};
+        ex_decode_limits(buf, len, &perm, &scratch, &v);
+        CHECK(strcmp(v.tag, "x-a") == 0);
+    }
+    {
+        LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"tag\":\"y-a\"}");
+        struct ExLimits v = {0};
+        REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_PATTERN);
+    }
 }
 
 // Member counts and dependentRequired, which both read the object as a whole.

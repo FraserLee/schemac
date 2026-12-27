@@ -137,6 +137,17 @@ static void explain(Sb *b, Where w, enum JsErr err)
         named(b, w.key);
         sb_cstr(b, "written twice in one object");
         return;
+
+    default: // JS_ERR_PATTERN, which js.h has once it is regenerated
+        named(b, w.key);
+        if (str_eq(w.key, S("$anchor")) || str_eq(w.key, S("$dynamicAnchor")))
+            sb_cstr(b, "an anchor is a letter or underscore, then letters, "
+                       "digits, hyphen, period or underscore");
+        else if (str_eq(w.key, S("$id")))
+            sb_cstr(b, "an $id carries at most one fragment, at its end");
+        else
+            sb_cstr(b, "not spelled the way this keyword requires");
+        return;
     }
 }
 

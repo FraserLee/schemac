@@ -51,6 +51,11 @@ bug:refuse  exclusive-maximum-boolean         exclusiveMaximum: this dialect doe
 bug:refuse  integer-keyword-written-as-float  maxItems: this dialect does not take 2.0
 bug:refuse  dependencies-as-schema            note: dependencies lists property names
 bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subschemas
+# A pattern no linear-time matcher covers stops the build: left unchecked, it
+# would accept what it should reject.
+refuse      pattern-lookahead                 lookahead is not supported
+# The reader holds its metaschema's own patterns, $anchor's among them.
+refuse      anchor-pattern                    an anchor is a letter or underscore
 
 # --- the header does not compile, or does not compile quietly -----------------
 # `nullable` is schemac's own OpenAPI-3.0 extension, so the first row is a

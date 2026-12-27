@@ -70,7 +70,24 @@ typedef struct {
 
 CodecOrder schemac_codec_order (Ir *ir, Arena *a);
 
-void emit_decoders  (Ir *ir, Arena *a, Sb *b);
+// Every distinct pattern the schema holds against a string, with the matcher
+// emitted for it, numbered in type-table order so the numbering is the
+// schema's. Dies on a pattern src/rx.c refuses: a wrong "no match" would
+// quietly accept bad input.
+typedef struct {
+    Str pattern; // ECMA-262 source, as the schema wrote it
+    Str fn;      // the matcher: schemac__mcp_re_0
+} Rx;
+
+typedef struct {
+    Rx      *at;
+    int32_t  n;
+} Patterns;
+
+Patterns schemac_patterns (Ir *ir, Arena *a);
+Str      schemac_matcher  (Patterns ps, Str pattern);
+
+void emit_decoders  (Ir *ir, Arena *a, Sb *b, Patterns rx);
 void emit_encoders  (Ir *ir, Arena *a, Sb *b);
 
 #endif
