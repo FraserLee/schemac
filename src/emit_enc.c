@@ -15,23 +15,9 @@ typedef struct {
 
 static void encode_value(N *n, TypeId id, Str v, const char *ind);
 
-static Str join(N *n, const char *f, Str x, Str y)
-{
-    Sb b = sb_new(n->a);
-    for (const char *p = f; *p; p++) {
-        if (*p == '$')      sb_str(&b, x);
-        else if (*p == '@') sb_str(&b, y);
-        else                sb_ch(&b, *p);
-    }
-    return sb_done(&b, n->a);
-}
-
-// Members of a "(*p)" lvalue are spelled p->m; of any other, v.m.
-static Str dot(N *n, Str v)
-{
-    Str p = schemac_deref(v);
-    return p.n ? join(n, "$->", p, (Str){0}) : join(n, "$.", v, (Str){0});
-}
+static Str join(N *n, const char *f, Str x, Str y) { return schemac_fill(n->a, f, x, y); }
+static Str dot(N *n, Str v)                        { return schemac_dot(n->a, v); }
+static Str loop_index(N *n)                        { return schemac_loop_index(n->a, n->loops); }
 
 static Str member(N *n, Str m, Str cname, bool boxed)
 {
@@ -166,15 +152,6 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
 
 // --- containers --------------------------------------------------------------
 
-// The index of a new loop, inside those already open.
-static Str loop_index(N *n)
-{
-    if (!n->loops) return S("i");
-    Sb b = sb_new(n->a);
-    sb_fmt(&b, "i%d", (int)n->loops);
-    return sb_done(&b, n->a);
-}
-
 static void encode_array(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t    = ir_at(n->ir, id);
@@ -302,12 +279,6 @@ static void emit_routed(N *n, TypeId id)
     sb_cstr(n->b, "    if (!memchr(k + 1, '\\\\', n))\n        return ");
     for (int32_t i = 0; i < t->st.n_routes; i++)
         sb_fmt(n->b, "%s%S(k + 1, n)", i ? " ||\n               " : "",
-    // Each level of a recursive value has the levels inside it in its kept text. Walking
-    // the longest of those again would take time in depth times size.
-    bool nests = t->in_cycle && t->st.keep_raw;
-    if (nests) sb_fmt(n->b, "%sconst char *seen = e->seen, *seen_end = e->seen_end;\n"
-                             "%se->seen = e->seen_end = 0;\n", ind, ind);
-
                schemac_matcher(n->rx, t->st.routes[i].pattern));
     sb_cstr(n->b, ";\n");
     sb_fmt(n->b, "    const struct %S *v = (const struct %S *)self;\n", t->name,
@@ -330,6 +301,12 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t = ir_at(n->ir, id);
     Str   m = dot(n, v);
+
+    // Each level of a recursive value has the levels inside it in its kept text. Walking
+    // the longest of those again would take time in depth times size.
+    bool nests = t->in_cycle && t->st.keep_raw;
+    if (nests) sb_fmt(n->b, "%sconst char *seen = e->seen, *seen_end = e->seen_end;\n"
+                             "%se->seen = e->seen_end = 0;\n", ind, ind);
 
     sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
 
@@ -381,11 +358,6 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
     for (int32_t i = 0; i < t->st.n_routes; i++)
         encode_bag(n, t, m, t->st.routes[i].cname, t->st.routes[i].type, ind);
-    if (nests)
-        sb_fmt(n->b, "%sif (%Sraw.n > seen_end - seen) {\n"
-                     "%s    seen     = %Sraw.p;\n%s    seen_end = seen + %Sraw.n;\n%s}\n"
-                     "%se->seen     = seen;\n%se->seen_end = seen_end;\n",
-               ind, m, ind, m, ind, m, ind, ind, ind);
     if (t->st.extra != NO_TYPE)
         encode_bag(n, t, m, S("extra"), t->st.extra, ind);
 
@@ -409,6 +381,11 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                t->st.n_routes ? routed_fn(n, id) : S("0"),
                t->st.n_routes ? schemac_deref(v) : S("0"));
     }
+    if (nests)
+        sb_fmt(n->b, "%sif (%Sraw.n > seen_end - seen) {\n"
+                     "%s    seen     = %Sraw.p;\n%s    seen_end = seen + %Sraw.n;\n%s}\n"
+                     "%se->seen     = seen;\n%se->seen_end = seen_end;\n",
+               ind, m, ind, m, ind, m, ind, ind, ind);
 
     sb_fmt(n->b, "%sschemac__enc_close(e, '}');\n", ind);
 }

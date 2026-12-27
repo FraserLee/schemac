@@ -37,16 +37,34 @@ Str schemac_deref(Str lv)
     return (Str){0};
 }
 
-static Str fmt(D *d, const char *f, Str x, Str y)
+Str schemac_fill(Arena *a, const char *f, Str x, Str y)
 {
-    Sb b = sb_new(d->a);
+    Sb b = sb_new(a);
     for (const char *p = f; *p; p++) {
         if (*p == '$')      sb_str(&b, x);
         else if (*p == '@') sb_str(&b, y);
         else                sb_ch(&b, *p);
     }
-    return sb_done(&b, d->a);
+    return sb_done(&b, a);
 }
+
+Str schemac_dot(Arena *a, Str lv)
+{
+    Str p = schemac_deref(lv);
+    return p.n ? schemac_fill(a, "$->", p, (Str){0}) : schemac_fill(a, "$.", lv, (Str){0});
+}
+
+Str schemac_loop_index(Arena *a, int32_t loops)
+{
+    if (!loops) return S("i");
+    Sb b = sb_new(a);
+    sb_fmt(&b, "i%d", (int)loops);
+    return sb_done(&b, a);
+}
+
+static Str fmt(D *d, const char *f, Str x, Str y) { return schemac_fill(d->a, f, x, y); }
+static Str dot(D *d, Str lv)                      { return schemac_dot(d->a, lv); }
+static Str loop_index(D *d)                       { return schemac_loop_index(d->a, d->loops); }
 
 // Format masks as hexadecimal, whose literals take an unsigned type as needed.
 static Str hex64(D *d, uint64_t v)
@@ -65,13 +83,6 @@ static Str dec_fn(D *d, TypeId id)
 {
     Type *t = ir_at(d->ir, id);
     return fmt(d, "$_dec_@", d->fn, schemac_bare(d->ir, t->name));
-}
-
-// Members of a "(*p)" lvalue are spelled p->m; of any other, lv.m.
-static Str dot(D *d, Str lv)
-{
-    Str p = schemac_deref(lv);
-    return p.n ? fmt(d, "$->", p, (Str){0}) : fmt(d, "$.", lv, (Str){0});
 }
 
 static Str addr(D *d, Str lv)
@@ -336,15 +347,6 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
 }
 
 // --- containers --------------------------------------------------------------
-
-// The index of a new loop, inside those already open.
-static Str loop_index(D *d)
-{
-    if (!d->loops) return S("i");
-    Sb b = sb_new(d->a);
-    sb_fmt(&b, "i%d", (int)d->loops);
-    return sb_done(&b, d->a);
-}
 
 // Reject what storage in place cannot hold, even in trusted input: it would be
 // written past the end.

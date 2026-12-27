@@ -63,6 +63,15 @@ Str  schemac_json      (Arena *a, Str text);
 // The pointer p of a "(*p)" lvalue, or an empty Str for any other lvalue.
 Str  schemac_deref (Str lv);
 
+// What to write before a member of lv: p-> for a "(*p)" lvalue, or lv.
+Str  schemac_dot   (Arena *a, Str lv);
+
+// Copy f with x for each $ and y for each @.
+Str  schemac_fill  (Arena *a, const char *f, Str x, Str y);
+
+// The index of a new loop, inside those already open.
+Str  schemac_loop_index (Arena *a, int32_t loops);
+
 // Callees first. proto marks forward declarations and chosen marks decoders
 // reachable only through a union chooser.
 typedef struct {
