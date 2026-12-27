@@ -17,7 +17,7 @@ GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_two_versions build/cxx17 build/cxx20 \
            build/mcp_choose build/extras build/meta build/two_headers \
            build/with_runtime build/keys build/keys_trusted \
-           build/rx_match build/rx_cxx17 build/rx_cxx20
+           build/rx_match build/rx_cxx17 build/rx_cxx20 build/rx_diff
 
 .PHONY: all check clean bootstrap
 all: build/schemac
@@ -136,6 +136,20 @@ build/rx_match: build/rx_cases.c
 
 build/rx_cxx%: build/rx_cases.c
 	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -Itests -x c++ -o $@ $<
+
+# Random patterns compiled both by rx.c and by the backtracking generator it
+# replaced, run on random subjects: the two must agree. RX_DIFF is the seed for
+# the patterns, how many, and how many subjects each.
+RX_DIFF ?= 1 400 300
+
+build/rx_diff_gen: tests/rx_diff.c tests/rx_backtrack.c src/rx.c src/base.c | build
+	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ tests/rx_diff.c src/base.c
+
+build/rx_diff.c: build/rx_diff_gen
+	./build/rx_diff_gen $(RX_DIFF) $@
+
+build/rx_diff: build/rx_diff.c
+	$(CC) $(STD) -g -O1 $(SAN) -Itests -o $@ $<
 
 # Check nested enum compatibility in C++17 and C++20.
 build/cxx%: tests/cxx.cpp build/mcp.h
