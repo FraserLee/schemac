@@ -1,10 +1,8 @@
-/* A minimal MCP client: discovers a server, lists its tools, calls one.
+/* Build and run the MCP pair from the project root.
 
+     mkdir -p build
      cc -std=c23 -o build/ex_client examples/mcp/client.c
-
-   Requests go to stdout, replies come back on stdin, so pair it with
-   examples/mcp/server.c over a pipe and a fifo for the way back:
-
+     cc -std=c23 -o build/ex_server examples/mcp/server.c
      mkfifo back && ./build/ex_client < back | ./build/ex_server > back
 */
 
@@ -36,9 +34,7 @@ static size_t receive(void)
     return n;
 }
 
-// --- requests ----------------------------------------------------------------
-
-// This version of the protocol negotiates per request, not at initialization.
+// Negotiate the protocol version on each request.
 static const struct McpRequestMetaObject meta = {
     .io_modelcontextprotocol_protocolVersion = "2025-11-25",
     .has.io_modelcontextprotocol_clientInfo  = true,
@@ -66,8 +62,7 @@ static void ask_tools(void)
 
 static void ask_add(int64_t a, int64_t b)
 {
-    // The tool's arguments are a free-form object in the schema, so there is
-    // no struct to fill.
+    // The schema leaves tool arguments as raw JSON.
     char args[64];
     int  args_n = snprintf(args, sizeof args, "{\"a\":%lld,\"b\":%lld}",
                            (long long)a, (long long)b);
@@ -81,8 +76,6 @@ static void ask_add(int64_t a, int64_t b)
 
     send(mcp_encode_call_tool_request(&req, out, sizeof out));
 }
-
-// --- session -----------------------------------------------------------------
 
 int main(void)
 {
@@ -98,7 +91,7 @@ int main(void)
     struct McpDiscoverResultResponse discover = {0};
     mcp_decode_discover_result_response(line, n, &perm, &scratch, &discover);
 
-    // stdout is the transport, so what a human reads goes to stderr.
+    // Reserve stdout for protocol messages.
     fprintf(stderr, "server speaks %s, offers tools: %s\n",
             discover.result.supportedVersions.v[0],
             discover.result.capabilities.has.tools ? "yes" : "no");

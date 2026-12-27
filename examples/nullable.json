@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/nullable",
-    "description": "A member that may be null as well as absent needs both bits.",
+    "description": "The decoder tracks absence and null separately.",
     "type": "object",
     "properties": {
         "sensor": {"type": "string"},

@@ -1,12 +1,5 @@
-// Emit span validators: whether a span satisfies a type. The decoder answers
-// that question by failing, which is no answer at all to the keywords that
-// merely ask it -- if/then/else, not, contains -- so these report instead.
-// They never write to the span; scratch holds the unescaped copy a pattern
-// needs, and is given back.
-//
-// One static helper per type a header validates, named for its TypeId, so every
-// validator in the header shares it and a cycle closes through a forward
-// declaration. Each returns the byte past the value, or null.
+// Span validators return the end of the value or NULL. They leave input intact
+// so other branches can retry. Forward declarations allow recursive types.
 #include "emit.h"
 #include "rx.h"
 
@@ -48,7 +41,6 @@ Str schemac_span_fn(Arena *a, Str fn, TypeId id)
 
 static Str fn_of(V *v, TypeId id) { return schemac_span_fn(v->a, v->fn, id); }
 
-// The type's own checks, when assertions are wrapped around them.
 static Str shape_of(V *v, TypeId id)
 {
     Sb b = sb_new(v->a);
@@ -63,8 +55,7 @@ Str schemac_validator(Arena *a, Str fn, TypeId id)
     return sb_done(&b, a);
 }
 
-// Collect every type a wanted one reaches, so bodies can be emitted in one pass
-// behind a complete set of declarations.
+// Declare reachable types before emitting bodies.
 static void reach(V *v, TypeId id)
 {
     if (id == NO_TYPE || v->seen[id]) return;
@@ -105,13 +96,11 @@ static void reach(V *v, TypeId id)
 
 // --- scalars -----------------------------------------------------------------
 
-// The checks the decoder runs on a number, in its order and its one
-// condition, over the same C value under the same name.
+// Keep numeric checks in sync with the decoder.
 static void emit_bounds(V *v, const Type *t)
 {
     Sb  c   = sb_new(v->a);
     int any = 0;
-    // A const number arrives as a bound on both sides of one value.
     if (t->num.has_min && t->num.has_max && t->num.min == t->num.max) {
         sb_fmt(&c, "n != %f", t->num.min);
         any++;
@@ -132,7 +121,6 @@ static void emit_bounds(V *v, const Type *t)
                v->fn, t->num.mult);
     if (any) sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
 
-    // An enum over numbers stays a number: membership is a run of comparisons.
     if (t->num.n_allowed) {
         Sb e = sb_new(v->a);
         for (int32_t i = 0; i < t->num.n_allowed; i++)
@@ -141,14 +129,12 @@ static void emit_bounds(V *v, const Type *t)
     }
 }
 
-// Whether any of those checks needs the value read out.
 static bool needs_value(const Type *t)
 {
     return t->num.has_min || t->num.has_max || t->num.has_emin ||
            t->num.has_emax || t->num.has_mult || t->num.n_allowed;
 }
 
-// The value a bound tests, named n, in the C type the decoder reads it as.
 static void emit_value(V *v, TypeId id, Str from)
 {
     sb_cstr(v->b, "    ");
@@ -196,7 +182,6 @@ static void emit_num(V *v, TypeId id)
     sb_fmt(v->b, "    const char *q = %S_val_num_end(p, end);\n", v->fn);
     sb_cstr(v->b, "    if (!q) return NULL;\n");
     if (needs_value(t)) {
-        // The decoder's own conversion, so a bound tests the same double.
         Sb b = sb_new(v->a);
         sb_fmt(&b, "%S_val_f64(p, q)", v->fn);
         emit_value(v, id, sb_done(&b, v->a));
@@ -225,14 +210,9 @@ static void emit_str(V *v, TypeId id)
     sb_fmt(v->b, "    const char *q = %S_val_str_end(p, end);\n", v->fn);
     sb_cstr(v->b, "    if (!q) return NULL;\n");
 
-    // Base64 first, as all the decoder asks of it before decoding it, and then
-    // the bounds and the pattern, which read the encoded text: that text is
-    // ASCII once it is base64 at all, so counting its code points counts its
-    // characters.
+    // Apply length and pattern checks to the encoded base64 text.
     if (t->kind == T_BYTES) sb_fmt(&c, "%s!%S_val_b64(p, q)", any++ ? " || " : "", v->fn);
     emit_lens(v, t, &c, &any);
-    // The matcher reads the unescaped text, so a \\u0041 in the document is
-    // matched as the A it stands for.
     if (t->str.pattern.n)
         sb_fmt(&c, "%s!%S_val_match(p, q, %S, s)", any++ ? " || " : "", v->fn,
                schemac_matcher(v->rx, t->str.pattern));
@@ -252,9 +232,6 @@ static void emit_enum(V *v, TypeId id)
     sb_cstr(v->b, "    return NULL;\n");
 }
 
-// A compound const, or an enum no single C type holds: the decoder keeps the
-// bytes and tests them against each literal the schema wrote.
-// Whether the schema says anything of a raw value's kind.
 static bool kinded(const Type *t)
 {
     bool any = t->raw.kinds;
@@ -266,8 +243,6 @@ static void emit_raw(V *v, TypeId id)
 {
     Type *t = ir_at(v->ir, id);
 
-    // A kind the schema rules out fails, one it says something of is checked by
-    // what it says, and the rest pass whole once they scan.
     if (kinded(t)) {
         assert(!t->raw.n_allowed); // literals lower before kinds are considered
         static const char *const opens[N_KINDS] = {
@@ -316,8 +291,7 @@ static void emit_array(V *v, TypeId id)
 
     sb_cstr(v->b, "    if (p == end || *p != '[') return NULL;\n");
     sb_cstr(v->b, "    if (depth >= SCHEMAC_MAX_DEPTH) return NULL;\n");
-    // Over the raw elements, before any of them is unescaped, where the
-    // decoder checks it: ahead of the elements themselves.
+    // Check uniqueness before unescaping.
     if (t->arr.unique)
         sb_fmt(v->b, "    if (!%S_val_unique(p, end, depth + 1))"
                      " return NULL;\n", v->fn);
@@ -352,11 +326,8 @@ static void emit_array(V *v, TypeId id)
 static void emit_tuple(V *v, TypeId id)
 {
     Type *t = ir_at(v->ir, id);
-    // Without a tail the prefix is a ceiling, and an array may end within it, so
-    // only bounds past its length are worth a count.
     bool  min = t->tup.min_items > t->tup.n;
     bool  max = t->tup.has_max_items && !(t->tup.closed && t->tup.max_items >= t->tup.n);
-    // What follows the prefix: `items`, or with none, any value at all.
     Sb tb = sb_new(v->a);
     if (t->tup.rest != NO_TYPE) sb_fmt(&tb, "%S(p, end, depth + 1, s)", fn_of(v, t->tup.rest));
     else if (!t->tup.closed)    sb_fmt(&tb, "%S_val_end(p, end, depth + 1)", v->fn);
@@ -447,12 +418,8 @@ static void emit_map(V *v, TypeId id)
 
 // --- objects -----------------------------------------------------------------
 
-
-// Hold each route from `from` whose pattern the key matches against the
-// member's value, [at, p), which a declared name or an earlier route has
-// already taken: JSON Schema applies every matching pattern, not only the one
-// whose bag stores the member. A declared `name` is tested as the constant it
-// is.
+// The first match determines storage. Every matching pattern still constrains
+// the value, including declared fields.
 static void emit_held(V *v, const Type *t, int32_t from, Str name, const char *ind)
 {
     for (int32_t j = from; j < t->st.n_routes; j++) {
@@ -515,7 +482,6 @@ static void emit_struct(V *v, TypeId id)
                (int)(i / 64), bit);
         sb_fmt(v->b, "            seen[%d] |= UINT64_C(%S);\n", (int)(i / 64),
                bit);
-        // A nullable member takes the literal null in place of its type.
         if (f->nullable)
             sb_cstr(v->b, "            if (end - p >= 4 &&"
                           " memcmp(p, \"null\", 4) == 0) p += 4;\n"
@@ -532,7 +498,6 @@ static void emit_struct(V *v, TypeId id)
                      " dep_seen |= UINT64_C(%S);\n",
                v->fn, dep_names[i], (int)dep_names[i].n,
                hex64(v, UINT64_C(1) << i));
-    // The first pattern matching the key routes it, as the decoder does.
     sb_cstr(v->b, "            ");
     for (int32_t i = 0; i < t->st.n_routes; i++) {
         sb_fmt(v->b, "if (%S_val_match(k, ke, %S, s)) {\n"
@@ -545,7 +510,7 @@ static void emit_struct(V *v, TypeId id)
     if (t->st.extra != NO_TYPE)
         sb_fmt(v->b, "p = %S(p, end, depth + 1, s);\n", fn_of(v, t->st.extra));
     else if (t->st.closed)
-        sb_cstr(v->b, "return NULL; // the object is closed\n");
+        sb_cstr(v->b, "return NULL; // additionalProperties: false\n");
     else
         sb_fmt(v->b, "p = %S_val_end(p, end, depth + 1);\n", v->fn);
     sb_cstr(v->b, "        }\n");
@@ -655,10 +620,8 @@ static void emit_struct(V *v, TypeId id)
 
 // --- unions ------------------------------------------------------------------
 
-// A value satisfies the union if it satisfies a branch. The decoder must commit
-// to one on the evidence of tokens, tags and keys; a validator tries them. Where
-// every object branch requires a constant no other shares, the one a value
-// carries rules out the rest, which keeps a union that recurses linear.
+// Try each branch unless a unique constant selects one. That shortcut keeps
+// recursive tagged unions linear.
 static void emit_union(V *v, TypeId id)
 {
     Type *t   = ir_at(v->ir, id);
@@ -695,7 +658,6 @@ static void emit_union(V *v, TypeId id)
 
 // --- dispatch ----------------------------------------------------------------
 
-// The bound on how many elements a contains may count, as a clause.
 static const char *fmt_max(Arena *a, int64_t max)
 {
     Sb b = sb_new(a);
@@ -703,8 +665,7 @@ static const char *fmt_max(Arena *a, int64_t max)
     return sb_done(&b, a).p;
 }
 
-// Whether evaluator e takes the member keyed k..ke, or the element a..ae at
-// index i, once took holds the verdicts of the conditions: a C condition.
+// Emit the condition under which evaluator e covers this key or index.
 static Str evaluates(V *v, const Eval *e)
 {
     Sb b = sb_new(v->a);
@@ -734,9 +695,8 @@ static Str evaluates(V *v, const Eval *e)
     return sb_done(&b, v->a);
 }
 
-// unevaluatedProperties and unevaluatedItems: decide the conditions over the
-// whole value, then hold each member or element no evaluator takes against
-// `on`. The value has scanned, so the walk trusts its bytes.
+// Evaluate conditions on the whole value before checking uncovered members or
+// elements. The first pass already verified JSON syntax.
 static void emit_unevaluated(V *v, const Assert *a)
 {
     bool items = a->kind == A_ITEMS;
@@ -775,9 +735,7 @@ static void emit_unevaluated(V *v, const Assert *a)
            items ? "a" : "k");
 }
 
-// The type's own checks, then each subschema held against the value they
-// delimit. JSON values delimit themselves, so a subschema the value satisfies
-// ends where the value does.
+// Reuse the span delimited by the shape check for every assertion.
 static void emit_asserts(V *v, TypeId id)
 {
     Type *t = ir_at(v->ir, id);
@@ -862,8 +820,6 @@ static void emit_body(V *v, TypeId id)
 
     switch (t->kind) {
     case T_BOOL:
-        // const, or a one-member enum, leaves one of the two literals; the
-        // decoder reads a boolean and checks it is that one.
         if (t->boo.has_only) {
             int n = t->boo.only ? 4 : 5;
             sb_fmt(v->b, "    return end - p >= %d && memcmp(p, \"%s\", %d)"
@@ -910,8 +866,7 @@ void emit_validators(Ir *ir, Arena *a, Sb *b, Patterns rx, const bool *want)
         if (want[id]) reach(&v, id);
     if (!v.n) return;
 
-    sb_cstr(b, "// --- span validators: whether a span satisfies a type, reported rather"
-               " than\n// decoded.\n\n");
+    sb_cstr(b, "// Span validators\n\n");
     for (int32_t k = 0; k < v.n; k++) {
         TypeId id = v.order[k];
         sb_fmt(b, "static const char *%S(const char *p, const char *end, int depth,"
@@ -926,7 +881,7 @@ void emit_validators(Ir *ir, Arena *a, Sb *b, Patterns rx, const bool *want)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         if (!want[id]) continue;
         Type *t = ir_at(ir, id);
-        sb_fmt(b, "// Whether a span holds %s%S.\n", t->name.n ? "a " : "",
+        sb_fmt(b, "// Validate %s%S.\n", t->name.n ? "a " : "",
                t->name.n ? t->name : t->path);
         sb_fmt(b, "[[maybe_unused]] static bool %S(const char *p, uint32_t n,"
                   " struct Arena *s)\n{\n", schemac_validator(a, v.fn, id));

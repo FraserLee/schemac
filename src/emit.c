@@ -158,8 +158,6 @@ static bool is_option(const char *p)
     return false;
 }
 
-// The module's names, and those every header spells alike: whatever the
-// shared runtime files mention.
 #define MAX_SHARED 128
 
 typedef struct {
@@ -197,13 +195,6 @@ static void add_shared(Spell *sp, const char *src)
     }
 }
 
-// Spell the placeholder at p, a casing of "schemac", and set *len to the bytes
-// it replaces. Shared internals keep it as they are: schemac__ws. Options the
-// caller defines keep it: SCHEMAC_VALIDATE. Otherwise names take the module.
-// Hooks the caller defines: schemac_mcp_fail_hook. Public names: McpErr,
-// MCP_ERR_TYPE, mcp_member. Internals: schemac__mcp_byte, SCHEMAC__MCP_FAIL
-// and Schemac__McpMark. Shared public names, like struct Arena and heap, are
-// spelled bare in the runtime too, so it and every header define them alike.
 static Str own_name(const Spell *sp, const char *p, ptrdiff_t *len)
 {
     const Names *nm = &sp->nm;
@@ -283,8 +274,6 @@ static void emit_runtime(Sb *b, const char *src, const Spell *sp,
         if (jump) { p = jump; continue; }
         // Omit runtime maintenance notes and markers.
         if (starts(p, "//#")) p = line_end(p);
-        // Quoted includes name runtime files embedded separately; drop them
-        // with the blank line that sets them apart.
         else if (starts(p, "#include \"")) {
             p = line_end(p);
             if (*p == '\n') p++;
@@ -427,10 +416,7 @@ void schemac_comment(Sb *b, Str text)
     }
 }
 
-// --- JSON text ---------------------------------------------------------------
-//
-// JSON-escape schema keys and values at generation time. %Q then C-escapes
-// the result. Comparisons use decoded bytes and must not pass through here.
+// JSON-escape before %Q applies C escaping. Compare decoded bytes directly.
 Str schemac_json(Arena *a, Str text)
 {
     static const char hex[] = "0123456789abcdef";
@@ -460,7 +446,6 @@ Str schemac_json(Arena *a, Str text)
     return sb_done(&b, a);
 }
 
-// Emit schema descriptions as line comments.
 static void emit_doc(E *e, Str doc, const char *indent)
 {
     if (doc.n == 0) return;
@@ -526,7 +511,6 @@ const char *schemac_absent_at(Ir *ir, TypeId id)
     default:      return nullptr;
     }
 }
-
 
 // Emit a member type. Return true if it ends in `*`.
 static bool emit_ref(E *e, TypeId id, const char *indent);
@@ -607,7 +591,6 @@ static bool wants_has(Ir *ir, const Field *f)
     return !f->required && !schemac_absent_at(ir, f->type);
 }
 
-// Document $defs aliases on the shared type.
 static void emit_aliases(E *e, const Type *t)
 {
     for (int32_t i = 0; i < t->n_aliases; i++)
@@ -636,7 +619,6 @@ static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
     sb_fmt(&e->b, " } %s;\n", name);
 }
 
-// Members by key, in input order.
 static void emit_bag(E *e, TypeId type, Str name)
 {
     sb_cstr(&e->b, "    struct { struct { const char *k; ");
@@ -662,15 +644,14 @@ static void emit_struct(E *e, TypeId id)
         sb_fmt(&e->b, "%s%s%S;", GAP(ptr),
                schemac_indirect(e->ir, f->type) ? "*" : "", f->cname);
         if (f->deprecated)       sb_cstr(&e->b, " // deprecated");
-        if (f->read_only)        sb_cstr(&e->b, " // readOnly: never send this");
-        if (f->write_only)       sb_cstr(&e->b, " // writeOnly: never returned");
+        if (f->read_only)        sb_cstr(&e->b, " // readOnly");
+        if (f->write_only)       sb_cstr(&e->b, " // writeOnly");
         if (f->default_json.n) {
             sb_cstr(&e->b, " // default ");
             schemac_comment(&e->b, f->default_json);
         }
         sb_ch(&e->b, '\n');
     }
-    // A blank line sets the bags apart from the fields, where there are any.
     if (t->st.n && (t->st.n_routes || t->st.extra != NO_TYPE)) sb_ch(&e->b, '\n');
     for (int32_t i = 0; i < t->st.n_routes; i++) {
         sb_cstr(&e->b, "    // ");
@@ -680,7 +661,7 @@ static void emit_struct(E *e, TypeId id)
     }
     if (t->st.extra != NO_TYPE) emit_bag(e, t->st.extra, S("extra"));
     if (t->st.keep_raw)
-        sb_cstr(&e->b, "\n    // the whole object, for lossless echo\n"
+        sb_cstr(&e->b, "\n    // original JSON object\n"
                        "    struct Raw raw;\n");
 
     // Required nullable members need null bits but no presence bits.
@@ -712,7 +693,6 @@ static void emit_union(E *e, TypeId id)
                schemac_screaming(e->a, t->un.variants[i].cname),
                i ? "" : " = 1");
     sb_cstr(&e->b, "    } kind;\n");
-    // A branch that stores nothing is its kind alone.
     bool any = false;
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
@@ -728,9 +708,7 @@ static void emit_union(E *e, TypeId id)
     sb_cstr(&e->b, any ? "    };\n};\n\n" : "};\n\n");
 }
 
-// Expose nested enum tags at file scope for callers and generated codecs.
-// C++20 uses `using enum`; C++17 needs individual constants.
-// C++ uses the type alias FooKind, not `enum FooKind`.
+// C++17 needs individual constants. C++20 supports using enum.
 static void emit_cxx_tags(E *e)
 {
     Ir     *ir = e->ir;
@@ -809,7 +787,7 @@ static void emit_tuple(E *e, TypeId id)
                schemac_indirect(e->ir, f->type) ? "*" : "", f->cname);
     }
     if (t->tup.rest != NO_TYPE) {
-        sb_cstr(&e->b, "\n    // members beyond the fixed positions\n    struct { ");
+        sb_cstr(&e->b, "\n    // items after prefixItems\n    struct { ");
         bool ptr = emit_ref(e, t->tup.rest, "    ");
         sb_fmt(&e->b, "%s%s*v; uint32_t n; } rest;\n", GAP(ptr),
                schemac_indirect(e->ir, t->tup.rest) ? "*" : "");
@@ -900,7 +878,6 @@ static void emit_def(E *e, TypeId id)
         emit_deps(e, t->arr.elem);
         emit_slice(e, id);
         return;
-    // Document scalar definitions beside their first use.
     case T_RAW:
     case T_STR:
     case T_BYTES:
@@ -970,8 +947,7 @@ int32_t schemac_field_index(const Type *t, Str name)
     return -1;
 }
 
-// A name a struct's rules mention that no property declares, so only the keys
-// as they arrive can show it present.
+// Track undeclared keys referenced by constraints.
 static void watch(Str *names, int32_t *n, const Type *t, Str name)
 {
     if (schemac_field_index(t, name) >= 0) return;
@@ -1090,9 +1066,7 @@ Str emit_header(Ir *ir, Arena *a)
     };
     Str lower = nm.lower;
 
-    // Emit codecs first to find runtime dependencies. The matchers serve both
-    // the validators and the decoders, and the validators serve the decoders,
-    // so each comes before what calls it.
+    // Emit codecs first to determine runtime dependencies.
     Sb       gen = sb_new(a);
     Patterns rx  = schemac_patterns(ir, a);
     RxTable *tables = NULL;
@@ -1106,7 +1080,6 @@ Str emit_header(Ir *ir, Arena *a)
     emit_encoders(ir, a, &gen, rx);
     Str code = sb_done(&gen, a);
 
-    // Collect span blocks first so they can be placed before public types.
     Opt     opts[MAX_OPT];
     int32_t n_val = runtime_opts(values_h, opts, 0);
     int32_t n_opt = runtime_opts(shared_h, opts, n_val);
@@ -1118,7 +1091,6 @@ Str emit_header(Ir *ir, Arena *a)
                           runtime_c, err_h,   defaults_h, defaults_c};
     runtime_keep(a, opts, n_opt, code, &sp, srcs, 9);
 
-    // Escape argv before embedding it in a comment.
     Sb cmd = sb_new(a);
     schemac_comment(&cmd, ir->command);
     Str command = sb_done(&cmd, a);
@@ -1178,8 +1150,6 @@ Str emit_header(Ir *ir, Arena *a)
     Str protos = sb_done(&e.b, a);
     e.b = outer;
 
-    // Place spans where public declarations first need them: above the types,
-    // above the prototypes, or below with the private runtime.
     bool want[MAX_OPT], mid[MAX_OPT], below[MAX_OPT];
     for (int32_t i = 0; i < n_val; i++) {
         Str s = opt_emitted(a, &sp, opts[i].sym);
@@ -1215,8 +1185,7 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, defaults_h, &sp, opts, 0);
     sb_cstr(&e.b, "#endif\n\n");
 
-    // The private runtime declares static functions only the implementation
-    // defines, so no other unit may see it.
+    // Keep private static declarations in the implementation unit.
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n", e.screaming);
     emit_banner(&e, "runtime");
     if (!ints) sb_cstr(&e.b, "#include <stdint.h>\n\n");

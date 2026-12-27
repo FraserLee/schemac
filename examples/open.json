@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/open",
-    "description": "additionalProperties: true keeps the undeclared members verbatim.",
+    "description": "Preserve unknown properties as raw JSON.",
     "type": "object",
     "properties": {
         "kind": {"type": "string"},

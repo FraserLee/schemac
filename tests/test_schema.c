@@ -1,5 +1,3 @@
-// Lowering: $ref resolution, allOf flattening, dedup, cycles, naming, and the
-// object/map/raw decision.
 #include "ir.h"
 #include "refs.h"
 #include "schema.h"
@@ -57,8 +55,6 @@ static Field *field_of(Ir *ir, TypeId id, const char *json_name)
     return nullptr;
 }
 
-// --- cases -------------------------------------------------------------------
-
 static void test_object_shapes(Arena *a)
 {
     Ir ir = lower_text(a,
@@ -77,20 +73,17 @@ static void test_object_shapes(Arena *a)
         "}}");
 
     CHECK(ir_at(&ir, by_name(&ir, "TPlain"))->kind == T_STRUCT);
-    // A bare object, however it is spelled, is an opaque span.
     CHECK(ir_at(&ir, by_name(&ir, "TBag"))->kind      == T_RAW);
     CHECK(ir_at(&ir, by_name(&ir, "TOpenBag"))->kind  == T_RAW);
     CHECK(ir_at(&ir, by_name(&ir, "TEmptyBag"))->kind == T_RAW);
-    // additionalProperties:false with no properties is a struct with no fields,
-    // not a bag: it accepts exactly {}, so it stores nothing and goes unnamed.
+    // A closed object with no properties accepts only {}.
     Type *closed = ir_at(&ir, by_path(&ir, "#/$defs/Closed"));
     CHECK(closed->kind == T_STRUCT && closed->st.closed && !closed->name.n);
     CHECK(ir_at(&ir, by_name(&ir, "TStrMap"))->kind == T_MAP);
     CHECK(ir_at(&ir, ir_at(&ir, by_name(&ir, "TStrMap"))->map.val)->kind == T_STR);
-    // Properties plus an open bag keeps the whole object for lossless echo.
+    // An open object retains the original bytes for re-encoding.
     CHECK(ir_at(&ir, by_name(&ir, "TMixed"))->st.keep_raw);
     CHECK(!ir_at(&ir, by_name(&ir, "TPlain"))->st.keep_raw);
-    // Inline, a struct would declare its fields and drop its bag.
     Type *in = ir_at(&ir, field_of(&ir, by_name(&ir, "THolder"), "in")->type);
     CHECK(in->name.n > 0);
 }
@@ -108,23 +101,21 @@ static void test_allof_merge(Arena *a)
 
     TypeId narrow = by_name(&ir, "TNarrow");
     CHECK(ir_at(&ir, narrow)->kind == T_STRUCT);
-    CHECK(ir_at(&ir, narrow)->st.n == 3); // merged, not nested
+    CHECK(ir_at(&ir, narrow)->st.n == 3);
     CHECK(field_of(&ir, narrow, "jsonrpc")->required);
     CHECK(field_of(&ir, narrow, "code")->required);
-    CHECK(!field_of(&ir, narrow, "id")->required); // required unions, keeps base
+    CHECK(!field_of(&ir, narrow, "id")->required);
 }
 
 static void test_dedup_and_uses(Arena *a)
 {
     Ir ir = lower_text(a,
         "{\"$defs\":{"
-        // Same shared inner subschema, different outer shapes, so both outers
-        // are lowered and the inner one is reached twice.
+        // Distinct outer types share an inner type.
         "  \"A\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"x\",\"type\":\"string\"},"
         "        \"n\":{\"type\":\"integer\"}}},"
         "  \"B\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"x\",\"type\":\"string\"}}},"
         "  \"C\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"y\",\"type\":\"string\"}}},"
-        // Identical to B in every respect: one type, two names.
         "  \"Bis\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"x\",\"type\":\"string\"}}}"
         "}}");
 
@@ -136,8 +127,7 @@ static void test_dedup_and_uses(Arena *a)
     CHECK(ir_at(&ir, ta)->uses == 2);
     CHECK(ir_at(&ir, ta)->kind == T_ENUM && ir_at(&ir, ta)->en.n == 1);
 
-    // B and Bis are the same shape, so they are one definition carrying both
-    // names: the second becomes an alias rather than a duplicate struct.
+    // Bis aliases B.
     CHECK(by_name(&ir, "TBis") == by_name(&ir, "TB"));
     CHECK(ir_at(&ir, by_name(&ir, "TB"))->n_aliases == 1);
     CHECK(str_eq(ir_at(&ir, by_name(&ir, "TB"))->aliases[0].name, S("TBis")));
@@ -185,7 +175,6 @@ static void test_nullable(Arena *a)
 
     Ir ir = lower_text(a, schema);
     TypeId n = by_name(&ir, "TN");
-    // ["string","null"] is a nullable string, not a two-branch union.
     CHECK(ir_at(&ir, field_of(&ir, n, "a")->type)->kind == T_STR);
     CHECK(field_of(&ir, n, "a")->nullable);
     CHECK(!field_of(&ir, n, "a")->required);
@@ -224,7 +213,6 @@ static void test_scalars_and_arrays(Arena *a)
 
     TypeId s = by_name(&ir, "TS");
     CHECK(ir_at(&ir, field_of(&ir, s, "blob")->type)->kind == T_BYTES);
-    // A format that only annotates leaves the type alone.
     CHECK(ir_at(&ir, field_of(&ir, s, "link")->type)->kind == T_STR);
     CHECK(ir_at(&ir, field_of(&ir, s, "when")->type)->kind == T_STR);
 
@@ -240,8 +228,6 @@ static void test_scalars_and_arrays(Arena *a)
 
 static void test_names_are_unique(Arena *a)
 {
-    // Two inline shapes that both want the leaf name "type", plus a def whose
-    // name an inline branch would otherwise steal.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"X\":{\"type\":\"object\",\"properties\":{\"type\":{\"const\":\"a\",\"type\":\"string\"},"
@@ -256,7 +242,7 @@ static void test_names_are_unique(Arena *a)
         for (TypeId j = i + 1; j < (TypeId)ir.n; j++)
             CHECK(!str_eq(ir.types[i].name, ir.types[j].name));
     }
-    // A definition keeps its own name no matter what an inline shape wants.
+    // Explicit definitions take precedence over inline names.
     CHECK(by_name(&ir, "TV") != NO_TYPE);
     CHECK(ir_at(&ir, by_name(&ir, "TV"))->is_def);
 
@@ -272,7 +258,6 @@ static void test_names_are_unique(Arena *a)
 
 static void test_conventions(Arena *a)
 {
-    // Test supported schema extensions.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"W\":{\"type\":\"object\",\"properties\":{"
@@ -297,7 +282,6 @@ static void test_conventions(Arena *a)
     CHECK(ir_at(&ir, field_of(&ir, w, "small")->type)->num.repr == NUM_I32);
     CHECK(ir_at(&ir, field_of(&ir, w, "big")->type)->num.repr   == NUM_I64);
     CHECK(ir_at(&ir, field_of(&ir, w, "count")->type)->num.repr == NUM_U32);
-    // Epoch seconds must not land in a double.
     CHECK(ir_at(&ir, field_of(&ir, w, "when")->type)->num.repr  == NUM_I64);
     CHECK(ir_at(&ir, field_of(&ir, w, "plain")->type)->num.repr == NUM_I64);
     CHECK(ir_at(&ir, field_of(&ir, w, "ratio")->type)->num.repr == NUM_F32);
@@ -329,7 +313,6 @@ static void test_root_names(Arena *a)
     ir = lower_at(a, obj, S("file:.json"));
     CHECK(by_name(&ir, "TRoot") != NO_TYPE);
 
-    // Any value-shaping keyword makes a root definition, not just type.
     ir = lower_at(a, "{\"oneOf\":[{\"type\":\"string\"},{\"type\":\"integer\"}]}",
                   S("file:top.json"));
     CHECK(ir_at(&ir, by_name(&ir, "TTop"))->kind == T_UNION);
@@ -338,7 +321,6 @@ static void test_root_names(Arena *a)
                   S("file:top.json"));
     CHECK(ir_at(&ir, by_name(&ir, "TTop"))->kind == T_MAP);
 
-    // A root holding only definitions describes no value of its own.
     ir = lower_at(a, "{\"$defs\":{\"A\":{\"type\":\"object\"}}}", S("file:top.json"));
     for (TypeId i = 1; i < (TypeId)ir.n; i++)
         CHECK(!str_eq(ir.types[i].name, S("TTop")));
@@ -346,8 +328,7 @@ static void test_root_names(Arena *a)
 
 static void test_discriminator(Arena *a)
 {
-    // Both spellings: OpenAPI 3's object with a mapping, and Swagger 2's bare
-    // string.
+    // OpenAPI 3 uses a mapping object. Swagger 2 uses a string.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"Dir\":{\"type\":\"object\",\"properties\":{"
@@ -366,7 +347,6 @@ static void test_discriminator(Arena *a)
     Type *c = ir_at(&ir, by_name(&ir, "TContent"));
     CHECK(c->kind == T_UNION && c->un.n == 2);
     CHECK(str_eq(c->un.disc_prop, S("type")));
-    // The mapping says which tag value selects which branch.
     TypeId dir = by_name(&ir, "TDir");
     for (int32_t i = 0; i < c->un.n; i++)
         if (c->un.variants[i].type == dir)
@@ -376,10 +356,7 @@ static void test_discriminator(Arena *a)
     CHECK(str_eq(ir_at(&ir, by_name(&ir, "TLegacy"))->un.disc_prop, S("type")));
 }
 
-// Each pattern gets a bag of its own, and additionalProperties keeps `extra`;
-// propertyNames is held against the keys.
-// A lone pattern holding every member the object keeps is a map, as a typed
-// additionalProperties alone is.
+// Each pattern gets a separate collection. A single pattern can use a map.
 static void test_pattern_routes(Arena *a)
 {
     Ir ir = lower_text(a,
@@ -415,11 +392,10 @@ static void test_pattern_routes(Arena *a)
     CHECK(ir_at(&ir, two->st.routes[1].type)->kind == T_INT);
     CHECK(ir_at(&ir, two->st.extra)->kind == T_BOOL);
 
-    // A declared member's name is passed over.
     Type *taken = ir_at(&ir, by_name(&ir, "TTaken"));
     CHECK(str_eq(taken->st.routes[0].cname, S("pattern_2")));
 
-    // Across allOf, a pattern written twice keeps its place and its last schema.
+    // Repeated patterns in allOf keep their first position and last schema.
     Type *twice = ir_at(&ir, by_name(&ir, "TTwice"));
     CHECK(twice->st.n_routes == 2);
     CHECK(str_eq(twice->st.routes[1].pattern, S("^z")));
@@ -431,14 +407,11 @@ static void test_pattern_routes(Arena *a)
     Type *sieve = ir_at(&ir, by_name(&ir, "TSieve"));
     CHECK(sieve->kind == T_MAP && !sieve->map.closed);
 
-    // A value is named for its bag, as a branch is for its place, and not for
-    // the regex.
     CHECK(ir_at(&ir, by_name(&ir, "TNamed"))->st.routes[1].type ==
           by_name(&ir, "TNamed_Pattern_2"));
     CHECK(by_name(&ir, "TNamed_Pattern") != NO_TYPE);
 
-    // propertyNames holds its schema against each key, unless every string,
-    // and so every key, satisfies it.
+    // Skip propertyNames if it accepts every string.
     Type *held = ir_at(&ir, by_name(&ir, "THeld"));
     CHECK(held->n_asserts == 1 && held->asserts[0].kind == A_NAMES);
     CHECK(ir_at(&ir, held->asserts[0].on)->str.max_len == 3);
@@ -450,7 +423,6 @@ static void test_pattern_routes(Arena *a)
     CHECK(kept->kind == T_STRUCT && kept->st.keep_raw && kept->st.n_routes == 1);
 }
 
-// Lower text with stderr captured into out, so a CHECK failure stays visible.
 static void lower_heard(Arena *a, const char *text, char *out, size_t cap)
 {
     int   saved = dup(2);
@@ -466,8 +438,8 @@ static void lower_heard(Arena *a, const char *text, char *out, size_t cap)
     fclose(sink);
 }
 
-// additionalProperties beside allOf counts a member's property as additional,
-// which schemac warns of, unless a pattern beside it matches the name.
+// additionalProperties cannot see declarations inside allOf. A matching
+// sibling pattern suppresses the warning.
 static void test_closure_warning(Arena *a)
 {
     char out[1024];

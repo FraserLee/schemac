@@ -1,7 +1,7 @@
 {
   "$defs": {
     "Lengths": {
-      "description": "Keys told apart by length, then by one byte.",
+      "description": "Dispatch by length, then by one byte.",
       "type": "object",
       "properties": {
         "a": {"type": "string"},
@@ -10,7 +10,7 @@
       }
     },
     "Open": {
-      "description": "Keys of one length that no single byte tells apart.",
+      "description": "No single byte distinguishes all keys.",
       "type": "object",
       "properties": {
         "abc": {"type": "string"},
@@ -36,7 +36,7 @@
       "additionalProperties": {"type": "string"}
     },
     "Routed": {
-      "description": "Closed, but a pattern admits keys of a declared key's length.",
+      "description": "Pattern keys can collide with declared keys of the same length.",
       "type": "object",
       "properties": {
         "abc": {"type": "string"},

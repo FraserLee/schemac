@@ -26,13 +26,13 @@
 
 #ifndef SCHEMAC__BYTES
 #define SCHEMAC__BYTES
-// Decoded base64 bytes; may contain NULs.
+// Decoded base64 data may contain NUL bytes.
 struct Bytes { unsigned char *p; uint32_t n; };
 #endif
 
 #ifndef SCHEMAC__RAW
 #define SCHEMAC__RAW
-// Raw JSON span; valid while the input buffer remains valid.
+// Raw JSON borrows the input buffer.
 struct Raw { const char *p; uint32_t n; };
 #endif
 
@@ -400,7 +400,7 @@ struct Mcp20250618EmptyResult {
     // for notes on `_meta` usage.
     struct Raw _meta;
 
-    // the whole object, for lossless echo
+    // original JSON object
     struct Raw raw;
 };
 
@@ -517,7 +517,7 @@ struct Mcp20250618PingRequest_ParamsMeta {
     // notifications. The receiver is not obligated to provide these notifications.
     struct Mcp20250618ProgressToken progressToken;
 
-    // the whole object, for lossless echo
+    // original JSON object
     struct Raw raw;
 
     struct { bool progressToken : 1; } has;
@@ -529,7 +529,7 @@ struct Mcp20250618PingRequest_Params {
     // for notes on `_meta` usage.
     struct Mcp20250618PingRequest_ParamsMeta _meta;
 
-    // the whole object, for lossless echo
+    // original JSON object
     struct Raw raw;
 
     struct { bool _meta : 1; } has;
@@ -1852,13 +1852,12 @@ using Mcp20250618ServerResultKind = Mcp20250618ServerResult::Mcp20250618ServerRe
 #define SCHEMAC__ARENA
 struct Arena {
     char *beg, *end;
-    // Optional growth hook: install a new block in beg/end and return 1,
-    // or return 0 on failure. Existing allocations must remain valid.
+    // On success, set beg and end to a new block and return 1.
+    // Return 0 on failure. Keep previous allocations valid.
     int  (*grow)(struct Arena *a, size_t need);
     void  *grow_ctx;
 };
 
-// Fixed arena over caller-owned memory.
 static inline struct Arena arena(void *mem, size_t n) {
     struct Arena a = {};
     a.beg = (char *)mem;
@@ -1872,12 +1871,12 @@ enum Mcp20250618Err {
     MCP20250618_ERR_DEPTH,
     MCP20250618_ERR_UTF8,
     MCP20250618_ERR_TYPE,
-    MCP20250618_ERR_MISSING, // a required member was absent
+    MCP20250618_ERR_MISSING, // missing required member
     MCP20250618_ERR_ENUM,
     MCP20250618_ERR_RANGE,
-    MCP20250618_ERR_AMBIGUOUS, // a union whose branch could not be determined
-    MCP20250618_ERR_SPACE,     // the arena ran out
-    MCP20250618_ERR_DUPLICATE, // a member or a uniqueItems element given twice
+    MCP20250618_ERR_AMBIGUOUS, // cannot select a union branch
+    MCP20250618_ERR_SPACE,     // arena exhausted
+    MCP20250618_ERR_DUPLICATE, // duplicate member or uniqueItems violation
 };
 
 #ifdef __cplusplus
@@ -2698,7 +2697,7 @@ size_t mcp20250618_encode_server_result(
     const struct Mcp20250618ServerResult *v, char *out, size_t cap
 );
 
-// Caller-supplied. at is where decoding failed; what names the value or key.
+// at points to the decode error. what identifies the value or key.
 [[noreturn]] void schemac_mcp20250618_fail_hook(
     const char *at, enum Mcp20250618Err err
 );
@@ -2718,8 +2717,7 @@ size_t mcp20250618_encode_server_result(
 #ifndef SCHEMAC__HEAP
 #define SCHEMAC__HEAP
 
-// Heap arenas chain their blocks through grow_ctx; freeing resets for reuse.
-// Blocks never move, since decoded values point into them.
+// Decoded pointers must stay valid, so growth links blocks through grow_ctx.
 struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
 
 static inline int schemac__heap_grow(struct Arena *a, size_t need) {
@@ -2776,22 +2774,20 @@ static inline void heap_free(struct Arena *a) {
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated decoded string. Null p means absent; nonnull p with n == 0
-// means empty. Storage belongs to the input buffer or permanent arena.
+// NUL-terminated string in input or perm. Null p means absent.
+// An empty string has nonnull p and zero length.
 struct Str { char *p; uint32_t n; };
 
-// Container bounds and member count, indexed by input offset.
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
-    uint32_t n;   // members
+    uint32_t n;
 };
 
-// Stack entry for an open container.
 struct Schemac__Open {
-    uint32_t slot;     // its entry in the count table
-    uint32_t len : 31; // members taken so far
-    uint32_t obj : 1;  // opened with '{' rather than '['
+    uint32_t slot;     // count table index
+    uint32_t len : 31; // members read
+    uint32_t obj : 1;  // 1 for object, 0 for array
 };
 
 struct Schemac__Dec {
@@ -2799,17 +2795,15 @@ struct Schemac__Dec {
     char *base; // counts are offsets from here
     struct Arena *perm, *scratch;
 
-    // Container counts and extents, scanned on demand, and the scan's stack.
     struct Schemac__Count *counts;
     uint32_t count_n, count_cap, count_at;
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Nonzero inside preserved regions; decoded values must not overwrite input.
+    // Preserve input while nonzero.
     uint32_t keep_depth;
 
-    // The innermost object being decoded, which a chooser reads siblings from.
-    // Only headers with a union to choose keep it up to date.
+    // Only decoders with choosers track the enclosing object.
     struct Raw obj;
 };
 
@@ -2830,9 +2824,7 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
 }
 
-// Write up to capacity and track the full required length without allocating.
-// Output is compact by default. SCHEMAC_PRETTY enables indented output with
-// leading separators.
+// Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
 #endif
@@ -2841,14 +2833,13 @@ struct Schemac__Enc {
     char  *p;
     size_t cap, len;
 #ifdef SCHEMAC_PRETTY
-    // Where the current line starts, and the column each open container
-    // started at. Deeper nesting reuses the last column.
+    // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
     int    depth;
 #endif
 };
 
-// Write to out; use null with zero capacity to measure output.
+// Pass null and zero capacity to measure output.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
     struct Schemac__Enc e = {};
     e.p   = out;
@@ -2881,8 +2872,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__MCP20250618_FAIL(at, err) schemac_mcp20250618_fail_hook((at), (err))
 #define SCHEMAC__MCP20250618_ENC_FAIL(what, err) schemac_mcp20250618_enc_fail_hook((what), (err))
 
-// --- memory ------------------------------------------------------------------
-
 static inline void *schemac__mcp20250618_alloc(
     struct Arena *a, size_t size, size_t align, size_t n
 ) {
@@ -2905,24 +2894,21 @@ static inline void *schemac__mcp20250618_alloc(
 #define SCHEMAC__MCP20250618_NEW(a, T, n) \
     ((T *)schemac__mcp20250618_alloc((a), sizeof(T), alignof(T), (n)))
 
-// --- decoding ----------------------------------------------------------------
 // Validation rejects duplicate declared members.
 // Without validation, the last declared value wins. Map entries and unknown
 // members of open objects retain duplicates.
 
-// Track a declared member using word w and bit b in seen; at points to its key.
 #define SCHEMAC__MCP20250618_ONCE(seen, w, b, at) do { \
         if ((seen)[(w)] & (UINT64_C(1) << (b))) \
             SCHEMAC__MCP20250618_FAIL((at), MCP20250618_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-// Count the current container's members, scanning as needed.
 [[maybe_unused]] static uint32_t schemac__mcp20250618_count(
     struct Schemac__Dec *d
 );
 
-// Checks that nothing follows the value the parse read. Validation only.
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__mcp20250618_dec_finish(
     struct Schemac__Dec *d
 );
@@ -2936,8 +2922,7 @@ static inline void schemac__mcp20250618_byte(struct Schemac__Dec *d, char c) {
     d->p++;
 }
 
-// Decode and NUL-terminate a string in place: the writer never overtakes the
-// reader.
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__mcp20250618_str(
     struct Schemac__Dec *d
 );
@@ -2948,17 +2933,14 @@ static inline void schemac__mcp20250618_byte(struct Schemac__Dec *d, char c) {
 // Other values may differ by a few ulp due to repeated rounding.
 [[maybe_unused]] static double schemac__mcp20250618_f64(struct Schemac__Dec *d);
 [[maybe_unused]] static int schemac__mcp20250618_bool(struct Schemac__Dec *d);
-// A string's base64 text, decoded over itself: four characters become three
-// bytes.
+// Decode base64 in place.
 [[maybe_unused]] static struct Bytes schemac__mcp20250618_b64(struct Str s);
-// Return the next value verbatim without modifying its bytes.
 [[maybe_unused]] static struct Raw schemac__mcp20250618_raw(
     struct Schemac__Dec *d
 );
 [[maybe_unused]] static void schemac__mcp20250618_skip(struct Schemac__Dec *d);
 
-// Read an object key without modifying input. Escaped keys use scratch.
-// The result is not guaranteed to be NUL-terminated.
+// Keys may lack a NUL terminator. Escaped keys use scratch.
 [[maybe_unused]] static struct Str schemac__mcp20250618_key(
     struct Schemac__Dec *d
 );
@@ -2980,9 +2962,8 @@ static inline void schemac__mcp20250618_release(
     d->count_at = m.count_at;
 }
 
-// Preserve the current object as a raw input span without moving the cursor.
-// Until schemac__mcp20250618_keep_end, strings and bytes decode into perm. Unknown members
-// are skipped without copying; the original object remains available to encode.
+// Preserve the raw object for re-encoding. Until schemac__mcp20250618_keep_end,
+// decode strings and bytes into perm and skip unknown members.
 [[maybe_unused]] static struct Raw schemac__mcp20250618_keep(
     struct Schemac__Dec *d
 );
@@ -3002,23 +2983,16 @@ static inline void schemac__mcp20250618_keep_end(struct Schemac__Dec *d) {
     const uint32_t *lens,
     uint32_t n
 );
-// The bounds of the container at the cursor, opening and closing bracket
-// included. The cursor does not move.
+// Include both brackets and leave the cursor in place.
 [[maybe_unused]] static struct Raw schemac__mcp20250618_extent(
     struct Schemac__Dec *d
 );
-// The raw value of a member of the object a chooser was called from, found
-// whatever order the members arrive in, or an empty span when it is absent.
-// Reads no tables, so it cannot disturb the decode it interrupts. Keys are
-// compared as written: an escaped key will not match.
+// Look up a sibling in the chooser's object. Return its raw value or an
+// empty span if absent. Keys must match byte for byte, including escapes.
 [[maybe_unused]] static struct Raw mcp20250618_member(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 );
-// How many of these bits are set, for ranking branches by the keys they
-// declare. No builtin: the generated header stays portable C.
 [[maybe_unused]] static uint32_t schemac__mcp20250618_bits(uint64_t v);
-
-// --- encoding ----------------------------------------------------------------
 
 [[maybe_unused]] static void schemac__mcp20250618_enc_u64(
     struct Schemac__Enc *e, uint64_t v
@@ -3032,17 +3006,14 @@ static inline void schemac__mcp20250618_keep_end(struct Schemac__Dec *d) {
 [[maybe_unused]] static void schemac__mcp20250618_enc_bytes(
     struct Schemac__Enc *e, struct Bytes b
 );
-// Write a raw span, removing insignificant whitespace. With validation enabled,
-// reject malformed JSON through the encoding failure hook.
+// Strip insignificant whitespace. Validate the span if enabled.
 [[maybe_unused]] static void schemac__mcp20250618_enc_raw(
     struct Schemac__Enc *e, struct Raw r
 );
 
-// Write raw object members except keys in skip, however they are escaped, and
-// keys `routed` takes, given self, the key quoted as written and the byte past
-// it; null takes none.
-// Declared fields and bags have already been written from the struct. Update
-// first to track comma insertion.
+// Merge remaining members after encoding declared fields and bags.
+// Exclude decoded keys in skip. If supplied, routed tests each quoted
+// key as written. Update first for comma placement.
 [[maybe_unused]] static void schemac__mcp20250618_enc_raw_except(
     struct Schemac__Enc *e,
     struct Raw r,
@@ -3054,18 +3025,16 @@ static inline void schemac__mcp20250618_keep_end(struct Schemac__Dec *d) {
     int *first
 );
 
-// Reads a scanned string's decoded bytes without writing them: the bytes a
-// decode would leave behind, so lengths and comparisons agree with it.
 struct Schemac__Mcp20250618ValStr {
     const char   *p, *end;
-    unsigned char buf[6]; // one code point, or \u0000 as its six bytes
+    unsigned char buf[6]; // one code point or the literal escape \u0000
     uint32_t      n, at;
 };
 
 static inline struct Schemac__Mcp20250618ValStr schemac__mcp20250618_val_bytes(
     const char *p, const char *end
 ) {
-    struct Schemac__Mcp20250618ValStr s = {p + 1, end, {0}, 0, 0}; // past the quote
+    struct Schemac__Mcp20250618ValStr s = {p + 1, end, {0}, 0, 0};
     return s;
 }
 
@@ -3074,7 +3043,6 @@ static inline struct Schemac__Mcp20250618ValStr schemac__mcp20250618_val_bytes(
     struct Schemac__Mcp20250618ValStr *s
 );
 
-// Whether a scanned string decodes to exactly these bytes.
 [[maybe_unused]] static bool schemac__mcp20250618_val_is(
     const char *p, const char *end, const char *lit, uint32_t n
 );
@@ -3102,16 +3070,14 @@ static inline char *schemac__run_end(char *p, char *end) {
 
         uint64_t stop = schemac__has_byte(v, '"') | schemac__has_byte(v, '\\');
 #if SCHEMAC_VALIDATE
-        // Check control and non-ASCII bytes separately.
         stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
         stop |= v & SCHEMAC__HIGHS;
 #endif
-        // Borrow can mark bytes above a match; the lowest marked byte is exact.
+        // Borrow may mark extra bytes above the first match.
         if (stop) return p + (__builtin_ctzll(stop) >> 3);
         p += 8;
     }
 #endif
-    // Handle the remaining bytes, or the whole string on other platforms.
     while (p < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\') break;
@@ -3161,7 +3127,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
 
 #else
 
-// Start a line at the column where container d opened.
 static void schemac__newline(struct Schemac__Enc *e, int d) {
     size_t col = e->col[d < SCHEMAC__ENC_NEST ? d : SCHEMAC__ENC_NEST - 1];
     schemac__putc(e, '\n');
@@ -3178,7 +3143,6 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
     schemac__putc(e, ' ');
 }
 
-// Prefix each member after the first with a separator.
 [[maybe_unused]] static void schemac__enc_next(
     struct Schemac__Enc *e, int first
 ) {
@@ -3200,7 +3164,6 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 
 #endif
 
-// Escape c: a quote, a backslash or a control character.
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
     static const char hex[]  = "0123456789abcdef";
@@ -3217,7 +3180,7 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     for (const char *run = s;; s++) {
         unsigned char c = (unsigned char)*s;
         if (c >= 0x20 && c != '"' && c != '\\') continue;
-        // Decoding keeps \u0000 escaped, so it passes through whole.
+        // Pass through the six bytes of \u0000 preserved by decoding.
         if (c == '\\' && strncmp(s, "\\u0000", 6) == 0) {
             s += 5;
             continue;
@@ -3235,10 +3198,7 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 
 #include <float.h>
 
-// --- scan --------------------------------------------------------------------
-// Read-only scan for container counts and JSON validation.
-
-// Decode four hex digits; the caller checks that all four bytes exist.
+// Caller guarantees four bytes.
 static uint32_t schemac__mcp20250618_hex4(const char *p) {
     uint32_t v = 0;
     for (int i = 0; i < 4; i++) {
@@ -3253,8 +3213,7 @@ static uint32_t schemac__mcp20250618_hex4(const char *p) {
     return v;
 }
 
-// Validate an escape, including any surrogate pair, and return its end.
-// p starts immediately after the backslash.
+// p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__mcp20250618_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__MCP20250618_FAIL(p, MCP20250618_ERR_SYNTAX);
 #if SCHEMAC_VALIDATE
@@ -3283,7 +3242,6 @@ static char *schemac__mcp20250618_esc_end(char *p, char *end) {
 #endif
 }
 
-// Validate one UTF-8 sequence; reject unescaped control bytes.
 static char *schemac__mcp20250618_utf8_end(char *p, char *end) {
 #if SCHEMAC_VALIDATE
     unsigned char c = (unsigned char)*p;
@@ -3311,7 +3269,6 @@ static char *schemac__mcp20250618_utf8_end(char *p, char *end) {
 #endif
 }
 
-// Scan a string without writing. Validate escapes and UTF-8 when enabled.
 static char *schemac__mcp20250618_str_end(char *p, char *end) {
     if (p >= end || *p != '"') SCHEMAC__MCP20250618_FAIL(p, MCP20250618_ERR_SYNTAX);
     p++;
@@ -3324,7 +3281,6 @@ static char *schemac__mcp20250618_str_end(char *p, char *end) {
     SCHEMAC__MCP20250618_FAIL(p, MCP20250618_ERR_SYNTAX);
 }
 
-// Validate JSON number syntax and return its end.
 static char *schemac__mcp20250618_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
 #if SCHEMAC_VALIDATE
@@ -3372,16 +3328,14 @@ static char *schemac__mcp20250618_lit_end(
     return p + n;
 }
 
-// Double a full scanner table in scratch. A table is normally the newest thing
-// in the arena, so doubling takes the bytes that follow it and the entries stay
-// put; otherwise the table moves and all reads use the current pointers in d.
+// Only the last allocation can grow in place. Reload table pointers
+// from d after growth.
 static void *schemac__mcp20250618_grow_table(
     struct Arena *a, void *old, uint32_t *cap, size_t size, size_t align
 ) {
     uint32_t n    = *cap ? *cap * 2 : 16;
     size_t   have = (size_t)*cap * size;
 
-    // sizeof is a multiple of alignof, so the second half needs no padding.
     if (have && (char *)old + have == a->beg
         && have <= (size_t)(a->end - a->beg)) {
         a->beg += have;
@@ -3395,12 +3349,10 @@ static void *schemac__mcp20250618_grow_table(
     return p;
 }
 
-// Explicit cast for generated C++ headers.
 #define SCHEMAC__MCP20250618_GROW_TABLE(d, T, v, cap) \
     ((T *)schemac__mcp20250618_grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
 
-// Scan the value at the cursor without moving it, recording the extent and
-// member count of every container in it.
+// Record bounds and counts for all nested containers without moving the cursor.
 static void schemac__mcp20250618_scan(struct Schemac__Dec *d) {
     char *p = d->p, *end = d->end;
     int   depth = 0;
@@ -3455,13 +3407,11 @@ static void schemac__mcp20250618_scan(struct Schemac__Dec *d) {
     } while (depth);
 }
 
-// Return the current container's count and extent, scanning if needed.
 static struct Schemac__Count *schemac__mcp20250618_container(
     struct Schemac__Dec *d
 ) {
     uint32_t want = (uint32_t)(d->p - d->base);
 
-    // Skip entries preceding the parse cursor.
     while (d->count_at < d->count_n && d->counts[d->count_at].at < want)
         d->count_at++;
     if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
@@ -3481,7 +3431,6 @@ static struct Schemac__Count *schemac__mcp20250618_container(
     return schemac__mcp20250618_container(d)->n;
 }
 
-// Parsing and scanning validated the value; check for trailing data.
 [[maybe_unused]] static void schemac__mcp20250618_dec_finish(
     struct Schemac__Dec *d
 ) {
@@ -3493,9 +3442,6 @@ static struct Schemac__Count *schemac__mcp20250618_container(
 #endif
 }
 
-// --- strings -----------------------------------------------------------------
-
-// Copy a preserved string to perm, then unescape it with the shared decoder.
 static struct Str schemac__mcp20250618_str_kept(struct Schemac__Dec *d) {
     char *start = d->p;
     d->p = schemac__mcp20250618_str_end(start, d->end);
@@ -3518,15 +3464,14 @@ static struct Str schemac__mcp20250618_str_kept(struct Schemac__Dec *d) {
     if (d->keep_depth) return schemac__mcp20250618_str_kept(d);
     schemac__mcp20250618_byte(d, '"');
 
-    char *end = d->end; // nothing below moves it, and the scan reads it often
+    char *end = d->end;
     char *start = d->p, *w = d->p, *r = d->p;
     while (1) {
-        // Copy unescaped runs in bulk.
         char *run = r;
         while ((r = schemac__run_end(r, end)) < end) {
             unsigned char c = (unsigned char)*r;
             if (c == '"' || c == '\\') break;
-            r = schemac__mcp20250618_utf8_end(r, end); // a control byte, or multi-byte
+            r = schemac__mcp20250618_utf8_end(r, end);
         }
         if (r > run) {
             if (w != run) memmove(w, run, (size_t)(r - run));
@@ -3535,7 +3480,7 @@ static struct Str schemac__mcp20250618_str_kept(struct Schemac__Dec *d) {
         if (r >= end) SCHEMAC__MCP20250618_FAIL(r, MCP20250618_ERR_SYNTAX);
         if (*r == '"') break;
 
-        r++; // past the backslash
+        r++;
         if (r >= end) SCHEMAC__MCP20250618_FAIL(r, MCP20250618_ERR_SYNTAX);
         switch (*r++) {
         case '"':  *w++ = '"';  break;
@@ -3550,9 +3495,9 @@ static struct Str schemac__mcp20250618_str_kept(struct Schemac__Dec *d) {
             if (r + 4 > end) SCHEMAC__MCP20250618_FAIL(r, MCP20250618_ERR_SYNTAX);
             uint32_t cp = schemac__mcp20250618_hex4(r);
             r += 4;
-            // Preserve \u0000 as six bytes so C strings round-trip without truncation.
+            // Keep \u0000 escaped to avoid embedding NUL in a C string.
             if (cp == 0) {
-                memmove(w, r - 6, 6); // w is at or before the backslash
+                memmove(w, r - 6, 6);
                 w += 6;
                 break;
             }
@@ -3575,15 +3520,12 @@ static struct Str schemac__mcp20250618_str_kept(struct Schemac__Dec *d) {
         }
     }
 
-    d->p = r + 1; // past the closing quote
-    *w   = '\0';  // fits: w is at or before that quote
+    d->p = r + 1;
+    *w   = '\0';
     struct Str s = {start, (uint32_t)(w - start)};
     return s;
 }
 
-// --- scalars -----------------------------------------------------------------
-
-// Reject a missing first digit or a leading zero before scalar conversion.
 static inline void schemac__mcp20250618_number_head(struct Schemac__Dec *d) {
 #if SCHEMAC_VALIDATE
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
@@ -3596,7 +3538,7 @@ static inline void schemac__mcp20250618_number_head(struct Schemac__Dec *d) {
 #endif
 }
 
-// Read a decimal magnitude, saturating at UINT64_MAX; validation rejects that.
+// Overflow saturates at UINT64_MAX unless validation rejects it.
 static uint64_t schemac__mcp20250618_digits(struct Schemac__Dec *d) {
     schemac__mcp20250618_number_head(d);
     uint64_t u    = 0;
@@ -3620,7 +3562,7 @@ static uint64_t schemac__mcp20250618_digits(struct Schemac__Dec *d) {
     d->p += neg;
     uint64_t u = schemac__mcp20250618_digits(d);
 
-    // Check the magnitude as unsigned: INT64_MIN has no signed positive value.
+    // The magnitude of INT64_MIN only fits in an unsigned 64-bit integer.
     uint64_t limit = (uint64_t)INT64_MAX + neg;
 #if SCHEMAC_VALIDATE
     if (u > limit) SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_RANGE);
@@ -3643,12 +3585,12 @@ static const double schemac__mcp20250618_pow10_exact[] = {
 
     schemac__ws(d);
     const char *start = d->p;
-    (void)start; // only the validating build reports on it
+    (void)start;
 
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
 
-    // Accumulate the mantissa in uint64; excess digits adjust the exponent.
+    // Excess mantissa digits shift the exponent.
     schemac__mcp20250618_number_head(d);
     uint64_t mant = 0;
     int      digits = 0, exp = 0;
@@ -3691,7 +3633,6 @@ static const double schemac__mcp20250618_pow10_exact[] = {
 #endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-            // Clamp the exponent to avoid integer overflow.
             if (e < 100000) e = e * 10 + (*d->p - '0');
             d->p++;
         }
@@ -3706,7 +3647,7 @@ static const double schemac__mcp20250618_pow10_exact[] = {
         v = exp >= 0 ? (double)mant * schemac__mcp20250618_pow10_exact[exp]
                      : (double)mant / schemac__mcp20250618_pow10_exact[-exp];
     } else if (exp > 308 + SCHEMAC__MCP20250618_MANTISSA_EXACT_DIGITS) {
-        v = DBL_MAX * 2; // overflows to infinity
+        v = DBL_MAX * 2;
     } else if (exp < -340 - SCHEMAC__MCP20250618_MANTISSA_EXACT_DIGITS) {
         v = 0.0;
     } else {
@@ -3741,9 +3682,7 @@ static const double schemac__mcp20250618_pow10_exact[] = {
     return 0;
 }
 
-// --- spans -------------------------------------------------------------------
-
-// Walks one value without writing anything, keeping the count cursor in step.
+// Advance the count cursor along with the input.
 [[maybe_unused]] static void schemac__mcp20250618_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p >= d->end) SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_SYNTAX);
@@ -3820,7 +3759,6 @@ static const double schemac__mcp20250618_pow10_exact[] = {
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '{') return 0;
 
-    // Once every key is found, the remaining members cannot change the result.
     uint64_t all  = n_keys == 64 ? ~UINT64_C(0) : (UINT64_C(1) << n_keys) - 1;
     uint64_t seen = 0;
 
@@ -3853,8 +3791,7 @@ static const double schemac__mcp20250618_pow10_exact[] = {
     return r;
 }
 
-// Step over one value using no table: a chooser's lookup must not touch the
-// scanner that the decode it interrupted is still reading.
+// Chooser lookups must leave the active decoder's scan tables untouched.
 static const char *schemac__mcp20250618_span_value(
     const char *p, const char *end
 ) {
@@ -3903,7 +3840,7 @@ static const char *schemac__mcp20250618_span_value(
 
         const char *k = p + 1;
         p = schemac__mcp20250618_str_end((char *)p, (char *)end);
-        uint32_t kn = (uint32_t)(p - k - 1); // the closing quote is not the key
+        uint32_t kn = (uint32_t)(p - k - 1);
 
         p = schemac__ws_end((char *)p, (char *)end);
         if (p < end && *p == ':') p++;
@@ -3949,9 +3886,7 @@ static const char *schemac__mcp20250618_span_value(
     return r;
 }
 
-// --- base64 ------------------------------------------------------------------
-
-// The JSON string is decoded first, as text is, and then shrunk in place.
+// Decode base64 in place after unescaping.
 [[maybe_unused]] static struct Bytes schemac__mcp20250618_b64(struct Str s) {
     unsigned char *start = (unsigned char *)s.p, *w = start;
     uint32_t       acc   = 0;
@@ -3982,8 +3917,6 @@ static const char *schemac__mcp20250618_span_value(
     return b;
 }
 
-// --- encoding ----------------------------------------------------------------
-
 [[maybe_unused]] static void schemac__mcp20250618_enc_u64(
     struct Schemac__Enc *e, uint64_t v
 ) {
@@ -4011,7 +3944,7 @@ static const char *schemac__mcp20250618_span_value(
         n = snprintf(buf, sizeof buf, "%.*g", digits, v);
         if (strtod(buf, NULL) == v) break;
     }
-    // A locale may spell the decimal point as a comma; JSON may not.
+    // JSON requires a decimal point even in locales that use a comma.
     for (int i = 0; i < n; i++) if (buf[i] == ',') buf[i] = '.';
     schemac__put(e, buf, (size_t)n);
 }
@@ -4035,7 +3968,7 @@ static const char *schemac__mcp20250618_span_value(
     schemac__putc(e, '"');
 }
 
-// Raw spans are scanned between p and end; none is NUL-terminated.
+// Raw spans have no NUL terminator.
 [[maybe_unused]] static const char *schemac__mcp20250618_raw_ws(
     const char *p, const char *end
 ) {
@@ -4044,7 +3977,6 @@ static const char *schemac__mcp20250618_span_value(
     return p;
 }
 
-// Find the quote that closes the string opening at p, or end.
 static const char *schemac__mcp20250618_raw_quote(
     const char *p, const char *end
 ) {
@@ -4054,9 +3986,9 @@ static const char *schemac__mcp20250618_raw_quote(
 }
 
 #if SCHEMAC_VALIDATE
-// Check brackets, separators and strings, though not how scalars are spelled.
+// Check structure and strings only. Assume valid scalar tokens.
 static bool schemac__mcp20250618_raw_ok(const char *p, const char *end) {
-    char close[SCHEMAC_MAX_DEPTH]; // the bracket each open container awaits
+    char close[SCHEMAC_MAX_DEPTH];
     int  depth = 0;
     for (;;) {
         p = schemac__mcp20250618_raw_ws(p, end);
@@ -4085,7 +4017,6 @@ static bool schemac__mcp20250618_raw_ok(const char *p, const char *end) {
             while (p < end && !strchr(" \t\n\r,:]}", *p)) p++;
             if (p == was) return false;
         }
-        // Close finished containers, then expect the next member.
         for (;;) {
             p = schemac__mcp20250618_raw_ws(p, end);
             if (!depth) return p == end;
@@ -4109,8 +4040,7 @@ static void schemac__mcp20250618_raw_check(struct Raw r) {
 #endif
 }
 
-// Copy one value, dropping whitespace outside strings so raw spans cannot
-// break line-delimited output. Return where the value ends.
+// Strip whitespace outside strings to keep each value on one line.
 static const char *schemac__mcp20250618_raw_copy(
     struct Schemac__Enc *e, const char *p, const char *end
 ) {
@@ -4148,19 +4078,19 @@ static const char *schemac__mcp20250618_raw_copy(
     const void *self,
     int *first
 ) {
-    if (!r.n) return; // nothing was kept
+    if (!r.n) return;
     schemac__mcp20250618_raw_check(r);
     const char *end = r.p + r.n, *p = schemac__mcp20250618_raw_ws(r.p, end);
-    if (p == end || *p != '{') return; // only an object has members to merge
+    if (p == end || *p != '{') return;
 
-    struct Schemac__Enc sink = {}; // swallows the values of members already written
+    struct Schemac__Enc sink = {}; // discard members already encoded
     for (p = schemac__mcp20250618_raw_ws(p + 1, end); p < end && *p == '"';) {
         const char *key = p;
         p = schemac__mcp20250618_raw_quote(p, end);
         p += p < end;
-        uint32_t key_n = (uint32_t)(p - key); // with its quotes
+        uint32_t key_n = (uint32_t)(p - key);
 
-        // The decoder took an escaped key for the name it spells.
+        // Compare decoded keys to catch escaped spellings.
         bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
         for (uint32_t i = 0; i < n_skip && !held; i++)
             held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
@@ -4173,7 +4103,7 @@ static const char *schemac__mcp20250618_raw_copy(
             schemac__enc_colon(e);
         }
         p = schemac__mcp20250618_raw_ws(p, end);
-        p = schemac__mcp20250618_raw_ws(p + (p < end), end); // past the colon
+        p = schemac__mcp20250618_raw_ws(p + (p < end), end);
         p = schemac__mcp20250618_raw_copy(held ? &sink : e, p, end);
         p = schemac__mcp20250618_raw_ws(p, end);
         if (p == end || *p != ',') return;
@@ -4205,7 +4135,7 @@ static const char *schemac__mcp20250618_raw_copy(
     }
 
     uint32_t cp = schemac__mcp20250618_hex4(s->p);
-    // Decoding preserves \u0000 as six bytes; so does reading it back.
+    // Match the decoder by preserving all six bytes of \u0000.
     if (cp == 0) {
         memcpy(s->buf, s->p - 2, 6);
         s->p += 4;
@@ -8797,8 +8727,8 @@ static void schemac__mcp20250618_dec_PrimitiveSchemaDefinition(
     struct Schemac__Dec *d, struct Mcp20250618PrimitiveSchemaDefinition *out
 ) {
 #ifdef MCP20250618_CHOOSE_PRIMITIVE_SCHEMA_DEFINITION
-    // MCP20250618_CHOOSE_PRIMITIVE_SCHEMA_DEFINITION(span, d) names the branch. The span is this value's
-    // bytes; mcp20250618_member(d, "k", 1) reads a sibling of it.
+    // MCP20250618_CHOOSE_PRIMITIVE_SCHEMA_DEFINITION(span, d) selects a branch from the raw value.
+    // mcp20250618_member(d, "k", 1) reads sibling k.
     struct Schemac__Mcp20250618Mark here = schemac__mcp20250618_mark(d);
     struct Raw span = schemac__mcp20250618_raw(d);
     (void)span;

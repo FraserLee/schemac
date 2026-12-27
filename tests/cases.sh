@@ -5,7 +5,6 @@ set -u
 gen=${1:?usage: tests/cases.sh <schemac>}
 tests=$(dirname "$0")
 dir=$tests/cases
-# Fail if the test table cannot be read.
 [ -r "$tests/EXPECT" ] || { echo "tests/cases.sh: cannot read $tests/EXPECT" >&2
                             exit 1; }
 
@@ -16,7 +15,6 @@ SAN=${SAN:--fsanitize=address,undefined -fno-omit-frame-pointer}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Compilation diagnostics need only -fsyntax-only.
 printf '#define SC_IMPLEMENTATION\n#define SCHEMAC_DEFAULTS\n#include "sc.h"\n' \
     > "$work/tu.c"
 
@@ -32,8 +30,6 @@ bad() { # <what went wrong> [evidence]
     fi
 }
 
-# --- the outcomes -------------------------------------------------------------
-
 # Store generator output in $msg, status in $genrc and headers in $out.
 generate() {
     out=$work/$name
@@ -48,13 +44,12 @@ compile() { # -> $ccout, and the status in $ccrc
     ccrc=$?
 }
 
-# Search type declarations only; JSON keys elsewhere could match renamed members.
+# JSON keys outside declarations can also match the identifier.
 declares() { # <identifier>
     sed -n '/^\/\/ --- types /,/^\/\/ --- decode /p' "$out/sc.h" |
         grep -qE "(^|[ *])$1 *([;:,=[]|$)"
 }
 
-# Discover the public decoder, decode the instance and re-encode it.
 roundtrip() { # <instance> -> $rtout, status in $rtrc
     local dec type
     dec=$(sed -n 's/^void \(sc_decode_[a-z0-9_]*\)(.*/\1/p' "$out/sc.h" |
@@ -69,8 +64,7 @@ roundtrip() { # <instance> -> $rtout, status in $rtrc
     printf '%s' "$1" > "$out/instance.json"
     sed -n '/^enum ScErr {/,/^};/s/^ *SC_ERR_\([A-Z0-9]*\).*/[SC_ERR_\1] = "\1",/p' \
         "$out/sc.h" > "$out/errname.h"
-    # -fno-sanitize-recover so that a `!ub` row reads the same run from a bare
-    # shell as it does under check's UBSAN_OPTIONS.
+    # Stop on the first sanitizer error even outside make check.
     rtout=$($CC $STD -g -O1 $SAN -fno-sanitize-recover=all -I"$out" \
         -DCASE_INSTANCE="\"$out/instance.json\"" \
         -DCASE_TYPE="struct $type" \
@@ -86,8 +80,6 @@ roundtrip() { # <instance> -> $rtout, status in $rtrc
     return 0
 }
 
-# --- the table ----------------------------------------------------------------
-
 seen=' '
 while read -r want name detail; do
     case ${want:-#} in '#'*) continue;; esac
@@ -99,7 +91,6 @@ while read -r want name detail; do
         bad "there is no such case"
         continue
     fi
-    # bug: marks a known defect without changing how the outcome is checked.
     case $want in bug:*) bugs=$((bugs + 1));; esac
     want=${want#bug:}
 

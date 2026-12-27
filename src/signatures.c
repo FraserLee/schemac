@@ -1,5 +1,4 @@
-// Lay out file-scope function signatures once the header is assembled: renaming
-// the runtime changes its line lengths, so only the final text knows them.
+// Format after runtime renaming changes line lengths.
 #include "emit.h"
 
 #include <assert.h>
@@ -57,9 +56,6 @@ static void squash(Sb *b, bool *gap, char c)
     sb_ch(b, c);
 }
 
-// Parse a function declaration or definition whose line starts at s[i]. Specifiers,
-// attributes and API macros precede the name; anything unusual inside the
-// parameters (comments, literals, directives) means this is not ours to touch.
 static bool parse(Arena *a, Str s, ptrdiff_t i, Sig *g)
 {
     if (!ident_ch(s.p[i]) && s.p[i] != '[') return false;
@@ -126,9 +122,6 @@ static void params(Sb *b, Sig *g, const char *sep)
     }
 }
 
-// Take the first layout whose lines all fit: everything on one line; the
-// parameters on one indented line; one per line under the first; one per
-// indented line. The closer gets its own line only when the '(' ends one.
 static void layout(Sb *b, Arena *a, Sig *g)
 {
     const char *close = g->body ? " {" : ";";

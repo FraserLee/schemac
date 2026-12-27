@@ -13,14 +13,14 @@
 .Ar schema.json
 .Sh DESCRIPTION
 .Nm
-writes one header containing C types, decoders, encoders and their runtime.
-The header records the generating command.
-Its core requires only
+compiles a JSON Schema 2020-12 document into a C23 header with types,
+decoders, encoders and runtime code.
+The core runtime requires
 .In stdint.h ,
 .In stddef.h
 and
 .In string.h .
-.Pp
+.Ss Type mapping
 Objects become structs, arrays become slices, and
 .Ic prefixItems
 becomes a positional struct with an optional tail.
@@ -30,24 +30,21 @@ and
 become tagged unions.
 Strings become
 .Vt const char *
-or string enums; base64 strings become byte spans.
-Schema-valued
+or enums.
+Base64 strings become byte spans.
+A schema in
 .Ic additionalProperties
-becomes a slice of key/value pairs.
-Unstructured JSON is retained as a raw span.
+produces a slice of key/value pairs.
+Untyped values retain their raw JSON.
 .Pp
-Optional fields use a null pointer when their representation permits it,
-otherwise a
+Optional fields use a null pointer or a
 .Va has
-bit.
-Nullable fields use
+bit to mark absence.
+Nullable fields may also have an
 .Va is_null
-bits.
-A member that can hold only one value, such as a
-.Ic const ,
-.Ic null ,
-or an object of nothing else, is not stored: decoding checks it, encoding
-writes it.
+bit.
+The decoder checks fixed values and the encoder writes them.
+They occupy no struct storage.
 Zero is reserved for unset enum values and union tags.
 Initialize values built for encoding with
 .Li = {0} .
@@ -60,14 +57,20 @@ Runtime names such as
 .Vt struct Arena
 and
 .Fn heap
-take no prefix; the headers share them.
+are shared across headers.
 .It Fl o Ar dir
-Write the header here; default is the current directory.
+Write the header to
+.Ar dir
+(defaults to the current directory).
 .It Fl r Ar file
-Load another document, which references find by its
+Resolve references to
+.Ar file
+by its
 .Ic $id
-or else its file path.
-Nothing is fetched.
+or path.
+Repeat for each external document.
+.Nm
+never fetches documents over the network.
 .It Fl -dump-ir
 Print the lowered type table without writing a header.
 .El
@@ -81,14 +84,14 @@ produces
 .Pa mcp.h ,
 .Vt struct McpTool
 and
-.Fn mcp_decode_tool ;
-without a prefix the corresponding entry point is
+.Fn mcp_decode_tool .
+Without a prefix the decoder is
 .Fn decode_Tool .
 .Sh GENERATED HEADER
 Define
 .Dv <MODULE>_IMPLEMENTATION
 before inclusion in exactly one translation unit.
-Set its options in that unit; they apply to every generated header there:
+These options apply to all generated headers in that unit.
 .Bl -tag -width "SCHEMAC_MAX_DEPTH"
 .It Dv SCHEMAC_VALIDATE
 Set to 1 for untrusted input.
@@ -101,67 +104,62 @@ including duplicate keys.
 Enable indented output.
 .It Dv SCHEMAC_DEFAULTS
 Provide heap arenas and aborting failure hooks.
-Define alongside
-.Dv <MODULE>_IMPLEMENTATION
-in one translation unit.
-This option also uses the standard I/O and allocation libraries.
+Requires standard I/O and allocation functions.
 .It Dv SCHEMAC_MAX_DEPTH
-Scanner nesting limit; default 512.
+Maximum nesting depth (default 512).
 .El
 .Pp
-Without defaults, provide the generated
-.Fn schemac_<module>_fail_hook
-and
-.Fn schemac_<module>_enc_fail_hook
-hooks with the signatures declared in the header.
-The decode hook receives an input position; the encode hook receives a value
-name.
-.Pp
+If you omit
+.Dv SCHEMAC_DEFAULTS ,
+implement both failure hooks declared in the header.
+Neither may return.
+The decode hook receives the input position and error code.
+The encode hook receives the value name and error code.
+.Ss Decoding
 Decoders take a writable input buffer, its length, permanent and scratch
 arenas, and an output pointer.
 They modify the input while unescaping strings and decoding base64.
-A C string cannot hold a NUL, so
+Both
 .Ql \eu0000
-stays as those six characters and encodes back unchanged.
-The text
+and
 .Ql \e\eu0000
-decodes to the same six, so it too encodes as
+decode to the six literal characters
+.Ql \eu0000
+and encode as
 .Ql \eu0000 .
 Keep the input and permanent allocations alive while using decoded values.
-Within preserved raw objects, decoded strings and bytes are copied into the
-permanent arena so the original bytes remain intact.
-.Pp
+For objects retained as raw JSON, the decoder copies strings and bytes
+into the permanent arena to preserve the input.
+.Ss Encoding
 Encoders allocate nothing and return the full required byte count,
 writing at most the supplied capacity.
 They do not append a NUL terminator.
 Pass a null output pointer and zero capacity to measure the output.
+.Ss Union selection
+The decoder selects a branch by the first token, a constant property
+or the set of keys present.
+It can repeat these tests one level inside a shared required member.
 .Pp
-Union branches are told apart by the token the value opens with, a property
-holding a constant, which keys are present, those rules one level down through
-a member every branch requires, or, for branches that are open and so deny
-nothing, by which declares most of the keys that arrived.
-That last rule weighs evidence rather than proving a branch, so a union
-decided by it exposes a
-.Dv <MODULE>_CHOOSE_<UNION>
-macro.
-Define it as
-.Fn CHOOSE span d
-to decide instead: it is given the value's bytes and the decoder, and returns
-a branch tag.
+If those tests fail, the decoder can rank branches by the number of
+input keys each declares.
+To override this ranking, define
+.Fn <MODULE>_CHOOSE_<UNION> span d
+before including the implementation.
+Return a branch tag.
+The span contains the raw value.
+Copy it before trying a decoder that modifies its input.
+.Pp
+Use
 .Fn <module>_member d key len
-reads a member of the object the union sits in, in whatever order it arrives,
-for deciding from a correlator such as a JSON-RPC
-.Va id .
-.Pp
-Branches declaring the same keys rank equally on every input and nothing in
-the document separates them.
-Such a union traps when decoded with no macro defined: it is a gap in the
-program rather than bad input, and so is not reported through the failure
-hook.
+to read a sibling field, such as a JSON-RPC request ID, regardless of key order.
+A tie for the highest score calls the failure hook with an ambiguity error.
+If the generator finds no way to distinguish branches, you must supply
+a selector.
+Decoding that union without one traps before the failure hook can run.
 .Sh EXIT STATUS
 .Ex -std
 .Sh EXAMPLES
-Generate a header from the supplied shape example:
+Generate and use a header for the shape schema.
 .Bd -literal -offset indent
 schemac -p Ex -o src examples/shape.json
 
@@ -174,60 +172,60 @@ struct Arena perm = heap(), scratch = heap();
 struct ExShape shape;
 ex_decode_shape(json, len, &perm, &scratch, &shape);
 size_t needed = ex_encode_shape(&shape, out, capacity);
-/* Use shape before releasing its storage. */
 heap_free(&scratch);
 heap_free(&perm);
 .Ed
 .Pp
-Load external reference documents:
+Load two external schemas.
 .Bd -literal -offset indent
 schemac -p Js -r meta/core.json -r meta/applicator.json schema.json
 .Ed
 .Sh LIMITATIONS
-A schema without
-.Ic type
-that uses object keywords, such as
-.Ic required ,
-describes an object and rejects other values; array keywords likewise
-describe an array.
-Other keywords without
-.Ic type
-hold only for values of their kind.
+Without an explicit
+.Ic type ,
+object keywords imply an object and array keywords imply an array.
+Other keywords apply only to values of the corresponding type.
 .Pp
+.Nm
+warns when
 .Ic additionalProperties
-beside
+accepts properties declared in adjacent
 .Ic allOf ,
 .Ic $ref
-or a conditional subschema admits the properties those declare, which the
-specification rejects;
-.Nm
-warns.
+or conditional subschemas.
+The specification treats those properties as additional.
+Use
 .Ic unevaluatedProperties
-says it portably.
+for portable behavior.
 .Pp
 A property declared only under
 .Ic then ,
 .Ic else
 or
 .Ic dependentSchemas
-is an optional member, typed when those declarations agree and raw
-otherwise.
-A typed member rejects other types even where its branch does not apply.
+becomes an optional field.
+If the declarations disagree, the field stores raw JSON.
+Otherwise the decoder enforces the declared type even outside the branch.
 .Pp
+.Nm
+treats
 .Ic oneOf
-holds as
-.Ic anyOf
-does: a value may satisfy more than one branch.
-Properties declared beside either are checked but not stored.
+as
+.Ic anyOf .
+Multiple branches may match.
+The decoder checks properties declared alongside either keyword
+without storing them.
 .Pp
-A decoder takes an array only if it fills every position of
-.Ic prefixItems .
-An integer has no fraction or exponent: 1.0 is rejected.
+Arrays must fill every
+.Ic prefixItems
+position.
+Integers cannot contain fractions or exponents, even in
+.Li 1.0
+or
+.Li 1e0 .
 .Pp
 .Ic pattern
-must not use lookaround or backreferences;
-.Nm
-refuses such a schema.
+rejects lookaround and backreferences.
 .Ql \ep{...}
 names the general categories, scripts and binary properties ECMA-262 allows,
 as of Unicode 18.0.0.

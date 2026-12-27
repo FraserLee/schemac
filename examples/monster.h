@@ -59,7 +59,7 @@ struct Species {
     };
 };
 
-// Shared stats, and a species told apart by its kind.
+// The kind field selects the species.
 struct Monster {
     const char *name;
     uint32_t health;
@@ -91,13 +91,12 @@ using SpeciesKind = Species::SpeciesKind;
 #define SCHEMAC__ARENA
 struct Arena {
     char *beg, *end;
-    // Optional growth hook: install a new block in beg/end and return 1,
-    // or return 0 on failure. Existing allocations must remain valid.
+    // On success, set beg and end to a new block and return 1.
+    // Return 0 on failure. Keep previous allocations valid.
     int  (*grow)(struct Arena *a, size_t need);
     void  *grow_ctx;
 };
 
-// Fixed arena over caller-owned memory.
 static inline struct Arena arena(void *mem, size_t n) {
     struct Arena a = {};
     a.beg = (char *)mem;
@@ -111,12 +110,12 @@ enum Err {
     MONSTER_ERR_DEPTH,
     MONSTER_ERR_UTF8,
     MONSTER_ERR_TYPE,
-    MONSTER_ERR_MISSING, // a required member was absent
+    MONSTER_ERR_MISSING, // missing required member
     MONSTER_ERR_ENUM,
     MONSTER_ERR_RANGE,
-    MONSTER_ERR_AMBIGUOUS, // a union whose branch could not be determined
-    MONSTER_ERR_SPACE,     // the arena ran out
-    MONSTER_ERR_DUPLICATE, // a member or a uniqueItems element given twice
+    MONSTER_ERR_AMBIGUOUS, // cannot select a union branch
+    MONSTER_ERR_SPACE,     // arena exhausted
+    MONSTER_ERR_DUPLICATE, // duplicate member or uniqueItems violation
 };
 
 #ifdef __cplusplus
@@ -149,7 +148,7 @@ size_t encode_Slime(const struct Slime *v, char *out, size_t cap);
 size_t encode_Skeleton(const struct Skeleton *v, char *out, size_t cap);
 size_t encode_Monster(const struct Monster *v, char *out, size_t cap);
 
-// Caller-supplied. at is where decoding failed; what names the value or key.
+// at points to the decode error. what identifies the value or key.
 [[noreturn]] void schemac_monster_fail_hook(const char *at, enum Err err);
 [[noreturn]] void schemac_monster_enc_fail_hook(const char *what, enum Err err);
 
@@ -165,8 +164,7 @@ size_t encode_Monster(const struct Monster *v, char *out, size_t cap);
 #ifndef SCHEMAC__HEAP
 #define SCHEMAC__HEAP
 
-// Heap arenas chain their blocks through grow_ctx; freeing resets for reuse.
-// Blocks never move, since decoded values point into them.
+// Decoded pointers must stay valid, so growth links blocks through grow_ctx.
 struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
 
 static inline int schemac__heap_grow(struct Arena *a, size_t need) {
@@ -207,7 +205,7 @@ static inline void heap_free(struct Arena *a) {
 // --- runtime -----------------------------------------------------------------
 #ifndef SCHEMAC__RAW
 #define SCHEMAC__RAW
-// Raw JSON span; valid while the input buffer remains valid.
+// Raw JSON borrows the input buffer.
 struct Raw { const char *p; uint32_t n; };
 #endif
 
@@ -228,22 +226,20 @@ struct Raw { const char *p; uint32_t n; };
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated decoded string. Null p means absent; nonnull p with n == 0
-// means empty. Storage belongs to the input buffer or permanent arena.
+// NUL-terminated string in input or perm. Null p means absent.
+// An empty string has nonnull p and zero length.
 struct Str { char *p; uint32_t n; };
 
-// Container bounds and member count, indexed by input offset.
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
-    uint32_t n;   // members
+    uint32_t n;
 };
 
-// Stack entry for an open container.
 struct Schemac__Open {
-    uint32_t slot;     // its entry in the count table
-    uint32_t len : 31; // members taken so far
-    uint32_t obj : 1;  // opened with '{' rather than '['
+    uint32_t slot;     // count table index
+    uint32_t len : 31; // members read
+    uint32_t obj : 1;  // 1 for object, 0 for array
 };
 
 struct Schemac__Dec {
@@ -251,17 +247,15 @@ struct Schemac__Dec {
     char *base; // counts are offsets from here
     struct Arena *perm, *scratch;
 
-    // Container counts and extents, scanned on demand, and the scan's stack.
     struct Schemac__Count *counts;
     uint32_t count_n, count_cap, count_at;
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Nonzero inside preserved regions; decoded values must not overwrite input.
+    // Preserve input while nonzero.
     uint32_t keep_depth;
 
-    // The innermost object being decoded, which a chooser reads siblings from.
-    // Only headers with a union to choose keep it up to date.
+    // Only decoders with choosers track the enclosing object.
     struct Raw obj;
 };
 
@@ -282,9 +276,7 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
 }
 
-// Write up to capacity and track the full required length without allocating.
-// Output is compact by default. SCHEMAC_PRETTY enables indented output with
-// leading separators.
+// Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
 #endif
@@ -293,14 +285,13 @@ struct Schemac__Enc {
     char  *p;
     size_t cap, len;
 #ifdef SCHEMAC_PRETTY
-    // Where the current line starts, and the column each open container
-    // started at. Deeper nesting reuses the last column.
+    // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
     int    depth;
 #endif
 };
 
-// Write to out; use null with zero capacity to measure output.
+// Pass null and zero capacity to measure output.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
     struct Schemac__Enc e = {};
     e.p   = out;
@@ -333,8 +324,6 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__MONSTER_FAIL(at, err) schemac_monster_fail_hook((at), (err))
 #define SCHEMAC__MONSTER_ENC_FAIL(what, err) schemac_monster_enc_fail_hook((what), (err))
 
-// --- memory ------------------------------------------------------------------
-
 static inline void *schemac__monster_alloc(
     struct Arena *a, size_t size, size_t align, size_t n
 ) {
@@ -357,22 +346,19 @@ static inline void *schemac__monster_alloc(
 #define SCHEMAC__MONSTER_NEW(a, T, n) \
     ((T *)schemac__monster_alloc((a), sizeof(T), alignof(T), (n)))
 
-// --- decoding ----------------------------------------------------------------
 // Validation rejects duplicate declared members.
 // Without validation, the last declared value wins. Map entries and unknown
 // members of open objects retain duplicates.
 
-// Track a declared member using word w and bit b in seen; at points to its key.
 #define SCHEMAC__MONSTER_ONCE(seen, w, b, at) do { \
         if ((seen)[(w)] & (UINT64_C(1) << (b))) \
             SCHEMAC__MONSTER_FAIL((at), MONSTER_ERR_DUPLICATE); \
         (seen)[(w)] |= UINT64_C(1) << (b); \
     } while (0)
 
-// Count the current container's members, scanning as needed.
 [[maybe_unused]] static uint32_t schemac__monster_count(struct Schemac__Dec *d);
 
-// Checks that nothing follows the value the parse read. Validation only.
+// Reject trailing data when validation is enabled.
 [[maybe_unused]] static void schemac__monster_dec_finish(
     struct Schemac__Dec *d
 );
@@ -386,8 +372,7 @@ static inline void schemac__monster_byte(struct Schemac__Dec *d, char c) {
     d->p++;
 }
 
-// Decode and NUL-terminate a string in place: the writer never overtakes the
-// reader.
+// In-place unescaping never overtakes the reader.
 [[maybe_unused]] static struct Str schemac__monster_str(struct Schemac__Dec *d);
 [[maybe_unused]] static uint64_t schemac__monster_u64(struct Schemac__Dec *d);
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
@@ -395,8 +380,7 @@ static inline void schemac__monster_byte(struct Schemac__Dec *d, char c) {
 [[maybe_unused]] static double schemac__monster_f64(struct Schemac__Dec *d);
 [[maybe_unused]] static void schemac__monster_skip(struct Schemac__Dec *d);
 
-// Read an object key without modifying input. Escaped keys use scratch.
-// The result is not guaranteed to be NUL-terminated.
+// Keys may lack a NUL terminator. Escaped keys use scratch.
 [[maybe_unused]] static struct Str schemac__monster_key(struct Schemac__Dec *d);
 
 // Saved parse and count cursors for rereading a value.
@@ -420,8 +404,6 @@ static inline void schemac__monster_release(
 [[maybe_unused]] static struct Str schemac__monster_peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 );
-
-// --- encoding ----------------------------------------------------------------
 
 [[maybe_unused]] static void schemac__monster_enc_u64(
     struct Schemac__Enc *e, uint64_t v
@@ -453,16 +435,14 @@ static inline char *schemac__run_end(char *p, char *end) {
 
         uint64_t stop = schemac__has_byte(v, '"') | schemac__has_byte(v, '\\');
 #if SCHEMAC_VALIDATE
-        // Check control and non-ASCII bytes separately.
         stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
         stop |= v & SCHEMAC__HIGHS;
 #endif
-        // Borrow can mark bytes above a match; the lowest marked byte is exact.
+        // Borrow may mark extra bytes above the first match.
         if (stop) return p + (__builtin_ctzll(stop) >> 3);
         p += 8;
     }
 #endif
-    // Handle the remaining bytes, or the whole string on other platforms.
     while (p < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\') break;
@@ -512,7 +492,6 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
 
 #else
 
-// Start a line at the column where container d opened.
 static void schemac__newline(struct Schemac__Enc *e, int d) {
     size_t col = e->col[d < SCHEMAC__ENC_NEST ? d : SCHEMAC__ENC_NEST - 1];
     schemac__putc(e, '\n');
@@ -529,7 +508,6 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
     schemac__putc(e, ' ');
 }
 
-// Prefix each member after the first with a separator.
 [[maybe_unused]] static void schemac__enc_next(
     struct Schemac__Enc *e, int first
 ) {
@@ -551,7 +529,6 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 
 #endif
 
-// Escape c: a quote, a backslash or a control character.
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
     static const char hex[]  = "0123456789abcdef";
@@ -568,7 +545,7 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     for (const char *run = s;; s++) {
         unsigned char c = (unsigned char)*s;
         if (c >= 0x20 && c != '"' && c != '\\') continue;
-        // Decoding keeps \u0000 escaped, so it passes through whole.
+        // Pass through the six bytes of \u0000 preserved by decoding.
         if (c == '\\' && strncmp(s, "\\u0000", 6) == 0) {
             s += 5;
             continue;
@@ -586,10 +563,7 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 
 #include <float.h>
 
-// --- scan --------------------------------------------------------------------
-// Read-only scan for container counts and JSON validation.
-
-// Decode four hex digits; the caller checks that all four bytes exist.
+// Caller guarantees four bytes.
 static uint32_t schemac__monster_hex4(const char *p) {
     uint32_t v = 0;
     for (int i = 0; i < 4; i++) {
@@ -604,8 +578,7 @@ static uint32_t schemac__monster_hex4(const char *p) {
     return v;
 }
 
-// Validate an escape, including any surrogate pair, and return its end.
-// p starts immediately after the backslash.
+// p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__monster_esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
 #if SCHEMAC_VALIDATE
@@ -634,7 +607,6 @@ static char *schemac__monster_esc_end(char *p, char *end) {
 #endif
 }
 
-// Validate one UTF-8 sequence; reject unescaped control bytes.
 static char *schemac__monster_utf8_end(char *p, char *end) {
 #if SCHEMAC_VALIDATE
     unsigned char c = (unsigned char)*p;
@@ -662,7 +634,6 @@ static char *schemac__monster_utf8_end(char *p, char *end) {
 #endif
 }
 
-// Scan a string without writing. Validate escapes and UTF-8 when enabled.
 static char *schemac__monster_str_end(char *p, char *end) {
     if (p >= end || *p != '"') SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
     p++;
@@ -675,7 +646,6 @@ static char *schemac__monster_str_end(char *p, char *end) {
     SCHEMAC__MONSTER_FAIL(p, MONSTER_ERR_SYNTAX);
 }
 
-// Validate JSON number syntax and return its end.
 static char *schemac__monster_num_end(char *p, char *end) {
     if (p < end && *p == '-') p++;
 #if SCHEMAC_VALIDATE
@@ -723,16 +693,14 @@ static char *schemac__monster_lit_end(
     return p + n;
 }
 
-// Double a full scanner table in scratch. A table is normally the newest thing
-// in the arena, so doubling takes the bytes that follow it and the entries stay
-// put; otherwise the table moves and all reads use the current pointers in d.
+// Only the last allocation can grow in place. Reload table pointers
+// from d after growth.
 static void *schemac__monster_grow_table(
     struct Arena *a, void *old, uint32_t *cap, size_t size, size_t align
 ) {
     uint32_t n    = *cap ? *cap * 2 : 16;
     size_t   have = (size_t)*cap * size;
 
-    // sizeof is a multiple of alignof, so the second half needs no padding.
     if (have && (char *)old + have == a->beg
         && have <= (size_t)(a->end - a->beg)) {
         a->beg += have;
@@ -746,12 +714,10 @@ static void *schemac__monster_grow_table(
     return p;
 }
 
-// Explicit cast for generated C++ headers.
 #define SCHEMAC__MONSTER_GROW_TABLE(d, T, v, cap) \
     ((T *)schemac__monster_grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
 
-// Scan the value at the cursor without moving it, recording the extent and
-// member count of every container in it.
+// Record bounds and counts for all nested containers without moving the cursor.
 static void schemac__monster_scan(struct Schemac__Dec *d) {
     char *p = d->p, *end = d->end;
     int   depth = 0;
@@ -806,13 +772,11 @@ static void schemac__monster_scan(struct Schemac__Dec *d) {
     } while (depth);
 }
 
-// Return the current container's count and extent, scanning if needed.
 static struct Schemac__Count *schemac__monster_container(
     struct Schemac__Dec *d
 ) {
     uint32_t want = (uint32_t)(d->p - d->base);
 
-    // Skip entries preceding the parse cursor.
     while (d->count_at < d->count_n && d->counts[d->count_at].at < want)
         d->count_at++;
     if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
@@ -832,7 +796,6 @@ static struct Schemac__Count *schemac__monster_container(
     return schemac__monster_container(d)->n;
 }
 
-// Parsing and scanning validated the value; check for trailing data.
 [[maybe_unused]] static void schemac__monster_dec_finish(
     struct Schemac__Dec *d
 ) {
@@ -844,23 +807,20 @@ static struct Schemac__Count *schemac__monster_container(
 #endif
 }
 
-// --- strings -----------------------------------------------------------------
-
 [[maybe_unused]] static struct Str schemac__monster_str(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
     schemac__monster_byte(d, '"');
 
-    char *end = d->end; // nothing below moves it, and the scan reads it often
+    char *end = d->end;
     char *start = d->p, *w = d->p, *r = d->p;
     while (1) {
-        // Copy unescaped runs in bulk.
         char *run = r;
         while ((r = schemac__run_end(r, end)) < end) {
             unsigned char c = (unsigned char)*r;
             if (c == '"' || c == '\\') break;
-            r = schemac__monster_utf8_end(r, end); // a control byte, or multi-byte
+            r = schemac__monster_utf8_end(r, end);
         }
         if (r > run) {
             if (w != run) memmove(w, run, (size_t)(r - run));
@@ -869,7 +829,7 @@ static struct Schemac__Count *schemac__monster_container(
         if (r >= end) SCHEMAC__MONSTER_FAIL(r, MONSTER_ERR_SYNTAX);
         if (*r == '"') break;
 
-        r++; // past the backslash
+        r++;
         if (r >= end) SCHEMAC__MONSTER_FAIL(r, MONSTER_ERR_SYNTAX);
         switch (*r++) {
         case '"':  *w++ = '"';  break;
@@ -884,9 +844,9 @@ static struct Schemac__Count *schemac__monster_container(
             if (r + 4 > end) SCHEMAC__MONSTER_FAIL(r, MONSTER_ERR_SYNTAX);
             uint32_t cp = schemac__monster_hex4(r);
             r += 4;
-            // Preserve \u0000 as six bytes so C strings round-trip without truncation.
+            // Keep \u0000 escaped to avoid embedding NUL in a C string.
             if (cp == 0) {
-                memmove(w, r - 6, 6); // w is at or before the backslash
+                memmove(w, r - 6, 6);
                 w += 6;
                 break;
             }
@@ -909,15 +869,12 @@ static struct Schemac__Count *schemac__monster_container(
         }
     }
 
-    d->p = r + 1; // past the closing quote
-    *w   = '\0';  // fits: w is at or before that quote
+    d->p = r + 1;
+    *w   = '\0';
     struct Str s = {start, (uint32_t)(w - start)};
     return s;
 }
 
-// --- scalars -----------------------------------------------------------------
-
-// Reject a missing first digit or a leading zero before scalar conversion.
 static inline void schemac__monster_number_head(struct Schemac__Dec *d) {
 #if SCHEMAC_VALIDATE
     if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
@@ -930,7 +887,7 @@ static inline void schemac__monster_number_head(struct Schemac__Dec *d) {
 #endif
 }
 
-// Read a decimal magnitude, saturating at UINT64_MAX; validation rejects that.
+// Overflow saturates at UINT64_MAX unless validation rejects it.
 static uint64_t schemac__monster_digits(struct Schemac__Dec *d) {
     schemac__monster_number_head(d);
     uint64_t u    = 0;
@@ -962,12 +919,12 @@ static const double schemac__monster_pow10_exact[] = {
 
     schemac__ws(d);
     const char *start = d->p;
-    (void)start; // only the validating build reports on it
+    (void)start;
 
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
 
-    // Accumulate the mantissa in uint64; excess digits adjust the exponent.
+    // Excess mantissa digits shift the exponent.
     schemac__monster_number_head(d);
     uint64_t mant = 0;
     int      digits = 0, exp = 0;
@@ -1010,7 +967,6 @@ static const double schemac__monster_pow10_exact[] = {
 #endif
         int e = 0;
         while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-            // Clamp the exponent to avoid integer overflow.
             if (e < 100000) e = e * 10 + (*d->p - '0');
             d->p++;
         }
@@ -1025,7 +981,7 @@ static const double schemac__monster_pow10_exact[] = {
         v = exp >= 0 ? (double)mant * schemac__monster_pow10_exact[exp]
                      : (double)mant / schemac__monster_pow10_exact[-exp];
     } else if (exp > 308 + SCHEMAC__MONSTER_MANTISSA_EXACT_DIGITS) {
-        v = DBL_MAX * 2; // overflows to infinity
+        v = DBL_MAX * 2;
     } else if (exp < -340 - SCHEMAC__MONSTER_MANTISSA_EXACT_DIGITS) {
         v = 0.0;
     } else {
@@ -1046,9 +1002,7 @@ static const double schemac__monster_pow10_exact[] = {
     return neg ? -v : v;
 }
 
-// --- spans -------------------------------------------------------------------
-
-// Walks one value without writing anything, keeping the count cursor in step.
+// Advance the count cursor along with the input.
 [[maybe_unused]] static void schemac__monster_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p >= d->end) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
@@ -1116,8 +1070,6 @@ static const double schemac__monster_pow10_exact[] = {
     return found;
 }
 
-// --- encoding ----------------------------------------------------------------
-
 [[maybe_unused]] static void schemac__monster_enc_u64(
     struct Schemac__Enc *e, uint64_t v
 ) {
@@ -1138,7 +1090,7 @@ static const double schemac__monster_pow10_exact[] = {
         n = snprintf(buf, sizeof buf, "%.*g", digits, v);
         if (strtod(buf, NULL) == v) break;
     }
-    // A locale may spell the decimal point as a comma; JSON may not.
+    // JSON requires a decimal point even in locales that use a comma.
     for (int i = 0; i < n; i++) if (buf[i] == ',') buf[i] = '.';
     schemac__put(e, buf, (size_t)n);
 }

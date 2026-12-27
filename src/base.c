@@ -44,8 +44,7 @@ Str str_cut(Str s, ptrdiff_t from)
     return (Str){s.p + from, s.n - from};
 }
 
-// The last segment of a path or URI, less its extension and the ".schema" that
-// json-schema.org's examples put before it.
+// Strip the extension and optional .schema suffix.
 Str str_stem(Str path)
 {
     ptrdiff_t cut = path.n;

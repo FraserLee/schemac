@@ -1,23 +1,14 @@
-// The backtracking generator src/rx.c had before it compiled patterns to automata,
-// kept as the oracle of tests/rx_diff.c. It reads the syntax tree of the rx.c it
-// includes, so where the two disagree it is over what they generate.
-//
-// It emits one function per stretch of pattern, each tail-calling the rest, so it
-// takes time exponential in the subject on patterns like ^(a+)+b$, and a stack
-// frame per turn of a repeated group: keep its subjects short. Its functions count
-// their calls in bt_steps, which the including program declares, and give up past
-// BT_BUDGET of them.
+// Reference matcher for rx_diff.c. Both generators share the rx.c parser.
+// Keep subjects short. Repeated groups consume stack and nested quantifiers
+// can take exponential time. Abort after BT_BUDGET calls.
 #include "rx.c"
 
 enum { GROUP_COPIES = 64 }; // repeats of a group are unrolled; bound the code size
 
-// --- shape -------------------------------------------------------------------
-
-// A fixed-position matcher: one literal run or one class, which a quantifier can
-// scan over without recursion.
+// Quantified literals and classes can scan iteratively.
 static bool simple(const Node *x) { return x->kind == N_LIT || x->kind == N_CLASS; }
 
-// A positive class inside ASCII needs no decoding: one byte settles it.
+// A positive ASCII class needs only one byte.
 static bool cls_ascii(const Node *x)
 {
     return !x->neg && x->nranges > 0 && x->ranges[x->nranges - 1].hi < 0x80;
@@ -38,10 +29,9 @@ static bool nullable(const Node *x)
         return false;
     case N_REP: return x->min == 0 || nullable(x->sub);
     }
-    return true; // the anchors
+    return true;
 }
 
-// Must every match start at offset 0? Then the search needs one attempt.
 static bool anchored(const Node *x)
 {
     switch (x->kind) {
@@ -56,7 +46,7 @@ static bool anchored(const Node *x)
     return false;
 }
 
-// The one byte every match must start with, for a memchr skip over the rest.
+// A fixed first byte lets memchr skip impossible starts.
 static bool first_byte(const Node *x, unsigned char *b)
 {
     switch (x->kind) {
@@ -83,7 +73,6 @@ static bool first_byte(const Node *x, unsigned char *b)
     return false;
 }
 
-// Repeats of a group are unrolled, so a large count would explode the output.
 static bool fits(const Node *x, const char **err)
 {
     switch (x->kind) {
@@ -103,23 +92,9 @@ static bool fits(const Node *x, const char **err)
     return true;
 }
 
-// --- code generation ---------------------------------------------------------
-
-// Each generated function matches one stretch of the pattern and then calls the
-// function standing for the rest, returning whether the whole tail matched. A
-// function is created wherever the rest must be retried from more than one
-// position: an alternation, or a quantifier that has to give bytes back.
-//
-// Extra uint32_t parameters b0.. carry the entry offsets of enclosing repeats of a
-// nullable group, which is the only way an iteration can fail to consume anything.
-// Each nested one adds a parameter; patterns without them pay nothing.
-//
-// Stack depth is one frame per function entered and not yet returned. A run of
-// literals and classes is straight-line code in a single frame, and a quantified
-// literal or class scans and gives bytes back in a loop, so patterns built from
-// those cost O(pattern size) frames however long the subject is. Only an
-// alternation entered or a turn round a repeated *group* adds a frame: `(ab)*`
-// costs one per repetition, bounded by the length of the subject.
+// Split functions where backtracking can retry a suffix from multiple positions.
+// Each b parameter records the start of a nullable repeated group to detect
+// iterations that consume no input. Repeated groups use one frame per iteration.
 typedef struct Fn Fn;
 struct Fn {
     Str     name;
@@ -136,7 +111,6 @@ typedef struct {
     bool     need_cp, need_word;
 } Gen;
 
-// Short arena text without a builder block for every scrap of it.
 static Str text(Arena *a, const char *pre, uint32_t v, const char *post)
 {
     ptrdiff_t np = (ptrdiff_t)strlen(pre), ns = (ptrdiff_t)strlen(post), n;
@@ -162,14 +136,13 @@ static Fn *new_fn(Gen *g, int32_t nb)
     return f;
 }
 
-// Positions are kept as expressions over `at` so that a run of fixed-width tests
-// costs no assignments.
+// Track fixed offsets relative to at to avoid updating it after each test.
 static Str pos_at(Gen *g, int32_t off)
 {
     return off ? text(g->a, "at + ", (uint32_t)off, "u") : S("at");
 }
 
-static Str pos_left(Gen *g, int32_t off) // bytes still ahead
+static Str pos_left(Gen *g, int32_t off)
 {
     return off ? text(g->a, "n - at - ", (uint32_t)off, "u") : S("n - at");
 }
@@ -180,9 +153,7 @@ static void gen_args(Sb *b, Str pos, int32_t nb)
     for (int32_t i = 0; i < nb; i++) sb_fmt(b, ", b%d", i);
 }
 
-// Try one way of matching the rest; fall through to the next on failure. An empty
-// name is the whole pattern having matched, which makes the ways after it dead:
-// true says so.
+// An empty continuation means success. Later alternatives are unreachable.
 static bool gen_try(Sb *b, Str f, Str pos, int32_t nb)
 {
     if (!f.n) { sb_cstr(b, "    return true;\n"); return true; }
@@ -200,7 +171,6 @@ static void gen_call(Sb *b, Str k, Str pos, int32_t nb)
     sb_cstr(b, ");\n");
 }
 
-// The condition under which `var` is (or is not) in the class.
 static void gen_cls(Sb *b, const Node *x, const char *var, bool want)
 {
     if (x->nranges == 0) { sb_cstr(b, x->neg == want ? "1" : "0"); return; }
@@ -239,8 +209,7 @@ static void gen_lit(Gen *g, Sb *b, Str lit, int32_t off)
 static Str fn_seq(Gen *g, Node *const *kids, int32_t i, int32_t nk, Str k, int32_t nb);
 static Str fn_node(Gen *g, Node *x, Str k, int32_t nb);
 
-// x{min,max} where x needs more than one position: unroll the mandatory and
-// optional copies, and close an unbounded tail with a loop that re-enters itself.
+// Unroll bounded copies and loop over any unbounded tail.
 static Str gen_rep(Gen *g, Node *x, int32_t min, int32_t max, Str k, int32_t nb)
 {
     if (max == 0) return k;
@@ -271,19 +240,17 @@ static Str gen_rep(Gen *g, Node *x, int32_t min, int32_t max, Str k, int32_t nb)
     } else {
         gen_try(&loop->body, fn_node(g, x, loop->name, nb), S("at"), nb);
     }
-    gen_call(&loop->body, k, S("at"), nb); // the loop ends by matching no more
+    gen_call(&loop->body, k, S("at"), nb);
     return loop->name;
 }
 
-// A quantified literal or class: scan forward without recursing, then hand the
-// rest of the pattern each end position, longest first.
+// Try end positions from longest to shortest.
 static void gen_rep_simple(Gen *g, Sb *b, const Node *x, Str rest, int32_t nb,
                            int32_t off)
 {
     const Node *s     = x->sub;
     bool        wide  = s->kind == N_CLASS && !cls_ascii(s);
     int32_t     w     = s->kind == N_LIT ? (int32_t)s->lit.n : 1;
-    // Nothing counts the turns when they are unbounded and nothing follows.
     bool        count = x->max >= 0 || x->min > 0 || rest.n;
     const char *step  = count ? " cnt++;" : "";
 
@@ -392,7 +359,7 @@ static void gen_seq(Gen *g, Sb *b, Node *const *kids, int32_t i, int32_t nk, Str
             Str at   = pos_at(g, off);
             for (int32_t j = 0; j < x->nkids; j++) {
                 if (gen_try(b, fn_node(g, x->kids[j], rest, nb), at, nb))
-                    return; // this branch always matches, so the rest are dead
+                    return;
             }
             sb_cstr(b, "    return false;\n");
             return;
@@ -408,7 +375,7 @@ static void gen_seq(Gen *g, Sb *b, Node *const *kids, int32_t i, int32_t nk, Str
 static Str fn_seq(Gen *g, Node *const *kids, int32_t i, int32_t nk, Str k, int32_t nb)
 {
     if (i >= nk) return k;
-    if (kids[i]->kind == N_REP && !simple(kids[i]->sub)) // gen_rep makes its own
+    if (kids[i]->kind == N_REP && !simple(kids[i]->sub))
         return gen_rep(g, kids[i]->sub, kids[i]->min, kids[i]->max,
                        fn_seq(g, kids, i + 1, nk, k, nb), nb);
 

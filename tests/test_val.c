@@ -1,11 +1,7 @@
-// Differential test for the span validators: for every document, the
-// validator's verdict must equal whether the decoder accepts it, but for those
-// in `wider`, and the span must come back byte for byte as it went in.
+// Validators must preserve input and agree with decoders except for the
+// documents in wider.
 
-// VtEither's branches are alike, so the decoder has to be told which to take.
-// Declare the callback before the header; define it after the branch constants.
-// It reads the first byte of the member's value, while the validator reaches its
-// own verdict by trying both branches -- which is what the comparison is for.
+// The chooser checks for an opening quote on the first value. The validator tries both branches.
 int choose_either(const char *span, unsigned n);
 #define VT_CHOOSE_EITHER(span, d) choose_either((span).p, (span).n)
 
@@ -24,15 +20,12 @@ int choose_either(const char *span, unsigned n);
 int choose_either(const char *span, unsigned n)
 {
     const char *c = memchr(span, ':', n);
-    if (!c) return VT_EITHER_EITHER_ALT; // no member to go on; either will do
-    // The constants follow the schema, so ALT is the string and ALT_2 the integer.
+    if (!c) return VT_EITHER_EITHER_ALT;
     for (c++; c < span + n && (*c == ' ' || *c == '\t' || *c == '\n'); c++) {}
     return c < span + n && *c == '"' ? VT_EITHER_EITHER_ALT
                                      : VT_EITHER_EITHER_ALT_2;
 }
 
-// The headers carry a validator for every definition, because val_emit asked
-// for them, with the runtime helpers those keep: the test runs what ships.
 struct ValCase {
     const char *name;
     bool      (*val)(const char *p, uint32_t n, struct Arena *s);
@@ -43,8 +36,6 @@ static char val_perm[1 << 20], val_scratch[1 << 20];
 
 #include "vt_val.inc"
 #include "mv_val.inc"
-
-// --- hooks -------------------------------------------------------------------
 
 static jmp_buf trap;
 static int     trapped;
@@ -61,8 +52,6 @@ void schemac_mv_fail_hook(const char *at, enum MvErr err) { (void)at; (void)err;
 void schemac_vt_enc_fail_hook(const char *w, enum VtErr e) { (void)w; (void)e; abort(); }
 void schemac_mv_enc_fail_hook(const char *w, enum MvErr e) { (void)w; (void)e; abort(); }
 
-// --- the comparison ----------------------------------------------------------
-
 static const struct ValCase *find(const char *name)
 {
     for (size_t i = 0; i < sizeof vt_cases / sizeof *vt_cases; i++)
@@ -76,8 +65,7 @@ static const struct ValCase *find(const char *name)
 static char seen[1 << 16], torn[1 << 16];
 static int  accepted;
 
-// The decoder terminates strings and decodes base64 in place, so it reads a
-// copy of its own.
+// Decoding mutates the input, so use a separate copy.
 static bool decodes(const struct ValCase *c, const char *json, size_t n)
 {
     memcpy(torn, json, n);
@@ -92,9 +80,7 @@ static bool decodes(const struct ValCase *c, const char *json, size_t n)
     return ok;
 }
 
-// Validating must leave the span as it found it.
-// A validator borrows scratch for an escaped string a pattern must read, and
-// hands it back.
+// Validation must restore scratch space and leave the input intact.
 static char val_borrow[1 << 16];
 
 static bool validates(const struct ValCase *c, const char *json, size_t n)
@@ -136,8 +122,6 @@ static void differ_cstr(const char *type, const char *json)
     differ(type, json, strlen(json));
 }
 
-// Where the decoder decides nothing, there is nothing to agree with: say what
-// the validator must answer, and pin what the decoder does instead.
 static void expect(const char *type, const char *json, bool want, bool decoded)
 {
     const struct ValCase *c = find(type);
@@ -157,10 +141,7 @@ static void expect(const char *type, const char *json, bool want, bool decoded)
     }
 }
 
-// --- the corpus --------------------------------------------------------------
-
-// Documents a schema admits and its decoder cannot take: a decoder fills every
-// position of a tuple, commits to one branch, and compares a tag as written.
+// The decoder requires complete tuples, selects one branch and compares raw tags.
 static const struct { const char *type, *json; } wider[] = {
     {"VtPair", "[\"a\"]"},
     {"VtPair", "[]"},
@@ -176,7 +157,6 @@ static const struct { const char *type, *json; } wider[] = {
 };
 
 static const struct { const char *type, *json; } corpus[] = {
-    // --- well formed, and not -------------------------------------------
     {"VtScalars", "{}"},
     {"VtScalars", "  {  }  "},
     {"VtScalars", "{"},
@@ -199,7 +179,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtScalars", "{\"flag\":true,\"unknown\":[1,{\"a\":null}]}"},
     {"VtScalars", "{\"unknown\":[1,}"},
 
-    // --- scalars at the wrong type --------------------------------------
     {"VtScalars", "{\"flag\":true}"},
     {"VtScalars", "{\"flag\":false}"},
     {"VtScalars", "{\"flag\":\"true\"}"},
@@ -249,7 +228,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtScalars", "{\"any\":\"\\u0041\"}"},
     {"VtScalars", "{\"any\":01}"},
 
-    // --- strings --------------------------------------------------------
     {"VtScalars", "{\"name\":\"\"}"},
     {"VtScalars", "{\"name\":\"plain\"}"},
     {"VtScalars", "{\"name\":\"tab\\there\"}"},
@@ -268,7 +246,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtScalars", "{\"name\":\"nul\\u0000here\"}"},
     {"VtScalars", "{\"na\\u006de\":\"escaped key\"}"},
 
-    // --- bounds ---------------------------------------------------------
     {"VtLimits", "{\"score\":1}"},
     {"VtLimits", "{\"score\":10}"},
     {"VtLimits", "{\"score\":0}"},
@@ -305,7 +282,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtLimits", "{\"even\":2}"},
     {"VtLimits", "{}"},
 
-    // --- object shapes --------------------------------------------------
     {"VtClosed", "{\"a\":\"x\"}"},
     {"VtClosed", "{\"a\":\"x\",\"b\":1}"},
     {"VtClosed", "{\"a\":\"x\",\"c\":1}"},
@@ -341,7 +317,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtMaybes", "{\"member\":1,\"needed\":1}"},
     {"VtMaybes", "{\"member\":null}"},
 
-    // --- arrays, tuples and maps ----------------------------------------
     {"VtItems", "[1]"},
     {"VtItems", "[1,2,3]"},
     {"VtItems", "[]"},
@@ -370,7 +345,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtTable", "{\"a\":1,}"},
     {"VtTable", "[]"},
 
-    // --- unions ---------------------------------------------------------
     {"VtTagged", "{\"kind\":\"text\",\"text\":\"x\"}"},
     {"VtTagged", "{\"kind\":\"number\",\"size\":1}"},
     {"VtTagged", "{\"kind\":\"text\",\"size\":1}"},
@@ -393,7 +367,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtMixed", "{\"one\":[]}"},
     {"VtMixed", "{}"},
 
-    // --- recursion and raw ----------------------------------------------
     {"VtTree", "{\"name\":\"root\"}"},
     {"VtTree", "{\"name\":\"root\",\"children\":[]}"},
     {"VtTree", "{\"name\":\"root\",\"children\":[{\"name\":\"a\"}]}"},
@@ -409,7 +382,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtRaws", "{\"body\":00}"},
     {"VtRaws", "{}"},
 
-    // --- patterns, over the decoded text --------------------------------
     {"VtPatterned", "{}"},
     {"VtPatterned", "{\"slug\":\"abc\"}"},
     {"VtPatterned", "{\"slug\":\"\"}"},
@@ -439,8 +411,7 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtPatterned", "{\"bounded\":\"ABC\"}"},
     {"VtPatterned", "{\"bounded\":\"\\u0061\\u0062\"}"},
     {"VtPatterned", "{\"slug\":\"a\\u0000b\"}"},
-    // An escape ahead of a \u0000, which the decoder keeps in six bytes and so
-    // copies over ground it has already shortened
+    // A shorter escape precedes the six bytes retained for \u0000.
     {"VtPatterned", "{\"slug\":\"\\n\\u0000\"}"},
     {"VtPatterned", "{\"slug\":\"\\u0062\\u0000a\"}"},
     {"VtPatterned", "{\"within\":\"\\n\\u0000oo\"}"},
@@ -451,7 +422,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtPatterned", "{\"within\":\"\\ud83d\\ude00oo\"}"},
     {"VtPatterned", "{\"within\":\"\\ud83d\"}"},
 
-    // --- base64, bounded by the length of the encoded text --------------
     {"VtBlobs", "{\"small\":\"aGk=\"}"},
     {"VtBlobs", "{\"small\":\"aGkh\"}"},
     {"VtBlobs", "{\"small\":\"\\u0041GU=\"}"},
@@ -472,7 +442,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtBlobs", "{\"least\":\"caf\\u00e9\"}"},
     {"VtBlobs", "{}"},
 
-    // --- patternProperties, routed by the decoded key ------------------
     {"VtRouted", "{}"},
     {"VtRouted", "{\"id\":\"a\"}"},
     {"VtRouted", "{\"id\":1}"},
@@ -484,7 +453,7 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtRouted", "{\"X-a\":true}"},
     {"VtRouted", "{\"ax-\":\"s\"}"},
     {"VtRouted", "{\"x-a\":\"s\",\"x-a\":\"t\"}"},
-    // ^x- and ^x-n both match; the first takes the member
+    // Both patterns match. Store under ^x-.
     {"VtRouted", "{\"x-n1\":\"s\"}"},
     {"VtRouted", "{\"x-n1\":1}"},
     {"VtRouted", "{\"a-n\":1}"},
@@ -499,7 +468,7 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtRouted", "{\"q\\u002dn\":false}"},
     {"VtRouted", "{\"x-a\":}"},
     {"VtRouted", "{\"x-a\":\"s\",}"},
-    // every matching pattern holds, a declared name's member included
+    // Declared properties must also satisfy every matching pattern.
     {"VtOverlapped", "{\"id\":\"ab\"}"},
     {"VtOverlapped", "{\"id\":\"a\"}"},
     {"VtOverlapped", "{\"id\":\"abcd\"}"},
@@ -517,7 +486,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtOverlapped", "{\"q\":\"s\"}"},
     {"VtOverlapped", "{\"id\":\"ab\",\"ixd\":\"cd\",\"zd\":\"ef\",\"q\":false}"},
     {"VtOverlapped", "{\"id\":\"ab\",\"ixd\":\"c\"}"},
-    // propertyNames, over each key as written
     {"VtNamed", "{}"},
     {"VtNamed", "{\"id\":\"x\"}"},
     {"VtNamed", "{\"id\":\"x\",\"abcd\":1}"},
@@ -573,7 +541,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtSieved", "{\"ABC\":1,\"abc\":\"x\"}"},
     {"VtSieved", "{\"ABC\":1,\"abc\":2}"},
 
-    // --- const and enum, where a C type holds the value -----------------
     {"VtChosen", "{}"},
     {"VtChosen", "{\"grade\":1}"},
     {"VtChosen", "{\"grade\":3}"},
@@ -612,7 +579,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtChosen", "{\"either\":false}"},
     {"VtChosen", "{\"either\":null}"},
 
-    // --- const and enum no single C type holds --------------------------
     {"VtLiterals", "{}"},
     {"VtLiterals", "{\"nothing\":null}"},
     {"VtLiterals", "{\"nothing\":0}"},
@@ -647,7 +613,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtLiterals", "{\"tricky\":\"dq\"}"},
     {"VtLiterals", "{\"tricky\":101}"},
 
-    // --- uniqueItems, under JSON equality -------------------------------
     {"VtUniques", "[]"},
     {"VtUniques", "[1]"},
     {"VtUniques", "[1,2]"},
@@ -679,7 +644,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtBounded", "[1,1,1,1]"},
     {"VtBounded", "[1,\"x\"]"},
 
-    // --- a prefix, a tail, and bounds over the whole array --------------
     {"VtTrio", "[1,2,3]"},
     {"VtTrio", "[1,2,3,4]"},
     {"VtTrio", "[1,2]"},
@@ -693,7 +657,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtStuck", "[1,2]"},
     {"VtStuck", "[]"},
 
-    // --- unevaluatedProperties and unevaluatedItems ---------------------
     {"VtUClosed", "{\"id\":1,\"name\":\"n\"}"},
     {"VtUClosed", "{\"id\":1,\"other\":2}"},
     {"VtUClosed", "{\"name\":\"n\"}"},
@@ -719,7 +682,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtUItems", "[\"x\",1,null,2]"},
     {"VtUItems", "[\"y\"]"},
 
-    // --- keys and values a C literal cannot hold raw ---------------------
     {"VtHostile", "{\"a\\\"b\":\"x\"}"},
     {"VtHostile", "{\"a\\u0022b\":\"x\"}"},
     {"VtHostile", "{\"a\\\"b\":\"x\",\"back\\\\slash\":\"y\"}"},
@@ -732,7 +694,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtHostile", "{\"a\\\"b\":\"x\",\"quoted\":\"other\"}"},
     {"VtHostile", "{\"back\\\\slash\":\"y\"}"},
 
-    // --- branches told apart inside a member they share -----------------
     {"VtNested", "{\"id\":1,\"params\":{\"op\":\"add\",\"x\":2}}"},
     {"VtNested", "{\"id\":1,\"params\":{\"op\":\"del\",\"y\":\"z\"}}"},
     {"VtNested", "{\"id\":1,\"params\":{\"op\":\"add\",\"y\":\"z\"}}"},
@@ -742,8 +703,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtNested", "{\"id\":1}"},
     {"VtNested", "{\"id\":1,\"params\":{\"op\":\"add\",\"x\":2},\"more\":1}"},
 
-    // --- a real protocol ------------------------------------------------
-    // not: a value matching the subschema is rejected, escapes and all.
     {"VtNegations", "{}"},
     {"VtNegations", "{\"notx\":\"y\"}"},
     {"VtNegations", "{\"notx\":\"x\"}"},
@@ -760,10 +719,8 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtNegations", "{\"deep\":[\"a\"]}"},
     {"VtNegations", "{\"deep\":[]}"},
     {"VtNegations", "{\"deep\":[\"a\",1]}"},
-    // not of not: only 7 survives.
     {"VtNegations", "{\"twice\":7}"},
     {"VtNegations", "{\"twice\":8}"},
-    // Required names no property declares; a map that requires a key.
     {"VtRules", "{\"dict\":{\"k\":1}}"},
     {"VtRules", "{\"dict\":{\"k\":1,\"j\":2}}"},
     {"VtRules", "{\"dict\":{\"j\":2}}"},
@@ -772,8 +729,7 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtRules", "{\"held\":{\"x\":1}}"},
     {"VtRules", "{\"held\":{\"y\":2}}"},
     {"VtRules", "{\"held\":{\"x\":1,\"y\":\"any\"}}"},
-    // Keywords with no type beside them; object rules with no properties to
-    // hold them; and `not` over both, which needs their lowering faithful.
+    // Keywords without an explicit type
     {"VtTypeless", "{}"},
     {"VtTypeless", "{\"min\":5}"},
     {"VtTypeless", "{\"min\":1}"},
@@ -812,8 +768,7 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtTypeless", "{\"notreq\":{}}"},
     {"VtTypeless", "{\"notreq\":{\"b\":1}}"},
     {"VtTypeless", "{\"notreq\":{\"a\":1}}"},
-    // if/then/else, dependentSchemas, contains: escapes too, as the branch
-    // and the dependency see the decoded key and value.
+    // Escaped keys and values in conditional schemas
     {"VtConditions", "{}"},
     {"VtConditions", "{\"pet\":{\"kind\":\"dog\",\"bark\":\"woof\"}}"},
     {"VtConditions", "{\"pet\":{\"kind\":\"dog\"}}"},
@@ -847,7 +802,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtConditions", "{\"maybe\":[1]}"},
     {"VtConditions", "{\"maybe\":[\"s\"]}"},
     {"VtConditions", "{\"maybe\":[]}"},
-    // allOf, $ref beside keywords, colliding declarations, type arrays.
     {"VtComposed", "{}"},
     {"VtComposed", "{\"short\":\"ab\"}"},
     {"VtComposed", "{\"short2\":\"ab\"}"},
@@ -911,9 +865,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"MvServerResult", "{\"tools\":[],\"content\":[]}"},
 };
 
-// --- nesting -----------------------------------------------------------------
-
-// Nest a raw member and compare the verdicts either side of the depth bound.
 static void nested(int levels)
 {
     static char doc[1 << 16];
@@ -926,9 +877,7 @@ static void nested(int levels)
     differ("VtRaws", doc, (size_t)at);
 }
 
-// A pattern reads a string's decoded bytes, which an escaped string does not
-// hold contiguously anywhere: the matcher is given a copy in scratch. `pad`
-// sets the decoded length, every byte of it matching "within"'s pattern.
+// Use pad to vary the scratch space needed to match the decoded string.
 static void escaped(int pad, bool want, bool decoded)
 {
     static char doc[1 << 14];
@@ -943,9 +892,7 @@ static void escaped(int pad, bool want, bool decoded)
     else                 expect("VtPatterned", doc, want, decoded);
 }
 
-// The same on a key: an escaped one long past a page is matched decoded, and
-// routed to ^x-, by both. Were it not, it would fall to additionalProperties,
-// boolean, which a string fails.
+// The decoded key must match ^x-. Otherwise additionalProperties requires a boolean.
 static void escaped_key(int pad)
 {
     static char doc[1 << 14];
@@ -963,10 +910,6 @@ int main(void)
     for (size_t i = 0; i < sizeof wider / sizeof *wider; i++)
         expect(wider[i].type, wider[i].json, true, false);
 
-    // An undecidable anyOf: the decoder commits to the branch its chooser
-    // names, while the validator has nobody to ask and tries them, which is
-    // what anyOf asks and what if/then/else needs of it. The two still have to
-    // agree on every document, which is what makes the chooser worth writing.
     differ_cstr("VtEither", "{\"a\":\"x\"}");
     differ_cstr("VtEither", "{\"a\":1}");
     differ_cstr("VtEither", "{}");
@@ -974,19 +917,15 @@ int main(void)
     differ_cstr("VtEither", "[1,2]");
     differ_cstr("VtEither", "{\"a\":}");
 
-    // The validator counts containers from the span root; the decoder counts
-    // from wherever its scan starts, which is as deep as the member holding
-    // the span. Both reject well clear of the bound, either side of it.
+    // Validation counts depth from the span root. Decoding starts at the enclosing
+    // scan root. Test well above and below both limits.
     nested(1);
     nested(100);
     nested(400);
     nested(600);
     nested(5000);
 
-    // The decoder unescapes in place and matches where it stands; the
-    // validator may not write to the span, so it matches a copy in scratch,
-    // which has room for any length the document can hold. There used to be a
-    // fixed buffer here, and a verdict that changed at its size.
+    // Only the validator needs a scratch copy for escaped strings.
     escaped(1, true, true);
     escaped(4094, true, true);
     escaped(4096, true, true);
@@ -995,8 +934,6 @@ int main(void)
     escaped_key(4094);
     escaped_key(12000);
 
-    // Every pattern a key matches holds, and so does each one a declared name
-    // matches: the verdicts themselves, beyond the two agreeing.
     expect("VtOverlapped", "{\"id\":\"ab\"}", true, true);
     expect("VtOverlapped", "{\"id\":\"a\"}", false, false);
     expect("VtOverlapped", "{\"\\u0069xd\":\"ab\"}", true, true);
@@ -1008,15 +945,13 @@ int main(void)
     expect("VtListed", "{\"bag\":{\"\\u0062\":null}}", true, true);
     expect("VtListed", "{\"bag\":{\"a\":1,\"c\":2}}", false, false);
 
-    // `pattern` beside `format: byte` reads the base64 text, the instance the
-    // schema sees, and both reject what it does not match.
     expect("VtPatterned", "{\"coded\":\"ZGk=\"}", true, true);
     expect("VtPatterned", "{\"coded\":\"\\u005aGk=\"}", true, true);
     expect("VtPatterned", "{\"coded\":\"aGk=\"}", false, false);
     expect("VtPatterned", "{\"coded\":\"aGk?\"}", false, false);
     expect("VtPatterned", "{\"coded\":\"Z?k=\"}", false, false);
 
-    // A corpus that nothing accepts would compare two broken verdicts.
+    // Require both successes and failures.
     CHECK(accepted > 60);
     return check_report();
 }

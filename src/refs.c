@@ -155,7 +155,6 @@ static bool schema_slot(const struct JsObject *o, int i, Slot *s)
     static_assert(sizeof table / sizeof *table == N_SLOTS);
     if (i >= N_SLOTS) return false;
 
-    // Each is a pointer, so absence is a null and one read serves.
     void *v = *(void *const *)((const char *)o + table[i].off);
     *s = (Slot){table[i].key, v ? table[i].at : AT_NONE, v};
     return true;
@@ -181,7 +180,7 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
 
     Str id = str_of(o->_id);
     if (id.n) {
-        // An $id with a fragment is not a base; only the part before it is.
+        // Strip the fragment from the base URI.
         ptrdiff_t hash = find_char(id, '#');
         Str       bare = hash < 0 ? id : (Str){id.p, hash};
         base = uri_resolve(r->a, base, bare);
@@ -389,7 +388,7 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
     return cur.v;
 }
 
-// Candidates for a reference that missed.
+// Suggestions for unresolved references.
 static int32_t anchors_in(Refs *r, Str doc_uri, Str *out)
 {
     int32_t n = 0;

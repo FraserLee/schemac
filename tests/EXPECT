@@ -1,44 +1,17 @@
-# What each reduced schema in tests/cases must do. One row per check:
+# <outcome> <case> [evidence]  (see cases.sh)
 #
-#     <outcome>  <case>  <evidence>
+# refuse    Generator fails with the given diagnostic substring.
+# nocc      Header fails to compile with the given diagnostic substring.
+# warn      Header compiles with the given warning substring.
+# clean     Header compiles without diagnostics.
+# nodec     Header compiles without a public decoder.
+# ident     Identifier appears in the type declarations.
+# noident   Identifier is absent from the type declarations.
+# rt        Input -> encoded output, !ERR on rejection or !ub on sanitizer failure.
 #
-#   refuse   schemac exits nonzero, and says something containing <evidence>
-#   nocc     it writes a header, which does not compile; the error contains
-#            <evidence>
-#   warn     the header compiles, with a warning containing <evidence>
-#   clean    the header compiles with no diagnostic at all
-#   nodec    the header compiles, and declares no public decoder to call
-#   ident    the type declarations declare a member, enumerator or type whose
-#            name is <evidence>; noident, that they declare no such thing.
-#            Neither compiles the header: what they pin is what it reads like
-#   rt       <instance> -> <output>: the instance decodes through the header's
-#            own entry point and re-encodes to <output>, or to !<ERR> if the
-#            decoder rejects it, or to !ub if the sanitizers fire
-#
-# A `bug:` prefix means the row pins behaviour that is wrong. The row exists so
-# that fixing the bug fails the suite loudly: flip the row, do not delete it.
-# cases.sh reports how many rows carry it.
-#
-# <evidence> is a substring and never a whole message, so that the position,
-# the source line and the note around it can be reworded without touching the
-# table.
-#
-# Each schema is one case reduced out of a run over 11,097 real schemas --
-# SchemaStore, Kubernetes CRDs and core API, CloudFormation, FHIR, AsyncAPI,
-# Azure ARM, and the draft-03 to 2019-09 test suites. What they cost there: an
-# empty `oneOf` takes out all 3308 Azure ARM schemas, since every one of them
-# $refs the file that has it; `dependencies` with schema values accounts for 5
-# of the 6 CloudFormation failures; the 256-property cap for 14 FHIR
-# resources; `items: [...]` for 124 suite cases.
+# bug: marks a known defect. Update the expected result when fixing it.
 
-# --- schemac refuses the schema -----------------------------------------------
-# The first five refuse for a reason they now state plainly -- `minItems: 1` on
-# a schema array is the 2020-12 meta-schema's own rule, and 1e400 is a number
-# no double holds -- and their rows are here to keep the reason stated. The rest refuse schemas they should accept:
-# five older-draft spellings that #27 is to support, and `maxItems: 2.0`,
-# which 2020-12's own value model makes an integer. The $ref row blames the
-# wrong thing: the typed schema reader drops keywords it does not know, so a
-# pointer into one cannot resolve.
+# Schema rejection
 
 refuse      empty-oneof                       oneOf: needs at least one subschema
 refuse      empty-anyof                       anyOf: needs at least one subschema
@@ -51,45 +24,21 @@ bug:refuse  exclusive-maximum-boolean         exclusiveMaximum: this dialect doe
 bug:refuse  integer-keyword-written-as-float  maxItems: this dialect does not take 2.0
 bug:refuse  dependencies-as-schema            note: dependencies lists property names
 bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subschemas
-# A pattern no linear-time matcher covers stops the build: left unchecked, it
-# would accept what it should reject.
 refuse      pattern-lookahead                 lookahead is not supported
-# The reader holds its metaschema's own patterns, $anchor's among them.
 refuse      anchor-pattern                    an anchor is a letter or underscore
 
-# --- the header does not compile, or does not compile quietly -----------------
-# `nullable` is schemac's own OpenAPI-3.0 extension, so the first row is a
-# supported feature that does not build. A named owner ($defs plus $ref)
-# compiles, which is the contrast if anyone fixes it.
+# Compilation
 
 bug:nocc    null-required-in-inline-object    no member named 'is_null'
 clean       int32-format-vs-maximum
-# An object whose properties are all required inlines, and an inline struct
-# holds its fields alone: its additionalProperties bag did not compile.
 clean       inline-bag
 clean       empty-struct
 
-# --- the header compiles and there is nothing in it to call -------------------
-# Any root without `type: object` or `properties` -- three quarters of the
-# suite schemas that pass every other column emit the runtime and nothing else.
+# Public entry points
 
 bug:nodec   scalar-root-no-decoder
 
-# --- the header compiles clean, and then misbehaves ---------------------------
-# has-macro-collision is the one case here fixed by work aimed at something
-# else: sibling structs Pod and PodSet both with a `metadata` member once made
-# SC_POD_SET_HAS_METADATA mean both Pod's setter and PodSet's getter, so
-# pod.metadata decoded and then vanished on re-encode. The move to presence
-# bitfields removed the macros and the collision with them. Both its rows are
-# here because the defect had two faces: a redefinition warning the `clean` row
-# catches, and silent loss only the round trip does.
-#
-# ref-empty-pointer-segment is `$ref: "#/definitions//definitions/"`, two
-# empty-string object keys, which used to blame "no member definitions" and now
-# resolves to the string it names.
-#
-# addlprops-array-uninitialised read garbage on re-encode: the loop over the
-# bag and the loop over the inline array inside it both counted by i.
+# Round trips
 
 clean       has-macro-collision
 rt          has-macro-collision           {"pod":{"metadata":"x"},"podSet":{"metadata":7}} -> {"pod":{"metadata":"x"},"podSet":{"metadata":7}}
@@ -104,40 +53,25 @@ bug:rt      dependent-schemas-unknown         {"baz":1} -> {}
 bug:rt      int32-format-vs-maximum           {"n":3000000000} -> !RANGE
 rt          number-round-trip                 {"x":24.9} -> {"x":24.9}
 rt          inline-bag                        {"o":{"a":1,"z":2}} -> {"o":{"a":1,"z":2}}
-# A kept object whose declared members may all be absent opened with a comma
-# when they were. An escaped declared key was kept as well as decoded, and so
-# written twice.
 rt          kept-optional-members             {"z":1} -> {"z":1}
 rt          kept-optional-members             {"name":"a","z":1} -> {"name":"a","z":1}
 rt          kept-optional-members             {"n\u0061me":"a","z":1} -> {"name":"a","z":1}
-# prefixItems alone admits anything after it, as an object admits members it
-# does not declare: the decoder skips them. Only items: false closes it. A
-# prefix held as a condition rejected every longer array.
 rt          prefix-open                       {"t":["x"]} -> {"t":["x"]}
 rt          prefix-open                       {"t":["x",1]} -> !SCHEMA
 rt          prefix-open                       {"t":["y",1,{}]} -> {"t":["y"]}
 rt          prefix-open                       {"c":["a",1]} -> !RANGE
-# An enum of strings and null is an enum that may be null, as a type array of
-# string and null is a string that may be: not bytes, and not unchecked.
 ident       nullable-enum                     SC_E_A
 rt          nullable-enum                     {"e":null,"f":"a","l":["x",null]} -> {"e":null,"f":"a","l":["x",null]}
 rt          nullable-enum                     {"e":"c"} -> !ENUM
-# additionalProperties beside allOf: the spec counts the member's id as
-# additional and rejects it. schemac keeps the closure an author means, and
-# warns.
 rt          allof-closure                     {"id":1,"extra":2} -> {"id":1,"extra":2}
 rt          allof-closure                     {"id":1,"z":2} -> !UNKNOWN
-# A type array's scalar branches kept their kind and dropped their keywords.
 rt          type-array-bounds                 {"n":0,"s":null} -> {"n":0,"s":null}
 rt          type-array-bounds                 {"n":-1} -> !RANGE
 rt          type-array-bounds                 {"s":"abc"} -> !RANGE
 rt          not-over-typeless                 {} -> {}
 rt          not-over-typeless                 {"a":"x"} -> !SCHEMA
-# `integer` in an allOf member passed for the `number` beside it.
 rt          integer-beside-number             {"n":2} -> {"n":2}
 rt          integer-beside-number             {"n":1.5} -> !SCHEMA
-# A const, an enum or a union took the layout, and what stood beside it was
-# dropped unread, a pattern included.
 rt          keywords-beside-literals          {"word":"ab","mix":2,"both":"b","size":5,"api":null} -> {"word":"ab","mix":2,"both":"b","size":5,"api":null}
 rt          keywords-beside-literals          {"word":"cde"} -> !SCHEMA
 rt          keywords-beside-literals          {"name":"ab"} -> !SCHEMA
@@ -153,21 +87,14 @@ rt          keywords-beside-union             {"u":"a"} -> !SCHEMA
 rt          keywords-beside-union             {"k":"x"} -> !SCHEMA
 rt          keywords-beside-union             {"o":{"x":"q"}} -> !SCHEMA
 rt          keywords-beside-union             {"o":{"id":"s","x":"q"}} -> !SCHEMA
-# A validator took 2 for the whole of 2.5 and never tried the second branch.
 rt          integer-or-more                   {"n":2.5} -> {"n":2.5}
 rt          integer-or-more                   {"n":1.5} -> !SCHEMA
-# A union's validator picked a branch by the keys present, as a decoder must,
-# and refused a value that satisfied two.
 rt          union-held-whole                  {"a":1,"b":2} -> {"a":1,"b":2}
 rt          union-held-whole                  {} -> !SCHEMA
-# prefixItems asks nothing of the positions an array does not reach. A decoder
-# has a member to fill for each, and refuses the array.
+# A tuple decoder needs a value for each fixed field. JSON Schema allows shorter arrays.
 rt          prefix-held-whole                 {"t":[3]} -> {"t":[3]}
 rt          prefix-held-whole                 {"t":[3,4]} -> !SCHEMA
 rt          prefix-held-whole                 {"c":[1,2]} -> !RANGE
-# unevaluatedProperties and unevaluatedItems follow what the value evaluates:
-# the branch `if` picks, a dependency present, the oneOf branch that holds, a
-# prefix a branch lengthens.
 rt          unevaluated                       {"kind":"a","x":1,"w":{}} -> {"x":1,"w":{},"kind":"a"}
 rt          unevaluated                       {"kind":"a","w":{}} -> !SCHEMA
 rt          unevaluated                       {"kind":"a","w":false} -> {"w":false,"kind":"a"}
@@ -177,14 +104,10 @@ rt          unevaluated                       {"one":{"a":1}} -> {"one":{"a":1}}
 rt          unevaluated                       {"one":{"a":1,"c":2}} -> !SCHEMA
 rt          unevaluated                       {"list":["x",1]} -> {"list":["x"]}
 rt          unevaluated                       {"list":["y",1]} -> !SCHEMA
-# Where nothing evaluates conditionally, the layout takes them: an extra bag
-# over the merged closure, a tail after the prefix.
 rt          unevaluated-closure               {"a":1,"z":"s"} -> {"a":1,"z":"s"}
 rt          unevaluated-closure               {"a":1,"z":2} -> !SYNTAX
 rt          unevaluated-closure               {"t":[1,"x"]} -> {"t":[1,"x"]}
 rt          unevaluated-closure               {"t":[1,2]} -> !SYNTAX
-# A `then` closed the object, typed its patterns and counted its members
-# whatever `if` said.
 rt          conditional-closure               {"k":"b","y":"s"} -> {"k":"b"}
 rt          conditional-closure               {"k":"a","y":1} -> !SCHEMA
 rt          conditional-closure               {"k":"a","z":"s"} -> !SCHEMA
@@ -192,52 +115,29 @@ rt          conditional-closure               {"k":"a","z":1} -> {"k":"a"}
 rt          conditional-closure               {"k":"a"} -> !SCHEMA
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
 
-# --- limitations, pinned so that a change to them is deliberate ---------------
-# A member is stored by its declared name or the first pattern its key
-# matches, and held to every other schema that applies: "id" to "^i"'s
-# minLength, and "ixd", stored under "^i", to "d$"'s maxLength. Those rows
-# once pinned the member escaping them. recursive-ref-nonobject is valid JSON
-# Schema that is not expressible as a struct, and reports SC_ERR_SYNTAX where
-# SC_ERR_TYPE would be right.
+# Union selection and overlapping patterns
 
 rt          anyof-discriminable-by-required   {"bar":2} -> {"bar":2}
 rt          anyof-ranked-by-declared-keys     {"kind":"a","extra":"b"} -> {"kind":"a","extra":"b"}
 rt          anyof-ranked-by-declared-keys     {"kind":"a"} -> !AMBIGUOUS
-# Branches declaring the same keys rank alike on every input: no evidence to
-# weigh, so no span is kept to come back to and the decoder traps.
+# Identical key sets always tie.
 clean       anyof-alike-branches
 noident     anyof-alike-branches              undecided
 rt          patternprops-overlap              {"fxo":[1,2]} -> {"fxo":[1,2]}
 rt          patternprops-overlap              {"foo":[1]} -> !SCHEMA
 rt          patternprops-all-apply            {"id":"a"} -> !SCHEMA
 rt          patternprops-all-apply            {"ixd":"ab"} -> !SCHEMA
-# A pattern whose schema is false rejects every key it matches, declared or
-# not, in a decoder and in a validator.
 rt          patternprops-false                {"xa":1} -> !SCHEMA
 rt          patternprops-false                {"xb":1} -> !SCHEMA
 rt          patternprops-false                {"b":{"xc":1}} -> {"b":{"xc":1}}
 rt          patternprops-false                {"b":{"c":1}} -> !SCHEMA
 rt          patternprops-false                {"c":1} -> {}
 bug:rt      recursive-ref-nonobject           {"foo":false} -> !SYNTAX
-# A union stores the branch it picks, so a property declared beside it is
-# checked and lost. oneOf holds as anyOf does: 4 satisfies both branches.
+# The decoder drops properties outside the selected branch and treats oneOf as anyOf.
 bug:rt      keywords-beside-union             {"o":{"id":1,"x":"q"}} -> {"o":{"x":"q"}}
 bug:rt      oneof-two-match                   {"n":4} -> {"n":4}
 
-# --- defects from the naming pass, pinned correct rather than as bugs ---------
-# Each of these four was a defect and is fixed, so the rows are here to keep it
-# fixed. The first refuses: two definitions cannot share one C name, and the
-# header used to document the dropped name as an alias of the surviving type
-# with an unrelated type of that name beside it -- which compiled, and was
-# wrong. The next two did not compile at all. A discriminator mapping key is
-# arbitrary JSON text and reached a member declaration raw, so `1.0` and `-`
-# and a key colliding with the union's own `kind` each broke the header;
-# `typeof_unqual` is C23's and was in neither of the two keyword tables.
-#
-# Of the last two the round trip is the row that matters: \u0000 is left
-# undecoded on both sides now, so the comparison is against the eleven bytes the
-# runtime presents and not the six the generator used to decode them to. It read
-# !ENUM before, the enum being unable to match its own value.
+# C identifiers and enum values
 
 refuse      defs-alias-collides-with-def      both answer to
 clean       discriminator-key-not-an-identifier
@@ -250,29 +150,14 @@ ident       property-named-typeof-unqual      requires_
 clean       enum-value-holds-nul
 rt          enum-value-holds-nul              {"e":"a\u0000b"} -> {"e":"a\u0000b"}
 
-# --- names that would compile either way, pinned by what they read ------------
-# A `clean` row is no cover for a naming fix whose old spelling compiled. An
-# anonymous anyOf branch used to read SHAPE_STRUCT_1 with a member struct_1,
-# which built and round-tripped perfectly and was merely useless to a reader,
-# so the row that defends the fix has to be the name itself: a branch takes the
-# required keys that tell it apart, joined by an underscore where there are
-# two. The ident rows above are there for the same reason -- `clean` pins that
-# the mapping keys `kind`, `1.0` and `-` reached some legal member name, not
-# which one.
+# Anonymous branches take their names from distinguishing required keys.
 
 clean       anon-union-branch
 ident       anon-union-branch                 radius
 ident       anon-union-branch                 width_height
 noident     anon-union-branch                 struct_1
 
-# --- the duplicate check past the first word of `seen` ------------------------
-# Not a reduced case: 70 properties, so that the refusal runs through seen[1]
-# and not only seen[0]. Nothing else in the tree has a struct that wide, and
-# the generator spells the word and the bit per member, so both ways of
-# getting that arithmetic wrong are pinned here. A bit index left unreduced
-# shifts by 65 and the sanitizer fires on every row below; a word index stuck
-# at 0 aliases p065 onto p001, which the last row catches as a refusal of two
-# members that are not the same member.
+# p001 and p065 occupy the same bit in different words of the presence mask.
 
 rt          duplicate-past-the-first-word     {"p065":1} -> {"p065":1}
 rt          duplicate-past-the-first-word     {"p000":1,"p000":2} -> !DUPLICATE

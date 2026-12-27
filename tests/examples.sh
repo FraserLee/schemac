@@ -20,7 +20,6 @@ mkfifo "$work/back"
 # Use a process group so a timeout kills both ends of the FIFO.
 set -m
 
-# Use stdin/stdout for transport and capture both programs' stderr.
 (
     set -o pipefail
     "$bin/ex_client" < "$work/back" 2> "$work/out" \
@@ -28,7 +27,6 @@ set -m
 ) &
 pair=$!
 
-# Either side waiting on bytes the other will never send would hang the build.
 for _ in $(seq 100); do
     kill -0 "$pair" 2>/dev/null || break
     sleep 0.1
@@ -40,7 +38,7 @@ if kill -0 "$pair" 2>/dev/null; then
     exit 1
 fi
 
-# Captured rather than tested inline: inside `if ! wait`, $? is the negation's.
+# Negating wait would overwrite its exit status.
 checks=$((checks + 1))
 wait "$pair" && status=0 || status=$?
 if [ "$status" -ne 0 ]; then

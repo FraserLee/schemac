@@ -1,5 +1,4 @@
-// Check symbol isolation between two MCP releases. The older version uses
-// initialize and notifications/initialized; the newer uses server/discover.
+// Compile two MCP releases in one translation unit to catch symbol collisions.
 #define SCHEMAC_DEFAULTS
 #define MCP_IMPLEMENTATION
 #include "mcp.h"
@@ -32,7 +31,6 @@ int main(void)
     CHECK(strcmp(req.params.protocolVersion, "2025-06-18") == 0);
     CHECK(strcmp(req.params.clientInfo.name, "probe") == 0);
 
-    // Both headers must work independently in one translation unit.
     struct Arena perm2    = heap();
     struct Arena scratch2 = heap();
 

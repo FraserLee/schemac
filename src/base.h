@@ -1,4 +1,3 @@
-// Generator-only arenas, string slices, builders and C keyword utilities.
 #ifndef SCHEMAC_BASE_H
 #define SCHEMAC_BASE_H
 
@@ -16,16 +15,14 @@ void  *arena_alloc (Arena *a, ptrdiff_t size, ptrdiff_t align, ptrdiff_t count);
 
 #define New(a, T, n) ((T *)arena_alloc((a), sizeof(T), alignof(T), (n)))
 
-// String slices reference input or arena memory and are not NUL-terminated unless
-// specified.
+// Slices borrow input or arena storage. Assume no NUL terminator.
 
 typedef struct {
     char      *p;
     ptrdiff_t  n;
 } Str;
 
-// S_INIT spells a literal's slice for static initializers, which a compound
-// literal does not portably satisfy.
+// Use S_INIT for static initializers.
 #define S_INIT(lit) {(char *)(lit), (ptrdiff_t)sizeof(lit) - 1}
 #define S(lit)      ((Str)S_INIT(lit))
 

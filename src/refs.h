@@ -5,7 +5,7 @@
 #include "base.h"
 #include "js.h"
 
-// Convert decoder strings to slices; null keywords become empty slices.
+// Map null keywords to empty slices.
 static inline Str str_of(const char *s) { return s ? str_from(s) : (Str){0}; }
 
 typedef struct {
@@ -19,8 +19,7 @@ typedef struct {
     Target *ids; // $id and $anchor, by absolute URI
     int32_t n_ids, cap_ids;
 
-    // Store dynamic anchors outermost first. Generation resolves dynamic references to
-    // the outermost matching anchor, making meta-schema #meta recursive to the root.
+    // Outermost anchor first so #meta resolves to the root schema.
     Target *dynamic;
     int32_t n_dynamic, cap_dynamic;
 } Refs;
@@ -36,7 +35,7 @@ Str   uri_resolve (Arena *a, Str base, Str ref);
 // Resolve a reference to its node and base URI; fail with the reference text on error.
 struct JsSchema *refs_find (Refs *r, Str ref, Str base, Str *base_out);
 
-// Resolves a $dynamicRef, which must be a bare "#name".
+// $dynamicRef must be a bare "#name".
 struct JsSchema *refs_find_dynamic (Refs *r, Str ref, Str *base_out);
 
 #endif

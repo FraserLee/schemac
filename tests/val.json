@@ -1,5 +1,5 @@
 {
-  "description": "Every kind and constraint a validator must answer for. Each definition decodes, so a document's two verdicts can be compared.",
+  "description": "Compare each validator with the corresponding decoder.",
   "$defs": {
     "Scalars": {
       "type": "object",
@@ -47,7 +47,6 @@
       "additionalProperties": { "type": "integer" }
     },
     "Kept": {
-      "description": "Declared members beside an open bag: the decoder keeps the whole object, scanning all of it.",
       "type": "object",
       "properties": { "a": { "type": "string" } },
       "additionalProperties": true
@@ -159,7 +158,7 @@
       "required": ["name"]
     },
     "Nested": {
-      "description": "Branches alike at this level, told apart inside a member they share.",
+      "description": "Only the nested value distinguishes the branches.",
       "anyOf": [
         {
           "type": "object",
@@ -194,7 +193,7 @@
       ]
     },
     "Either": {
-      "description": "Nothing separates these branches: the decoder asks a chooser, and the validator tries them.",
+      "description": "The decoder calls a chooser. The validator tries both branches.",
       "anyOf": [
         {
           "type": "object",
@@ -212,7 +211,6 @@
       "required": ["body"]
     },
     "Patterned": {
-      "description": "Patterns, which match the decoded text and not the bytes the document spells it with.",
       "type": "object",
       "properties": {
         "slug":    { "type": "string", "pattern": "^[a-z]+$" },
@@ -225,7 +223,7 @@
       }
     },
     "Blobs": {
-      "description": "base64, whose length bounds measure the encoded text.",
+      "description": "Length bounds apply to the base64 text.",
       "type": "object",
       "properties": {
         "small": { "type": "string", "format": "byte",
@@ -236,7 +234,6 @@
       }
     },
     "Routed": {
-      "description": "patternProperties, routing each undeclared key to the first pattern it matches and the rest to additionalProperties.",
       "type": "object",
       "properties": { "id": { "type": "string" } },
       "patternProperties": {
@@ -247,7 +244,7 @@
       "additionalProperties": { "type": "boolean" }
     },
     "Overlapped": {
-      "description": "Every schema whose pattern matches a key applies to its member, a declared one included.",
+      "description": "Every matching pattern applies, even to declared fields.",
       "type": "object",
       "properties": { "id": { "type": "string" } },
       "patternProperties": {
@@ -257,51 +254,44 @@
       "additionalProperties": { "type": "boolean" }
     },
     "Named": {
-      "description": "propertyNames, held against each key as a string, escapes and all.",
       "type": "object",
       "properties": { "id": { "type": "string" } },
       "propertyNames": { "type": "string", "pattern": "^[a-z]+$", "maxLength": 4 }
     },
     "Listed": {
-      "description": "propertyNames over an object the decoder keeps raw.",
       "type": "object",
       "properties": {
         "bag": { "type": "object", "propertyNames": { "enum": ["a", "b"] } }
       }
     },
     "Nameless": {
-      "description": "propertyNames: false, which only {} satisfies.",
       "type": "object",
       "properties": { "a": { "type": "integer" } },
       "propertyNames": false
     },
     "Fenced": {
-      "description": "Patterns with nothing beyond them: additionalProperties false.",
       "type": "object",
       "properties": { "id": { "type": "string" } },
       "patternProperties": { "^x-": { "type": "integer" } },
       "additionalProperties": false
     },
     "Retained": {
-      "description": "Patterns beside an open object, kept raw for the rest.",
       "type": "object",
       "properties": { "id": { "type": "string" } },
       "patternProperties": { "^x-": { "type": "integer" } },
       "additionalProperties": true
     },
     "Lexicon": {
-      "description": "A lone pattern, closed: a map whose keys it must match.",
       "type": "object",
       "patternProperties": { "^[a-z]+$": { "type": "integer" } },
       "additionalProperties": false
     },
     "Sieved": {
-      "description": "A lone pattern, open: a map of the keys it matches, the rest skipped.",
+      "description": "The decoder skips unmatched keys.",
       "type": "object",
       "patternProperties": { "^[a-z]+$": { "type": "integer" } }
     },
     "Chosen": {
-      "description": "const and enum over numbers and booleans, which keep their C types.",
       "type": "object",
       "properties": {
         "grade":  { "type": "integer", "enum": [1, 2, 3] },
@@ -316,7 +306,7 @@
       }
     },
     "Literals": {
-      "description": "const and enum no single C type holds: membership is JSON equality.",
+      "description": "Compare mixed values by JSON equality.",
       "type": "object",
       "properties": {
         "nothing": { "const": null },
@@ -332,7 +322,6 @@
       "uniqueItems": true
     },
     "Bounded": {
-      "description": "uniqueItems beside the bounds the decoder tests before it.",
       "type": "array",
       "items": { "type": "integer" },
       "minItems": 2,
@@ -340,7 +329,6 @@
       "uniqueItems": true
     },
     "Trio": {
-      "description": "A prefix, a tail, and bounds over the whole array.",
       "type": "array",
       "prefixItems": [{ "type": "integer" }, { "type": "integer" }],
       "items": { "type": "integer" },
@@ -349,7 +337,7 @@
       "uniqueItems": true
     },
     "Stuck": {
-      "description": "minItems past a prefix that no tail can extend: nothing satisfies it, and both sides must say so.",
+      "description": "The fixed tuple is shorter than minItems, so no array qualifies.",
       "type": "array",
       "prefixItems": [{ "type": "integer" }],
       "items": false,
@@ -357,7 +345,6 @@
       "maxItems": 1
     },
     "Negations": {
-      "description": "not, held against the value by the validator and the decoder alike.",
       "type": "object",
       "properties": {
         "notx": {"type": "string", "not": {"const": "x"}},
@@ -368,7 +355,6 @@
       }
     },
     "Rules": {
-      "description": "Object rules over names no property declares.",
       "type": "object",
       "properties": {
         "dict": {"type": "object", "additionalProperties": {"type": "integer"}, "required": ["k"]},
@@ -376,7 +362,6 @@
       }
     },
     "Typeless": {
-      "description": "Keywords with no type, object rules over bytes, and not of each.",
       "type": "object",
       "properties": {
         "min": {"minimum": 5},
@@ -391,7 +376,6 @@
       }
     },
     "Conditions": {
-      "description": "if/then/else, dependentSchemas and contains, held against the value.",
       "type": "object",
       "properties": {
         "pet": {
@@ -417,7 +401,6 @@
     "CBase": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
     "CPos": {"type": "integer", "minimum": 0},
     "Composed": {
-      "description": "allOf, a $ref beside other keywords, colliding declarations, type arrays.",
       "type": "object",
       "properties": {
         "short": {"type": "string", "allOf": [{"maxLength": 2}]},
@@ -438,13 +421,11 @@
       }
     },
     "UClosed": {
-      "description": "unevaluatedProperties over a composition: the merged closure.",
       "allOf": [{"$ref": "#/$defs/CBase"}],
       "properties": {"name": {"type": "string"}},
       "unevaluatedProperties": false
     },
     "UCond": {
-      "description": "What is evaluated follows the branch `if` picks, a dependency and a pattern.",
       "type": "object",
       "properties": {"kind": {"type": "string"}},
       "if": {"properties": {"kind": {"const": "a"}}},
@@ -454,7 +435,7 @@
       "unevaluatedProperties": {"type": "boolean"}
     },
     "UOne": {
-      "description": "Only the branch that holds evaluates.",
+      "description": "Only the matching branch contributes evaluated keys.",
       "type": "object",
       "oneOf": [
         {"properties": {"a": {"type": "integer"}}, "required": ["a"]},
@@ -463,12 +444,10 @@
       "unevaluatedProperties": false
     },
     "UTail": {
-      "description": "unevaluatedItems after a prefix: a tail.",
       "prefixItems": [{"type": "integer"}],
       "unevaluatedItems": {"type": "string"}
     },
     "UItems": {
-      "description": "Elements a branch's prefix or contains evaluates.",
       "type": "array",
       "prefixItems": [{"type": "string"}],
       "if": {"prefixItems": [{"const": "x"}]},
@@ -478,7 +457,6 @@
       "unevaluatedItems": false
     },
     "Hostile": {
-      "description": "Keys and values a C literal cannot hold raw.",
       "type": "object",
       "properties": {
         "a\"b":        { "type": "string" },

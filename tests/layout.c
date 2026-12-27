@@ -1,5 +1,4 @@
-// The opt-in Elm layout: separators leading the line, members lined up under
-// the container that opened them.
+// Elm layout aligns members with the opening delimiter and uses leading separators.
 #define MCP_IMPLEMENTATION
 #include "mcp.h"
 
@@ -40,8 +39,6 @@ int main(void)
     size_t need = mcp_encode_tool(&tool, out, sizeof out);
     out[need] = 0;
 
-    // Members line up under the container that opened them, and the
-    // separator leads the line, as Elm lays out a record.
     const char *want =
         "{ \"inputSchema\": { \"type\": \"object\"\n"
         "                 }\n"
@@ -51,7 +48,6 @@ int main(void)
     CHECK(strcmp(out, want) == 0);
     if (strcmp(out, want) != 0) fprintf(stderr, "\n--- got ---\n%s\n", out);
 
-    // Measuring reports the same length as writing.
     CHECK(mcp_encode_tool(&tool, NULL, 0) == need);
 
     return check_report();

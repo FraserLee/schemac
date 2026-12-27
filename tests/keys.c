@@ -1,5 +1,4 @@
-// Key dispatch, validated and trusted: keys no single byte tells apart, and
-// undeclared keys that hash like declared ones.
+// Test key collisions in both decoding modes.
 #define KEYS_IMPLEMENTATION
 #include "keys.h"
 
@@ -48,7 +47,6 @@ static char buf[1024];
         trapped = 0;                                                           \
     } while (0)
 
-// Trusted input decodes these without confirming a key.
 static void test_closed_declared(void)
 {
     LOAD("{\"abd\":[\"q\"],\"bbc\":3,\"abc\":\"s\"}");
@@ -59,9 +57,7 @@ static void test_closed_declared(void)
     CHECK(v.abd.n == 1 && strcmp(v.abd.v[0], "q") == 0);
 }
 
-// Undeclared keys that reach a declared key's arm, with values of other types
-// that its decoder would lose its place on. "x" reaches the arm of "a"
-// untested; "zc" and "bz" fail the test for "bb" and fall to "bc".
+// "x" dispatches to "a". "zc" and "bz" miss "bb" and fall through to "bc".
 static void test_lengths_skips_lookalikes(void)
 {
     LOAD("{\"x\":{\"y\":[1]},\"zc\":\"t\",\"bz\":[1],\"a\":\"s\",\"bb\":3,"
@@ -73,8 +69,7 @@ static void test_lengths_skips_lookalikes(void)
     CHECK(v.bc.n == 1 && strcmp(v.bc.v[0], "q") == 0);
 }
 
-// "abz" and "acc" pass the test for the "a?" group, "zzz" fails it and falls
-// to "bbc".
+// "abz" and "acc" match "a?". "zzz" falls through to "bbc".
 static void test_open_skips_lookalikes(void)
 {
     LOAD("{\"abz\":{\"x\":[1]},\"zzz\":[true],\"abc\":\"s\",\"bbc\":3,"
@@ -109,7 +104,6 @@ static void test_routes_keep_lookalikes(void)
 }
 
 #if SCHEMAC_VALIDATE
-// Trusted input holds no undeclared key here, so only validation looks.
 static void test_closed_rejects_lookalikes(void)
 {
     struct KeysClosed v;

@@ -1,4 +1,3 @@
-//# The implementation of shared.h, alike in every header (src/emit.c).
 #include "shared.h"
 
 #ifndef SCHEMAC__SHARED_IMPL
@@ -24,16 +23,14 @@ static inline char *schemac__run_end(char *p, char *end) {
 
         uint64_t stop = schemac__has_byte(v, '"') | schemac__has_byte(v, '\\');
 #if SCHEMAC_VALIDATE
-        // Check control and non-ASCII bytes separately.
         stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
         stop |= v & SCHEMAC__HIGHS;
 #endif
-        // Borrow can mark bytes above a match; the lowest marked byte is exact.
+        // Borrow may mark extra bytes above the first match.
         if (stop) return p + (__builtin_ctzll(stop) >> 3);
         p += 8;
     }
 #endif
-    // Handle the remaining bytes, or the whole string on other platforms.
     while (p < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\') break;
@@ -83,7 +80,6 @@ SCHEMAC__API void schemac__enc_next(struct Schemac__Enc *e, int first)   { if (!
 
 #else
 
-// Start a line at the column where container d opened.
 static void schemac__newline(struct Schemac__Enc *e, int d) {
     size_t col = e->col[d < SCHEMAC__ENC_NEST ? d : SCHEMAC__ENC_NEST - 1];
     schemac__putc(e, '\n');
@@ -98,7 +94,6 @@ SCHEMAC__API void schemac__enc_open(struct Schemac__Enc *e, char open) {
     schemac__putc(e, ' ');
 }
 
-// Prefix each member after the first with a separator.
 SCHEMAC__API void schemac__enc_next(struct Schemac__Enc *e, int first) {
     if (first) return;
     schemac__newline(e, e->depth - 1);
@@ -116,7 +111,6 @@ SCHEMAC__API void schemac__enc_colon(struct Schemac__Enc *e) {
 
 #endif
 
-// Escape c: a quote, a backslash or a control character.
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
     static const char hex[]  = "0123456789abcdef";
@@ -131,7 +125,7 @@ SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s) {
     for (const char *run = s;; s++) {
         unsigned char c = (unsigned char)*s;
         if (c >= 0x20 && c != '"' && c != '\\') continue;
-        // Decoding keeps \u0000 escaped, so it passes through whole.
+        // Pass through the six bytes of \u0000 preserved by decoding.
         if (c == '\\' && strncmp(s, "\\u0000", 6) == 0) {
             s += 5;
             continue;

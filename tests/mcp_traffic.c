@@ -1,4 +1,3 @@
-// End to end: generated MCP decoders against real protocol messages.
 #define MCP_IMPLEMENTATION
 #include "mcp.h"
 
@@ -26,7 +25,6 @@ void schemac_mcp_fail_hook(const char *at, enum McpErr err)
     abort();
 }
 
-// Encoding errors identify the value by name.
 void schemac_mcp_enc_fail_hook(const char *what, enum McpErr err)
 {
     last_what = what;
@@ -50,8 +48,6 @@ static int raweq(struct Raw r, const char *want)
 {
     return r.n == strlen(want) && memcmp(r.p, want, r.n) == 0;
 }
-
-// --- cases -------------------------------------------------------------------
 
 static void test_initialize_request(void)
 {
@@ -113,7 +109,6 @@ static void test_tool_with_optionals(void)
     CHECK(tool.title);
     CHECK(tool.description);
     CHECK(strcmp(tool.title, "Weather") == 0);
-    // Absent optionals are reported absent rather than zero-looking.
     CHECK(!tool.icons.v);
     CHECK(!tool.has.outputSchema);
 }
@@ -157,7 +152,6 @@ static void test_escapes_and_unicode(void)
     mcp_decode_content_block(buf, len, &perm, &scratch, &c);
     CHECK(strcmp(c.text_content.text,
                 "tab\there \xe2\x82\xac \xf0\x9f\x98\x80 \"q\"") == 0);
-    // Decoded in place, inside the buffer it arrived in.
     CHECK(c.text_content.text >= buf && c.text_content.text < buf + len);
 }
 
@@ -173,7 +167,6 @@ static void test_meta_passes_through_verbatim(void)
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
     CHECK(tool._meta.p);
     CHECK(raweq(tool._meta, "{\"trace\":\"a\\nb\",\"depth\":3}"));
-    // Still an escape, not a newline: the span was never rewritten.
     CHECK(memchr(tool._meta.p, '\n', tool._meta.n) == NULL);
 }
 
@@ -192,7 +185,6 @@ static void test_base64_blob(void)
 
 static void test_unknown_keys_are_skipped(void)
 {
-    // Unknown members are allowed when additionalProperties is omitted.
     const char *msg =
         "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"},"
         "\"futureField\":{\"nested\":[1,2,3]},\"another\":\"x\"}";
@@ -203,9 +195,8 @@ static void test_unknown_keys_are_skipped(void)
     CHECK(strcmp(tool.name, "t") == 0);
 }
 
-// Undeclared keys of a declared key's length, some sharing its first byte too,
-// with values of other types. Trusted decoding must skip them as validation
-// does, and keep its place for the members after them.
+// Unknown keys can collide with declared keys and have a different value type.
+// Both decoders must skip the entire value.
 static void test_unknown_keys_like_declared_ones(void)
 {
     const char *msg =
@@ -226,8 +217,7 @@ static void test_unknown_keys_like_declared_ones(void)
 #if SCHEMAC_VALIDATE
 static void test_near_miss_key_is_unknown(void)
 {
-    // "nQme" is not "name", only as long. It is skipped, and validation then
-    // reports the missing required name.
+    // "nQme" leaves the required "name" missing.
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
@@ -325,7 +315,6 @@ static void test_duplicate_declared_member(void)
 #endif
 
 #if SCHEMAC_VALIDATE
-// Unescape keys into scratch without scanning the copy.
 static void test_escaped_key(void)
 {
     LOAD("{\"\\u006eame\":\"t\",\"inputSchema\":{\"type\":\"object\"}}");
@@ -376,9 +365,7 @@ static void test_open_object_keeps_its_bytes(void)
                 "{\"type\":\"object\",\"$schema\":\"a\\nb\","
                 "\"vendorThing\":\"c\\nd\"}"));
     CHECK(memchr(tool.inputSchema.raw.p, '\n', tool.inputSchema.raw.n) == NULL);
-    // The declared member decoded all the same, into a real newline.
     CHECK(strcmp(tool.inputSchema._schema, "a\nb") == 0);
-    // The raw span points into the input; only escaped values need copies.
     CHECK(tool.inputSchema.raw.p >= buf && tool.inputSchema.raw.p < buf + sizeof buf);
 }
 
@@ -394,34 +381,27 @@ static void test_duplicate_undeclared_member_is_kept(void)
                 "{\"type\":\"object\",\"vendorThing\":1,\"vendorThing\":2}"));
 }
 
-// --- peak memory -------------------------------------------------------------
-//
-// What the arenas hold when a decode returns is the peak: nothing is freed on
-// the way, and the one thing that is abandoned -- the scan's count table, which
-// doubles -- is abandoned in place and counted here too. So the high-water is a
-// subtraction, which is exactly how the README's peak column was measured, and
-// the column stops being a figure someone has to notice has gone stale.
+// Neither arena frees memory during decoding. Final usage includes discarded
+// count tables, so it also measures peak usage.
 
-// Use the README benchmark document for the peak-memory assertion.
 static const char tools_list[] = {
 #embed "mcp_tools_list.json"
     , 0
 };
 
 #define PEAK_TOOLS 53
-#define PEAK_BYTES 23776 // measured, both builds; see test_peak_memory
+#define PEAK_BYTES 23776
 
 static size_t decode_tools_list(void)
 {
     size_t len = sizeof tools_list - 1;
     struct Arena perm    = arena(perm_mem, sizeof perm_mem);
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
-    memcpy(buf, tools_list, len + 1); // a decode rewrites what it is given
+    memcpy(buf, tools_list, len + 1);
 
     struct McpListToolsResultResponse r;
     mcp_decode_list_tools_result_response(buf, len, &perm, &scratch, &r);
     CHECK(r.result.tools.n == PEAK_TOOLS);
-    // Check the final tool to ensure the whole document was decoded.
     CHECK(strcmp(r.result.tools.v[PEAK_TOOLS - 1].name, "tool_052_workspace") == 0);
 
     return (size_t)(perm.beg - perm_mem) + (size_t)(scratch.beg - scratch_mem);
@@ -433,18 +413,13 @@ static void test_peak_memory(void)
 
     size_t peak = decode_tools_list();
 
-    // Expected peak: 23.2 KB for 58.6 KB of JSON -- 10.9 KB of decoded values
-    // and 12.3 KB of scanner tables. Allow a one-eighth margin for changes.
+    // Allow 12.5% above the measured peak of 10.9 KB for values and 12.3 KB for tables.
     CHECK(peak < PEAK_BYTES + PEAK_BYTES / 8);
     CHECK(peak > PEAK_BYTES - PEAK_BYTES / 8);
-    // Peak arena use must remain below the input size.
     CHECK(peak < sizeof tools_list - 1);
 
-    // Resetting and reusing the arenas must reproduce the same peak in both modes.
     for (int i = 0; i < 4; i++) CHECK(decode_tools_list() == peak);
 }
-
-// --- round trips -------------------------------------------------------------
 
 static char out[1 << 16];
 static char again[1 << 16];
@@ -475,14 +450,12 @@ static void test_roundtrip_tool(void)
     CHECK(back.title);
     CHECK(strcmp(back.title, "Weather") == 0);
     CHECK(!back.description);
-    // The opaque bag survived the round trip intact.
     CHECK(back._meta.p);
     CHECK(raweq(back._meta, "{\"trace\":\"a\\nb\"}"));
 }
 
 static void test_open_object_survives_a_round_trip(void)
 {
-    // Preserve undeclared members when re-encoding an open object.
     const char *msg =
         "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\","
         "\"properties\":{\"loc\":{\"type\":\"string\"}},"
@@ -506,7 +479,6 @@ static void test_open_object_survives_a_round_trip(void)
         object_types++;
     CHECK(object_types == 1);
 
-    // What comes back decodes to the same thing.
     struct Arena p2 = arena(perm_mem, sizeof perm_mem);
     struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
     memcpy(again, out, need + 1);
@@ -564,8 +536,7 @@ static void test_encoder_reports_length_without_writing(void)
     CHECK((unsigned char)small[sizeof small - 1] != 0x7f || need <= sizeof small);
 }
 
-// jsonrpc and method admit one value each: the struct holds neither, the
-// decoder checks both, and the encoder writes both.
+// The encoder supplies the constants jsonrpc and method.
 static void test_pinned_members(void)
 {
     struct McpToolListChangedNotification note = {0};
@@ -602,7 +573,6 @@ static void test_pinned_members(void)
 #endif
 }
 
-// Encoding must reject unset values in both validation modes.
 static void test_encode_refuses_an_unset_union(void)
 {
     static char out[256];
@@ -618,14 +588,11 @@ static void test_encode_refuses_an_unset_union(void)
         fprintf(stderr, "\n  encoded an unset union as %.*s", (int)n, out);
     } else {
         CHECK(last_err == MCP_ERR_MISSING);
-        // Report the failing member by name.
         CHECK(strcmp(last_what, "CallToolResultResponse_Result") == 0);
     }
     trapped = 0;
 }
 
-// A union with no branch selected cannot be written; report it through the
-// encode hook rather than emitting something arbitrary.
 static void test_encode_refuses_a_union_with_no_branch(void)
 {
     static char out[64];

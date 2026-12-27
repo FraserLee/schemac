@@ -1,5 +1,3 @@
-// Schema type IR: a flat, index-addressed table supporting recursive TypeIds and hash-
-// based deduplication.
 #ifndef SCHEMAC_IR_H
 #define SCHEMAC_IR_H
 
@@ -54,17 +52,14 @@ typedef struct {
     Str     default_json; // verbatim JSON of `default`, or empty
 } Field;
 
-// dependentRequired: when `on` is present, every name in `need` must be too.
-// Names are kept as written, because a dependency may name a member the object
-// never declares, which only an undeclared-key check can settle.
+// Keep dependency names verbatim. They can refer to undeclared keys.
 typedef struct {
     Str      on;
     Str     *need;
     int32_t  n_need;
 } Dep;
 
-// The JSON kinds, as a value's first byte tells them apart. Bit k of a TOK_
-// mask stands for the kind with index k.
+// TOK_ bit k corresponds to JSON kind k.
 enum { K_OBJ, K_ARR, K_STR, K_NUM, K_BOOL, K_NULL, N_KINDS };
 enum {
     TOK_OBJ  = 1 << K_OBJ,  TOK_ARR  = 1 << K_ARR,  TOK_STR  = 1 << K_STR,
@@ -72,8 +67,7 @@ enum {
     TOK_ANY  = (1 << N_KINDS) - 1,
 };
 
-// A subschema held against a whole value by a span validator: what a keyword
-// asks of the value that no layout can say.
+// Constraints checked against the entire JSON span.
 typedef enum : uint8_t {
     A_NOT = 1,  // the value must not satisfy `on`
     A_ALL,      // the value must satisfy `on`: what the layout does not say
@@ -84,9 +78,7 @@ typedef enum : uint8_t {
     A_ITEMS,    // each element no evaluator takes must satisfy `on`
 } AssertKind;
 
-// What evaluates a member, for unevaluatedProperties, or an element, for
-// unevaluatedItems, and when: the conditions in `need` hold and those in
-// `deny` do not, as bits over the assertion's conds.
+// An evaluator applies when all need bits and no deny bits match conds.
 typedef enum : uint8_t {
     E_ANY,      // every member or element
     E_NAME,     // the member named s
@@ -108,16 +100,13 @@ typedef struct {
     TypeId     on;
     TypeId     then, else_; // A_IF: NO_TYPE where the schema has none
     int64_t    min, max;    // A_CONTAINS: max < 0 is unbounded
-    // A_PROPS, A_ITEMS: the evaluators, and the subschemas whose verdicts on
-    // the whole value their conditions are.
     Eval      *evals;
     int32_t    n_evals;
     TypeId    *conds;
     int32_t    n_conds;
 } Assert;
 
-// patternProperties: members whose keys the pattern matches, in a bag of their
-// own. A key several patterns match lands in the first one's.
+// Store each key under its first matching pattern.
 typedef struct {
     Str    pattern; // ECMA-262 source: the key, where the schema wrote it
     Str    cname; // pattern, pattern_2, ...
@@ -137,8 +126,7 @@ typedef struct {
     Str     cname; // variant tag suffix
     Str     doc;
     TypeId  type;
-    // DISC_TAG: the constants that select it. A const property gives one, an
-    // enum of strings several.
+    // A const supplies one tag, a string enum can supply several.
     Str     *disc_values;
     int32_t  n_disc;
     unsigned tokens; // JSON tokens this branch can open with
@@ -161,7 +149,6 @@ typedef struct {
     Alias    *aliases;
     int32_t   n_aliases;
 
-    // Checked against the value before it is decoded; empty for nearly all.
     Assert   *asserts;
     int32_t   n_asserts;
 
@@ -178,8 +165,7 @@ typedef struct {
             bool     has_min_props, has_max_props;
             Dep     *deps;
             int32_t  n_deps;
-            // required names no property declares, which only the keys as they
-            // arrive can show present
+            // Required keys without field declarations.
             Str     *need;
             int32_t  n_need;
         } st;
@@ -193,8 +179,7 @@ typedef struct {
             DiscKind disc;
             Str     *keys; // the branches' combined key universe
             int32_t  n_keys;
-            // Where branches are alike at this level, the member whose
-            // contents the rule reads instead. Empty to read the object itself.
+            // Empty for a top-level discriminator.
             Str      nest_key;
         } un;
 
@@ -204,8 +189,7 @@ typedef struct {
             TypeId   rest; // `items` beyond the prefix, or NO_TYPE
             bool     closed; // items: false; with no items, the rest is skipped
             bool     unique; // uniqueItems, which prefixItems does not excuse
-            // minItems and maxItems bound the whole array, tail included, and
-            // so say more than the prefix length alone.
+            // Array bounds include the tail.
             int64_t  min_items, max_items;
             bool     has_max_items;
         } tup;
@@ -218,8 +202,7 @@ typedef struct {
 
         struct { // T_MAP
             TypeId   val;
-            // A lone patternProperties: only keys it matches are members, and
-            // the rest are rejected if closed, else skipped. Empty for every key.
+            // Empty matches all keys. Skip unmatched keys unless closed.
             Str      key;
             bool     closed;
         } map;
@@ -236,21 +219,16 @@ typedef struct {
             double   mult; // multipleOf
             bool     has_min, has_max, has_emin, has_emax, has_mult;
             NumRepr  repr;
-            // enum over numbers, which stays a number rather than becoming a C
-            // enum: the values need not be identifiers and callers compare them
-            // as numbers.
+            // Numeric enums retain their numeric type.
             double  *allowed;
             int32_t  n_allowed;
         } num;
 
         struct { // T_RAW
-            // const or enum literals, as the schema wrote them. Membership is
-            // JSON equality, so the spelling here need not match the document's.
+            // Compare literals by JSON equality.
             Str     *allowed;
             int32_t  n_allowed;
-            // The bytes are kept whatever the schema says, but it may still
-            // say something: the kinds a value may take (TOK_ bits; 0 for any),
-            // and by K_ index what a value of that kind must satisfy.
+            // TOK_ mask (zero allows all kinds) and constraints indexed by K_.
             uint8_t  kinds;
             TypeId   as[N_KINDS];
         } raw;
@@ -277,14 +255,12 @@ typedef struct {
     // Structural dedup: canonical subschema text -> TypeId.
     struct DedupSlot *slots;
 
-    // Optional -p prefix for schema names. The nonempty module names the header, macros
-    // and runtime; duplicate modules share an include guard.
+    // The module determines the include guard even without -p.
     Str         prefix;
     Str         module;
     Str         command; // the argv that produced it, for the header
 
-    // By TypeId: give the header a validator for it beside the ones its
-    // assertions need. Null for every caller but tests/val_emit.c.
+    // Extra validators requested by tests/val_emit.c, indexed by TypeId.
     bool       *validate;
 } Ir;
 
@@ -304,9 +280,7 @@ void    ir_assign_names (Ir *ir);
 
 void    ir_add_alias (Ir *ir, TypeId id, Str name, const char *at);
 
-// Whether a value needs storage. Null, a value a const or a one-member enum pins,
-// and an object of only required such members need none: a member of such a type
-// is checked when decoded and written as its literal when encoded.
+// Fixed values need no storage. Check on decode and emit literals on encode.
 bool    ir_stores   (Ir *ir, TypeId id);
 
 // Plan union dispatch; report inseparable unions.
@@ -316,14 +290,11 @@ void    ir_plan_dispatch (Ir *ir);
 // comparison.
 int8_t  ir_min_byte (const Str *values, int32_t n);
 
-// Object-key dispatch: the byte offset that best splits n distinct keys of one
-// length.
+// Best split byte for equal-length keys.
 int32_t ir_split_byte (const Str *keys, int32_t n);
 
 void    ir_dump     (Ir *ir, Sb *out);
 
-// Whether every value satisfies the type: a raw span with nothing asked of
-// it, of any kind. Every string, for ir_any_string: that, or a string unconstrained.
 bool    ir_accepts_any (Ir *ir, TypeId id);
 bool    ir_any_string  (Ir *ir, TypeId id);
 

@@ -1,6 +1,4 @@
-// Round-trip driver for tests/EXPECT. cases.sh supplies the decoder
-// and input, then checks stdout. Rejections print !<ERR>; sanitizer failures
-// are detected from the exit status.
+// cases.sh compares stdout with EXPECT and detects sanitizer errors by exit status.
 #define SC_IMPLEMENTATION
 #include "sc.h"
 
@@ -28,7 +26,6 @@ void schemac_sc_enc_fail_hook(const char *what, enum ScErr err)
 
 int main(void)
 {
-    // #embed preserves the JSON bytes without shell or C-string escaping.
     static char in[] = {
 #embed CASE_INSTANCE
     };

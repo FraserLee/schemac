@@ -1,4 +1,3 @@
-// schemac -- JSON Schema to zero-dependency C23 structs and codecs.
 #include "base.h"
 #include "refs.h"
 #include "emit.h"
@@ -21,7 +20,6 @@ static void usage(void)
     exit(2);
 }
 
-// Use $id as the base URI, falling back to the source path for local references.
 static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
 {
     Str id = doc->kind == JS_SCHEMA_OBJECT ? str_of(doc->object->_id)
@@ -30,8 +28,6 @@ static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
     return str_cat(a, S("file:"), str_from(path));
 }
 
-// Derive the module identifier from -p or the schema filename for files, macros and
-// runtime types.
 static Str module_of(Arena *a, const char *prefix, const char *path)
 {
     if (prefix) return str_from(prefix);
@@ -41,8 +37,6 @@ static Str module_of(Arena *a, const char *prefix, const char *path)
         die("cannot name a header after %s: pass -p <prefix>", path);
     return name;
 }
-
-// --- main --------------------------------------------------------------------
 
 int main(int argc, char **argv)
 {
@@ -69,7 +63,6 @@ int main(int argc, char **argv)
     }
     if (!path) usage();
 
-    // Require a valid identifier prefix without a reserved leading underscore.
     if (prefix) {
         if (!*prefix) die("the prefix is empty");
         for (const char *c = prefix; *c; c++) {
@@ -89,7 +82,6 @@ int main(int argc, char **argv)
                        module_of(&a, prefix, path));
     Refs refs = refs_new(&a, 1 << 12);
 
-    // Recorded in the header, so whoever finds it can regenerate it.
     Sb cmd = sb_new(&a);
     for (int i = 0; i < argc; i++) {
         if (i) sb_ch(&cmd, ' ');
@@ -101,7 +93,6 @@ int main(int argc, char **argv)
     Str base = doc_base(&a, root, path);
     refs_index(&refs, root, base);
 
-    // Load -r documents by $id for local external-reference resolution.
     for (int i = 0; i < n_also; i++) {
         Str              text = read_file(&a, also[i]);
         struct JsSchema *doc  = schema_read(&a, text, also[i]);

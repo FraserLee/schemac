@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/monster",
-    "description": "Shared stats, and a species told apart by its kind.",
+    "description": "The kind field selects the species.",
     "properties": {
         "name": {"type": "string"},
         "health": {"type": "integer", "format": "uint32"},

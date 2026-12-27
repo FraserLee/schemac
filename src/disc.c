@@ -1,5 +1,4 @@
-// Plan union and object-key dispatch. Assume undeclared keys absent only for branch
-// selection, never for input rejection.
+// Only branch selection assumes undeclared keys are absent.
 #include "ir.h"
 
 #include <assert.h>
@@ -34,9 +33,6 @@ int8_t ir_min_byte(const Str *values, int32_t n)
 
 // --- key dispatch ------------------------------------------------------------
 
-// The offset whose byte sorts same-length keys into the most groups, the
-// largest group smallest on a tie. Splitting each group again until one key is
-// left hashes the declared keys perfectly.
 int32_t ir_split_byte(const Str *keys, int32_t n)
 {
     int32_t best = -1, best_groups = 1, best_big = n;
@@ -91,9 +87,6 @@ static bool declares(Ir *ir, TypeId id, Str key)
     return false;
 }
 
-// Recognize tags as the enums lowered from const and enum properties. A const
-// gives one value, an enum several; either way the branch is selected by any of
-// them. The property must be required, or its absence decides nothing.
 static Str *const_values(Ir *ir, TypeId id, Str key, int32_t *n)
 {
     *n = 0;
@@ -130,8 +123,6 @@ static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n,
     return true;
 }
 
-// Represent each branch's required and undeclared keys as masks over the
-// branches' combined key universe. False when that universe exceeds 64 keys.
 static bool key_masks(Ir *ir, Type *u, const int32_t *group, int32_t n)
 {
     Str    *keys   = New(ir->a, Str, 64);
@@ -170,8 +161,6 @@ static bool key_masks(Ir *ir, Type *u, const int32_t *group, int32_t n)
     return true;
 }
 
-// Branches are separable when no object satisfies two of them: one requires a
-// key the other does not declare.
 static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
 {
     if (!key_masks(ir, u, group, n)) return false;
@@ -185,12 +174,7 @@ static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
     return true;
 }
 
-// Open branches deny nothing, so nothing above proves one. Rank them instead:
-// the branch declaring most of the keys present wins. Branches that declare
-// exactly the same keys tie whatever arrives, but they only make the inputs
-// that reach that tie undecidable, not every input, so one such pair is no
-// reason to give up on the rest. Give up only when they all match, which would
-// make every ranking a dead heat.
+// For open branches, rank candidates by matching keys.
 static bool best_separates(Type *u, const int32_t *group, int32_t n)
 {
     if (u->un.n_keys == 0) return false;
@@ -203,8 +187,6 @@ static bool best_separates(Type *u, const int32_t *group, int32_t n)
     return false;
 }
 
-// The type of a required object member, or NO_TYPE. An optional member decides
-// nothing, since its absence leaves every branch standing.
 static TypeId member_type(Ir *ir, TypeId id, Str key)
 {
     Type *t = ir_at(ir, id);
@@ -215,9 +197,7 @@ static TypeId member_type(Ir *ir, TypeId id, Str key)
     return NO_TYPE;
 }
 
-// Branches alike at this level may still differ inside a member they share.
-// Run the same tag and key rules over a shadow union of the member types, and
-// on success record the member to read them through.
+// Look for a discriminator inside a shared required member.
 static bool plan_nested(Ir *ir, Type *u, const int32_t *group, int32_t n,
                         Str key)
 {
@@ -279,8 +259,6 @@ static void plan_union(Ir *ir, Type *u)
         return;
     }
 
-    // Opening tokens distinguish scalar branches; remaining object branches need
-    // further dispatch.
     unsigned seen = 0;
     bool     disjoint = true;
     for (int32_t i = 0; i < u->un.n; i++) {

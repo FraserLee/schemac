@@ -1,10 +1,56 @@
 schemac -- JSON Schema to C23
 
-Generate a header containing structs, decoders and encoders. The generated
-code requires <stdint.h>, <stddef.h> and <string.h>.
+schemac compiles a JSON Schema 2020-12 document into one header with C
+types, decoders, encoders and the runtime. See schemac(1) for differences
+from the specification.
 
+Build with GNU make and a C23 compiler that supports #embed.
 
-examples/monster.json (omitting metadata):
+    make
+    ./build/schemac examples/task.json
+
+Save this as main.c and run cc -std=c23 main.c && ./a.out.
+
+    #define TASK_IMPLEMENTATION
+    #define SCHEMAC_DEFAULTS
+    #define SCHEMAC_VALIDATE 1
+    #include "task.h"
+    #include <stdio.h>
+
+    int main(void)
+    {
+        char json[] = "{\"state\":\"pending\"}";
+        struct Arena data = heap(), scratch = heap();
+        struct Task task;
+        decode_Task(json, sizeof json - 1, &data, &scratch, &task);
+        heap_free(&scratch);
+
+        task.state = STATE_RUNNING;
+        task.priority = PRIORITY_HIGH;
+        task.has.priority = true;
+
+        char out[128];
+        size_t n = encode_Task(&task, out, sizeof out);
+        if (n <= sizeof out) fwrite(out, 1, n, stdout);
+        heap_free(&data);
+        return n > sizeof out;
+    }
+
+Define TASK_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS
+provides heap arenas and aborts on errors. For untrusted input, set
+SCHEMAC_VALIDATE to 1 explicitly. NDEBUG disables validation by default.
+
+Decoding overwrites the input. Keep the buffer and data arena alive
+while using the result. Encoding returns the required byte count,
+writes up to capacity and omits the NUL terminator.
+
+Optional pointers use NULL for absence. Other optional fields use has
+bits. In this example, setting priority alone leaves it out of the JSON.
+
+Schema to C
+-----------
+
+examples/monster.json, abbreviated
 
     {
         "properties": {
@@ -52,7 +98,7 @@ examples/monster.json (omitting metadata):
         }
     }
 
-Generated header:
+Generated types and functions
 
     struct Vec3 {
         float x;
@@ -104,149 +150,26 @@ Generated header:
                           struct Arena *scratch, struct Monster *out);
     size_t encode_Monster(const struct Monster *v, char *out, size_t cap);
 
-    // Arenas. heap() and heap_free() come with SCHEMAC_DEFAULTS.
-    struct Arena {
-        char *beg, *end;
-        int  (*grow)(struct Arena *a, size_t need); // optional
-        void  *grow_ctx;
-    };
-    struct Arena arena(void *mem, size_t n); // over caller memory, fixed size
-    struct Arena heap(void);                 // grows through malloc
-    void         heap_free(struct Arena *a);
+Examples and tests
+------------------
 
-    // Failure hooks, defined by the caller unless SCHEMAC_DEFAULTS.
-    [[noreturn]] void schemac_monster_fail_hook(const char *at, enum Err err);
-    [[noreturn]] void schemac_monster_enc_fail_hook(const char *what, enum Err err);
+    make check                    # run the test suite
+    make gallery                  # regenerate and compile example headers
+    make types H=examples/monster.h
 
-Usage
------
+See examples/monster.json for tagged unions and maps, examples/recursive.json
+for recursive types and examples/mcp/client.c for JSON-RPC.
 
-    #define MCP_IMPLEMENTATION
-    #define SCHEMAC_DEFAULTS
-    #include "mcp.h"
-
-    struct Arena data = heap();
-
-    struct McpTool tool;
-    struct Arena scratch = heap();
-    mcp_decode_tool(json, strlen(json), &data, &scratch, &tool);
-    heap_free(&scratch);
-
-    if (tool.title) use(tool.title);
-    if (tool.has.outputSchema) use_schema(tool);
-
-    size_t n = mcp_encode_tool(&tool, out, sizeof out);
-
-Define MCP_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS supplies
-heap arenas and aborting failure hooks; omit it to supply your own hooks.
-
-Decoding modifies the input buffer. Keep it and the data arena alive
-while using decoded values. Strings and base64 decode in place. Objects
-retained for pass-through preserve their original bytes; decoded members
-of those objects use arena storage.
-
-Optional pointer fields use null for absence. Other optional fields have
-presence bits in `has`. Nullable fields may also have `is_null` bits.
-Initialize values for encoding with = {0}, then set the required fields.
-Enum values and union tags start at 1; zero is reserved.
-
-Encoding returns the required length and writes up to the buffer capacity.
-It does not append a NUL terminator.
-Decode failures call schemac_mcp_fail_hook; encode failures call
-schemac_mcp_enc_fail_hook.
-
-SCHEMAC_VALIDATE defaults to 0 with NDEBUG, 1 otherwise. Set it to 1 for untrusted
-input. Encoding always checks values; duplicate-key checks require validation.
-SCHEMAC_PRETTY enables multiline output. SCHEMAC_MAX_DEPTH defaults to 512.
-These options apply to every generated header in the unit.
-
-Unions are told apart by whatever the schema offers: the token the value
-opens with, a property holding a constant, which keys are present, those same
-rules one level down through a member every branch requires, or, where the
-branches are open and so deny nothing, by which of them declares most of the
-keys that arrived. Only that last rule weighs evidence instead of proving a
-branch, so only it can be overruled.
-
-In examples/override.json the branches differ by one optional member,
-so `{"text": "ok", "note": "n"}` is a Detailed, while `{"text": "ok"}`
-accounts for both equally:
-
-    {
-        "type": "object",
-        "properties": {
-            "result": {"oneOf": [{"$ref": "#/$defs/Plain"}, {"$ref": "#/$defs/Detailed"}]}
-        },
-        "required": ["result"],
-        "additionalProperties": false,
-        "$defs": {
-            "Plain": {
-                "type": "object",
-                "properties": {"text": {"type": "string"}},
-                "additionalProperties": false
-            },
-            "Detailed": {
-                "type": "object",
-                "properties": {"text": {"type": "string"}, "note": {"type": "string"}},
-                "additionalProperties": false
-            }
-        }
-    }
-
-A caller that knows the answer declares a selector before the header, in the
-implementation unit. It is handed the value's own bytes and the decoder, and
-names a branch:
-
-    struct Schemac__Dec;
-    int which(struct Schemac__Dec *d);
-    #define OVERRIDE_CHOOSE_RESULT(span, d) which(d)
-    #define OVERRIDE_IMPLEMENTATION
-    #include "override.h"
-
-    int which(struct Schemac__Dec *d)
-    {
-        struct Raw id = override_member(d, "id", 2);
-        return awaiting_detail(id) ? RESULT_DETAILED : RESULT_PLAIN;
-    }
-
-override_member reads a member of the object the union sits in, found whatever
-order it arrives in. That is how a JSON-RPC client reaches the `id` beside
-`result`, which no amount of looking inside `result` would find.
-
-To decide from the value's own contents, copy the span and run a branch decoder
-over the copy. Decoding unescapes in place, so it must not be given the live
-buffer:
-
-    char tmp[256];
-    memcpy(tmp, span.p, span.n);
-    struct Detailed detailed;
-    decode_Detailed(tmp, span.n, &perm, &scratch, &detailed);
-
-Branches declaring exactly the same keys rank equally whatever arrives, and
-nothing in the document separates them. Reaching a decoder with no selector
-defined for such a union traps: that is a gap in the program rather than bad
-input, so it is not reported through the failure hook, which a caller could
-catch and carry on from.
-
-Schema support
---------------
-
-JSON Schema 2020-12, including $id, $anchor, $dynamicRef and cross-document
-$ref. Objects become structs, anyOf/oneOf become tagged unions, arrays become
-slices, and schema-valued additionalProperties become key/value slices.
-
-    make check                  # unit, runtime and generated-code tests
-    make gallery                # regenerate the headers in examples/
-    make types H=<header>       # print its public types and entry points
+    man ./schemac.1
 
 Performance
 -----------
 
-Recorded measurements on Apple M4 Pro: minimum over interleaved rounds.
-Per-document times are CPU time for validation and decoding. Load time is
-wall time for process startup, schema loading, one 60 KB decode and exit.
-Peak memory is what that decode allocates on top of the document.
+Apple M4 Pro, best of interleaved runs. Parse times include validation
+and decoding (CPU time). Load covers startup, schema loading, one 60 KB
+decode and exit (wall time). Peak excludes the input buffer.
 
-Apple clang 17.0.0; Node 26.5.0; rustc 1.97.1; CPython 3.14.6; Go 1.26.4.
+Apple clang 17.0.0, Node 26.5.0, rustc 1.97.1, CPython 3.14.6, Go 1.26.4.
 
                      load time  222B parse  60KB parse  peak             output
     schemac             1.6 ms    140 ns       34 us    24 KB  schema-typed | C structs
@@ -260,13 +183,9 @@ Apple clang 17.0.0; Node 26.5.0; rustc 1.97.1; CPython 3.14.6; Go 1.26.4.
     jsonschema (Python)  52 ms  48000 ns     2700 us   230 KB       generic | Python dicts
     RapidJSON SAX       6.1 ms   2300 ns      550 us   2.7 KB  n/a (validates only)
 
-Ahead-of-time generators: quicktype 26.1.0, datamodel-code-generator 0.116,
-go-jsonschema 0.24.1 and schemac. Ajv and the Rust crate validate already
-parsed data in 3-4 us. Quicktype drops properties and required from tool
-inputSchema objects: 53% of the response cannot be recovered from its model.
+Generator versions include quicktype 26.1.0, datamodel-code-generator
+0.116 and go-jsonschema 0.24.1. Quicktype omits properties and required
+from tool inputSchema objects, losing 53% of the response. Ajv and the
+Rust crate take 3-4 us to validate pre-parsed data.
 
-Schemac compiles validation into C and decodes directly into structs.
-Strings unescape in place; allocations use arenas. Containers are scanned
-only when decoding requires their size or extent.
-
-MIT license; see LICENSE. Manual: schemac.1.
+MIT license. See LICENSE.

@@ -1,5 +1,4 @@
-// The standalone runtime and a generated header in one unit, in either order.
-// They spell the names they share alike, so whichever comes first defines them.
+// Both include orders must share Str and Arena.
 #ifdef RUNTIME_FIRST
 #include "defaults.h"
 #include "ex.h"
@@ -27,7 +26,6 @@ int main(void)
     ex_decode_labelled(buf, sizeof buf - 1, &perm, &scratch, &v);
     CHECK(strcmp(v.name, "n") == 0);
 
-    // The runtime's own decoder reads into the same struct Str and Arena.
     char key[] = "\"k\"";
     struct Schemac__Dec d;
     schemac__dec_init(&d, key, sizeof key - 1, &perm, &scratch);

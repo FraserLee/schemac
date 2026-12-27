@@ -1,5 +1,5 @@
-// Emit allocation-free encoders with snprintf-style lengths and truncation. Caller-
-// value checks remain enabled independently of SCHEMAC_VALIDATE.
+// Encoders return the full length even on truncation. Caller checks run
+// independently of SCHEMAC_VALIDATE.
 #include "emit.h"
 
 #include <string.h>
@@ -60,8 +60,6 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
         return;
     }
 
-    // Align case bodies when they fit within 80 columns. Measure emitted text,
-    // including %Q escapes.
     Str      *body  = New(n->a, Str, t->en.n ? t->en.n : 1);
     ptrdiff_t label = 0, widest = 0;
     for (int32_t i = 0; i < t->en.n; i++) {
@@ -75,8 +73,6 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
         if (w > label)         label = w;
         if (body[i].n > widest) widest = body[i].n;
     }
-    // Choose one layout per switch: aligned bodies, single-space bodies, or split
-    // labels and bodies. Every colon is followed by whitespace.
     ptrdiff_t lead = (ptrdiff_t)strlen(ind) + 5;
     ptrdiff_t own  = 0; // widest line with each label paying only its own width
     for (int32_t i = 0; i < t->en.n; i++) {
@@ -182,10 +178,6 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     sb_fmt(n->b, "%sschemac__enc_close(e, ']');\n", ind);
 }
 
-// A bag's members after the declared ones, counted by j, since an inline array
-// value counts its own by i. Under validation, a key that repeats a declared
-// one is refused: it costs O(members * declared keys), where enc_raw_except
-// skips declared keys for keep_raw instead.
 static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type, bool later,
                        const char *ind)
 {
@@ -210,10 +202,6 @@ static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type, bool la
     sb_fmt(n->b, "%s}\n", ind);
 }
 
-// Whether a raw member's key, quoted as written, is one a bag holds. A key
-// written plainly is matched where it stands, as the decoder matched it. An
-// escaped one has nowhere to be decoded without an arena, so it is looked for
-// among the keys the bags hold, which allocates nothing.
 static Str routed_fn(N *n, TypeId id)
 {
     return join(n, "$_routed", enc_fn(n, id), (Str){0});
@@ -250,10 +238,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
     sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
 
-    // Whether a member is the first written is known until an optional member
-    // leaves it open; from there on `first` tracks it, and so do the extras.
-    // Only writes some later read sees are kept. The retained members read it
-    // last, and take a constant when nothing else needs tracking.
+    // Track comma placement at runtime after the first optional member.
     enum { FIRST, LATER, OPEN };
     uint8_t *state = New(n->a, uint8_t, t->st.n + 1);
     bool     extras = t->st.n_routes || t->st.extra != NO_TYPE;
@@ -275,8 +260,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                                         : join(n, "$    ", str_from(ind), (Str){0});
         const char *at    = schemac_absent_at(n->ir, f->type);
 
-        // A null span pointer means absent; a non-null empty span means present. Check
-        // the null bit for nullable members.
+        // NULL means absent. A present empty span has a nonnull pointer.
         if (!f->required && !at)
             sb_fmt(n->b, "%sif (%Shas.%S) {\n", ind, m, f->cname);
         else if (!f->required && f->nullable)

@@ -1,6 +1,4 @@
-//# Emitted outside the declaration guard when SCHEMAC_DEFAULTS is defined.
-//# Static, so units implementing different headers never collide. Units that
-//# only declare see none of schemac.h, so name what the heap needs here.
+//# SCHEMAC_DEFAULTS can appear on a second include, outside the guard.
 #include <stdlib.h>
 
 #include "schemac.h"
@@ -8,8 +6,7 @@
 #ifndef SCHEMAC__HEAP
 #define SCHEMAC__HEAP
 
-// Heap arenas chain their blocks through grow_ctx; freeing resets for reuse.
-// Blocks never move, since decoded values point into them.
+// Decoded pointers must stay valid, so growth links blocks through grow_ctx.
 struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
 
 static inline int schemac__heap_grow(struct Arena *a, size_t need) {

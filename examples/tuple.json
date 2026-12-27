@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/tuple",
-    "description": "prefixItems becomes a positional struct, not an array.",
+    "description": "Each prefixItems entry maps to a struct field.",
     "type": "object",
     "properties": {
         "range": {

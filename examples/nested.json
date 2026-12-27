@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/nested",
-    "description": "Arrays of objects: the pre-scan sizes each one exactly.",
+    "description": "The decoder sizes each array before allocating it.",
     "type": "object",
     "properties": {
         "id": {"type": "string"},

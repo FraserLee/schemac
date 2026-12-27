@@ -11,8 +11,7 @@ typedef struct {
     Sb      *b;
     Patterns rx;
     Str      tag, screaming, fn, mac, ty, lower;
-    // Whether any union here can be chosen, and so whether objects must note
-    // themselves for a chooser to read siblings from.
+    // Track enclosing objects only if a union chooser can read siblings.
     bool   choosers;
     // Number labels per function because a function can inline the same type twice.
     int32_t label;
@@ -108,12 +107,10 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
                    is32 ? "int64_t" : "uint64_t", d->fn, reader);
             at = S("wide");
         } else {
-            // The readers return the member's type, except for float.
             sb_fmt(d->b, "%s%S = %s%S_%s(d);\n", ind, lv,
                    t->num.repr == NUM_F32 ? "(float)" : "", d->fn, reader);
         }
 
-        // A narrowed read checks the type's own range where no bound is tighter.
         const char *lo_lim = narrow(t) && is32 ? "INT32_MIN" : nullptr;
         const char *hi_lim = !narrow(t) ? nullptr : is32 ? "INT32_MAX" : "UINT32_MAX";
         double      top    = is32 ? INT32_MAX : UINT32_MAX;
@@ -165,9 +162,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s%S = %S_str(d).p;\n", ind, lv, d->fn);
             return;
         }
-        // Length is in code points, which the byte count bounds from above: a
-        // span no longer than the maximum needs no scan at all, and a scan for
-        // the minimum stops once it is met.
+        // Byte count bounds code point count.
         sb_fmt(d->b, "%s{\n%s    struct Str s = %S_str(d);\n", ind, ind, d->fn);
         Sb c = sb_new(d->a);
         if (t->str.min_len > 0)
@@ -183,8 +178,6 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
                          "%s    if (%S) %S_FAIL(s.p, %S_ERR_RANGE);\n"
                          "#endif\n",
                    ind, cond, d->mac, d->screaming);
-        // The matcher reads the unescaped text, so a \\u0041 in the document is
-        // matched as the A it stands for.
         if (t->str.pattern.n)
             sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
                          "%s    if (!%S(s.p, s.n)) %S_FAIL(s.p, %S_ERR_PATTERN);\n"
@@ -198,9 +191,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s%S = %S_b64(%S_str(d));\n", ind, lv, d->fn, d->fn);
             return;
         }
-        // Length bounds and the pattern read the encoded text, not the bytes it
-        // stands for, so they look before decoding writes over it. Base64 is
-        // ASCII: its characters are its code points.
+        // Apply constraints before decoding base64.
         sb_fmt(d->b, "%s{\n%s    struct Str s = %S_str(d);\n", ind, ind, d->fn);
         sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
         Sb c = sb_new(d->a);
@@ -230,8 +221,6 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
                    d->screaming);
             sb_cstr(d->b, "#endif\n");
         }
-        // The bytes are kept, but a kind the schema rules out is still the
-        // wrong type, and one it says something of is held to what it says.
         if (t->raw.kinds) {
             static const char *const is[N_KINDS] = {
                 [K_OBJ]  = "$ == '{'",
@@ -264,10 +253,6 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     }
 }
 
-// The condition, through its closing parenthesis, that the Str `s` spells one
-// of vs. Validation compares every byte. Trusted input needs only the length
-// and the byte that tells a value from the others of that length, or every
-// byte when no single one does.
 static void spells(D *d, const char *s, const Str *vs, int32_t n, int8_t byte,
                    const char *ind)
 {
@@ -336,8 +321,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
                      "%s    %S_FAIL(d->p, %S_ERR_DUPLICATE);\n#endif\n",
                ind, d->fn, ind, d->mac, d->screaming);
     sb_fmt(d->b, "%s%Sn = n;\n", ind, m);
-    // Allocate even empty arrays to distinguish [] from absence; only alignment padding
-    // is consumed.
+    // Allocate even empty arrays to distinguish [] from absence.
     sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, ", ind, m, d->mac);
     if (schemac_indirect(d->ir, t->arr.elem)) {
         Type *e = ir_at(d->ir, t->arr.elem);
@@ -374,7 +358,6 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
     if (t->tup.closed)
         sb_fmt(d->b, "%sif (n > %d) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                (int)t->tup.n, d->mac, d->screaming);
-    // The prefix fixes a floor of its own; minItems can only raise it.
     if (t->tup.min_items > t->tup.n)
         sb_fmt(d->b, "%sif (n < %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                t->tup.min_items, d->mac, d->screaming);
@@ -414,8 +397,7 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s%S_byte(d, ']');\n", ind, d->fn);
 }
 
-// A keyed map holds only members its pattern matches. Closed, every key must
-// match; open, the others are skipped, so the map counts its own.
+// Open maps skip unmatched keys, so count only matches.
 static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t     = ir_at(d->ir, id);
@@ -466,8 +448,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 
 // --- objects -----------------------------------------------------------------
 
-// Trusted input may still hold keys the schema admits without declaring, which
-// only the whole key tells from a declared one of the same hash.
+// Even trusted input can contain undeclared keys with the same hash.
 static bool admits_undeclared(const Type *t)
 {
     return !t->st.closed || t->st.n_routes;
@@ -480,10 +461,7 @@ static bool held_from(D *d, const Type *t, int32_t from)
     return false;
 }
 
-// Under validation, hold each route from `from` whose pattern the key matches
-// against the member's value, as written and before decoding writes over it:
-// JSON Schema applies every matching pattern, not only the one whose bag
-// stores the member. Whether a declared `name` matches is known now.
+// Check every matching pattern before decoding overwrites the value.
 static void decode_held(D *d, const Type *t, int32_t from, Str name, const char *ind)
 {
     for (int32_t j = from; j < t->st.n_routes; j++) {
@@ -503,9 +481,6 @@ static void decode_held(D *d, const Type *t, int32_t from, Str name, const char 
     }
 }
 
-// Decode field j, once the key's hash has narrowed it to that one. Validation
-// confirms the whole key and rejects duplicates using the presence mask; trusted
-// input confirms the key only where an undeclared one could share the hash.
 static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
                     const char *in, bool fresh)
 {
@@ -521,8 +496,8 @@ static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
 
     Str target = fmt(d, "$@", m, f->cname);
     if (f->nullable) {
-        // Track null on required members to distinguish it from zero or empty
-        // values.
+        // Required nullable fields need a null bit to distinguish null from
+        // zero.
         sb_fmt(d->b, "%sif (%S_is_null(d)) {\n", in, d->fn);
         sb_fmt(d->b, "%s    %Sis_null.%S = true;\n", in, m, f->cname);
         sb_fmt(d->b, "%s} else {\n", in);
@@ -538,8 +513,7 @@ static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
     sb_fmt(d->b, "%sbreak;\n", in);
 }
 
-// Narrow fields of one key length to one, a byte at a time. The last group is
-// reached untested, by every key that fails the tests before it.
+// Split equal-length keys by byte. The last group is the default.
 static void key_split(D *d, Type *t, Str m, Str unknown, const int32_t *ix,
                       int32_t n, const char *in, bool fresh)
 {
@@ -578,8 +552,7 @@ static void bag_new(D *d, Str m, Str bag, const char *ind)
            ind, m, bag, d->mac, m, bag, d->fn);
 }
 
-// schemac_key leaves input unchanged for union probing, so a key kept here is
-// copied and terminated.
+// Union probes need the original input, so copy retained keys.
 static void bag_put(D *d, TypeId type, Str m, Str bag, const char *ind, bool fresh)
 {
     Sb b = sb_new(d->a);
@@ -609,13 +582,10 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // Track each declared member for both presence and duplicate detection.
     int32_t seen_words = (t->st.n + 63) / 64;
 
-    // Zero structs before decoding: absent members are untouched and arena memory is
-    // uninitialized. An object that stores nothing has no lvalue.
+    // Arena memory is uninitialized and absent fields are never written.
     if (p.n)       sb_fmt(d->b, "%smemset(%S, 0, sizeof *%S);\n", ind, p, p);
     else if (lv.n) sb_fmt(d->b, "%smemset(&%S, 0, sizeof %S);\n", ind, lv, lv);
 
-    // Retain open objects verbatim. schemac_keep preserves input bytes until the object
-    // closes.
     if (t->st.keep_raw)
         sb_fmt(d->b, "%s%Sraw = %S_keep(d);\n", ind, m, d->fn);
 
@@ -632,8 +602,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     if (t->st.has_min_props || t->st.has_max_props)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%suint32_t n_props = 0;\n#endif\n", ind);
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
-    // Note the object that a chooser below here reads siblings from, and put
-    // the enclosing one back on the way out.
+    // Save the enclosing object for union choosers.
     if (d->choosers) {
         sb_fmt(d->b, "%sstruct Raw outer = d->obj;\n", ind);
         sb_fmt(d->b, "%sd->obj = %S_extent(d);\n", ind, d->fn);
@@ -641,8 +610,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s%S_byte(d, '{');\n", ind, d->fn);
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     sb_fmt(d->b, "%swhile (d->p < d->end && *d->p != '}') {\n", ind);
-    // With nothing to match, an object rejects or skips every key unread. It still
-    // reads the key when a dependency names a member the object never declares.
+    // Read keys even without declared fields if dependencies reference them.
     bool keyless = !t->st.n && !t->st.n_routes && t->st.extra == NO_TYPE;
     if (keyless && t->st.closed)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    %S_FAIL(d->p, %S_ERR_UNKNOWN);\n#endif\n",
@@ -655,7 +623,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s    struct Str k = %S_key(d);\n", ind, d->fn);
     if (t->st.has_min_props || t->st.has_max_props)
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s    n_props++;\n#endif\n", ind);
-    // An undeclared name reaches no switch arm, so watch every key for it.
     if (n_dep_names) {
         sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
         for (int32_t i = 0; i < n_dep_names; i++)
@@ -668,8 +635,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
 
-    // One switch arm per key length, where key_split narrows the fields of
-    // that length to one.
     const char *body = fmt(d, t->st.n ? "$        " : "$    ", str_from(ind),
                            (Str){0}).p;
     if (t->st.n) sb_fmt(d->b, "%s    switch (k.n) {\n", ind);
@@ -688,15 +653,12 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         key_split(d, t, m, unknown, same, n_same, body, false);
     }
     if (t->st.n) sb_fmt(d->b, "%s    default:\n", ind);
-    // Arms jump here unless they assume declared keys, which validation alone
-    // then checks.
     bool guarded = t->st.n && !admits_undeclared(t);
     if (guarded) sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
     if (t->st.n) sb_fmt(d->b, "%s    %S:\n", ind, unknown);
 
-    // A key no field takes goes to the first pattern matching it, and failing
-    // those to additionalProperties: a bag, a rejection, or a skip that omitting
-    // it permits. The routes run whether or not validating.
+    // Store in the first matching pattern bag, then fall back to
+    // additionalProperties. Routing also runs on trusted input.
     const char *tail = body;
     if (t->st.n_routes) {
         tail = fmt(d, "$    ", str_from(body), (Str){0}).p;
@@ -774,8 +736,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                ind, sb_done(&c, d->a), d->mac, d->screaming);
     }
 
-    // dependentRequired: one guarded block per dependency, naming it in a comment
-    // the way the required check does.
     for (int32_t i = 0; i < t->st.n_deps; i++) {
         Dep *dep = &t->st.deps[i];
         if (!dep->n_need) continue; // a dependency on nothing constrains nothing
@@ -903,9 +863,8 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind,
                 fresh);
 }
 
-// Rank the branches by how much of the object each one accounts for: those
-// whose required keys are all present, scored by the keys they declare. The
-// winner must be alone, or the evidence has not decided anything.
+// Among branches with all required keys, choose the unique one with the most
+// matching declared keys.
 static void emit_best_dispatch(D *d, TypeId id, Str lv, const char *ind,
                                const char *deep)
 {
@@ -965,16 +924,13 @@ static int32_t only_object(Type *t)
     return n_objs == 1 ? only : -1;
 }
 
-// The object branches, once the opening token has ruled out the others. Each
-// branch returns, since the union's decoder ends here.
 static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
     if (t->un.disc == DISC_TAG) {
-        // Branches alike at this level carry the tag inside a member they
-        // share: read it there, then put the cursor back.
+        // Probe the shared member for a nested tag, then rewind.
         if (t->un.nest_key.n) {
             sb_fmt(d->b, "%sstruct Str tag = {};\n%s{\n", ind, ind);
             sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind,
@@ -1014,9 +970,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
         return;
     }
 
-    // DISC_KEYS and DISC_BEST: which keys are present decides the branch,
-    // either outright or on the balance of evidence. A branch's required and
-    // forbidden keys are disjoint, so one mask tests both.
+    // Required and forbidden keys are disjoint, so one mask tests both.
     sb_fmt(d->b, "%sstatic const char *const keys[] = {", ind);
     for (int32_t k = 0; k < t->un.n_keys; k++)
         sb_fmt(d->b, "%s\"%Q\"", k ? ", " : "", t->un.keys[k]);
@@ -1055,29 +1009,25 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s%S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac, d->screaming);
 }
 
-// The macro a caller defines to decide a union the schema cannot.
 static Str chooser_name(D *d, const Type *t)
 {
     return fmt(d, "$_CHOOSE_@", d->screaming,
                schemac_screaming(d->a, schemac_bare(d->ir, t->name)));
 }
 
-// Hand the branch's bytes to the caller and decode the branch it names. The
-// cursor goes back to the start of the value first, so the branch reparses it.
-// A name the switch does not list falls out of it, for the caller to fail.
+// Rewind after probing so the chosen decoder can reread the value.
 static void emit_chooser(D *d, TypeId id, Str lv, const char *ind, Str chooser)
 {
     Type *t    = ir_at(d->ir, id);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
-    // Naming the helper here is also what keeps it in the header: the runtime
-    // emits only what the generated code refers to.
-    sb_fmt(d->b, "%s// %S(span, d) names the branch. The span is this value's\n"
-                 "%s// bytes; %S_member(d, \"k\", 1) reads a sibling of it.\n",
+    // Keep the helper name in the generated comment. Runtime pruning depends on
+    // it.
+    sb_fmt(d->b, "%s// %S(span, d) selects a branch from the raw value.\n"
+                 "%s// %S_member(d, \"k\", 1) reads sibling k.\n",
            ind, chooser, ind, d->lower);
     sb_fmt(d->b, "%sstruct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
     sb_fmt(d->b, "%sstruct Raw span = %S_raw(d);\n", ind, d->fn);
-    // A chooser deciding from a sibling has no use for the span itself.
     sb_fmt(d->b, "%s(void)span;\n", ind);
     sb_fmt(d->b, "%s%S_release(d, here);\n", ind, d->fn);
     sb_fmt(d->b, "%sswitch (%S(span, d)) {\n", ind, chooser);
@@ -1098,9 +1048,7 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
 
-    // A ranking is evidence, not proof, so let a caller who knows the answer
-    // say so outright. Where a rule proves the branch there is nothing to
-    // override, and no hook is emitted.
+    // Allow callers to override heuristic choices.
     if (t->un.disc == DISC_BEST) {
         Str chooser = chooser_name(d, t);
         sb_fmt(d->b, "#ifdef %S\n", chooser);
@@ -1121,9 +1069,7 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
     if (t->un.disc == DISC_NONE) {
-        // Every branch accounts for the same keys, so nothing in the document
-        // can tell them apart and only the caller knows. Without a chooser the
-        // program is incomplete, and says so where it would have guessed.
+        // Identical key sets require a caller-supplied chooser.
         Str chooser = chooser_name(d, t);
         sb_fmt(d->b, "#ifdef %S\n", chooser);
         emit_chooser(d, id, lv, ind, chooser);
@@ -1137,8 +1083,6 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
 
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
 
-    // Dispatch unique opening tokens directly; distinguish remaining objects by tags or
-    // key masks.
     int32_t objs = 0, others = 0;
     for (int32_t i = 0; i < t->un.n; i++) {
         if (t->un.variants[i].tokens == (1u << 0)) objs++;
@@ -1176,8 +1120,7 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
 
 // --- dispatch ----------------------------------------------------------------
 
-// Hold each assertion against the value while its span is still as the document
-// wrote it, before decoding unescapes over it.
+// Validate the original span before in-place unescaping.
 static void decode_asserts(D *d, TypeId id, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
@@ -1244,7 +1187,6 @@ static void decode_asserts(D *d, TypeId id, const char *ind)
     sb_fmt(d->b, "%s}\n#endif\n", ind);
 }
 
-// The statements that decode one value of this type, whatever its name.
 static void decode_body(D *d, TypeId id, Str lv, const char *ind)
 {
     if (ir_at(d->ir, id)->n_asserts) decode_asserts(d, id, ind);
@@ -1273,7 +1215,6 @@ static void decode_body(D *d, TypeId id, Str lv, const char *ind)
     }
 }
 
-// Whether decode_body declares locals in the block it is emitted into.
 static bool has_locals(const D *d, const Type *t)
 {
     switch (t->kind) {
@@ -1286,8 +1227,6 @@ static bool has_locals(const D *d, const Type *t)
     }
 }
 
-// A value with no storage: validation checks it is the one the schema allows,
-// and trusted input skips it.
 static void decode_pinned(D *d, TypeId id, const char *ind, bool fresh)
 {
     Type *t = ir_at(d->ir, id);
@@ -1340,8 +1279,8 @@ static void decode_pinned(D *d, TypeId id, const char *ind, bool fresh)
     sb_fmt(d->b, "#else\n%s%S_skip(d);\n#endif\n", ind, d->fn);
 }
 
-// Decode into lv. A fresh position may take the body's locals; any other gets a
-// block for them, so they neither collide nor are jumped over by a case label.
+// Scope locals to avoid name collisions and case labels that bypass
+// initialization.
 static void decode_into(D *d, TypeId id, Str lv, const char *ind, bool fresh)
 {
     Type *t = ir_at(d->ir, id);
@@ -1382,8 +1321,7 @@ typedef struct {
 
 static void order_visit(Ir *ir, TypeId id, Walk *w);
 
-// Follows a call from the codec for `from` to the one for `to`, or through an
-// inlined type to the calls it makes.
+// Follow calls through inline types.
 static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w);
 
 static void order_edge(Ir *ir, TypeId from, TypeId to, Walk *w)

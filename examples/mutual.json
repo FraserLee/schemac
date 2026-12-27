@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/mutual",
-    "description": "Two types that reference each other, so neither can be defined first.",
+    "description": "Mutually recursive types.",
     "type": "object",
     "properties": {
         "name": {"type": "string"},
@@ -11,7 +11,6 @@
 
     "$defs": {
         "Entry": {
-            "description": "A leaf, or a folder again.",
             "type": "object",
             "properties": {
                 "label": {"type": "string"},

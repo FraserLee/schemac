@@ -1,7 +1,6 @@
 {
   "$defs": {
     "Labelled": {
-      "description": "Declared members alongside a typed additionalProperties, which MCP has no example of.",
       "type": "object",
       "properties": {
         "name": {
@@ -78,7 +77,6 @@
       }
     },
     "Routes": {
-      "description": "A bag per route: the pattern's, and additionalProperties' extra.",
       "type": "object",
       "properties": { "id": { "type": "string" } },
       "patternProperties": { "^x-": { "type": "string" } },
@@ -93,7 +91,7 @@
       "additionalProperties": false
     },
     "Claimed": {
-      "description": "A declared name a pattern also matches, and a key two do.",
+      "description": "Patterns overlap each other and a declared key.",
       "type": "object",
       "properties": { "x-id": { "type": "string" } },
       "patternProperties": {
@@ -117,7 +115,6 @@
       "patternProperties": { "^[a-z]+$": { "type": "integer" } }
     },
     "Terse": {
-      "description": "propertyNames, beside declared members and as a map's.",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -193,7 +190,6 @@
           "uniqueItems": true
         },
         "mixed": {
-          "description": "Untyped items, so the check sees the bytes and nothing else.",
           "type": "array",
           "uniqueItems": true
         },
@@ -204,7 +200,7 @@
           }
         },
         "pair": {
-          "description": "prefixItems does not excuse the array from uniqueItems.",
+          "description": "uniqueItems also checks the fixed prefix.",
           "type": "array",
           "prefixItems": [
             {
@@ -428,7 +424,7 @@
       }
     },
     "Maybe": {
-      "description": "A null branch in anyOf is a branch, not a bit: outside a member there is nothing else to record it on.",
+      "description": "Nullable array and map elements need a union tag.",
       "anyOf": [
         {
           "type": "string"
@@ -452,7 +448,6 @@
       }
     },
     "NullPositions": {
-      "description": "type arrays naming null, where only a member can carry it as a bit.",
       "type": "object",
       "properties": {
         "member": {
@@ -486,7 +481,6 @@
       }
     },
     "Negations": {
-      "description": "not, over subschemas whose layout says all they ask.",
       "type": "object",
       "properties": {
         "notx": {"type": "string", "not": {"const": "x"}},
@@ -497,7 +491,6 @@
       }
     },
     "Typeless": {
-      "description": "Keywords with no type beside them, and object rules over bytes.",
       "type": "object",
       "properties": {
         "min": {"minimum": 5},
@@ -511,7 +504,6 @@
       }
     },
     "Rules": {
-      "description": "Object rules over names no property declares.",
       "type": "object",
       "properties": {
         "dict": {"type": "object", "additionalProperties": {"type": "integer"}, "required": ["k"]},
@@ -519,7 +511,6 @@
       }
     },
     "Conditions": {
-      "description": "if/then/else, dependentSchemas and contains, held against the value.",
       "type": "object",
       "properties": {
         "pet": {
@@ -545,7 +536,6 @@
     "CBase": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
     "CPos": {"type": "integer", "minimum": 0},
     "Composed": {
-      "description": "allOf, a $ref beside other keywords, colliding declarations, type arrays.",
       "type": "object",
       "properties": {
         "short": {"type": "string", "allOf": [{"maxLength": 2}]},
@@ -580,7 +570,6 @@
           "type": "string"
         },
         "quoted": {
-          "description": "values no C literal holds raw",
           "enum": [
             "dq \"",
             "sq '",
@@ -593,7 +582,7 @@
           ]
         },
         "tied": {
-          "description": "told apart by the one byte a C char literal cannot hold raw",
+          "description": "The discriminator byte needs a C escape.",
           "enum": [
             "q'x",
             "q\\x",
@@ -611,7 +600,7 @@
       ]
     },
     "Pinned": {
-      "description": "Members that admit one value: required ones store nothing, optional ones a presence bit.",
+      "description": "Only optional constants need a presence bit.",
       "type": "object",
       "properties": {
         "kind": {
@@ -660,7 +649,6 @@
       ]
     },
     "Beast": {
-      "description": "A branch with nothing but its tag is its kind alone.",
       "oneOf": [
         {
           "type": "object",

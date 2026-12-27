@@ -1,11 +1,9 @@
-// Source diagnostics with file:line:column, source excerpt, caret and JSON Pointer.
 #ifndef SCHEMAC_DIAG_H
 #define SCHEMAC_DIAG_H
 
 #include "base.h"
 
-// Register document buffers for source lookup. Decode in live; retain pristine text for
-// diagnostics and path traversal.
+// Decode in live. Keep original bytes for diagnostics and JSON Pointer lookup.
 void diag_document (Arena *a, const char *path, Str live, Str pristine);
 
 typedef struct {
@@ -26,8 +24,6 @@ typedef struct {
 
 Where diag_at (const char *at);
 
-// Build Str messages with sb_fmt. Nonempty notes get separate lines; warnings return
-// without changing exit status.
 Sb                diag_msg  (void);
 Str               diag_text (Sb *b); // for a note, which is not the message
              void diag_warn (Where w, Sb *msg, Str note);

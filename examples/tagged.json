@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/tagged",
-    "description": "A const tag on every branch, so the decoder picks one on a length and a byte.",
+    "description": "Each branch has a distinct constant tag.",
     "type": "object",
     "properties": {
         "id": {"type": "integer"},

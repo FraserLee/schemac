@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/point",
-    "description": "Scalars, and one optional member.",
+    "description": "Only the label is optional.",
     "type": "object",
     "properties": {
         "x":     {"type": "integer"},

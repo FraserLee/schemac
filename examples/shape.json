@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/shape",
-    "description": "anyOf over distinct shapes becomes a tagged union.",
+    "description": "Each shape maps to a union branch.",
     "type": "object",
     "properties": {
         "name": {"type": "string"},

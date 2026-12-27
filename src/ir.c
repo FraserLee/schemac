@@ -200,7 +200,6 @@ bool ir_stores(Ir *ir, TypeId id)
         return t->num.n_allowed != 1 &&
                (!t->num.has_min || !t->num.has_max || t->num.min != t->num.max);
     case T_STRUCT:
-        // A cycle is held through a pointer, so it stores that much.
         if (t->in_cycle || t->st.n_routes || t->st.extra != NO_TYPE || t->st.keep_raw)
             return true;
         for (int32_t i = 0; i < t->st.n; i++) {
@@ -234,10 +233,7 @@ static const char *kind_name(TypeKind k)
     return "?";
 }
 
-
-// Mark what a decoded value can hold: the types reached through fields, bags,
-// elements and branches. A type reached only through an assertion is checked
-// by a validator, which names nothing, so it is never laid out at all.
+// Follow storage edges only.
 static void lay_out(Ir *ir, TypeId id, bool *seen)
 {
     if (id == NO_TYPE || seen[id]) return;
@@ -267,12 +263,8 @@ static bool wants_name(const Type *t, bool laid_out)
     if (t->is_def) return true;
     if (!laid_out) return false;
     if (t->in_cycle || t->must_name) return true;
-    // Name unions and enums to qualify their enum constants; name tuples for struct-
-    // style members.
     if (t->kind == T_UNION || t->kind == T_ENUM || t->kind == T_TUPLE) return true;
     if (t->kind != T_STRUCT) return false;
-    // An inline struct holds its fields alone: a bag of undeclared members, or
-    // the raw object kept beside them, needs a definition to live in.
     if (t->st.n_routes || t->st.extra != NO_TYPE || t->st.keep_raw) return true;
     // Name structs with optional fields to qualify presence-mask constants.
     for (int32_t i = 0; i < t->st.n; i++)
@@ -281,8 +273,7 @@ static bool wants_name(const Type *t, bool laid_out)
     return t->uses >= 2 && t->st.n >= HOIST_MIN_FIELDS;
 }
 
-// These keywords introduce member-name segments, which must be retained even when they
-// match schema keywords.
+// Preserve property names even when they match schema keywords.
 static bool names_its_children(Str seg)
 {
     return str_eq(seg, S("properties")) || str_eq(seg, S("$defs")) ||
@@ -298,7 +289,6 @@ static bool noise(Str seg)
                                  "items", "anyOf", "oneOf"};
     for (size_t i = 0; i < sizeof skip / sizeof *skip; i++)
         if (str_eq(seg, str_from(skip[i]))) return true;
-    // A branch or element index says nothing about the type.
     bool all_digits = seg.n > 0;
     for (ptrdiff_t i = 0; i < seg.n; i++)
         if (seg.p[i] < '0' || seg.p[i] > '9') all_digits = false;
@@ -353,9 +343,6 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
         }
     }
 
-    // Split paths on /; join the owning definition to subsequent segments with an
-    // underscore. A pattern's value is named for its bag, as a union's branch is
-    // for its place: the regex is no name.
     ptrdiff_t start = 0;
     int32_t   kept  = 0;
     bool      after_naming_keyword = false, after_pattern = false;
@@ -438,8 +425,6 @@ static bool name_taken(const Ir *ir, Str name, TypeId except)
     return false;
 }
 
-// Name anonymous object variants from their content rather than the generic struct
-// kind.
 static Str struct_cname(Ir *ir, const Type *t)
 {
     // Prefer a const discriminator value as the variant name.
@@ -460,8 +445,6 @@ static Str struct_cname(Ir *ir, const Type *t)
     return taken ? sb_done(&b, ir->a) : (Str){0};
 }
 
-// Variant names serve as both enum suffixes and union member identifiers; sanitize
-// arbitrary schema text and avoid reserved member names.
 static Str variant_cname(Ir *ir, Str cname)
 {
     // Check the first alphanumeric byte; sanitization removes all other bytes.
@@ -484,8 +467,6 @@ static Str variant_cname(Ir *ir, Str cname)
     return cname;
 }
 
-// Treat names differing only by case or underscores as enum-prefix collisions. Name
-// variants after branch types, falling back to kinds for unnamed scalars.
 static void name_variants(Ir *ir)
 {
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
@@ -494,8 +475,6 @@ static void name_variants(Ir *ir)
         for (int32_t i = 0; i < t->un.n; i++) {
             Variant *v = &t->un.variants[i];
             if (v->cname.n == 0) {
-                // Name after the tag only when it is the branch's one value;
-                // a set of them names nothing in particular.
                 if (v->n_disc == 1) {
                     v->cname = v->disc_values[0];
                 } else {
@@ -537,7 +516,6 @@ static void name_variants(Ir *ir)
 
 void ir_assign_names(Ir *ir)
 {
-    // A type that stores nothing is laid out only where a container holds it.
     bool *held = New(ir->a, bool, ir->n);
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
@@ -621,8 +599,6 @@ void ir_assign_names(Ir *ir)
         }
     }
 
-    // Resolve collisions with full paths, then numeric suffixes. Preserve explicit
-    // definition names. Number in schema order, so the first of a name keeps it.
     Str *full = New(ir->a, Str, ir->n);
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
@@ -649,7 +625,6 @@ void ir_assign_names(Ir *ir)
 
     name_variants(ir);
 
-    // A definition that stores nothing kept its name only to name branches.
     for (TypeId id = 1; id < (TypeId)ir->n; id++)
         if (!held[id] && !ir_stores(ir, id)) ir->types[id].name = (Str){0};
 }

@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/task",
-    "description": "A string enum becomes a C enum and dispatches on one byte.",
+    "description": "Task state and optional priority.",
     "type": "object",
     "properties": {
         "state":    {"enum": ["pending", "running", "done", "failed"]},

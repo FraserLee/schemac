@@ -1,6 +1,5 @@
-//# The runtime every header spells alike: it cannot fail, so nothing in it
-//# names a module's hooks or errors. Names it mentions are shared (src/emit.c),
-//# so mention nothing else, comments included.
+//# Generated headers share this code. Keep module-specific names out
+//# of it, including comments (see src/emit.c).
 
 #include <stddef.h>
 #include <stdint.h>
@@ -10,7 +9,6 @@
 #include "arena.h"
 
 //#opt schemac__api_fallback
-//# Standalone build. Generated headers spell it [[maybe_unused]] static.
 #ifndef SCHEMAC__API
 #  define SCHEMAC__API
 #endif
@@ -31,22 +29,20 @@
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated decoded string. Null p means absent; nonnull p with n == 0
-// means empty. Storage belongs to the input buffer or permanent arena.
+// NUL-terminated string in input or perm. Null p means absent.
+// An empty string has nonnull p and zero length.
 struct Str { char *p; uint32_t n; };
 
-// Container bounds and member count, indexed by input offset.
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
-    uint32_t n;   // members
+    uint32_t n;
 };
 
-// Stack entry for an open container.
 struct Schemac__Open {
-    uint32_t slot;     // its entry in the count table
-    uint32_t len : 31; // members taken so far
-    uint32_t obj : 1;  // opened with '{' rather than '['
+    uint32_t slot; // count table index
+    uint32_t len : 31; // members read
+    uint32_t obj : 1; // 1 for object, 0 for array
 };
 
 struct Schemac__Dec {
@@ -54,17 +50,15 @@ struct Schemac__Dec {
     char *base; // counts are offsets from here
     struct Arena *perm, *scratch;
 
-    // Container counts and extents, scanned on demand, and the scan's stack.
     struct Schemac__Count *counts;
     uint32_t count_n, count_cap, count_at;
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Nonzero inside preserved regions; decoded values must not overwrite input.
+    // Preserve input while nonzero.
     uint32_t keep_depth;
 
-    // The innermost object being decoded, which a chooser reads siblings from.
-    // Only headers with a union to choose keep it up to date.
+    // Only decoders with choosers track the enclosing object.
     struct Raw obj;
 };
 
@@ -85,9 +79,7 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__ws_end(d->p, d->end);
 }
 
-// Write up to capacity and track the full required length without allocating.
-// Output is compact by default. SCHEMAC_PRETTY enables indented output with
-// leading separators.
+// Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
 #endif
@@ -96,14 +88,13 @@ struct Schemac__Enc {
     char  *p;
     size_t cap, len;
 #ifdef SCHEMAC_PRETTY
-    // Where the current line starts, and the column each open container
-    // started at. Deeper nesting reuses the last column.
+    // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
     int    depth;
 #endif
 };
 
-// Write to out; use null with zero capacity to measure output.
+// Pass null and zero capacity to measure output.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
     struct Schemac__Enc e = {};
     e.p   = out;

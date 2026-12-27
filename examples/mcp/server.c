@@ -1,11 +1,4 @@
-/* A minimal MCP server: JSON-RPC 2.0 over stdio, one message per line.
-
-     cc -std=c23 -o build/ex_server examples/mcp/server.c
-
-   Talks to examples/mcp/client.c over a pipe and a fifo for the way back:
-
-     mkfifo back && ./build/ex_client < back | ./build/ex_server > back
-*/
+/* MCP over stdio, one JSON-RPC message per line. See client.c to run. */
 
 #define MCP_IMPLEMENTATION
 #define SCHEMAC_DEFAULTS
@@ -18,7 +11,7 @@
 static char line[1 << 16];
 static char out[1 << 16];
 
-// The encoders are snprintf-style: they report what the message needed.
+// The encoder returns the required length even on truncation.
 static void emit(size_t n)
 {
     assert(n < sizeof out);
@@ -27,15 +20,13 @@ static void emit(size_t n)
     fflush(stdout);
 }
 
-// --- replies -----------------------------------------------------------------
-
 static void reply_discover(struct McpRequestId id)
 {
     const char *versions[] = {"2025-11-25"};
 
     struct McpDiscoverResultResponse res = {
         .id     = id,
-        // Required enums need explicit values; zero means unset.
+        // Zero means unset.
         .result = {.resultType        = "complete",
                    .cacheScope        = MCP_CACHE_SCOPE_PRIVATE,
                    .supportedVersions = {versions, 1},
@@ -47,9 +38,7 @@ static void reply_discover(struct McpRequestId id)
 
 static void reply_tools(struct McpRequestId id)
 {
-    // inputSchema is an open object: the struct carries `$schema`, everything
-    // else arrives as bytes. Its `type` can only be "object", so the encoder
-    // writes it.
+    // The encoder supplies the constant type "object".
     static const char schema[] =
         "{\"properties\":{\"a\":{\"type\":\"integer\"}"
                         ",\"b\":{\"type\":\"integer\"}}"
@@ -76,8 +65,7 @@ static void reply_call(const struct McpCallToolRequest *req,
 {
     assert(strcmp(req->params.name, "add") == 0);
 
-    // `arguments` is any JSON object as far as the schema knows, so it arrives
-    // as a verbatim span -- const, while a decoder wants writable bytes.
+    // Copy the raw arguments into writable memory for decoding.
     struct McpJSONObject args = {0};
     mcp_decode_json_object((char *)req->params.arguments.p,
                            req->params.arguments.n, perm, scratch, &args);
@@ -92,8 +80,7 @@ static void reply_call(const struct McpCallToolRequest *req,
     char text[32];
     snprintf(text, sizeof text, "%lld", (long long)(a + b));
 
-    // `kind` picks the C union's branch; the encoder writes the schema's
-    // `"type": "text"` const that the peer discriminates on.
+    // Selecting this branch emits "type": "text".
     struct McpContentBlock content = {
         .kind         = MCP_CONTENT_BLOCK_TEXT_CONTENT,
         .text_content = {.text = text},
@@ -108,8 +95,6 @@ static void reply_call(const struct McpCallToolRequest *req,
     emit(mcp_encode_call_tool_result_response(&res, out, sizeof out));
 }
 
-// --- loop --------------------------------------------------------------------
-
 int main(void)
 {
     while (fgets(line, sizeof line, stdin)) {
@@ -117,7 +102,6 @@ int main(void)
         if (!n) continue;
         line[n] = 0;
 
-        // Dispatch by method const and decode the selected branch parameters.
         struct Arena            perm    = heap();
         struct Arena            scratch = heap();
         struct McpClientRequest req     = {0};

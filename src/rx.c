@@ -1,24 +1,9 @@
-// Pattern matching, compiled to C. A pattern becomes a deterministic automaton,
-// built and minimised here and emitted as straight-line code, one label per state:
-// a match is one pass over the subject, in time linear in its length and constant
-// stack, whatever the pattern. One whose automaton is too large to emit runs as a
-// simulation of its NFA, which is also one pass, but slower.
-//
-// Bytes, not characters. Literals compare byte for byte; `.` and character classes
-// consume one whole UTF-8 code point, so no match can split a sequence or run past
-// the end of the subject. Malformed UTF-8 satisfies no class. An astral character
-// counts as one code point here where ECMA-262 without the `u` flag would see two
-// surrogate code units, which shows only in `.` counting and in class bounds above
-// U+FFFF. `.` excludes the four line terminators, and `^` and `$` are the ends of
-// the subject: JSON Schema patterns carry no flags. `\p{...}` and `\u{...}`, which
-// ECMA-262 reads only under the `u` flag, are read here too: a property is a class
-// like any other, but for its hundreds of ranges, which become a table.
-//
-// `pattern` asks only whether a match exists; with no captures and no
-// backreferences nothing can observe where it lands, so the strings a pattern
-// accepts form a regular language and an automaton gives exactly the answers
-// backtracking would. A lazy quantifier accepts the same strings as its greedy
-// twin, so `?` is parsed and otherwise ignored.
+// Emit a minimized DFA, one label per state. Fall back to NFA simulation if the
+// DFA exceeds its budget. Both scan once. Only match existence matters, so lazy
+// and greedy quantifiers are equivalent. Literals compare bytes. Classes and
+// dot consume one UTF-8 code point, even above U+FFFF. Dot excludes line
+// terminators. Anchors refer to the whole input. Accept Unicode property and
+// code point escapes.
 #include "rx.h"
 #include "ucd.h"
 
@@ -232,8 +217,7 @@ static bool bad_prop(P *ps, Str name, const char *why)
     return bad(ps, sb_done(&b, ps->a).p);
 }
 
-// Where in ucd_runs the code points of `name`, or of `name=value`, begin. Names
-// match exactly, as ECMA-262 has it.
+// Look up exact ECMA-262 names in ucd_runs.
 static bool prop_runs(P *ps, Str name, uint32_t *at)
 {
     const UcdProp *p;
@@ -261,7 +245,6 @@ static bool prop_runs(P *ps, Str name, uint32_t *at)
     return true;
 }
 
-// The braces after a \p, or after a \P when neg: adds the code points they name.
 static bool parse_prop(P *ps, bool neg, Set *s)
 {
     char *beg = (char *)ps->p + 1;
@@ -306,8 +289,7 @@ static bool is_alnum(char c)
     return is_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-// One escaped character, after the backslash. Class escapes are handled by the
-// callers, which differ on what they mean.
+// Callers handle class escapes.
 static bool esc_cp(P *ps, uint32_t *cp)
 {
     if (!more(ps)) return bad(ps, "the pattern ends in a backslash");
@@ -445,8 +427,7 @@ static bool count(P *ps, int64_t *v)
     return ps->p > at;
 }
 
-// Whether a quantifier is here, reading it if so. A '{' that does not begin one is
-// an ordinary brace.
+// Treat a brace as literal unless it starts a quantifier.
 static bool parse_quant(P *ps, int32_t *min, int32_t *max)
 {
     if      (eat(ps, '*')) { *min = 0; *max = -1; }
@@ -623,19 +604,15 @@ static Node *rx_parse(Arena *a, Str pat, const char **err)
 
 // --- automaton ---------------------------------------------------------------
 
-// The matcher steps over units: a code point, or a byte that begins no valid
-// sequence, which no class admits. Such a byte is one of two values past the code
-// points, for a stray continuation byte is also no place to begin a match: the
-// search begins matches only where a code point could.
+// Invalid bytes match no class. Use a separate sentinel for stray continuation
+// bytes so a match cannot start there.
 enum { U_BAD = 0x110000, U_CONT, U_END };
 
-// A boundary's context: the subject's start, its end, a word boundary. An
-// assertion is the set of the eight contexts it holds in, one bit each.
+// Start, end and word boundary flags index an eight-bit assertion mask.
 enum { X_START = 1, X_END = 2, X_EDGE = 4 };
 enum { W_BOL = 0xAA, W_EOL = 0xCC, W_EDGE = 0xF0, W_NOEDGE = 0x0F };
 
-// Thompson's construction. A CHAR consumes one unit in its ranges, a SPLIT forks,
-// a WHEN passes where its assertion holds.
+// Thompson NFA. CHAR consumes a unit, SPLIT forks, WHEN tests an assertion.
 enum { I_CHAR, I_SPLIT, I_WHEN, I_MATCH };
 
 typedef struct {
@@ -660,7 +637,6 @@ static int32_t ins(Nfa *f, int op, int when, int32_t out, int32_t out2)
     return f->n++;
 }
 
-// The label with these ranges, made if new.
 static int32_t label(Arena *a, Lab *lab, int32_t *nlab, const Range *r, int32_t n)
 {
     int32_t l = 0;
@@ -704,7 +680,6 @@ static int64_t nfa_size(const Node *x)
     return 1; // a class or an anchor
 }
 
-// The units a class admits, ascending.
 static const Range *class_ranges(Arena *a, const Node *x, int32_t *n)
 {
     *n = x->nranges;
@@ -771,11 +746,8 @@ static int32_t comp(Nfa *f, const Node *x, int32_t k)
 
 // --- determinising -----------------------------------------------------------
 
-// A state is the set of instructions waiting for the next unit, with whether this
-// is the subject's start and whether the last unit was a word character. A match
-// ending at a boundary is seen when the unit after it is read, or at the end,
-// since only then is the boundary's context known; MATCH is that verdict, and DEAD
-// the verdict that no match can follow.
+// A DFA state holds pending instructions plus start and previous-word flags.
+// Boundary tests need one unit of lookahead or EOF.
 enum { DEAD, MATCH };
 enum { F_START = 1, F_WORD = 2 };
 
@@ -827,8 +799,7 @@ static void rehash(Build *d)
     }
 }
 
-// The state for this set and these flags, made if new; -1 when the states would
-// outgrow the compiler's budget.
+// Intern a state. Return -1 on budget exhaustion.
 static int32_t intern(Build *d, const uint64_t *set, uint8_t fl)
 {
     ptrdiff_t w = d->w;
@@ -862,9 +833,8 @@ static void push(Build *d, int32_t *sp, int32_t i)
     d->stack[(*sp)++] = i;
 }
 
-// Follow every move that consumes nothing, from the set and, when a match may begin
-// here, from the pattern's start, at a boundary of context ctx. Collects the CHARs
-// reached; true when MATCH is among them.
+// Compute the epsilon closure in context ctx. Include the start state at valid
+// match positions. Collect CHARs and report whether MATCH is reachable.
 static bool closure(Build *d, const uint64_t *set, bool begin, int ctx)
 {
     int32_t sp = 0;
@@ -886,12 +856,9 @@ static bool closure(Build *d, const uint64_t *set, bool begin, int ctx)
     return false;
 }
 
-// A state's set in its canonical form, so that sets alike in all but how they got
-// here are one state. Past the start, follow the moves that need no context,
-// keeping the CHARs and the assertions still undecided; `^` never holds again.
-// Drop the CHARs in lead too: a match begins at every boundary where a CHAR could
-// take the next unit, so the start brings them back. False when MATCH is reached
-// whatever the context.
+// Canonicalize the set after offset zero. Resolve context-free moves and
+// discard ^. The next search step restores lead CHARs, so omit them from the
+// key. Return false for an unconditional match.
 static bool settle(Build *d, uint64_t *set)
 {
     int32_t sp = 0;
@@ -934,10 +901,8 @@ static uint32_t pow2_above(int64_t n)
     return c;
 }
 
-// Units no instruction tells apart form one class, and the automaton steps on
-// classes. Every range bound cuts the units into intervals, as do the word
-// characters' when \b needs them; intervals with the same signature, the labels
-// admitting them and the two flags, are one class.
+// Split at range and word boundaries. Merge intervals with identical labels and
+// flags.
 typedef struct {
     uint32_t *cut;   // interval i is [cut[i], cut[i + 1])
     int32_t   niv, ncls, rw;
@@ -1007,9 +972,8 @@ static Alpha alphabet(Arena *a, const Nfa *f)
     return al;
 }
 
-// The subset construction. Every state carries the pattern's start along, for the
-// search is unanchored and `^` alone ties a match to offset 0. Its states come
-// sinks first; false when they would outgrow DFA_WORK.
+// Subset construction for unanchored search. Include the start at each valid
+// position. Allocate sinks first. Return false above DFA_WORK.
 static bool determinise(Arena *a, Nfa *f, const Alpha *al, Dfa *out)
 {
     int32_t K = al->ncls, w = (f->n + 63) / 64;
@@ -1058,10 +1022,8 @@ static bool determinise(Arena *a, Nfa *f, const Alpha *al, Dfa *out)
     return true;
 }
 
-// Moore's algorithm: split blocks until the states in each agree on the end of the
-// subject and on the block every class leads to. Blocks are numbered by their
-// first state, so the sinks keep theirs; a state that can never match falls in
-// with DEAD, one that must with MATCH.
+// Moore minimization. Refine blocks by EOF result and destination block for
+// each class. Number by first state to preserve sink IDs.
 static void minimise(Arena *a, Dfa *d)
 {
     int32_t   S = d->nst, K = d->ncls, nb = 2;
@@ -1103,8 +1065,7 @@ static void minimise(Arena *a, Dfa *d)
     d->eof   = eof;
 }
 
-// Classes that every state sends to the same place need no test between them:
-// merge them, and give each its units as ranges.
+// Merge classes with identical transitions across all states.
 static void merge_classes(Arena *a, Dfa *d, const Alpha *al)
 {
     int32_t S = d->nst, K = d->ncls, nk = 0;
@@ -1145,7 +1106,6 @@ static Nfa nfa(Arena *a, const Node *root)
     return f;
 }
 
-// The minimal automaton for a parsed pattern, unless it outgrows the limits.
 static bool automaton(Arena *a, const Node *root, Dfa *d)
 {
     if (nfa_size(root) + 1 > NFA_LIMIT) return false;
@@ -1157,7 +1117,6 @@ static bool automaton(Arena *a, const Node *root, Dfa *d)
     return true;
 }
 
-// The unit at p + *i, stepping past it, read as the emitted decoder reads it.
 static uint32_t unit_at(const unsigned char *p, ptrdiff_t n, ptrdiff_t *i)
 {
     const unsigned char *q = p + *i;
@@ -1185,11 +1144,8 @@ static bool in_ranges(const Range *r, int32_t n, uint32_t c)
 
 // --- code generation ---------------------------------------------------------
 
-// A state becomes a stretch of code that reads one unit and jumps on its class, or
-// returns once the answer is settled. Some runs of states take shortcuts: a
-// literal is one memcmp, a state waiting for one byte skips to it with memchr, and
-// states that differ only in which of them comes next, as x{n} makes, are one
-// counted loop. The subject is read once, front to back, whatever the shape.
+// Collapse literal runs into memcmp, single-byte searches into memchr and
+// repeated transitions into counted loops.
 enum {
     LOOP_MIN  = 4,  // states that a counted loop is worth
     LOOP_LIT  = 16, // ... when they spell a literal, which memcmp would also take
@@ -1269,8 +1225,7 @@ static bool absorbable(const Em *e, int32_t t)
 
 static bool one_unit(const Arm *a) { return a->n == 1 && a->r[0].lo == a->r[0].hi; }
 
-// One code point of a literal: the state admits it and dies on anything else.
-// Within the literal the subject may not end; before it, at its head, it may.
+// Inside a literal, EOF and every other code point must fail.
 static int32_t lit_step(const Em *e, int32_t s, bool head, uint32_t *cp)
 {
     const Arm *a = e->arm[s];
@@ -1282,7 +1237,6 @@ static int32_t lit_step(const Em *e, int32_t s, bool head, uint32_t *cp)
     return a->to;
 }
 
-// Whether t is like h, but for where arm j of h leads; stores where it leads in t.
 static bool alike(const Em *e, int32_t h, int32_t j, int32_t t, int32_t *nt)
 {
     if (e->d->eof[t] != e->d->eof[h] || e->narm[t] != e->narm[h]) return false;
@@ -1298,7 +1252,6 @@ static bool alike(const Em *e, int32_t h, int32_t j, int32_t t, int32_t *nt)
     return true;
 }
 
-// The longest run of states like h, each leading to the next by the same arm.
 static int32_t chain(const Em *e, int32_t h, int32_t *step, int32_t *exit)
 {
     int32_t best = 1;
@@ -1374,7 +1327,6 @@ static void shape(Em *e, int32_t h)
     e->kind[h] = B_PLAIN;
 }
 
-// Where control goes from block h, the one to lay out next first.
 static int32_t exits(const Em *e, int32_t h, int32_t *out)
 {
     int32_t n = 0;
@@ -1401,8 +1353,7 @@ static int32_t exits(const Em *e, int32_t h, int32_t *out)
     return n;
 }
 
-// Printable ASCII reads better as a character literal; anything else as hex, which
-// also keeps byte comparisons unsigned.
+// Use hex outside printable ASCII to avoid signed byte comparisons.
 static void gen_cp(Sb *b, uint32_t c)
 {
     char t[16];
@@ -1447,9 +1398,8 @@ static void gen_nums(Sb *b, const char *fmt, const uint64_t *v, int32_t n)
     sb_cstr(b, "\n};\n");
 }
 
-// The name of a function testing membership of s, which is emitted if no pattern
-// before has. It reads a bitmap in three steps: a block of 1024 values, a word of
-// 64 in it, and a bit. Blocks alike are stored once, as are words.
+// Share property tables across patterns. Deduplicate 1024-bit blocks and their
+// 64-bit words.
 static Str table_for(Em *e, Set s)
 {
     RxTable **at = e->tabs;
@@ -1494,10 +1444,9 @@ static Str table_for(Em *e, Set s)
     return t->name;
 }
 
-// Whether c is among the ranges. Where they are too many to compare with, ASCII is
-// still compared: it is common, and classes that differ only in ASCII then share a
-// table. So does a set with its complement, for the table holds the one without
-// U+10FFFF, and values past the code points are answered apart when they differ.
+// Test ASCII separately so classes differing only there share a table.
+// Complementary sets share the table that excludes U+10FFFF. Handle invalid
+// units separately.
 static void gen_test(Em *e, const Range *r, int32_t n)
 {
     int32_t ascii = 0;
@@ -1533,7 +1482,6 @@ static void gen_test(Em *e, const Range *r, int32_t n)
                           : bad ? " : c == 0x110000u" : " : c == 0x110001u");
 }
 
-// The statement that leaves for state t, where `next` is reached by continuing.
 static void gen_act(Em *e, int32_t t, int32_t next, bool loop)
 {
     if (t == DEAD)       sb_cstr(&e->body, "return false;");
@@ -1565,10 +1513,7 @@ static void gen_read(Em *e, const char *ind, bool keep)
     e->use_c |= keep;
 }
 
-// Read a unit and branch among the arms of state s on it. One arm goes untested,
-// and costs nothing when it leads to `next`: the code that follows, or the next
-// turn of a loop. Of two arms that is the one to `next`, whichever is the shorter
-// test; of more, the one with the most ranges.
+// Default to fallthrough for two arms, or the largest range set for more.
 static void gen_branch(Em *e, int32_t s, int32_t next, bool loop, const char *ind)
 {
     const Arm *a  = e->arm[s];
@@ -1682,8 +1627,6 @@ static void gen_unit(Sb *b, Str fn)
         "}\n\n", fn);
 }
 
-// Decide what code each state becomes and in what order, which is all but
-// writing it.
 static Em plan(Arena *a, const Dfa *d)
 {
     int32_t S = d->nst, K = d->ncls;
@@ -1786,7 +1729,6 @@ static void gen_dfa(Arena *a, Sb *out, RxTable **tabs, Str fn, const Dfa *d, boo
     sb_cstr(out, "}\n");
 }
 
-// Whether root's automaton fits the limits, built in d if so.
 static bool dfa_fits(Arena *a, const Node *root, Dfa *d)
 {
     return automaton(a, root, d) && plan(a, d).nord <= CODE_LIMIT;
@@ -1794,13 +1736,9 @@ static bool dfa_fits(Arena *a, const Node *root, Dfa *d)
 
 // --- simulation --------------------------------------------------------------
 
-// A pattern whose automaton is too large runs its NFA instead, every thread at
-// once, as the subset construction would but one subset at a time: time linear in
-// the subject, by a factor the size of the NFA, and on the stack two bits per
-// instruction. The program lays out each piece before what follows it, so a
-// repetition's copies differ in nothing and it is written as one copy, repeated.
-// An instruction's targets are relative to it: R_CHAR and R_WHEN go on to the
-// next instruction, R_SPLIT to two, and only a loop jumps back.
+// Simulate one NFA subset per input unit. Cost is O(input length * NFA size)
+// with two bits of stack per instruction. Relative jumps let repeated
+// blocks share code.
 enum { R_CHAR, R_WHEN, R_SPLIT, R_MATCH };
 
 // R_CHAR: a is the label. R_WHEN: a is the assertion. R_SPLIT: a and b are the
@@ -1895,8 +1833,6 @@ static void prog(Prog *g, const Node *x)
         for (int32_t i = 0; i < x->nkids; i++) prog(g, x->kids[i]);
         return;
     case N_ALT: {
-        // Each alternative but the last is a SPLIT to it or on, and a jump past the
-        // rest, which holds where it is until the end is known.
         int32_t *jump = New(g->a, int32_t, x->nkids);
         for (int32_t i = 0; i + 1 < x->nkids; i++) {
             int64_t at = g->k;
@@ -1943,8 +1879,7 @@ static Prog program(Arena *a, const Node *root)
     return g;
 }
 
-// The program as tables, and the code that runs it. Each label is its number of
-// ranges and then their bounds; a CHAR names its label by where it starts.
+// CHAR indexes a range count followed by pairs of bounds.
 static void gen_sim(Arena *a, Sb *out, Str fn, const Node *root)
 {
     Prog     g        = program(a, root);
@@ -1970,7 +1905,6 @@ static void gen_sim(Arena *a, Sb *out, Str fn, const Node *root)
     }
     sb_cstr(out, "};\n");
 
-    // Whether c is in a label's ranges: by bisection where a property makes them many.
     const char *live = anchored ? " live = true;" : "";
     Sb          find = sb_new(a);
     sb_fmt(&find,
@@ -2110,8 +2044,6 @@ void rx_emit(Arena *a, Sb *b, RxTable **tabs, Str fn_name, Str pat)
     gen_dfa(a, b, tabs, fn_name, &d, root->prop);
 }
 
-// Simulated over comp()'s instructions, the steps of the subset construction one
-// subset at a time: neither emitted matcher runs these as such.
 bool rx_matches(Arena *a, Str pat, Str text)
 {
     Arena     scratch = *a; // nothing outlives the answer

@@ -90,8 +90,7 @@ typedef struct {
     bool      value_slot;
 } Walk;
 
-// Track containers through `stop`; stop at malformed input rather than inventing a
-// path.
+// Stop path traversal at the first malformed token.
 static Walk walk_to(Str text, ptrdiff_t stop)
 {
     Walk      w    = {.tok = -1};

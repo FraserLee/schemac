@@ -1,4 +1,3 @@
-// Test typed extras, bounds, integer widths and nullable optional members.
 #define EX_IMPLEMENTATION
 #include "ex.h"
 
@@ -23,7 +22,6 @@ void schemac_ex_fail_hook(const char *at, enum ExErr err)
     abort();
 }
 
-// Encoding errors identify the value by name.
 void schemac_ex_enc_fail_hook(const char *what, enum ExErr err)
 {
     last_what = what;
@@ -59,17 +57,15 @@ static void test_typed_extras(void)
     ex_decode_labelled(buf, len, &perm, &scratch, &v);
 
     CHECK(v.extra.n == 2);
-    // Keys are terminated, so they read as ordinary C strings.
     CHECK(strcmp(v.extra.v[0].k, "vendor") == 0);
     CHECK(strcmp(v.extra.v[0].v, "x") == 0);
     CHECK(strcmp(v.extra.v[1].k, "other") == 0);
 
-    // Order is preserved on the way out.
     size_t need = ex_encode_labelled(&v, out, sizeof out);
     out[need] = 0;
     CHECK(strcmp(out, "{\"name\":\"n\",\"vendor\":\"x\",\"other\":\"y\"}") == 0);
 
-    // An extra key that repeats a declared member would emit it twice.
+    // An extra key matching a declared member would produce a duplicate.
     v.extra.v[0].k = "name";
     REJECTS(ex_encode_labelled(&v, out, sizeof out));
     CHECK(last_err == EX_ERR_DUPLICATE);
@@ -84,7 +80,7 @@ static void test_bounds_and_widths(void)
         CHECK(v.score == 5);
         CHECK(v.tags.n == 2);
         CHECK(v.small == 7);
-        CHECK(v.when == 1700000000); // epoch seconds, not a double
+        CHECK(v.when == 1700000000);
     }
     {
         LOAD("{\"score\":11}");
@@ -102,7 +98,7 @@ static void test_bounds_and_widths(void)
 
 static void test_absent_null_and_value(void)
 {
-    // Three distinct states, which RFC 9535 and RFC 7396 both keep apart.
+    // Distinguish absent, null and non-null values.
     {
         LOAD("{\"score\":1}");
         struct ExBounded v = {0};
@@ -114,10 +110,9 @@ static void test_absent_null_and_value(void)
         LOAD("{\"score\":1,\"maybe\":null}");
         struct ExBounded v = {0};
         ex_decode_bounded(buf, len, &perm, &scratch, &v);
-        CHECK(!v.maybe); // null, and the bit is what says it was there
+        CHECK(!v.maybe);
         CHECK(v.is_null.maybe);
 
-        // And null is written back as null, not dropped.
         size_t need = ex_encode_bounded(&v, out, sizeof out);
         out[need] = 0;
         CHECK(strstr(out, "\"maybe\":null") != NULL);
@@ -131,8 +126,6 @@ static void test_absent_null_and_value(void)
         CHECK(strcmp(v.maybe, "here") == 0);
     }
 }
-
-// --- 2020-12 keywords --------------------------------------------------------
 
 static void decode_wide_int(void)
 {
@@ -158,7 +151,6 @@ static void decode_short_tuple(void)
 
 static void test_tuple(void)
 {
-    // prefixItems fixes the leading positions; `items` types what follows.
     LOAD("[\"head\",7,true,false]");
 
     struct ExTuple v = {0};
@@ -173,7 +165,6 @@ static void test_tuple(void)
     out[need] = 0;
     CHECK(strcmp(out, "[\"head\",7,true,false]") == 0);
 
-    // The fixed positions are not optional.
     REJECTS(decode_short_tuple());
     CHECK(last_err == EX_ERR_MISSING);
 }
@@ -186,7 +177,6 @@ static size_t encode_into(size_t need)
 
 static void test_pattern_properties(void)
 {
-    // A key no pattern matches is skipped, the schema saying nothing of it.
     {
         LOAD("{\"id\":\"a\",\"x-trace\":\"t\",\"other\":1}");
         struct ExPatterns v = {0};
@@ -197,7 +187,6 @@ static void test_pattern_properties(void)
         CHECK(strcmp(v.pattern.v[0].v, "t") == 0);
     }
 
-    // Each key to its route, in input order within a bag.
     {
         LOAD("{\"id\":\"a\",\"x-trace\":\"t\",\"n\":5,\"x-b\":\"u\",\"\\u0078-c\":\"w\"}");
         struct ExRoutes v = {0};
@@ -205,7 +194,7 @@ static void test_pattern_properties(void)
         CHECK(strcmp(v.id, "a") == 0);
         CHECK(v.pattern.n == 3);
         CHECK(strcmp(v.pattern.v[1].k, "x-b") == 0);
-        CHECK(strcmp(v.pattern.v[2].k, "x-c") == 0); // matched decoded
+        CHECK(strcmp(v.pattern.v[2].k, "x-c") == 0);
         CHECK(v.extra.n == 1);
         CHECK(strcmp(v.extra.v[0].k, "n") == 0 && v.extra.v[0].v == 5);
 
@@ -214,20 +203,19 @@ static void test_pattern_properties(void)
                           "\"x-c\":\"w\",\"n\":5}") == 0);
     }
     {
-        LOAD("{\"x-a\":1}"); // a string is read by its quote
+        LOAD("{\"x-a\":1}");
         struct ExRoutes v = {0};
         REJECTS(ex_decode_routes(buf, len, &perm, &scratch, &v));
         CHECK(last_err == EX_ERR_SYNTAX);
     }
     {
-        LOAD("{\"xa\":\"s\"}"); // not ^x-, so an integer
+        LOAD("{\"xa\":\"s\"}");
         struct ExRoutes v = {0};
         REJECTS(ex_decode_routes(buf, len, &perm, &scratch, &v));
         CHECK(last_err == EX_ERR_TYPE);
     }
 
-    // A key both patterns match lands in the first one's bag, and must
-    // satisfy the second too.
+    // Store the value under the first matching pattern and validate against both.
     {
         LOAD("{\"ab\":1,\"cb\":5,\"a\":-2}");
         struct ExOverlap v = {0};
@@ -238,7 +226,7 @@ static void test_pattern_properties(void)
         CHECK(strcmp(out, "{\"ab\":1,\"a\":-2,\"cb\":5}") == 0);
     }
     {
-        LOAD("{\"ab\":-1}"); // b$ wants it at least 0
+        LOAD("{\"ab\":-1}");
         struct ExOverlap v = {0};
         REJECTS(ex_decode_overlap(buf, len, &perm, &scratch, &v));
         CHECK(last_err == EX_ERR_SCHEMA);
@@ -256,8 +244,7 @@ static void test_pattern_properties(void)
         CHECK(last_err == EX_ERR_UNKNOWN);
     }
 
-    // The declared name and the first pattern store a member; every other
-    // schema that applies to it is held against it as written.
+    // A declared property must also satisfy every matching pattern.
     {
         LOAD("{\"x-id\":\"abc\",\"x-n\":\"ab\"}");
         struct ExClaimed v = {0};
@@ -267,26 +254,25 @@ static void test_pattern_properties(void)
         CHECK(v.pattern_2.n == 0);
     }
     {
-        LOAD("{\"x-id\":\"abcd\"}"); // ^x- allows three
+        LOAD("{\"x-id\":\"abcd\"}");
         struct ExClaimed v = {0};
         REJECTS(ex_decode_claimed(buf, len, &perm, &scratch, &v));
         CHECK(last_err == EX_ERR_SCHEMA);
     }
     {
-        LOAD("{\"x-n\":\"a\"}"); // stored under ^x-, and n$ wants two
+        LOAD("{\"x-n\":\"a\"}");
         struct ExClaimed v = {0};
         REJECTS(ex_decode_claimed(buf, len, &perm, &scratch, &v));
         CHECK(last_err == EX_ERR_SCHEMA);
     }
     {
-        LOAD("{\"x-n\":\"abcd\"}"); // the bag's own type says three
+        LOAD("{\"x-n\":\"abcd\"}");
         struct ExClaimed v = {0};
         REJECTS(ex_decode_claimed(buf, len, &perm, &scratch, &v));
         CHECK(last_err == EX_ERR_RANGE);
     }
 
-    // Kept raw, the members the bags hold are written once, as the bags have
-    // them, escaped keys included.
+    // Emit retained members once, even when their keys contain escapes.
     {
         LOAD("{\"a\":\"1\",\"xy\":\"2\",\"\\u0078z\":\"3\",\"q\":[1]}");
         struct ExEchoed v = {0};
@@ -297,8 +283,6 @@ static void test_pattern_properties(void)
         CHECK(strcmp(out, "{\"a\":\"1\",\"xy\":\"9\",\"xz\":\"3\",\"q\":[1]}") == 0);
     }
 
-    // A lone pattern is a map: closed, its keys must match; open, the rest are
-    // skipped.
     {
         LOAD("{\"ab\":1,\"cd\":2}");
         struct ExWords v = {0};
@@ -328,8 +312,7 @@ static void decode_cond(const char *text)
     ex_decode_cond(buf, len, &perm, &scratch, &v);
 }
 
-// propertyNames holds each key, as the string the document wrote, against
-// its schema: escapes count for nothing, the decoded text for everything.
+// propertyNames checks decoded keys.
 static void test_property_names(void)
 {
     {
@@ -346,7 +329,7 @@ static void test_property_names(void)
         CHECK(last_err == EX_ERR_SCHEMA);
     }
     {
-        LOAD("{\"tally\":{\"abcd\":1}}"); // the pattern takes it; the names do not
+        LOAD("{\"tally\":{\"abcd\":1}}");
         struct ExTerse v = {0};
         REJECTS(ex_decode_terse(buf, len, &perm, &scratch, &v));
         CHECK(last_err == EX_ERR_SCHEMA);
@@ -384,8 +367,7 @@ static void test_byte_pattern(void)
 
 static void test_conditional_members_are_optional(void)
 {
-    // then/else cannot make a struct conditional, so their members join as
-    // optional, and the condition is held against the value by a validator.
+    // Conditional fields are optional in C. The validator enforces the condition.
     LOAD("{\"kind\":\"x\",\"xdata\":\"here\"}");
 
     struct ExCond v = {0};
@@ -398,8 +380,7 @@ static void test_conditional_members_are_optional(void)
     decode_cond("{\"kind\":\"y\",\"ydata\":1}");
     REJECTS(decode_cond("{\"kind\":\"x\"}"));
     CHECK(last_err == EX_ERR_SCHEMA);
-    // The `if` names no required member, so with `kind` absent it holds, and
-    // `then` asks for xdata: the spec's own trap, kept.
+    // The condition accepts a missing kind, so then still requires xdata.
     REJECTS(decode_cond("{}"));
     CHECK(last_err == EX_ERR_SCHEMA);
 }
@@ -426,7 +407,6 @@ static void test_null_is_a_branch(void)
         CHECK(strcmp(out, "null") == 0);
     }
     {
-        // And inside an array, where a member's bit would not reach.
         LOAD("[1,null,3]");
         struct ExMaybeItems v = {0};
         ex_decode_maybe_items(buf, len, &perm, &scratch, &v);
@@ -440,8 +420,7 @@ static void test_null_is_a_branch(void)
 
 static void test_null_everywhere(void)
 {
-    // Nullable members use presence bits; array items and map values need tags.
-    // Test both nullable spellings in each context.
+    // Members use presence bits. Array elements and map values need null tags.
     LOAD("{\"member\":null,\"items\":[\"a\",null],\"vals\":{\"k\":null}}");
 
     struct ExNullPositions v = {0};
@@ -456,14 +435,12 @@ static void test_null_everywhere(void)
 
 static void test_narrow_integer_does_not_wrap(void)
 {
-    // format: int32 is a promise about range; without a check the cast wraps.
     REJECTS(decode_wide_int());
     CHECK(last_err == EX_ERR_RANGE);
 }
 
 static void test_hostile_schema_text(void)
 {
-    // Check C identifier escaping and preservation of JSON values.
     LOAD("{\"a\\\"b\":\"one\",\"back\\\\slash\":\"two\","
          "\"a*/ int injected; /*b\":\"three\",\"quoted\":\"nl \\na\","
          "\"tied\":\"q'x\"}");
@@ -474,7 +451,6 @@ static void test_hostile_schema_text(void)
     CHECK(strcmp(v.back_slash, "two") == 0);
     CHECK(strlen(v.a___int_injected____b) == 5);
     CHECK(v.quoted == EX_HOSTILE_QUOTED_NL_A);
-    // Discriminator bytes requiring C escapes must remain valid character literals.
     CHECK(v.tied == EX_HOSTILE_TIED_Q_X);
 
     // Check escaped output keys against a literal; decoding modified the input.
@@ -497,8 +473,7 @@ static void test_hostile_schema_text(void)
     }
 }
 
-// Keep \u0000 escaped in both generated enums and runtime strings to avoid
-// embedded NUL bytes. Check that decoded values match the generated enum.
+// Keep \u0000 escaped in both enum constants and decoded C strings.
 static void test_hostile_enum_nul_round_trips(void)
 {
     LOAD("{\"a\\\"b\":\"x\",\"a*/ int injected; /*b\":\"y\","
@@ -511,7 +486,7 @@ static void test_hostile_enum_nul_round_trips(void)
     size_t n = ex_encode_hostile(&v, out, sizeof out);
     CHECK(n < sizeof out);
     out[n] = 0;
-    CHECK(strlen(out) == n); // a raw NUL would have cut the line short
+    CHECK(strlen(out) == n);
     CHECK(strcmp(out, "{\"a\\\"b\":\"x\",\"a*/ int injected; /*b\":\"y\","
                       "\"quoted\":\"nul \\u0000a\"}") == 0);
 }
@@ -519,14 +494,13 @@ static void test_hostile_enum_nul_round_trips(void)
 // Zero is reserved for unset enum values; encoding must reject it.
 static void test_enum_zero_is_unset(void)
 {
-    // Named enum values start at 1; zero remains unnamed.
     CHECK(EX_HOSTILE_QUOTED_DQ_ == 1);
     CHECK(EX_HOSTILE_TIED_Q_X == 1);
 
     struct ExHostile v = {
         .a_b                   = "x",
         .a___int_injected____b = "y",
-        .has.quoted            = true, // present, and never chosen
+        .has.quoted            = true,
     };
 
     checks++;
@@ -542,8 +516,7 @@ static void test_enum_zero_is_unset(void)
     trapped = 0;
 }
 
-// A member that admits one value is checked on the way in and written on the
-// way out, with nothing in the struct but an optional one's presence bit.
+// A constant needs storage only for its presence bit when optional.
 static void test_pinned_members(void)
 {
     static_assert(sizeof(struct ExPinned) ==
@@ -611,7 +584,6 @@ static void test_tag_only_branch(void)
     }
 }
 
-// Keywords that constrain a scalar without changing how it is represented.
 static void test_scalar_bounds(void)
 {
     {
@@ -622,7 +594,7 @@ static void test_scalar_bounds(void)
         CHECK(v.even == 4);
         CHECK(strcmp(v.name, "ab") == 0);
     }
-    { // Exclusive bounds rule out the endpoints that minimum and maximum admit.
+    {
         LOAD("{\"half\":0,\"even\":4,\"name\":\"ab\"}");
         struct ExLimits v = {0};
         REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
@@ -637,7 +609,7 @@ static void test_scalar_bounds(void)
         struct ExLimits v = {0};
         REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
     }
-    { // multipleOf on an integer divides exactly.
+    {
         LOAD("{\"half\":0.5,\"even\":3,\"name\":\"ab\"}");
         struct ExLimits v = {0};
         REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
@@ -652,25 +624,25 @@ static void test_scalar_bounds(void)
         struct ExLimits v = {0};
         REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
     }
-    { // Length counts code points: two of these are four bytes.
+    {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"\\u00e9\\u00e9\"}");
         struct ExLimits v = {0};
         ex_decode_limits(buf, len, &perm, &scratch, &v);
         CHECK(strlen(v.name) == 4);
     }
-    { // And one of them is short, however many bytes it occupies.
+    {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"\\u00e9\"}");
         struct ExLimits v = {0};
         REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
     }
-    { // Five code points pass where their ten bytes would not.
+    {
         LOAD("{\"half\":0.5,\"even\":4,"
              "\"name\":\"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\"}");
         struct ExLimits v = {0};
         ex_decode_limits(buf, len, &perm, &scratch, &v);
         CHECK(strlen(v.name) == 10);
     }
-    { // Base64 is bounded by its text, not by the bytes it stands for.
+    {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"blob\":\"aGk=\"}");
         struct ExLimits v = {0};
         ex_decode_limits(buf, len, &perm, &scratch, &v);
@@ -686,7 +658,7 @@ static void test_scalar_bounds(void)
         struct ExLimits v = {0};
         REJECTS(ex_decode_limits(buf, len, &perm, &scratch, &v));
     }
-    { // A pattern reads the decoded text: \u0078 is the x it stands for.
+    {
         LOAD("{\"half\":0.5,\"even\":4,\"name\":\"ab\",\"tag\":\"\\u0078-a\"}");
         struct ExLimits v = {0};
         ex_decode_limits(buf, len, &perm, &scratch, &v);
@@ -700,7 +672,6 @@ static void test_scalar_bounds(void)
     }
 }
 
-// Member counts and dependentRequired, which both read the object as a whole.
 static void test_object_counts_and_dependencies(void)
 {
     {
@@ -725,12 +696,12 @@ static void test_object_counts_and_dependencies(void)
         ex_decode_dep_req(buf, len, &perm, &scratch, &v);
         CHECK(strcmp(v.b, "y") == 0);
     }
-    { // a without b is what the dependency forbids.
+    {
         LOAD("{\"a\":\"x\"}");
         struct ExDepReq v = {0};
         REJECTS(ex_decode_dep_req(buf, len, &perm, &scratch, &v));
     }
-    { // b alone never triggers it.
+    {
         LOAD("{\"b\":\"y\"}");
         struct ExDepReq v = {0};
         ex_decode_dep_req(buf, len, &perm, &scratch, &v);
@@ -738,8 +709,7 @@ static void test_object_counts_and_dependencies(void)
     }
 }
 
-// An enum of numbers stays a number: its members need not be identifiers, so
-// membership is a decode-time comparison rather than a C enum.
+// Numeric enums use a membership check at decode time.
 static void test_numeric_and_boolean_enums(void)
 {
     {
@@ -747,14 +717,14 @@ static void test_numeric_and_boolean_enums(void)
         struct ExPicked v = {0};
         ex_decode_picked(buf, len, &perm, &scratch, &v);
         CHECK(v.grade == 2);
-        CHECK(v.ratio == 1.5); // the flag const admits one value, and stores none
+        CHECK(v.ratio == 1.5);
     }
     {
         LOAD("{\"grade\":4,\"ratio\":1.5,\"flag\":true}");
         struct ExPicked v = {0};
         REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
     }
-    { // Zero is outside the enum, and is also the unset value a C enum reserves.
+    {
         LOAD("{\"grade\":0,\"ratio\":1.5,\"flag\":true}");
         struct ExPicked v = {0};
         REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
@@ -764,7 +734,7 @@ static void test_numeric_and_boolean_enums(void)
         struct ExPicked v = {0};
         REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
     }
-    { // const pins a boolean to one of its two values.
+    {
         LOAD("{\"grade\":2,\"ratio\":1.5,\"flag\":false}");
         struct ExPicked v = {0};
         REJECTS(ex_decode_picked(buf, len, &perm, &scratch, &v));
@@ -778,8 +748,7 @@ static void decode_unique(const char *text)
     ex_decode_unique(buf, len, &perm, &scratch, &v);
 }
 
-// uniqueItems is checked over the raw elements, so it holds whatever they
-// lower to and sees past the spelling the document happens to use.
+// uniqueItems compares JSON values before conversion to C.
 static void test_unique_items(void)
 {
     {
@@ -790,11 +759,11 @@ static void test_unique_items(void)
         struct ExUnique v = {0};
         ex_decode_unique(buf, len, &perm, &scratch, &v);
         CHECK(v.names.n == 2);
-        CHECK(strcmp(v.names.v[1], "b") == 0); // and the bytes still unescaped
+        CHECK(strcmp(v.names.v[1], "b") == 0);
         CHECK(v.scores.n == 3);
         CHECK(v.rows.n == 2);
         CHECK(v.mixed.n == 7);
-        CHECK(v.dups.n == 2); // without the keyword, repeats are kept
+        CHECK(v.dups.n == 2);
     }
     {
         LOAD("{\"pair\":[1,2]}");
@@ -803,34 +772,28 @@ static void test_unique_items(void)
         CHECK(v.pair._0 == 1);
     }
 
-    // Strings by their text, not their escapes.
     REJECTS(decode_unique("{\"names\":[\"a\",\"\\u0061\"]}"));
     CHECK(last_err == EX_ERR_DUPLICATE);
 
-    // Numbers by value, not by spelling.
     REJECTS(decode_unique("{\"scores\":[1,1.000]}"));
     CHECK(last_err == EX_ERR_DUPLICATE);
     REJECTS(decode_unique("{\"scores\":[0.05,5e-2]}"));
     CHECK(last_err == EX_ERR_DUPLICATE);
 
-    // Objects by their members, whatever order they are written in.
     REJECTS(decode_unique("{\"rows\":[{\"a\":1,\"b\":2},{\"b\":2,\"a\":1}]}"));
     CHECK(last_err == EX_ERR_DUPLICATE);
 
-    // Raw elements, where whitespace and nesting are all the check has to go on.
     REJECTS(decode_unique("{\"mixed\":[{\"a\":[1]}, { \"a\" : [ 1.0 ] }]}"));
     CHECK(last_err == EX_ERR_DUPLICATE);
     REJECTS(decode_unique("{\"mixed\":[null,null]}"));
     CHECK(last_err == EX_ERR_DUPLICATE);
 
-    // prefixItems names the positions; it does not excuse them from the check.
+    // uniqueItems also covers prefixItems.
     REJECTS(decode_unique("{\"pair\":[1,1]}"));
     CHECK(last_err == EX_ERR_DUPLICATE);
 }
 
-// A compound const and a mixed enum have no common C type, so they compare by
-// JSON equality: spelling, key order and spacing are free. The const admits one
-// value, so it stores none, and the encoder writes the literal.
+// JSON equality ignores whitespace, number spelling and object member order.
 static void test_compound_const_and_mixed_enum(void)
 {
     {
@@ -841,12 +804,12 @@ static void test_compound_const_and_mixed_enum(void)
         out[n] = 0;
         CHECK(strcmp(out, "{\"shape\":{\"a\":1,\"b\":[2,3]},\"any\":\"a\"}") == 0);
     }
-    { // Members in another order, and 1.0 for 1.
+    {
         LOAD("{\"shape\":{\"b\":[2,3],\"a\":1.0},\"any\":1}");
         struct ExFixed v = {0};
         ex_decode_fixed(buf, len, &perm, &scratch, &v);
     }
-    { // Spacing the document chose, which the literal did not.
+    {
         LOAD("{\"shape\":{ \"a\" : 1 , \"b\" : [ 2 , 3 ] },\"any\":true}");
         struct ExFixed v = {0};
         ex_decode_fixed(buf, len, &perm, &scratch, &v);
@@ -856,7 +819,7 @@ static void test_compound_const_and_mixed_enum(void)
         struct ExFixed v = {0};
         ex_decode_fixed(buf, len, &perm, &scratch, &v);
     }
-    { // Array order is part of the value, where member order is not.
+    {
         LOAD("{\"shape\":{\"a\":1,\"b\":[3,2]},\"any\":\"a\"}");
         struct ExFixed v = {0};
         REJECTS(ex_decode_fixed(buf, len, &perm, &scratch, &v));
@@ -880,8 +843,7 @@ static void decode_negations(const char *text)
     ex_decode_negations(buf, len, &perm, &scratch, &v);
 }
 
-// `not` holds a span validator against the value before it is decoded, so it
-// sees the document's own bytes and reports a match it must not have.
+// Check not against the original bytes before decoding.
 static void test_negation(void)
 {
     {
@@ -893,29 +855,26 @@ static void test_negation(void)
         CHECK(strcmp(v.nota, "bc") == 0);
         CHECK(v.deep.n == 1);
     }
-    decode_negations("{}"); // absent members ask nothing
+    decode_negations("{}");
 
     REJECTS(decode_negations("{\"notx\":\"x\"}"));
     CHECK(last_err == EX_ERR_SCHEMA);
-    REJECTS(decode_negations("{\"notx\":\"\\u0078\"}")); // x, however spelt
+    REJECTS(decode_negations("{\"notx\":\"\\u0078\"}"));
     CHECK(last_err == EX_ERR_SCHEMA);
     REJECTS(decode_negations("{\"neither\":2}"));
     CHECK(last_err == EX_ERR_SCHEMA);
 
-    // false: no value at all, not even null.
     REJECTS(decode_negations("{\"never\":1}"));
     CHECK(last_err == EX_ERR_SCHEMA);
     REJECTS(decode_negations("{\"never\":null}"));
     CHECK(last_err == EX_ERR_SCHEMA);
 
-    // A pattern reads the unescaped text, which the validator copies to scratch.
     REJECTS(decode_negations("{\"nota\":\"abc\"}"));
     CHECK(last_err == EX_ERR_SCHEMA);
     REJECTS(decode_negations("{\"nota\":\"\\u0061bc\"}"));
     CHECK(last_err == EX_ERR_SCHEMA);
     decode_negations("{\"nota\":\"b\\u0061\"}");
 
-    // An array of strings is ruled out, the empty one included.
     REJECTS(decode_negations("{\"deep\":[\"a\"]}"));
     CHECK(last_err == EX_ERR_SCHEMA);
     REJECTS(decode_negations("{\"deep\":[]}"));
@@ -930,9 +889,7 @@ static void decode_typeless(const char *text)
     ex_decode_typeless(buf, len, &perm, &scratch, &v);
 }
 
-// A keyword with no `type` beside it holds for values of its kind and lets every
-// other kind through; the bytes are kept either way. Object rules with no
-// properties to hold them are held against the bytes the same way.
+// Without type, each keyword constrains only values of the applicable type.
 static void test_typeless(void)
 {
     {
@@ -943,7 +900,6 @@ static void test_typeless(void)
         CHECK(v.min.n == 1 && v.min.p[0] == '5');
         CHECK(v.list.n == 2 && v.list.v[1] == 2);
     }
-    // Other kinds pass a kind's keywords.
     decode_typeless("{\"min\":\"s\",\"pat\":1,\"len\":12345,\"both\":[]}");
 
     REJECTS(decode_typeless("{\"min\":1}"));
@@ -952,24 +908,21 @@ static void test_typeless(void)
     CHECK(last_err == EX_ERR_SCHEMA);
     REJECTS(decode_typeless("{\"len\":\"abc\"}"));
     CHECK(last_err == EX_ERR_SCHEMA);
-    REJECTS(decode_typeless("{\"both\":-1}")); // each kind its own keywords
+    REJECTS(decode_typeless("{\"both\":-1}"));
     CHECK(last_err == EX_ERR_SCHEMA);
     REJECTS(decode_typeless("{\"both\":\"ab\"}"));
     CHECK(last_err == EX_ERR_SCHEMA);
 
-    // `type` alone still says something.
     REJECTS(decode_typeless("{\"cfg\":1}"));
     CHECK(last_err == EX_ERR_TYPE);
     REJECTS(decode_typeless("{\"cfg\":[]}"));
     CHECK(last_err == EX_ERR_TYPE);
 
-    // Rules over bytes: the validator answers whether, not why.
     REJECTS(decode_typeless("{\"need\":{}}"));
     CHECK(last_err == EX_ERR_SCHEMA);
     REJECTS(decode_typeless("{\"count\":{\"a\":1}}"));
     CHECK(last_err == EX_ERR_SCHEMA);
 
-    // items with no type is an array, refused as a typed one is.
     REJECTS(decode_typeless("{\"list\":7}"));
     CHECK(last_err == EX_ERR_SYNTAX);
 }
@@ -981,8 +934,7 @@ static void decode_rules(const char *text)
     ex_decode_rules(buf, len, &perm, &scratch, &v);
 }
 
-// A required name no property declares is still required, seen as the keys go
-// by; and a map that asks that of its keys is decoded as a struct, which can.
+// required can name undeclared keys. A map with required keys uses a struct.
 static void test_rules_over_undeclared_names(void)
 {
     {
@@ -1005,8 +957,6 @@ static void decode_conditions(const char *text)
     ex_decode_conditions(buf, len, &perm, &scratch, &v);
 }
 
-// Whichever branch an `if` picks must hold; a present member brings its
-// dependent schema; contains counts the elements that satisfy it.
 static void test_conditions(void)
 {
     decode_conditions("{\"pet\":{\"kind\":\"dog\",\"bark\":\"woof\"},\"only\":15,"
@@ -1025,7 +975,7 @@ static void test_conditions(void)
         "{\"few\":[\"a\",1]}",
         "{\"few\":[\"a\",\"b\",\"c\",\"d\"]}",
         "{\"none\":[\"s\"]}",
-        "{\"maybe\":[\"s\"]}", // a nullable type keeps its assertion
+        "{\"maybe\":[\"s\"]}",
     };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         REJECTS(decode_conditions(bad[i]));
@@ -1040,10 +990,7 @@ static void decode_composed(const char *text)
     ex_decode_composed(buf, len, &perm, &scratch, &v);
 }
 
-// Every member of an allOf holds, and so does every declaration of a property:
-// the layout takes what merges, the rest is held against the value. A type
-// array's scalar branches keep their keywords, and its null passes members
-// that only describe an object.
+// The validator enforces allOf constraints that the C layout cannot express.
 static void test_composition(void)
 {
     static const char *const ok[] = {
@@ -1094,7 +1041,7 @@ static void test_composition(void)
         LOAD("{\"short2\":\"ab\",\"capped\":4,\"nmin\":3}");
         struct ExComposed v = {0};
         ex_decode_composed(buf, len, &perm, &scratch, &v);
-        CHECK(strcmp(v.short2, "ab") == 0); // typed as the members agree
+        CHECK(strcmp(v.short2, "ab") == 0);
         CHECK(v.capped == 4);
     }
 }

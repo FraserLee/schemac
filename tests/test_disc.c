@@ -1,4 +1,3 @@
-// Dispatch planning: how unions are told apart, and how object keys are matched.
 #include "ir.h"
 #include "refs.h"
 #include "schema.h"
@@ -37,13 +36,10 @@ static Variant *variant(Type *u, const char *cname)
     die("no variant named %s", cname);
 }
 
-// A branch selected by exactly one tag value.
 static bool disc_is(const Variant *v, Str want)
 {
     return v->n_disc == 1 && str_eq(v->disc_values[0], want);
 }
-
-// --- cases -------------------------------------------------------------------
 
 static void test_token(Arena *a)
 {
@@ -56,7 +52,6 @@ static void test_token(Arena *a)
         "}}");
     CHECK(by_name(&ir, "TU")->un.disc == DISC_TOKEN);
 
-    // A scalar union is the same question answered by the token alone.
     Ir prim = lower_text(a,
         "{\"$defs\":{\"P\":{\"type\":[\"string\",\"integer\",\"boolean\"]}}}");
     CHECK(by_name(&prim, "TP")->un.disc == DISC_TOKEN);
@@ -81,8 +76,7 @@ static void test_tag(Arena *a)
 
 static void test_tag_beside_other_tokens(Arena *a)
 {
-    // Branches the opening token already separates need no further evidence,
-    // so a tag still settles the object branches among themselves.
+    // The opening token separates scalars from objects. A tag separates the objects.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"A\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"a\",\"type\":\"string\"}},"
@@ -99,8 +93,7 @@ static void test_tag_beside_other_tokens(Arena *a)
 
 static void test_nested_keys(Arena *a)
 {
-    // Alike at the top level: both require the same two keys and the same
-    // const type. Only the shape of `items` tells them apart.
+    // Only the shape of items distinguishes these branches.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/P\"},{\"$ref\":\"#/$defs/Q\"}]},"
@@ -120,8 +113,7 @@ static void test_nested_keys(Arena *a)
 
 static void test_nesting_needs_a_required_member(Arena *a)
 {
-    // The same shapes, but `items` is optional, so its absence leaves both
-    // branches standing and nothing below it can decide.
+    // Without items, either branch matches.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/P\"},{\"$ref\":\"#/$defs/Q\"}]},"
@@ -139,8 +131,7 @@ static void test_nesting_needs_a_required_member(Arena *a)
 
 static void test_optional_tag_is_no_tag(Arena *a)
 {
-    // An absent property selects nothing, so a const that callers may omit is
-    // not a discriminator: {} satisfies both branches.
+    // An optional const cannot distinguish branches when both accept {}.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"A\":{\"type\":\"object\",\"properties\":{\"t\":{\"const\":\"a\",\"type\":\"string\"}}},"
@@ -152,7 +143,6 @@ static void test_optional_tag_is_no_tag(Arena *a)
 
 static void test_enum_tag(Arena *a)
 {
-    // A branch may answer to several constants: enum where a sibling has const.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"N\":{\"type\":\"object\",\"properties\":"
@@ -173,8 +163,7 @@ static void test_enum_tag(Arena *a)
 
 static void test_keys_with_subset_branch(Arena *a)
 {
-    // The JSON-RPC shape: a notification is a request without an id, which no
-    // single distinguishing key can express.
+    // Only requests require id. Notifications forbid it.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"Req\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},"
@@ -189,14 +178,12 @@ static void test_keys_with_subset_branch(Arena *a)
     Type *u = by_name(&ir, "TU");
     CHECK(u->un.disc == DISC_KEYS);
 
-    // Every pair must be impossible to satisfy at once.
     for (int32_t i = 0; i < u->un.n; i++)
         for (int32_t j = i + 1; j < u->un.n; j++) {
             Variant *x = &u->un.variants[i], *y = &u->un.variants[j];
             CHECK((x->need & y->deny) || (y->need & x->deny));
         }
 
-    // The notification cannot carry an id, and that is what identifies it.
     int32_t id_bit = -1;
     for (int32_t k = 0; k < u->un.n_keys; k++)
         if (str_eq(u->un.keys[k], S("id"))) id_bit = k;
@@ -207,10 +194,7 @@ static void test_keys_with_subset_branch(Arena *a)
 
 static void test_ambiguous(Arena *a)
 {
-    // Base requires nothing More does not, so a document with only `kind`
-    // satisfies both and nothing proves a branch. The keys still rank them:
-    // `extra` is evidence for More, and an object without it ties at decode
-    // time rather than making every object undecidable here.
+    // The extra key favors More. Without it the branches tie.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"Base\":{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\"}},"
@@ -221,14 +205,12 @@ static void test_ambiguous(Arena *a)
         "}}");
     Type *u = by_name(&ir, "TU");
     CHECK(u->un.disc == DISC_BEST);
-    // More declares `extra`; Base, being open, denies nothing but declares less.
     CHECK(variant(u, "Base")->deny != variant(u, "More")->deny);
 }
 
 static void test_all_alike_is_undecidable(Arena *a)
 {
-    // Identical declared keys rank identically on every input, so there is no
-    // evidence to weigh at all.
+    // Identical key sets tie on every input.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"P\":{\"type\":\"object\",\"properties\":{\"k\":{\"type\":\"string\"}},"
@@ -242,7 +224,7 @@ static void test_all_alike_is_undecidable(Arena *a)
 
 static void test_explicit_discriminator_wins(Arena *a)
 {
-    // Structurally identical branches, separable only because the author said so.
+    // Only the explicit discriminator separates these branches.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"A\":{\"type\":\"object\",\"properties\":{\"s\":{\"type\":\"string\"}}},"
@@ -269,10 +251,9 @@ static void test_key_split(void)
 {
     CHECK(split((const char *[]){"aa", "bb"}, 2) == 0);
     CHECK(split((const char *[]){"aax", "aay"}, 2) == 2);
-    // No byte settles all three: the first that splits off one, then the next.
     CHECK(split((const char *[]){"abc", "bbc", "abd"}, 3) == 0);
     CHECK(split((const char *[]){"abc", "abd"}, 2) == 2);
-    // The most groups wins, then the smallest largest group.
+    // Maximize group count, then minimize the largest group.
     CHECK(split((const char *[]){"ab", "ac", "bd"}, 3) == 1);
     CHECK(split((const char *[]){"ac1", "ac2", "ad1", "bd1"}, 4) == 1);
 }

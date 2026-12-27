@@ -1,5 +1,3 @@
-// Lower JSON Schema 2020-12 to IR: resolve references, flatten allOf, fold type arrays,
-// and select object representations.
 #ifndef SCHEMAC_SCHEMA_H
 #define SCHEMAC_SCHEMA_H
 

@@ -1,5 +1,4 @@
 // Check two generated implementations for symbol collisions.
-// The Makefile also checks exported symbols with nm.
 #define MCP_IMPLEMENTATION
 #define EX_IMPLEMENTATION
 #include "ex.h"
@@ -14,7 +13,6 @@ void schemac_ex_fail_hook(const char *at, enum ExErr err)      { (void)at; (void
 void schemac_mcp_enc_fail_hook(const char *w, enum McpErr err) { (void)w; (void)err; abort(); }
 void schemac_ex_enc_fail_hook(const char *w, enum ExErr err)   { (void)w; (void)err; abort(); }
 
-// Names a caller might plausibly have.
 static int  hex4(int x)       { return x; }
 static void scan_ws(void)     { }
 static int  skip_string(void) { return 0; }

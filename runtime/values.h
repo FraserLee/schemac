@@ -1,10 +1,8 @@
-//# Types are emitted before schema declarations when needed there.
-//# Optional blocks are keyed by type name. Every header spells these alike,
-//# so each is guarded: two headers in one unit define it once.
+//# Guard each type separately so generated headers can share it.
 //#opt Bytes
 #ifndef SCHEMAC__BYTES
 #define SCHEMAC__BYTES
-// Decoded base64 bytes; may contain NULs.
+// Decoded base64 data may contain NUL bytes.
 struct Bytes { unsigned char *p; uint32_t n; };
 #endif
 
@@ -12,7 +10,7 @@ struct Bytes { unsigned char *p; uint32_t n; };
 //#opt Raw
 #ifndef SCHEMAC__RAW
 #define SCHEMAC__RAW
-// Raw JSON span; valid while the input buffer remains valid.
+// Raw JSON borrows the input buffer.
 struct Raw { const char *p; uint32_t n; };
 #endif
 

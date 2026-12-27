@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/recursive",
-    "description": "A self reference: the type is a cycle, so the member is a pointer.",
+    "description": "The recursive field is a pointer.",
     "type": "object",
     "properties": {
         "name": {"type": "string"},

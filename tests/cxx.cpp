@@ -1,5 +1,3 @@
-// Compile the MCP implementation as C++17 and C++20. Exercise arrays, maps
-// and union tags, including the different nested-enum scoping rules.
 #define MCP_IMPLEMENTATION
 #define SCHEMAC_DEFAULTS
 #include "mcp.h"
@@ -26,21 +24,18 @@ int main()
     CHECK(strcmp(tool.name, "t") == 0);
     CHECK(strcmp(tool.title, "T") == 0);
 
-    // Compare decoded values independently of output formatting.
     size_t need = mcp_encode_tool(&tool, out, sizeof out);
     McpTool again = {};
     mcp_decode_tool(out, need, &perm, &scratch, &again);
     CHECK(strcmp(again.name, tool.name) == 0);
 
-    // Nested tag enumerators are exported with using enum in C++20
-    // and individual constants in C++17.
+    // C++20 exports tags with using enum. C++17 uses individual constants.
     char id[] = "42";
     McpRequestId rid = {};
     mcp_decode_request_id(id, sizeof id - 1, &perm, &scratch, &rid);
     CHECK(rid.integer == 42);
     CHECK(rid.kind == MCP_REQUEST_ID_INTEGER);
 
-    // The enum type alias works in both standards; C++ disallows enum before it.
     McpRequestIdKind kind = rid.kind;
     CHECK(kind == rid.kind);
 

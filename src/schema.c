@@ -24,8 +24,7 @@ typedef struct {
     // Nonzero while lowering a subschema only to check values against it.
     int32_t   checking;
 
-    // The node lower() is shaping, and whether its layout took its
-    // unevaluatedProperties or unevaluatedItems, leaving no assertion to hold.
+    // Track the current node and which constraints its layout enforces.
     const struct JsObject *node;
     bool                   took_props, took_items;
 } L;
@@ -87,8 +86,6 @@ static void named(Sb *b, Str key)
 // Translate decoder errors into keyword-specific schema constraints.
 static void explain(Sb *b, Where w, enum JsErr err)
 {
-    // Classify malformed JSON versus type mismatch from the input token, not the
-    // decoder expectation.
     if (err == JS_ERR_SYNTAX && w.value_slot && w.is_value) err = JS_ERR_TYPE;
     else if (err == JS_ERR_TYPE && !w.is_value)             err = JS_ERR_SYNTAX;
 
@@ -108,8 +105,6 @@ static void explain(Sb *b, Where w, enum JsErr err)
             return;
         }
         named(b, w.key);
-        // Quote rejected numeric spellings to distinguish integer syntax from
-        // fractional syntax.
         sb_fmt(b, "this dialect does not take %S here",
                w.found == '-' || (w.found >= '0' && w.found <= '9')
                    ? w.token : found_kind(w.found));
@@ -170,8 +165,6 @@ void schemac_js_fail_hook(const char *at, enum JsErr err)
     diag_die(w, &b, older_draft(w));
 }
 
-// Report nonfinite decoded numbers as schema errors; other re-encoding failures
-// indicate generator bugs.
 void schemac_js_enc_fail_hook(const char *what, enum JsErr err)
 {
     if (err == JS_ERR_RANGE)
@@ -179,8 +172,6 @@ void schemac_js_enc_fail_hook(const char *what, enum JsErr err)
     die("encoding %s: error %d", what, (int)err);
 }
 
-// Decode in place; text must outlive the result. Allocate zeroed structs from arenas
-// chained to a.
 static int arena_grow(struct Arena *ja, size_t need)
 {
     size_t n = need < (1 << 20) ? (1 << 20) : need;
@@ -195,8 +186,8 @@ struct JsSchema *schema_read(Arena *a, Str text, const char *path)
     struct Arena     scratch = {.grow = arena_grow, .grow_ctx = a};
     struct JsSchema *doc     = New(a, struct JsSchema, 1);
 
-    // Preserve input before in-place unescaping for diagnostics. Offsets remain aligned
-    // between buffers.
+    // Preserve original bytes for diagnostics. In-place unescaping keeps
+    // offsets stable.
     Str pristine = {New(a, char, text.n), text.n};
     memcpy(pristine.p, text.p, (size_t)text.n);
     diag_document(a, path, text, pristine);
@@ -325,8 +316,6 @@ static bool type_is(const struct JsObject *o, enum JsSimpleTypes want)
 // Map type tags to spellings used in paths and branch names.
 static Str type_name(enum JsSimpleTypes t)
 {
-    // Use designated indices because generated enum numbering reserves zero and may
-    // change.
     static const Str names[] = {
         [JS_SIMPLE_TYPES_ARRAY]   = S_INIT("array"),
         [JS_SIMPLE_TYPES_BOOLEAN] = S_INIT("boolean"),
@@ -381,8 +370,6 @@ static ptrdiff_t utf8_put(char *w, uint32_t cp)
     return 4;
 }
 
-// Unquote and unescape validated raw JSON strings; decoded text fits within the
-// original span.
 static Str unquote(Arena *a, struct Raw raw)
 {
     Str in = {(char *)raw.p + 1, (ptrdiff_t)raw.n - 2};
@@ -422,8 +409,6 @@ static Str unquote(Arena *a, struct Raw raw)
     return (Str){out, w};
 }
 
-// Parse numeric const values and retain integer-versus-fractional syntax for C type
-// selection.
 static double const_num(struct Raw raw, bool *is_int)
 {
     *is_int = true;
@@ -448,9 +433,6 @@ static NumRepr num_repr_of(const struct JsObject *o, bool is_integer)
     return is_integer ? NUM_I64 : NUM_F64;
 }
 
-// Attach keywords that constrain a scalar without changing its C representation.
-// JSON Schema permits an inclusive and an exclusive bound together; keep both and
-// let the decoder check whichever bite.
 static void lower_num_bounds(Type *t, const struct JsObject *o)
 {
     if (o->has.minimum) { t->num.has_min = true; t->num.min = o->minimum; }
@@ -478,8 +460,7 @@ static void lower_str_bounds(Type *t, const struct JsObject *o)
     t->str.pattern     = str_of(o->pattern);
 }
 
-// Hold an assertion against the whole value. Lists are short, so each grows by
-// copy. Lower its subschemas first: lowering grows the table.
+// Lower subschemas before copying assertions. Lowering can grow the type table.
 static void add_assert(L *l, TypeId id, Assert x)
 {
     Type   *t = ir_at(l->ir, id);
@@ -490,9 +471,7 @@ static void add_assert(L *l, TypeId id, Assert x)
     t->n_asserts++;
 }
 
-// A layout use of a type: it counts toward naming, and the first sets the path
-// the name is drawn from. Lowering a subschema only to check values against it
-// counts nothing, so an assertion never renames what is laid out.
+// Only stored values affect type names. The first use supplies the path.
 static TypeId used(L *l, TypeId id, Str path)
 {
     if (l->checking) return id;
@@ -510,7 +489,6 @@ static TypeId lower_checked(L *l, struct JsSchema *node, Str path, Str base)
     return id;
 }
 
-// The empty schema, which every value satisfies.
 static TypeId lower_any(L *l, Str path)
 {
     TypeId id = ir_add(l->ir, T_RAW);
@@ -531,7 +509,6 @@ static bool number_keywords(const struct JsObject *o)
            o->has.exclusiveMaximum || o->has.multipleOf;
 }
 
-// An enum of numbers keeps its numeric type and checks membership on decode.
 static bool all_numbers(const struct JsObject *o)
 {
     for (uint32_t i = 0; i < o->enum_.n; i++) {
@@ -541,9 +518,8 @@ static bool all_numbers(const struct JsObject *o)
     return o->enum_.n > 0;
 }
 
-// With no `type`, these keywords are taken to describe that kind of value, and
-// the schema to accept no other: written without a `type`, they nearly always
-// mean one. schemac.1 says so under LIMITATIONS.
+// Infer a missing type from kind-specific keywords. See LIMITATIONS in
+// schemac.1.
 static bool object_keywords(const struct JsObject *o)
 {
     return o->required.n || o->has.minProperties || o->has.maxProperties ||
@@ -557,8 +533,6 @@ static bool array_keywords(const struct JsObject *o)
            o->uniqueItems || o->unevaluatedItems;
 }
 
-// The kind a simple type admits, as a TOK_ bit.
-// Beside the TOK_ bits, the numbers `integer` leaves out.
 enum { TOK_FRAC = 1 << 16 };
 
 static unsigned simple_kinds(enum JsSimpleTypes t)
@@ -575,7 +549,6 @@ static unsigned simple_kinds(enum JsSimpleTypes t)
     return 0;
 }
 
-// The kinds a type array admits, as TOK_ bits.
 static unsigned type_kinds(const struct JsObject *o)
 {
     unsigned k = 0;
@@ -583,7 +556,6 @@ static unsigned type_kinds(const struct JsObject *o)
     return k;
 }
 
-// Whether a schema says anything of a value beyond annotations and references.
 static bool constrains(const struct JsObject *o)
 {
     return o->type.kind || o->const_.p || o->enum_.n || o->allOf || o->anyOf ||
@@ -592,7 +564,6 @@ static bool constrains(const struct JsObject *o)
            string_keywords(o) || number_keywords(o);
 }
 
-// A member of an object composition, $ref and allOf followed.
 static bool composes_object(L *l, struct JsSchema *s, Str base, int depth)
 {
     if (depth > 64) die("subschemas nested too deep");
@@ -615,11 +586,8 @@ static bool composes_object(L *l, struct JsSchema *s, Str base, int depth)
     return false;
 }
 
-// Whether merging a member into its object's layout keeps everything it says:
-// properties, each typed by every declaration of it; required names; counts;
-// dependencies; the closure, as authors mean it (lower_object warns). The node
-// admits the kinds in `admits`, which a member's own `type` must admit too; to
-// every kind but object, what such a member says is vacuous.
+// Can the merged object enforce this member without a separate validator? Its
+// type must allow every kind in admits.
 static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned admits)
 {
     if (depth > 64) die("subschemas nested too deep");
@@ -649,8 +617,8 @@ static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned ad
     return true;
 }
 
-// The one simple type a composition's members name, or 0 where none does or
-// they differ. integer and number agree on integer.
+// Find a common type, treating integer as a subset of number. Zero means no
+// common type.
 static void member_type(L *l, struct JsSchema *s, Str base, int depth,
                         enum JsSimpleTypes *t, bool *clash)
 {
@@ -678,8 +646,6 @@ static void member_type(L *l, struct JsSchema *s, Str base, int depth,
             member_type(l, o->allOf->v[i], base, depth + 1, t, clash);
 }
 
-// The schema as it applies to values of one kind: that kind's keywords, and a
-// `type` saying which.
 static TypeId lower_kind(L *l, const struct JsObject *o, enum JsSimpleTypes k,
                          Str path, Str base)
 {
@@ -712,7 +678,6 @@ static TypeId lower_kind(L *l, const struct JsObject *o, enum JsSimpleTypes k,
     return lower_checked(l, n, path, base);
 }
 
-// The schema an object satisfies when it has the member `name`.
 static TypeId lower_present(L *l, const char *name, Str path, Str base)
 {
     struct JsObject *v = New(l->a, struct JsObject, 1);
@@ -727,11 +692,8 @@ static TypeId lower_present(L *l, const char *name, Str path, Str base)
 
 // --- unevaluatedProperties, unevaluatedItems ----------------------------------
 
-// Every keyword that evaluates a member or an element, through the subschemas
-// that apply in place, with the conditions under which it does: a branch of
-// anyOf or oneOf the value satisfies, an `if` and the branch it picks, a
-// member present for dependentSchemas. A false schema evaluates nothing, and
-// true no member, so neither adds one.
+// Record which keywords evaluate each member or element and the conditions that
+// activate them.
 typedef struct {
     Eval             *ev;
     int32_t           n;
@@ -855,9 +817,8 @@ static Walk walk_node(L *l, const struct JsObject *o, Str base, bool items)
     return w;
 }
 
-// Whether something evaluates every member or element whatever the value, so
-// the keyword asks nothing; and whether every evaluator holds unconditionally,
-// so a layout can say it all.
+// Unconditional coverage makes the unevaluated constraint redundant.
+// Conditional coverage needs a validator.
 static bool walk_all(const Walk *w)
 {
     for (int32_t i = 0; i < w->n; i++)
@@ -872,8 +833,6 @@ static bool walk_fixed(const Walk *w)
     return true;
 }
 
-// The schema an unevaluated member or element must satisfy, for a layout:
-// false closes it, true or a schema with no keywords leaves it open.
 typedef enum { U_OPEN, U_CLOSED, U_TYPED } Unevaluated;
 
 static Unevaluated unevaluated(const struct JsSchema *u)
@@ -898,7 +857,6 @@ static unsigned shape_kinds(L *l, TypeId id)
     case T_RAW:                               return 0;
     case T_UNION:
         for (int32_t i = 0; i < t->un.n; i++) {
-            // A branch that is a union may be this one.
             TypeId v = t->un.variants[i].type;
             unsigned b = ir_at(l->ir, v)->kind == T_UNION ? 0 : shape_kinds(l, v);
             if (!b) return 0;
@@ -909,7 +867,6 @@ static unsigned shape_kinds(L *l, TypeId id)
     return 0;
 }
 
-// Whether a member says nothing but a type the shape already takes, $ref followed.
 static bool only_type(L *l, struct JsSchema *s, Str base, unsigned shape, int depth)
 {
     if (depth > 64) die("subschemas nested too deep");
@@ -931,9 +888,7 @@ static bool only_type(L *l, struct JsSchema *s, Str base, unsigned shape, int de
     return only_type(l, t, inner.n ? inner : base, shape, depth + 1);
 }
 
-// A const, an enum or a union takes the layout alone, so what else the node
-// says of the value is held against it. lower_members and lower_asserts hold
-// the keywords cleared here.
+// Validate constraints outside the const, enum or union layout separately.
 static void lower_beside(L *l, TypeId id, const struct JsObject *o, Str path, Str base)
 {
     struct JsObject *rest = New(l->a, struct JsObject, 1);
@@ -971,9 +926,8 @@ static void lower_beside(L *l, TypeId id, const struct JsObject *o, Str path, St
     add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
 }
 
-// allOf, and a $ref beside other keywords, hold every member. An object merge
-// keeps all that a mergeable member says; every other member is held against
-// the value.
+// Check each allOf member and adjacent $ref unless the merged layout already
+// enforces it.
 static void lower_members(L *l, TypeId id, struct JsSchema *node, Str path,
                           Str base, bool merged)
 {
@@ -1003,7 +957,6 @@ static void lower_members(L *l, TypeId id, struct JsSchema *node, Str path,
         }
 }
 
-// What the value must satisfy beyond its shape, held against it whole.
 static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
                           Str base)
 {
@@ -1021,8 +974,6 @@ static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
         add_assert(l, id, a);
     }
 
-    // Where the member is present, the object satisfies its schema: `if` the
-    // name is required, `then` that.
     if (o->dependentSchemas) {
         Str dpath = path_child(l, path, S("dependentSchemas"));
         for (uint32_t i = 0; i < o->dependentSchemas->n; i++) {
@@ -1052,10 +1003,6 @@ static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
             add_assert(l, id, (Assert){.kind = A_NAMES, .on = on});
     }
 
-    // What the layout did not take of unevaluatedProperties and unevaluatedItems
-    // is held against the value by a type of its own, whose validator walks
-    // the members or elements and decides, after the conditions, which are
-    // evaluated: the decoder holds it like any allOf member.
     for (int items = 0; items < 2; items++) {
         struct JsSchema *u    = items ? o->unevaluatedItems : o->unevaluatedProperties;
         bool             took = items ? l->took_items : l->took_props;
@@ -1084,8 +1031,7 @@ static Str doc_of(const struct JsSchema *schema)
 
 // --- object accumulation -----------------------------------------------------
 
-// One schema a property is declared with, and the base URI its references
-// resolve against: two declarations may come from different documents.
+// Keep each declaration's base URI. Duplicate properties can span documents.
 typedef struct {
     struct JsSchema *schema;
     Str              base;
@@ -1095,8 +1041,7 @@ typedef struct {
 enum { MAX_DECL = 16 };
 typedef Decl Decls[MAX_DECL]; // a property's
 
-// Flatten allOf branches in order. A property declared more than once keeps
-// every declaration, all of which hold.
+// Preserve all declarations in allOf order.
 typedef struct {
     Decls     *decl;
     int32_t   *ndecl;
@@ -1192,8 +1137,6 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
         for (uint32_t i = 0; i < o->allOf->n; i++)
             collect(l, o->allOf->v[i], acc, depth + 1, base, conditional);
 
-    // Merge then/else and dependentSchemas members as optional; leave conditions to
-    // validation.
     if (o->then)  collect(l, o->then,  acc, depth + 1, base, true);
     if (o->else_) collect(l, o->else_, acc, depth + 1, base, true);
     if (o->dependentSchemas)
@@ -1205,9 +1148,6 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
             acc_put(acc, str_of(o->properties->v[i].k),
                     o->properties->v[i].v, base, conditional);
 
-    // A branch's members join the layout as optional, and the rest of what it
-    // says waits for its assertion: a closure, a pattern's type, a count or a
-    // dependency held whatever the condition would reject what it admits.
     if (conditional) return;
 
     for (uint32_t i = 0; i < o->required.n; i++) acc_require(acc, str_of(o->required.v[i]));
@@ -1260,14 +1200,11 @@ static bool declares(const Acc *acc, Str name)
     return false;
 }
 
-// Whether the object asks anything of its members beyond their types.
 static bool constrained(const Acc *acc)
 {
     return acc->nreq || acc->has_min_props || acc->has_max_props || acc->ndeps;
 }
 
-// What a struct asks of its members as a whole: how many, which depend on which,
-// and which must be present though no property declares them.
 static void set_rules(L *l, Type *t, const Acc *acc)
 {
     t->st.min_props     = acc->min_props;
@@ -1305,7 +1242,6 @@ static bool all_strings(const struct JsObject *o)
     return true;
 }
 
-// Whether names[i] collides with an earlier one.
 static bool enum_name_taken(const Type *t, int32_t i)
 {
     for (int32_t j = 0; j < i; j++)
@@ -1335,9 +1271,8 @@ static void lower_enum(L *l, Type *t, const struct JsObject *o)
     }
 }
 
-// Whether the node's own prefixItems is all that evaluates its elements, so
-// that its layout takes unevaluatedItems as the elements that follow; noted,
-// so that no assertion says it again.
+// Fold unevaluatedItems into the tuple tail only if prefixItems is the sole
+// evaluator.
 static bool takes_items(L *l, const struct JsObject *o, Str base)
 {
     if (o != l->node) return false;
@@ -1367,8 +1302,6 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
         };
     }
 
-    // Use items for the tuple tail; false forbids additional positions.
-    // unevaluatedItems, when the prefix alone evaluates elements, is the same.
     struct JsSchema *items = o->items;
     Str              tail  = S("items");
     if (!items && o->unevaluatedItems && takes_items(l, o, base)) {
@@ -1434,8 +1367,8 @@ static TypeId without_null(L *l, TypeId id)
     return saw_null ? other : NO_TYPE;
 }
 
-// A type of its own with the shape of `src`, to carry assertions `src` must not:
-// it may be shared. Nothing is copied deeply, since a lowered type is fixed.
+// Copy before adding assertions to a shared type. Lowered children are
+// immutable.
 static TypeId copy_type(L *l, TypeId src, Str path)
 {
     TypeId id = ir_add(l->ir, T_RAW);
@@ -1450,7 +1383,6 @@ static TypeId copy_type(L *l, TypeId src, Str path)
     return id;
 }
 
-// Whether a declaration says nothing of the value: true, or annotations alone.
 static bool vacuous(const struct JsSchema *s)
 {
     if (s->kind == JS_SCHEMA_BOOLEAN) return s->boolean;
@@ -1458,13 +1390,9 @@ static bool vacuous(const struct JsSchema *s)
     return !constrains(o) && !o->_ref && !o->_dynamicRef && !o->x_kubernetes_int_or_string;
 }
 
-// What a property's member holds when several schemas declare it. Those that
-// hold unconditionally hold together: one that says nothing is dropped, the
-// last of the rest with a layout of its own sets the layout, as a later
-// refinement does, and each other is held against the value unless it says no
-// more than a type that layout takes. Declarations from branches alone type the member if they agree, and
-// otherwise leave its bytes for the branch that applies to check. *primary is
-// the declaration that sets the layout.
+// The last unconditional declaration with a layout sets *primary. Validate the
+// others separately. If only conditional declarations exist and their layouts
+// disagree, keep raw bytes.
 static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
                            const Decl **primary)
 {
@@ -1492,8 +1420,6 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
     for (int32_t i = 0; i < k; i++)
         if (!vacuous(use[i]->schema)) use[m++] = use[i];
     if (!m) use[m++] = use[k - 1];
-    // The last with a layout of its own, if any has one. A raw type passed
-    // over on the way holds nothing, so laying it out names nothing.
     int32_t top = m - 1;
     TypeId  lay = lower(l, use[top]->schema, path, use[top]->base);
     while (top && ir_at(l->ir, lay)->kind == T_RAW) {
@@ -1515,8 +1441,6 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
 
 static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str base)
 {
-    // Use a separate scratch arena so persistent allocations cannot overwrite
-    // accumulators. Save and restore it across recursion.
     Arena saved = l->scratch;
     Acc   acc = {
         .cap          = 256,
@@ -1560,9 +1484,6 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
                           base);
         }
     }
-    // unevaluatedProperties, where every evaluator holds unconditionally, is
-    // additionalProperties over the merged closure: those evaluators are its
-    // members' properties and patterns, and none of them is additional.
     struct JsSchema *up = keywords(schema)->unevaluatedProperties;
     if (up && !acc.additional && keywords(schema) == l->node) {
         Walk w = walk_node(l, l->node, base, false);
@@ -1579,10 +1500,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     }
     bool keep_raw = open_bag || keywords(schema)->x_kubernetes_preserve_unknown_fields;
 
-    // additionalProperties sees only the properties and patterns beside it, so
-    // the spec says a member's property is additional to it. Authors mean the
-    // merged closure, and keep it; say where the readings part, once. A pattern
-    // src/rx.c refuses matches nothing here: emitting it stops the build.
+    // additionalProperties only sees adjacent properties and patterns.
     struct JsSchema *ap = acc.additional;
     if (ap && (ap->kind == JS_SCHEMA_BOOLEAN ? !ap->boolean : !no_keywords(ap->object)))
         for (int32_t i = 0; i < acc.nprops; i++) {
@@ -1606,9 +1524,6 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             break;
         }
 
-    // Retain objects without declared properties, patterns or value types as
-    // raw bytes: a struct would have no members. Whatever the object still asks
-    // of them is held against those bytes by a struct no decoder ever fills.
     if (acc.nprops == 0 && acc.npats == 0 && extra == NO_TYPE) {
         if (closed) {
             Type *t      = ir_at(l->ir, id);
@@ -1632,9 +1547,6 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         return;
     }
 
-    // Values typed but no declared properties: a real dictionary, unless it
-    // asks more of its members than a map can say. So is a lone pattern whose
-    // keys are all the object keeps.
     if (acc.nprops == 0 && acc.npats == 0 && extra != NO_TYPE && !constrained(&acc)) {
         Type *t    = ir_at(l->ir, id);
         t->kind    = T_MAP;
@@ -1704,8 +1616,6 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         }
     }
 
-    // Bags take pattern, pattern_2, ... in schema order, passing over any
-    // number a declared member's name already holds.
     for (int32_t i = 0, number = 1; i < acc.npats; i++, number++) {
         for (;; number++) {
             Sb b = sb_new(l->a);
@@ -1733,8 +1643,6 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     l->scratch     = saved;
 }
 
-// Read Swagger 2 string discriminators and OpenAPI 3 discriminator objects with
-// optional mappings.
 static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, Str base)
 {
     const struct JsObject_Discriminator *d = &parent->discriminator;
@@ -1784,7 +1692,6 @@ static void lower_union(L *l, TypeId id, const struct JsSchemaArray *alts, Str p
 
 // Lower type arrays to token-discriminated unions.
 
-// Whether the object branch merged a composition's members, as lower_shape.
 static bool lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, Str base)
 {
     const struct JsObject *o = node->object;
@@ -1843,8 +1750,6 @@ static bool lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, S
 static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
 {
     if (node->kind == JS_SCHEMA_BOOLEAN) {
-        // `true` accepts anything. `false` accepts nothing, which is `not` of
-        // anything: the span is kept, and no value survives its check.
         TypeId id = lower_any(l, path);
         if (!node->boolean)
             add_assert(l, id, (Assert){.kind = A_NOT, .on = lower_any(l, path)});
@@ -1906,8 +1811,6 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     return id;
 }
 
-// What layout a schema takes, and whether that merged a composition's members
-// into an object's. Every return leaves the type complete.
 static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str base)
 {
     const struct JsObject *o = node->object;
@@ -1950,8 +1853,6 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         case 'n':
         case '{':
         case '[':
-            // Retain composite and null constants as raw bytes, and compare the
-            // document against the literal by JSON equality.
             t->kind          = T_RAW;
             t->raw.n_allowed = 1;
             t->raw.allowed   = New(l->a, Str, 1);
@@ -1990,7 +1891,6 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         return false;
     }
     if (all_bools(o)) {
-        // One value listed pins it; both constrain nothing.
         bool saw[2] = {false, false};
         for (uint32_t i = 0; i < o->enum_.n; i++) saw[o->enum_.v[i].p[0] == 't'] = true;
         Type *t         = ir_at(l->ir, id);
@@ -1999,8 +1899,6 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         t->boo.only     = saw[1];
         return false;
     }
-    // Strings and null: an enum that may be null, as a type array of string and
-    // null is a string that may be.
     uint32_t nulls = 0;
     for (uint32_t i = 0; i < o->enum_.n; i++) nulls += o->enum_.v[i].p[0] == 'n';
     if (nulls && nulls < o->enum_.n) {
@@ -2050,9 +1948,6 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         return lower_type_array(l, id, node, path, base);
     }
 
-    // allOf, and a $ref beside other keywords, compose. Members describing an
-    // object merge into one layout; any other composition takes its layout
-    // from the node's own keywords, typed as the members agree.
     bool composed = o->allOf || o->_ref || o->_dynamicRef;
     if (o->properties || type_is(o, JS_SIMPLE_TYPES_OBJECT) || o->additionalProperties ||
         (!o->type.kind && object_keywords(o)) ||
@@ -2103,8 +1998,7 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         return false;
     }
 
-    // No `type`, so no layout: the bytes are kept. A keyword for one kind still
-    // holds for values of that kind, and every other kind passes it.
+    // Without a layout, keep raw bytes and dispatch constraints by JSON kind.
     t->kind = T_RAW;
     if (string_keywords(o)) {
         TypeId k = lower_kind(l, o, JS_SIMPLE_TYPES_STRING, path, base);
@@ -2151,7 +2045,6 @@ static Str def_cname(Arena *a, Str prefix, Str name)
     return str_cat(a, prefix, bare);
 }
 
-
 void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
 {
     Arena *a = ir->a;
@@ -2164,8 +2057,6 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
     };
     const struct JsObject *o = keywords(root);
 
-    // Lower named definitions first to reserve names and populate the reference cache.
-    // Include $defs and definitions.
     for (int pass = 0; pass < 2; pass++) {
         const struct JsProperties *defs = pass ? (const struct JsProperties *)o->definitions
                                         : (const struct JsProperties *)o->_defs;
@@ -2178,8 +2069,6 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
             t->is_def  = true;
 
             Str cname = def_cname(a, ir->prefix, name);
-            // Deduplicate definitions and emit aliases as typedefs. Use the type path
-            // to choose its primary name.
             if (t->name.n == 0) {
                 t->name = cname;
                 t->at   = name.p;
@@ -2195,8 +2084,6 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         }
     }
 
-    // Name root types from the stem of the final $id segment. A root that holds
-    // only definitions accepts any value and is left unnamed.
     TypeId id = lower(&l, root, S("#"), base);
     Type  *t  = ir_at(ir, id);
     if (t->kind != T_RAW || o->type.kind) {

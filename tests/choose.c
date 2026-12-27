@@ -1,7 +1,5 @@
-// Overrule the ranking of a response's branches using the pending request.
-// Declare the callback before the header; define it after the branch constants.
-// This union is decoded on its own, with no object around it, so there is no
-// sibling to read and the decision comes from the caller's own state.
+// Use the pending request to select a response branch.
+// Declare the callback before the header and define it after the branch constants.
 int choose_server_result(const char *span, unsigned n);
 #define MCP_CHOOSE_SERVER_RESULT(span, d) choose_server_result((span).p, (span).n)
 
@@ -43,7 +41,7 @@ static struct McpServerResult decode(const char *msg)
 
 int main(void)
 {
-    // ServerResult is ambiguous: its base branch accepts all sibling values.
+    // The base branch accepts every ServerResult.
     {
         pending_was_call_tool = 1;
         struct McpServerResult r =
@@ -55,7 +53,6 @@ int main(void)
                      "hi") == 0);
     }
 
-    // The same bytes, a different pending request, a different branch.
     {
         pending_was_call_tool = 0;
         struct McpServerResult r =

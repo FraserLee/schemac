@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/override",
-    "description": "Branches the document cannot tell apart, so the generator asks the caller to choose.",
+    "description": "A result without note matches both branches.",
     "type": "object",
     "properties": {
         "result": {
@@ -20,7 +20,6 @@
             "additionalProperties": false
         },
         "Detailed": {
-            "description": "Every member optional and shared with Plain, so {\"text\":\"ok\"} is both.",
             "type": "object",
             "properties": {
                 "text": {"type": "string"},

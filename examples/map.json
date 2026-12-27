@@ -1,6 +1,6 @@
 {
     "$id": "https://example.com/map",
-    "description": "Typed additionalProperties becomes a key/value map.",
+    "description": "Each extra property becomes a key/value pair.",
     "type": "object",
     "properties": {
         "versions": {"type": "object", "additionalProperties": {"type": "string"}},

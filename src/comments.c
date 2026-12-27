@@ -1,8 +1,6 @@
-// Align trailing // comments that sit on nearby lines of the same indentation.
 #include "emit.h"
 
-// Group members may be one uncommented line apart. Alignment may add at most SPREAD
-// spaces to any line, and must keep every aligned line within WIDTH columns.
+// Allow one uncommented line between aligned comments.
 enum { SPREAD = 24, WIDTH = 80 };
 
 typedef struct {
@@ -13,7 +11,6 @@ typedef struct {
     ptrdiff_t col;    // column to move it to, or -1 to leave the line alone
 } Line;
 
-// Where a // comment starts, skipping literals and /* */ blocks, which may span lines.
 static ptrdiff_t comment_at(Str s, bool *block)
 {
     char q = 0;
@@ -64,7 +61,6 @@ Str align_comments(Arena *a, Str text)
         p = e + 1;
     }
 
-    // Grow each group greedily; a line that would break the limits starts the next.
     ptrdiff_t first = -1, last = -1, lo = 0, hi = 0, tail = 0;
     for (ptrdiff_t i = 0; i <= n; i++) {
         Line *x = &l[i];

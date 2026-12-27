@@ -1,4 +1,3 @@
-// Test meta-schema decoding: cross-document refs, dynamic refs and recursion.
 #define JS_IMPLEMENTATION
 #include "js.h"
 
@@ -44,7 +43,6 @@ static struct JsSchema decode(const char *text)
 
 int main(void)
 {
-    // A schema is an object or a bare boolean: `type: ["object","boolean"]`.
     {
         struct JsSchema s = decode("true");
         CHECK(s.kind == JS_SCHEMA_BOOLEAN);
@@ -58,8 +56,7 @@ int main(void)
         CHECK(s.kind == JS_SCHEMA_OBJECT);
     }
 
-    // Recursion through $dynamicRef: a schema whose members are schemas,
-    // several levels down.
+    // Nested schemas exercise $dynamicRef.
     {
         struct JsSchema s = decode(
             "{\"$id\":\"https://example.com/x\",\"type\":\"object\","
@@ -69,7 +66,6 @@ int main(void)
         CHECK(s.kind == JS_SCHEMA_OBJECT);
     }
 
-    // Decode the meta-schema itself to exercise references, anchors and recursion.
     {
         FILE *f = fopen("src/dialect/json-schema-2020-12/schema.json", "rb");
         if (!f) {
@@ -88,7 +84,6 @@ int main(void)
         checks++;
     }
 
-    // Malformed input is still refused.
     {
         checks++;
         trapped = 1;
