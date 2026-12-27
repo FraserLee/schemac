@@ -1,0 +1,2 @@
+{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},
+ "allOf":[{"anyOf":[{"required":["a"]},{"required":["b"]}]}]}

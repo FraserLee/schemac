@@ -268,6 +268,7 @@ static void plan_union(Ir *ir, Type *u)
         u->un.variants[i].tokens = tokens_of(ir, u->un.variants[i].type, 0);
 
     if (u->un.disc_prop.n) {
+        u->un.mapped = true;
         for (int32_t i = 0; i < u->un.n; i++) {
             Variant *v = &u->un.variants[i];
             if (v->n_disc == 0)

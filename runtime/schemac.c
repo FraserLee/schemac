@@ -1620,24 +1620,6 @@ static const char *schemac__val_walk(const char **at, const char *end,
 }
 //#end
 
-//#opt schemac__val_keys
-SCHEMAC__API uint64_t schemac__val_keys(const char *p, const char *end,
-                                        const char *const *keys,
-                                        const uint32_t *lens,
-                                        uint32_t n_keys) {
-    p = schemac__val_ws(p, end);
-    if (p == end || *p != '{') return 0;
-    p++;
-
-    uint64_t seen = 0;
-    for (const char *k, *ke; schemac__val_walk(&p, end, &k, &ke); )
-        for (uint32_t j = 0; j < n_keys; j++)
-            if (schemac__val_is(k, ke, keys[j], lens[j]))
-                seen |= UINT64_C(1) << j;
-    return seen;
-}
-//#end
-
 //#opt schemac__val_names
 SCHEMAC__API bool schemac__val_names(
     const char *p, const char *end, int depth,
@@ -1656,15 +1638,15 @@ SCHEMAC__API bool schemac__val_names(
 //#opt schemac__val_tag
 SCHEMAC__API const char *schemac__val_tag(const char *p, const char *end,
                                           const char *key, uint32_t key_n,
-                                          uint32_t *n) {
+                                          const char **te) {
     p = schemac__val_ws(p, end);
     if (p == end || *p != '{') return NULL;
     p++;
 
     for (const char *k, *ke, *v; (v = schemac__val_walk(&p, end, &k, &ke)); ) {
         if (*v != '"' || !schemac__val_is(k, ke, key, key_n)) continue;
-        *n = (uint32_t)(schemac__val_str_end(v, end) - v - 2);
-        return v + 1;
+        *te = schemac__val_str_end(v, end);
+        return v;
     }
     return NULL;
 }
@@ -1674,12 +1656,12 @@ SCHEMAC__API const char *schemac__val_tag(const char *p, const char *end,
 SCHEMAC__API const char *schemac__val_enter(const char *p, const char *end,
                                             const char *key, uint32_t key_n) {
     p = schemac__val_ws(p, end);
-    if (p == end || *p != '{') return NULL;
+    if (p == end || *p != '{') return end;
     p++;
 
     for (const char *k, *ke, *v; (v = schemac__val_walk(&p, end, &k, &ke)); )
         if (schemac__val_is(k, ke, key, key_n)) return v;
-    return NULL;
+    return end;
 }
 //#end
 

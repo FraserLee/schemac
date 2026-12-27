@@ -189,6 +189,7 @@ typedef struct {
             int32_t  n;
             // OpenAPI discriminator property for selecting union branches.
             Str      disc_prop;
+            bool     mapped; // the schema's discriminator, which asserts nothing
             DiscKind disc;
             Str     *keys; // the branches' combined key universe
             int32_t  n_keys;

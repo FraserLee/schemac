@@ -156,6 +156,10 @@ rt          keywords-beside-union             {"o":{"id":"s","x":"q"}} -> !SCHEM
 # A validator took 2 for the whole of 2.5 and never tried the second branch.
 rt          integer-or-more                   {"n":2.5} -> {"n":2.5}
 rt          integer-or-more                   {"n":1.5} -> !SCHEMA
+# A union's validator picked a branch by the keys present, as a decoder must,
+# and refused a value that satisfied two.
+rt          union-held-whole                  {"a":1,"b":2} -> {"a":1,"b":2}
+rt          union-held-whole                  {} -> !SCHEMA
 # unevaluatedProperties and unevaluatedItems follow what the value evaluates:
 # the branch `if` picks, a dependency present, the oneOf branch that holds, a
 # prefix a branch lengthens.

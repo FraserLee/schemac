@@ -351,13 +351,6 @@ SCHEMAC__API bool schemac__val_is(const char *p, const char *end,
 SCHEMAC__API bool schemac__val_b64(const char *p, const char *end);
 //#end
 
-//#opt schemac__val_keys
-// A bit per key present in the object at p, for dispatch by key set.
-SCHEMAC__API uint64_t schemac__val_keys(const char *p, const char *end,
-                                        const char *const *keys,
-                                        const uint32_t *lens, uint32_t n_keys);
-//#end
-
 //#opt schemac__val_names
 // Whether each key of the object at p, a JSON string as the document wrote
 // it, satisfies `name`, a span validator. A value that is no object has none.
@@ -368,16 +361,15 @@ SCHEMAC__API bool schemac__val_names(
 //#end
 
 //#opt schemac__val_tag
-// The bytes of a string member, quotes excluded, or null; *n takes its length.
-// The decoder's peek compares a tag as written, so this does not decode it.
+// A string member as the document wrote it, or null; *te takes its end.
 SCHEMAC__API const char *schemac__val_tag(const char *p, const char *end,
                                           const char *key, uint32_t key_n,
-                                          uint32_t *n);
+                                          const char **te);
 //#end
 
 //#opt schemac__val_enter
-// The value of a member, or null: where branches are alike at this level,
-// dispatch reads the member they share instead.
+// Where the value of a member starts, or `end`: where a union's branches are
+// alike at this level, the member they share holds the tag.
 SCHEMAC__API const char *schemac__val_enter(const char *p, const char *end,
                                             const char *key, uint32_t key_n);
 //#end

@@ -653,189 +653,42 @@ static void emit_struct(V *v, TypeId id)
 
 // --- unions ------------------------------------------------------------------
 
-// The case labels for the tokens a branch can open with.
-static void token_cases(V *v, unsigned tk, const char *ind)
-{
-    if (tk & (1u << 0)) sb_fmt(v->b, "%scase '{':\n", ind);
-    if (tk & (1u << 1)) sb_fmt(v->b, "%scase '[':\n", ind);
-    if (tk & (1u << 2)) sb_fmt(v->b, "%scase '\"':\n", ind);
-    if (tk & (1u << 3)) {
-        sb_fmt(v->b, "%scase '-':\n", ind);
-        for (char c = '0'; c <= '9'; c++) sb_fmt(v->b, "%scase '%c':\n", ind, c);
-    }
-    if (tk & (1u << 4)) {
-        sb_fmt(v->b, "%scase 't':\n", ind);
-        sb_fmt(v->b, "%scase 'f':\n", ind);
-    }
-    if (tk & (1u << 5)) sb_fmt(v->b, "%scase 'n':\n", ind);
-}
-
-// Rank the branches by how much of the object each accounts for, the way the
-// decoder does: those whose required keys are present, scored by the keys they
-// declare, and the winner must be alone.
-static void emit_best(V *v, TypeId id, const char *ind)
-{
-    Type   *t      = ir_at(v->ir, id);
-    int32_t n_objs = 0;
-    for (int32_t i = 0; i < t->un.n; i++)
-        if (t->un.variants[i].tokens == (1u << 0)) n_objs++;
-
-    for (int32_t pass = 0; pass < 2; pass++) {
-        sb_fmt(v->b, "%sstatic const uint64_t %s[] = {", ind,
-               pass ? "decl" : "need");
-        int32_t at = 0;
-        for (int32_t i = 0; i < t->un.n; i++) {
-            Variant *b = &t->un.variants[i];
-            if (b->tokens != (1u << 0)) continue;
-            uint64_t all  = t->un.n_keys == 64 ? ~UINT64_C(0)
-                                               : (UINT64_C(1) << t->un.n_keys) - 1;
-            uint64_t mask = pass ? ~b->deny & all : b->need;
-            sb_fmt(v->b, "%sUINT64_C(%S)", at++ ? ", " : "", hex64(v, mask));
-        }
-        sb_cstr(v->b, "};\n");
-    }
-
-    sb_fmt(v->b, "%suint32_t best = %d, score = 0, ties = 0;\n", ind, n_objs);
-    sb_fmt(v->b, "%sfor (uint32_t i = 0; i < %d; i++) {\n", ind, n_objs);
-    sb_fmt(v->b, "%s    if ((need[i] & ~have) != 0) continue;\n", ind);
-    sb_fmt(v->b, "%s    uint32_t s = %S_bits(have & decl[i]);\n", ind, v->fn);
-    sb_fmt(v->b, "%s    if (best == %d || s > score) {\n"
-                 "%s        best = i, score = s, ties = 0;\n"
-                 "%s    } else if (s == score) ties++;\n%s}\n",
-           ind, n_objs, ind, ind, ind);
-    sb_fmt(v->b, "%sif (ties) return NULL;\n", ind);
-    sb_fmt(v->b, "%sswitch (best) {\n", ind);
-    int32_t at = 0;
-    for (int32_t i = 0; i < t->un.n; i++) {
-        if (t->un.variants[i].tokens != (1u << 0)) continue;
-        sb_fmt(v->b, "%scase %d: return %S(p, end, depth, s);\n", ind, at++,
-               fn_of(v, t->un.variants[i].type));
-    }
-    sb_fmt(v->b, "%sdefault: return NULL;\n%s}\n", ind, ind);
-}
-
-// The object branches, once the opening token has ruled out the others.
-static void emit_object_branches(V *v, TypeId id, const char *ind)
-{
-    Type   *t    = ir_at(v->ir, id);
-    int32_t only = -1, n_objs = 0;
-    for (int32_t i = 0; i < t->un.n; i++)
-        if (t->un.variants[i].tokens == (1u << 0)) {
-            only = i;
-            n_objs++;
-        }
-    if (n_objs == 1) {
-        sb_fmt(v->b, "%sreturn %S(p, end, depth, s);\n", ind,
-               fn_of(v, t->un.variants[only].type));
-        return;
-    }
-
-    if (t->un.disc == DISC_TAG) {
-        // Branches alike at this level carry the tag inside a member they
-        // share, so the dispatch reads it there.
-        sb_fmt(v->b, "%suint32_t tag_n = 0;\n", ind);
-        if (t->un.nest_key.n) {
-            sb_fmt(v->b, "%sconst char *in = %S_val_enter(p, end, \"%Q\", %d);\n",
-                   ind, v->fn, t->un.nest_key, (int)t->un.nest_key.n);
-            sb_fmt(v->b, "%sconst char *tag = in ? %S_val_tag(in, end, \"%Q\","
-                         " %d, &tag_n) : NULL;\n",
-                   ind, v->fn, t->un.disc_prop, (int)t->un.disc_prop.n);
-        } else {
-            sb_fmt(v->b, "%sconst char *tag = %S_val_tag(p, end, \"%Q\", %d,"
-                         " &tag_n);\n",
-                   ind, v->fn, t->un.disc_prop, (int)t->un.disc_prop.n);
-        }
-        // A tag is compared as written: the decoder's peek does not decode it.
-        for (int32_t i = 0; i < t->un.n; i++) {
-            Variant *b = &t->un.variants[i];
-            if (b->tokens != (1u << 0) || b->n_disc == 0) continue;
-            for (int32_t k = 0; k < b->n_disc; k++)
-                sb_fmt(v->b, "%sif (tag && tag_n == %d && memcmp(tag, \"%Q\","
-                             " %d) == 0) return %S(p, end, depth, s);\n",
-                       ind, (int)b->disc_values[k].n, b->disc_values[k],
-                       (int)b->disc_values[k].n, fn_of(v, b->type));
-        }
-        sb_fmt(v->b, "%sreturn NULL;\n", ind);
-        return;
-    }
-
-    // DISC_KEYS and DISC_BEST: which keys are present decides the branch,
-    // either outright or on the balance of evidence.
-    sb_fmt(v->b, "%sstatic const char *const keys[] = {", ind);
-    for (int32_t k = 0; k < t->un.n_keys; k++)
-        sb_fmt(v->b, "%s\"%Q\"", k ? ", " : "", t->un.keys[k]);
-    sb_cstr(v->b, "};\n");
-    sb_fmt(v->b, "%sstatic const uint32_t lens[] = {", ind);
-    for (int32_t k = 0; k < t->un.n_keys; k++)
-        sb_fmt(v->b, "%s%d", k ? ", " : "", (int)t->un.keys[k].n);
-    sb_cstr(v->b, "};\n");
-    if (t->un.nest_key.n) {
-        sb_fmt(v->b, "%sconst char *in = %S_val_enter(p, end, \"%Q\", %d);\n",
-               ind, v->fn, t->un.nest_key, (int)t->un.nest_key.n);
-        sb_fmt(v->b, "%suint64_t have = in ? %S_val_keys(in, end, keys, lens,"
-                     " %d) : 0;\n",
-               ind, v->fn, (int)t->un.n_keys);
-    } else {
-        sb_fmt(v->b, "%suint64_t have = %S_val_keys(p, end, keys, lens, %d);\n",
-               ind, v->fn, (int)t->un.n_keys);
-    }
-
-    if (t->un.disc == DISC_BEST) {
-        emit_best(v, id, ind);
-        return;
-    }
-    for (int32_t i = 0; i < t->un.n; i++) {
-        Variant *b = &t->un.variants[i];
-        if (b->tokens != (1u << 0)) continue;
-        sb_fmt(v->b, "%sif ((have & UINT64_C(%S)) == UINT64_C(%S) &&"
-                     " (have & UINT64_C(%S)) == 0)\n"
-                     "%s    return %S(p, end, depth, s);\n",
-               ind, hex64(v, b->need), hex64(v, b->need), hex64(v, b->deny),
-               ind, fn_of(v, b->type));
-    }
-    sb_fmt(v->b, "%sreturn NULL;\n", ind);
-}
-
+// A value satisfies the union if it satisfies a branch. The decoder must commit
+// to one on the evidence of tokens, tags and keys; a validator tries them. Where
+// every object branch requires a constant no other shares, the one a value
+// carries rules out the rest, which keeps a union that recurses linear.
 static void emit_union(V *v, TypeId id)
 {
-    Type *t = ir_at(v->ir, id);
-
-    if (t->un.disc == DISC_NONE) {
-        // The decoder keeps these bytes for a caller to decide. A validator
-        // has no caller to ask and can afford to try, so anyOf means what it
-        // says: the value satisfies the union if it satisfies a branch.
-        sb_cstr(v->b, "    const char *q;\n");
-        for (int32_t i = 0; i < t->un.n; i++)
-            sb_fmt(v->b, "    if ((q = %S(p, end, depth, s))) return q;\n",
-                   fn_of(v, t->un.variants[i].type));
-        sb_cstr(v->b, "    return NULL;\n");
-        return;
+    Type *t   = ir_at(v->ir, id);
+    bool  tag = t->un.disc == DISC_TAG && !t->un.mapped;
+    if (tag) {
+        sb_cstr(v->b, "    if (p < end && *p == '{') {\n"
+                      "        const char *te, *in = p;\n");
+        if (t->un.nest_key.n) // the branches share the member holding it
+            sb_fmt(v->b, "        in = %S_val_enter(p, end, \"%Q\", %d);\n",
+                   v->fn, t->un.nest_key, (int)t->un.nest_key.n);
+        sb_fmt(v->b, "        const char *tag = %S_val_tag(in, end, \"%Q\", %d, &te);\n"
+                     "        if (!tag) return NULL;\n",
+               v->fn, t->un.disc_prop, (int)t->un.disc_prop.n);
+        for (int32_t i = 0; i < t->un.n; i++) {
+            Variant *b = &t->un.variants[i];
+            for (int32_t k = 0; k < b->n_disc; k++)
+                sb_fmt(v->b, "        if (%S_val_is(tag, te, \"%Q\", %d))"
+                             " return %S(p, end, depth, s);\n",
+                       v->fn, b->disc_values[k], (int)b->disc_values[k].n,
+                       fn_of(v, b->type));
+        }
+        sb_cstr(v->b, "        return NULL;\n    }\n");
     }
-
-    int32_t objs = 0, others = 0;
+    bool any = false;
     for (int32_t i = 0; i < t->un.n; i++) {
-        if (t->un.variants[i].tokens == (1u << 0)) objs++;
-        else                                       others++;
+        if (tag && t->un.variants[i].tokens == TOK_OBJ) continue;
+        if (!any) sb_cstr(v->b, "    const char *q;\n");
+        any = true;
+        sb_fmt(v->b, "    if ((q = %S(p, end, depth, s))) return q;\n",
+               fn_of(v, t->un.variants[i].type));
     }
-    if (others == 0) {
-        emit_object_branches(v, id, "    ");
-        return;
-    }
-
-    sb_cstr(v->b, "    switch (p < end ? *p : 0) {\n");
-    for (int32_t i = 0; i < t->un.n; i++) {
-        Variant *b = &t->un.variants[i];
-        if (b->tokens == (1u << 0)) continue;
-        token_cases(v, b->tokens & ~(unsigned)(1u << 0), "    ");
-        sb_fmt(v->b, "        return %S(p, end, depth, s);\n", fn_of(v, b->type));
-    }
-    if (objs) {
-        sb_cstr(v->b, "    default: {\n");
-        emit_object_branches(v, id, "        ");
-        sb_cstr(v->b, "    }\n    }\n");
-    } else {
-        sb_cstr(v->b, "    default: return NULL;\n    }\n");
-    }
+    sb_cstr(v->b, "    return NULL;\n");
 }
 
 // --- dispatch ----------------------------------------------------------------
