@@ -214,10 +214,6 @@ struct Raw { const char *p; uint32_t n; };
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated string in input or data. Null p means absent.
-// An empty string has nonnull p and zero length.
-struct Schemac__Str { char *p; uint32_t n; };
-
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
@@ -241,7 +237,7 @@ struct Schemac__Dec {
     uint32_t open_cap;
 
     uint32_t keep_depth; // preserve input while nonzero
-    uint32_t nuls;       // \u0000 kept in the last string
+    uint32_t len, nuls;  // of the last string or key: bytes, and \u0000 kept
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -739,10 +735,8 @@ static struct Schemac__Count *schemac__monster_container(
     if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_SYNTAX);
 }
 
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Schemac__Str schemac__monster_str(
-    struct Schemac__Dec *d
-) {
+// Leave the length in d->len. In-place unescaping never overtakes the reader.
+[[maybe_unused]] static char *schemac__monster_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__monster_byte(d, '"');
 
@@ -802,19 +796,19 @@ static struct Schemac__Count *schemac__monster_container(
         }
     }
 
-    d->p = r + 1;
-    *w   = '\0';
-    struct Schemac__Str s = {start, (uint32_t)(w - start)};
-    return s;
+    d->p   = r + 1;
+    d->len = (uint32_t)(w - start);
+    *w     = '\0';
+    return start;
 }
 
-// Copy a decoded string into out, which holds size bytes with the NUL. One too
-// long fails even in trusted input: it would be written past the end.
+// Copy the string just read into out, which holds size bytes with the NUL. One
+// too long fails even in trusted input: it would be written past the end.
 [[maybe_unused]] static void schemac__monster_str_into(
-    struct Schemac__Str s, char *out, size_t size
+    struct Schemac__Dec *d, const char *s, char *out, size_t size
 ) {
-    if (s.n >= size) SCHEMAC__MONSTER_FAIL(s.p, MONSTER_ERR_RANGE);
-    memcpy(out, s.p, s.n + 1);
+    if (d->len >= size) SCHEMAC__MONSTER_FAIL(s, MONSTER_ERR_RANGE);
+    memcpy(out, s, d->len + 1);
 }
 
 static inline void schemac__monster_number_head(struct Schemac__Dec *d) {
@@ -979,25 +973,21 @@ static const double schemac__monster_pow10_exact[] = {
         schemac__monster_skip(d);
         return;
     }
-    struct Schemac__Str got = schemac__monster_str(d);
-    if (got.n != n || memcmp(got.p, s, n) != 0) SCHEMAC__MONSTER_FAIL(got.p, MONSTER_ERR_ENUM);
+    const char *got = schemac__monster_str(d);
+    if (d->len != n || memcmp(got, s, n) != 0) SCHEMAC__MONSTER_FAIL(got, MONSTER_ERR_ENUM);
 }
 
-// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
-// scratch.
-[[maybe_unused]] static struct Schemac__Str schemac__monster_key(
-    struct Schemac__Dec *d
-) {
+// Read a key and its colon. Keys may lack a NUL terminator, and have their
+// length in d->len. Escaped keys use scratch.
+[[maybe_unused]] static char *schemac__monster_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__monster_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
     schemac__ws(d);
     schemac__monster_byte(d, ':');
-    if (!memchr(start, '\\', n)) {
-        struct Schemac__Str s = {start + 1, n - 2};
-        return s;
-    }
+    d->len = n - 2;
+    if (!memchr(start, '\\', n)) return start + 1;
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__MONSTER_NEW(d->scratch, char, n);
@@ -1005,12 +995,14 @@ static const double schemac__monster_pow10_exact[] = {
     struct Schemac__Dec tmp = *d;
     tmp.p   = copy;
     tmp.end = copy + n;
-    return schemac__monster_str(&tmp);
+    copy    = schemac__monster_str(&tmp);
+    d->len  = tmp.len;
+    return copy;
 }
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
 // Past the last member, step over the brace and return a null key.
-[[maybe_unused]] static struct Schemac__Str schemac__monster_first_key(
+[[maybe_unused]] static char *schemac__monster_first_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -1018,11 +1010,10 @@ static const double schemac__monster_pow10_exact[] = {
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '}') return schemac__monster_key(d);
     d->p++;
-    struct Schemac__Str none = {};
-    return none;
+    return NULL;
 }
 
-[[maybe_unused]] static struct Schemac__Str schemac__monster_next_key(
+[[maybe_unused]] static char *schemac__monster_next_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -1031,33 +1022,33 @@ static const double schemac__monster_pow10_exact[] = {
         return schemac__monster_key(d);
     }
     schemac__monster_byte(d, '}');
-    struct Schemac__Str none = {};
-    return none;
+    return NULL;
 }
 
 // Read an object's string tag without modifying input or advancing the cursor.
-[[maybe_unused]] static struct Schemac__Str schemac__monster_peek_tag(
+// Return null, and a length of 0, if there is none.
+[[maybe_unused]] static const char *schemac__monster_peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
-    struct Schemac__Str found = {};
+    const char *tag = NULL;
+    d->len = 0;
     schemac__ws(d);
-    if (d->p >= d->end || *d->p != '{') return found;
+    if (d->p >= d->end || *d->p != '{') return tag;
 
     struct Schemac__MonsterMark m = schemac__monster_mark(d);
     schemac__monster_count(d); // so that skipping scans nothing again
-    for (struct Schemac__Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
+    for (const char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
         schemac__ws(d);
-        if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
+        if (d->len == key_n && memcmp(k, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
-            char *e = schemac__monster_str_end(d->p, d->end);
-            found.p = d->p + 1;
-            found.n = (uint32_t)(e - d->p - 2);
+            tag = d->p + 1;
             break;
         }
         schemac__monster_skip(d);
     }
+    d->len = tag ? (uint32_t)(schemac__monster_str_end(d->p, d->end) - tag - 1) : 0;
     schemac__monster_release(d, m);
-    return found;
+    return tag;
 }
 
 // Write the string in s, an array of size bytes that must hold its NUL.
@@ -1116,16 +1107,16 @@ static void schemac__monster_dec_Slime(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Schemac__Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (memcmp(k.p, "kind", 4) != 0) goto unknown;
-            SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "kind", 4) != 0) goto unknown;
+            SCHEMAC__MONSTER_ONCE(seen, 0, 0, k);
             schemac__monster_const(d, "slime", 5);
             break;
         case 10:
-            if (memcmp(k.p, "splitsInto", 10) != 0) goto unknown;
-            SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "splitsInto", 10) != 0) goto unknown;
+            SCHEMAC__MONSTER_ONCE(seen, 0, 1, k);
             out->splits_into = schemac__monster_u32(d);
             out->has.splits_into = true;
             break;
@@ -1144,26 +1135,26 @@ static void schemac__monster_dec_Skeleton(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Schemac__Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (memcmp(k.p, "kind", 4) != 0) goto unknown;
-            SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "kind", 4) != 0) goto unknown;
+            SCHEMAC__MONSTER_ONCE(seen, 0, 0, k);
             schemac__monster_const(d, "skeleton", 8);
             break;
         case 6:
-            if (memcmp(k.p, "weapon", 6) != 0) goto unknown;
-            SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "weapon", 6) != 0) goto unknown;
+            SCHEMAC__MONSTER_ONCE(seen, 0, 1, k);
             {
-                struct Schemac__Str s = schemac__monster_str(d);
-                if (s.n == 5 && s.p[1] == 'w' && schemac__spells(s.p, "sword", 5))
+                char *s = schemac__monster_str(d);
+                if (d->len == 5 && s[1] == 'w' && schemac__spells(s, "sword", 5))
                     out->weapon = SKELETON_WEAPON_SWORD;
-                else if (s.n == 3 && s.p[1] == 'o' && schemac__spells(s.p, "bow", 3))
+                else if (d->len == 3 && s[1] == 'o' && schemac__spells(s, "bow", 3))
                     out->weapon = SKELETON_WEAPON_BOW;
-                else if (s.n == 5 && s.p[1] == 't' && schemac__spells(s.p, "staff", 5))
+                else if (d->len == 5 && s[1] == 't' && schemac__spells(s, "staff", 5))
                     out->weapon = SKELETON_WEAPON_STAFF;
                 else
-                    SCHEMAC__MONSTER_FAIL(s.p, MONSTER_ERR_ENUM);
+                    SCHEMAC__MONSTER_FAIL(s, MONSTER_ERR_ENUM);
             }
             break;
         default:
@@ -1180,23 +1171,23 @@ static void schemac__monster_dec_Species(
     struct Schemac__Dec *d, struct Species *out
 ) {
     schemac__ws(d);
-    struct Schemac__Str tag = schemac__monster_peek_tag(d, "kind", 4);
-    if (tag.n == 5 && schemac__spells(tag.p, "slime", 5)) {
+    const char *tag = schemac__monster_peek_tag(d, "kind", 4);
+    if (d->len == 5 && schemac__spells(tag, "slime", 5)) {
         out->kind = SPECIES_SLIME;
         schemac__monster_dec_Slime(d, &out->slime);
         return;
     }
-    if (tag.n == 6 && schemac__spells(tag.p, "goblin", 6)) {
+    if (d->len == 6 && schemac__spells(tag, "goblin", 6)) {
         out->kind = SPECIES_GOBLIN;
         if (!SCHEMAC_VALIDATE) {
             schemac__monster_skip(d);
         } else {
             uint64_t seen[1] = {0};
-            for (struct Schemac__Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
-                switch (k.n) {
+            for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
+                switch (d->len) {
                 case 4:
-                    if (memcmp(k.p, "kind", 4) != 0) goto unknown;
-                    SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
+                    if (memcmp(k, "kind", 4) != 0) goto unknown;
+                    SCHEMAC__MONSTER_ONCE(seen, 0, 0, k);
                     schemac__monster_const(d, "goblin", 6);
                     break;
                 default:
@@ -1210,7 +1201,7 @@ static void schemac__monster_dec_Species(
         }
         return;
     }
-    if (tag.n == 8 && schemac__spells(tag.p, "skeleton", 8)) {
+    if (d->len == 8 && schemac__spells(tag, "skeleton", 8)) {
         out->kind = SPECIES_SKELETON;
         schemac__monster_dec_Skeleton(d, &out->skeleton);
         return;
@@ -1224,26 +1215,26 @@ static void schemac__monster_dec_Monster(
     memset(out, 0, sizeof *out);
     out->level = 1;
     uint64_t seen[1] = {0};
-    for (struct Schemac__Str k = schemac__monster_first_key(d); k.p; k = schemac__monster_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
-            schemac__monster_str_into(schemac__monster_str(d), out->name, sizeof out->name);
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MONSTER_ONCE(seen, 0, 0, k);
+            schemac__monster_str_into(d, schemac__monster_str(d), out->name, sizeof out->name);
             break;
         case 6:
-            if (memcmp(k.p, "health", 6) != 0) goto unknown;
-            SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "health", 6) != 0) goto unknown;
+            SCHEMAC__MONSTER_ONCE(seen, 0, 1, k);
             out->health = schemac__monster_u32(d);
             break;
         case 5:
-            if (memcmp(k.p, "level", 5) != 0) goto unknown;
-            SCHEMAC__MONSTER_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "level", 5) != 0) goto unknown;
+            SCHEMAC__MONSTER_ONCE(seen, 0, 2, k);
             out->level = schemac__monster_u8(d);
             break;
         case 8:
-            if (memcmp(k.p, "position", 8) != 0) goto unknown;
-            SCHEMAC__MONSTER_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "position", 8) != 0) goto unknown;
+            SCHEMAC__MONSTER_ONCE(seen, 0, 3, k);
             if (schemac__monster_count(d) != 3) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
             schemac__monster_byte(d, '[');
             for (uint32_t i = 0; i < 3; i++) {
@@ -1256,8 +1247,8 @@ static void schemac__monster_dec_Monster(
             out->has.position = true;
             break;
         case 11:
-            if (memcmp(k.p, "resistances", 11) != 0) goto unknown;
-            SCHEMAC__MONSTER_ONCE(seen, 0, 4, k.p);
+            if (memcmp(k, "resistances", 11) != 0) goto unknown;
+            SCHEMAC__MONSTER_ONCE(seen, 0, 4, k);
             {
                 uint32_t n = schemac__monster_count(d);
                 if (n > 4) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
@@ -1265,7 +1256,7 @@ static void schemac__monster_dec_Monster(
                 schemac__monster_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__monster_byte(d, ',');
-                    out->resistances.v[i].k = schemac__monster_str(d).p;
+                    out->resistances.v[i].k = schemac__monster_str(d);
                     schemac__ws(d);
                     schemac__monster_byte(d, ':');
                     out->resistances.v[i].v = (float)schemac__monster_real(d, 32);
@@ -1277,8 +1268,8 @@ static void schemac__monster_dec_Monster(
             out->has.resistances = true;
             break;
         case 7:
-            if (memcmp(k.p, "species", 7) != 0) goto unknown;
-            SCHEMAC__MONSTER_ONCE(seen, 0, 5, k.p);
+            if (memcmp(k, "species", 7) != 0) goto unknown;
+            SCHEMAC__MONSTER_ONCE(seen, 0, 5, k);
             schemac__monster_dec_Species(d, &out->species);
             break;
         default:

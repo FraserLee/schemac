@@ -155,10 +155,6 @@ static inline void heap_free(struct Arena *a) {
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated string in input or data. Null p means absent.
-// An empty string has nonnull p and zero length.
-struct Schemac__Str { char *p; uint32_t n; };
-
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
@@ -182,7 +178,7 @@ struct Schemac__Dec {
     uint32_t open_cap;
 
     uint32_t keep_depth; // preserve input while nonzero
-    uint32_t nuls;       // \u0000 kept in the last string
+    uint32_t len, nuls;  // of the last string or key: bytes, and \u0000 kept
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -685,10 +681,8 @@ static struct Schemac__Count *schemac__open_container(struct Schemac__Dec *d) {
     if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__OPEN_FAIL(d->p, OPEN_ERR_SYNTAX);
 }
 
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Schemac__Str schemac__open_str(
-    struct Schemac__Dec *d
-) {
+// Leave the length in d->len. In-place unescaping never overtakes the reader.
+[[maybe_unused]] static char *schemac__open_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->keep_depth) { // unescape a copy in data, and leave the input be
         char *start = d->p;
@@ -699,7 +693,8 @@ static struct Schemac__Count *schemac__open_container(struct Schemac__Dec *d) {
         tmp.p = (char *)memcpy(SCHEMAC__OPEN_NEW(d->data, char, n), start, n);
         tmp.end        = tmp.p + n;
         tmp.keep_depth = 0;
-        struct Schemac__Str s = schemac__open_str(&tmp);
+        char *s = schemac__open_str(&tmp);
+        d->len  = tmp.len;
         d->nuls = tmp.nuls;
         return s;
     }
@@ -761,10 +756,10 @@ static struct Schemac__Count *schemac__open_container(struct Schemac__Dec *d) {
         }
     }
 
-    d->p = r + 1;
-    *w   = '\0';
-    struct Schemac__Str s = {start, (uint32_t)(w - start)};
-    return s;
+    d->p   = r + 1;
+    d->len = (uint32_t)(w - start);
+    *w     = '\0';
+    return start;
 }
 
 // Advance the count cursor along with the input.
@@ -783,21 +778,17 @@ static struct Schemac__Count *schemac__open_container(struct Schemac__Dec *d) {
     }
 }
 
-// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
-// scratch.
-[[maybe_unused]] static struct Schemac__Str schemac__open_key(
-    struct Schemac__Dec *d
-) {
+// Read a key and its colon. Keys may lack a NUL terminator, and have their
+// length in d->len. Escaped keys use scratch.
+[[maybe_unused]] static char *schemac__open_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__open_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
     schemac__ws(d);
     schemac__open_byte(d, ':');
-    if (!memchr(start, '\\', n)) {
-        struct Schemac__Str s = {start + 1, n - 2};
-        return s;
-    }
+    d->len = n - 2;
+    if (!memchr(start, '\\', n)) return start + 1;
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__OPEN_NEW(d->scratch, char, n);
@@ -805,34 +796,30 @@ static struct Schemac__Count *schemac__open_container(struct Schemac__Dec *d) {
     struct Schemac__Dec tmp = *d;
     tmp.p   = copy;
     tmp.end = copy + n;
-    return schemac__open_str(&tmp);
+    copy    = schemac__open_str(&tmp);
+    d->len  = tmp.len;
+    return copy;
 }
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
 // Past the last member, step over the brace and return a null key.
-[[maybe_unused]] static struct Schemac__Str schemac__open_first_key(
-    struct Schemac__Dec *d
-) {
+[[maybe_unused]] static char *schemac__open_first_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__open_byte(d, '{');
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '}') return schemac__open_key(d);
     d->p++;
-    struct Schemac__Str none = {};
-    return none;
+    return NULL;
 }
 
-[[maybe_unused]] static struct Schemac__Str schemac__open_next_key(
-    struct Schemac__Dec *d
-) {
+[[maybe_unused]] static char *schemac__open_next_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p < d->end && *d->p == ',') {
         d->p++;
         return schemac__open_key(d);
     }
     schemac__open_byte(d, '}');
-    struct Schemac__Str none = {};
-    return none;
+    return NULL;
 }
 
 [[maybe_unused]] static struct Raw schemac__open_raw(struct Schemac__Dec *d) {
@@ -1066,17 +1053,17 @@ static void schemac__open_dec_Open(struct Schemac__Dec *d, struct Open *out) {
     memset(out, 0, sizeof *out);
     out->raw = schemac__open_keep(d);
     uint64_t seen[1] = {0};
-    for (struct Schemac__Str k = schemac__open_first_key(d); k.p; k = schemac__open_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__open_first_key(d); k; k = schemac__open_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (k.p[0] == 'k') {
-                if (memcmp(k.p, "kind", 4) != 0) goto unknown;
-                SCHEMAC__OPEN_ONCE(seen, 0, 0, k.p);
-                out->kind = schemac__open_str(d).p;
+            if (k[0] == 'k') {
+                if (memcmp(k, "kind", 4) != 0) goto unknown;
+                SCHEMAC__OPEN_ONCE(seen, 0, 0, k);
+                out->kind = schemac__open_str(d);
                 break;
             }
-            if (memcmp(k.p, "body", 4) != 0) goto unknown;
-            SCHEMAC__OPEN_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "body", 4) != 0) goto unknown;
+            SCHEMAC__OPEN_ONCE(seen, 0, 1, k);
             out->body = schemac__open_raw(d);
             if (SCHEMAC_VALIDATE && !(out->body.p[0] == '{'))
                 SCHEMAC__OPEN_FAIL(out->body.p, OPEN_ERR_TYPE);

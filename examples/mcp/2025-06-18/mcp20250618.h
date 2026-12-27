@@ -2774,10 +2774,6 @@ static inline void heap_free(struct Arena *a) {
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated string in input or data. Null p means absent.
-// An empty string has nonnull p and zero length.
-struct Schemac__Str { char *p; uint32_t n; };
-
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
@@ -2801,7 +2797,7 @@ struct Schemac__Dec {
     uint32_t open_cap;
 
     uint32_t keep_depth; // preserve input while nonzero
-    uint32_t nuls;       // \u0000 kept in the last string
+    uint32_t len, nuls;  // of the last string or key: bytes, and \u0000 kept
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -3316,10 +3312,8 @@ static struct Schemac__Count *schemac__mcp20250618_container(
     if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_SYNTAX);
 }
 
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Schemac__Str schemac__mcp20250618_str(
-    struct Schemac__Dec *d
-) {
+// Leave the length in d->len. In-place unescaping never overtakes the reader.
+[[maybe_unused]] static char *schemac__mcp20250618_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->keep_depth) { // unescape a copy in data, and leave the input be
         char *start = d->p;
@@ -3330,7 +3324,8 @@ static struct Schemac__Count *schemac__mcp20250618_container(
         tmp.p = (char *)memcpy(SCHEMAC__MCP20250618_NEW(d->data, char, n), start, n);
         tmp.end        = tmp.p + n;
         tmp.keep_depth = 0;
-        struct Schemac__Str s = schemac__mcp20250618_str(&tmp);
+        char *s = schemac__mcp20250618_str(&tmp);
+        d->len  = tmp.len;
         d->nuls = tmp.nuls;
         return s;
     }
@@ -3392,10 +3387,10 @@ static struct Schemac__Count *schemac__mcp20250618_container(
         }
     }
 
-    d->p = r + 1;
-    *w   = '\0';
-    struct Schemac__Str s = {start, (uint32_t)(w - start)};
-    return s;
+    d->p   = r + 1;
+    d->len = (uint32_t)(w - start);
+    *w     = '\0';
+    return start;
 }
 
 static inline void schemac__mcp20250618_number_head(struct Schemac__Dec *d) {
@@ -3570,25 +3565,21 @@ static const double schemac__mcp20250618_pow10_exact[] = {
         schemac__mcp20250618_skip(d);
         return;
     }
-    struct Schemac__Str got = schemac__mcp20250618_str(d);
-    if (got.n != n || memcmp(got.p, s, n) != 0) SCHEMAC__MCP20250618_FAIL(got.p, MCP20250618_ERR_ENUM);
+    const char *got = schemac__mcp20250618_str(d);
+    if (d->len != n || memcmp(got, s, n) != 0) SCHEMAC__MCP20250618_FAIL(got, MCP20250618_ERR_ENUM);
 }
 
-// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
-// scratch.
-[[maybe_unused]] static struct Schemac__Str schemac__mcp20250618_key(
-    struct Schemac__Dec *d
-) {
+// Read a key and its colon. Keys may lack a NUL terminator, and have their
+// length in d->len. Escaped keys use scratch.
+[[maybe_unused]] static char *schemac__mcp20250618_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__mcp20250618_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
     schemac__ws(d);
     schemac__mcp20250618_byte(d, ':');
-    if (!memchr(start, '\\', n)) {
-        struct Schemac__Str s = {start + 1, n - 2};
-        return s;
-    }
+    d->len = n - 2;
+    if (!memchr(start, '\\', n)) return start + 1;
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__MCP20250618_NEW(d->scratch, char, n);
@@ -3596,12 +3587,14 @@ static const double schemac__mcp20250618_pow10_exact[] = {
     struct Schemac__Dec tmp = *d;
     tmp.p   = copy;
     tmp.end = copy + n;
-    return schemac__mcp20250618_str(&tmp);
+    copy    = schemac__mcp20250618_str(&tmp);
+    d->len  = tmp.len;
+    return copy;
 }
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
 // Past the last member, step over the brace and return a null key.
-[[maybe_unused]] static struct Schemac__Str schemac__mcp20250618_first_key(
+[[maybe_unused]] static char *schemac__mcp20250618_first_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -3609,11 +3602,10 @@ static const double schemac__mcp20250618_pow10_exact[] = {
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '}') return schemac__mcp20250618_key(d);
     d->p++;
-    struct Schemac__Str none = {};
-    return none;
+    return NULL;
 }
 
-[[maybe_unused]] static struct Schemac__Str schemac__mcp20250618_next_key(
+[[maybe_unused]] static char *schemac__mcp20250618_next_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -3622,33 +3614,33 @@ static const double schemac__mcp20250618_pow10_exact[] = {
         return schemac__mcp20250618_key(d);
     }
     schemac__mcp20250618_byte(d, '}');
-    struct Schemac__Str none = {};
-    return none;
+    return NULL;
 }
 
 // Read an object's string tag without modifying input or advancing the cursor.
-[[maybe_unused]] static struct Schemac__Str schemac__mcp20250618_peek_tag(
+// Return null, and a length of 0, if there is none.
+[[maybe_unused]] static const char *schemac__mcp20250618_peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
-    struct Schemac__Str found = {};
+    const char *tag = NULL;
+    d->len = 0;
     schemac__ws(d);
-    if (d->p >= d->end || *d->p != '{') return found;
+    if (d->p >= d->end || *d->p != '{') return tag;
 
     struct Schemac__Mcp20250618Mark m = schemac__mcp20250618_mark(d);
     schemac__mcp20250618_count(d); // so that skipping scans nothing again
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
+    for (const char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
         schemac__ws(d);
-        if (k.n == key_n && memcmp(k.p, key, key_n) == 0 &&
+        if (d->len == key_n && memcmp(k, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
-            char *e = schemac__mcp20250618_str_end(d->p, d->end);
-            found.p = d->p + 1;
-            found.n = (uint32_t)(e - d->p - 2);
+            tag = d->p + 1;
             break;
         }
         schemac__mcp20250618_skip(d);
     }
+    d->len = tag ? (uint32_t)(schemac__mcp20250618_str_end(d->p, d->end) - tag - 1) : 0;
     schemac__mcp20250618_release(d, m);
-    return found;
+    return tag;
 }
 
 // Return a bit per matching key without advancing the cursor.
@@ -3666,9 +3658,9 @@ static const double schemac__mcp20250618_pow10_exact[] = {
 
     struct Schemac__Mcp20250618Mark m = schemac__mcp20250618_mark(d);
     schemac__mcp20250618_count(d); // so that skipping scans nothing again
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
+    for (const char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
         for (uint32_t j = 0; j < n_keys; j++)
-            if (k.n == lens[j] && memcmp(k.p, keys[j], k.n) == 0)
+            if (d->len == lens[j] && memcmp(k, keys[j], lens[j]) == 0)
                 seen |= UINT64_C(1) << j;
         if (seen == all) break;
         schemac__mcp20250618_skip(d);
@@ -3786,20 +3778,20 @@ static const char *schemac__mcp20250618_span_value(
     return r;
 }
 
-// Decode base64 in place after unescaping.
+// Decode the string just read from base64, in place.
 [[maybe_unused]] static struct Bytes schemac__mcp20250618_b64(
-    struct Schemac__Str s
+    struct Schemac__Dec *d, char *s
 ) {
-    unsigned char *start = (unsigned char *)s.p, *w = start;
-    uint32_t       acc   = 0;
+    unsigned char *start = (unsigned char *)s, *w = start;
+    uint32_t       acc   = 0, n = d->len;
     int            bits  = 0;
 
     // Padding may be left out, but where there is any it completes a group of four.
-    if (s.n && s.n % 4 == 0)
-        for (int i = 0; i < 2 && s.p[s.n - 1] == '='; i++) s.n--;
-    if (SCHEMAC_VALIDATE && s.n % 4 == 1) SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_TYPE);
+    if (n && n % 4 == 0)
+        for (int i = 0; i < 2 && s[n - 1] == '='; i++) n--;
+    if (SCHEMAC_VALIDATE && n % 4 == 1) SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_TYPE);
 
-    for (const char *r = s.p; r < s.p + s.n; r++) {
+    for (const char *r = s; r < s + n; r++) {
         char c = *r;
         int  v;
         if      (c >= 'A' && c <= 'Z') v = c - 'A';
@@ -4097,42 +4089,42 @@ static void schemac__mcp20250618_dec_Annotations(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 8:
-            if (k.p[0] == 'a') {
-                if (memcmp(k.p, "audience", 8) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'a') {
+                if (memcmp(k, "audience", 8) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->audience.n = n;
                 out->audience.v = SCHEMAC__MCP20250618_NEW(d->data, enum Mcp20250618Role, n);
                 schemac__mcp20250618_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    struct Schemac__Str s = schemac__mcp20250618_str(d);
-                    if (s.n == 9 && schemac__spells(s.p, "assistant", 9))
+                    char *s = schemac__mcp20250618_str(d);
+                    if (d->len == 9 && schemac__spells(s, "assistant", 9))
                         out->audience.v[i] = MCP20250618_ROLE_ASSISTANT;
-                    else if (s.n == 4 && schemac__spells(s.p, "user", 4))
+                    else if (d->len == 4 && schemac__spells(s, "user", 4))
                         out->audience.v[i] = MCP20250618_ROLE_USER;
                     else
-                        SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_ENUM);
+                        SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
                 schemac__mcp20250618_byte(d, ']');
                 break;
             }
-            if (memcmp(k.p, "priority", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "priority", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             out->priority = schemac__mcp20250618_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->priority < 0 || out->priority > 1))
                 SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_RANGE);
             out->has.priority = true;
             break;
         case 12:
-            if (memcmp(k.p, "lastModified", 12) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->lastModified = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "lastModified", 12) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->lastModified = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -4149,36 +4141,36 @@ static void schemac__mcp20250618_dec_AudioContent(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 11:
-            if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "annotations", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
             break;
         case 4:
-            if (k.p[0] == 'd') {
-                if (memcmp(k.p, "data", 4) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-                out->data = schemac__mcp20250618_b64(schemac__mcp20250618_str(d));
+            if (k[0] == 'd') {
+                if (memcmp(k, "data", 4) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+                out->data = schemac__mcp20250618_b64(d, schemac__mcp20250618_str(d));
                 break;
             }
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
             schemac__mcp20250618_const(d, "audio", 5);
             break;
         case 8:
-            if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->mimeType = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->mimeType = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -4198,17 +4190,17 @@ static void schemac__mcp20250618_dec_BaseMetadata(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->name = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+            out->name = schemac__mcp20250618_str(d);
             break;
         case 5:
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -4228,29 +4220,29 @@ static void schemac__mcp20250618_dec_BlobResourceContents(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 4:
-            if (memcmp(k.p, "blob", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->blob = schemac__mcp20250618_b64(schemac__mcp20250618_str(d));
+            if (memcmp(k, "blob", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->blob = schemac__mcp20250618_b64(d, schemac__mcp20250618_str(d));
             break;
         case 8:
-            if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->mimeType = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->mimeType = schemac__mcp20250618_str(d);
             break;
         case 3:
-            if (memcmp(k.p, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->uri = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "uri", 3) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->uri = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -4270,27 +4262,27 @@ static void schemac__mcp20250618_dec_BooleanSchema(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 7:
-            if (memcmp(k.p, "default", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "default", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->default_ = schemac__mcp20250618_bool(d);
             out->has.default_ = true;
             break;
         case 11:
-            if (memcmp(k.p, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->description = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "description", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->description = schemac__mcp20250618_str(d);
             break;
         case 5:
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         case 4:
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             schemac__mcp20250618_const(d, "boolean", 7);
             break;
         default:
@@ -4311,19 +4303,19 @@ static void schemac__mcp20250618_dec_CallToolRequest_Params(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 9:
-            if (memcmp(k.p, "arguments", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "arguments", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->arguments = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->arguments.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->arguments.p, MCP20250618_ERR_TYPE);
             break;
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->name = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->name = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -4343,17 +4335,17 @@ static void schemac__mcp20250618_dec_CallToolRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "tools/call", 10);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_CallToolRequest_Params(d, &out->params);
             break;
         default:
@@ -4374,30 +4366,30 @@ static void schemac__mcp20250618_dec_TextContent(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 11:
-            if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "annotations", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
             break;
         case 4:
-            if (k.p[1] == 'e') {
-                if (memcmp(k.p, "text", 4) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-                out->text = schemac__mcp20250618_str(d).p;
+            if (k[1] == 'e') {
+                if (memcmp(k, "text", 4) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+                out->text = schemac__mcp20250618_str(d);
                 break;
             }
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             schemac__mcp20250618_const(d, "text", 4);
             break;
         default:
@@ -4418,36 +4410,36 @@ static void schemac__mcp20250618_dec_ImageContent(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 11:
-            if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "annotations", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
             break;
         case 4:
-            if (k.p[0] == 'd') {
-                if (memcmp(k.p, "data", 4) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-                out->data = schemac__mcp20250618_b64(schemac__mcp20250618_str(d));
+            if (k[0] == 'd') {
+                if (memcmp(k, "data", 4) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+                out->data = schemac__mcp20250618_b64(d, schemac__mcp20250618_str(d));
                 break;
             }
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
             schemac__mcp20250618_const(d, "image", 5);
             break;
         case 8:
-            if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->mimeType = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->mimeType = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -4467,60 +4459,60 @@ static void schemac__mcp20250618_dec_ResourceLink(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (k.p[0] == '_') {
-                if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == '_') {
+                if (memcmp(k, "_meta", 5) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 out->_meta = schemac__mcp20250618_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
                 break;
             }
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 6, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 6, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         case 11:
-            if (k.p[0] == 'a') {
-                if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (k[0] == 'a') {
+                if (memcmp(k, "annotations", 11) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
                 schemac__mcp20250618_dec_Annotations(d, &out->annotations);
                 out->has.annotations = true;
                 break;
             }
-            if (memcmp(k.p, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->description = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "description", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->description = schemac__mcp20250618_str(d);
             break;
         case 8:
-            if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->mimeType = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->mimeType = schemac__mcp20250618_str(d);
             break;
         case 4:
-            if (k.p[0] == 'n') {
-                if (memcmp(k.p, "name", 4) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
-                out->name = schemac__mcp20250618_str(d).p;
+            if (k[0] == 'n') {
+                if (memcmp(k, "name", 4) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
+                out->name = schemac__mcp20250618_str(d);
                 break;
             }
-            if (k.p[0] == 's') {
-                if (memcmp(k.p, "size", 4) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k.p);
+            if (k[0] == 's') {
+                if (memcmp(k, "size", 4) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k);
                 out->size = schemac__mcp20250618_i64(d);
                 out->has.size = true;
                 break;
             }
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 7, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 7, k);
             schemac__mcp20250618_const(d, "resource_link", 13);
             break;
         case 3:
-            if (memcmp(k.p, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 8, k.p);
-            out->uri = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "uri", 3) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 8, k);
+            out->uri = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -4540,29 +4532,29 @@ static void schemac__mcp20250618_dec_TextResourceContents(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 8:
-            if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->mimeType = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->mimeType = schemac__mcp20250618_str(d);
             break;
         case 4:
-            if (memcmp(k.p, "text", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->text = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "text", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->text = schemac__mcp20250618_str(d);
             break;
         case 3:
-            if (memcmp(k.p, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->uri = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "uri", 3) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->uri = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -4602,29 +4594,29 @@ static void schemac__mcp20250618_dec_EmbeddedResource(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 11:
-            if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "annotations", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
             break;
         case 8:
-            if (memcmp(k.p, "resource", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "resource", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_dec_EmbeddedResource_Resource(d, &out->resource);
             break;
         case 4:
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             schemac__mcp20250618_const(d, "resource", 8);
             break;
         default:
@@ -4642,28 +4634,28 @@ static void schemac__mcp20250618_dec_ContentBlock(
     struct Schemac__Dec *d, struct Mcp20250618ContentBlock *out
 ) {
     schemac__ws(d);
-    struct Schemac__Str tag = schemac__mcp20250618_peek_tag(d, "type", 4);
-    if (tag.n == 4 && tag.p[0] == 't' && schemac__spells(tag.p, "text", 4)) {
+    const char *tag = schemac__mcp20250618_peek_tag(d, "type", 4);
+    if (d->len == 4 && tag[0] == 't' && schemac__spells(tag, "text", 4)) {
         out->kind = MCP20250618_CONTENT_BLOCK_TEXT_CONTENT;
         schemac__mcp20250618_dec_TextContent(d, &out->text_content);
         return;
     }
-    if (tag.n == 5 && tag.p[0] == 'i' && schemac__spells(tag.p, "image", 5)) {
+    if (d->len == 5 && tag[0] == 'i' && schemac__spells(tag, "image", 5)) {
         out->kind = MCP20250618_CONTENT_BLOCK_IMAGE_CONTENT;
         schemac__mcp20250618_dec_ImageContent(d, &out->image_content);
         return;
     }
-    if (tag.n == 5 && tag.p[0] == 'a' && schemac__spells(tag.p, "audio", 5)) {
+    if (d->len == 5 && tag[0] == 'a' && schemac__spells(tag, "audio", 5)) {
         out->kind = MCP20250618_CONTENT_BLOCK_AUDIO_CONTENT;
         schemac__mcp20250618_dec_AudioContent(d, &out->audio_content);
         return;
     }
-    if (tag.n == 13 && tag.p[0] == 'r' && schemac__spells(tag.p, "resource_link", 13)) {
+    if (d->len == 13 && tag[0] == 'r' && schemac__spells(tag, "resource_link", 13)) {
         out->kind = MCP20250618_CONTENT_BLOCK_RESOURCE_LINK;
         schemac__mcp20250618_dec_ResourceLink(d, &out->resource_link);
         return;
     }
-    if (tag.n == 8 && tag.p[0] == 'r' && schemac__spells(tag.p, "resource", 8)) {
+    if (d->len == 8 && tag[0] == 'r' && schemac__spells(tag, "resource", 8)) {
         out->kind = MCP20250618_CONTENT_BLOCK_EMBEDDED_RESOURCE;
         schemac__mcp20250618_dec_EmbeddedResource(d, &out->embedded_resource);
         return;
@@ -4678,19 +4670,19 @@ static void schemac__mcp20250618_dec_CallToolResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 7:
-            if (k.p[0] == 'c') {
-                if (memcmp(k.p, "content", 7) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (k[0] == 'c') {
+                if (memcmp(k, "content", 7) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->content.n = n;
                 out->content.v = SCHEMAC__MCP20250618_NEW(d->data, struct Mcp20250618ContentBlock, n);
@@ -4704,14 +4696,14 @@ static void schemac__mcp20250618_dec_CallToolResult(
                 schemac__mcp20250618_byte(d, ']');
                 break;
             }
-            if (memcmp(k.p, "isError", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "isError", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             out->isError = schemac__mcp20250618_bool(d);
             out->has.isError = true;
             break;
         case 17:
-            if (memcmp(k.p, "structuredContent", 17) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "structuredContent", 17) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             out->structuredContent = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->structuredContent.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->structuredContent.p, MCP20250618_ERR_TYPE);
@@ -4734,7 +4726,7 @@ static void schemac__mcp20250618_dec_RequestId(
     switch (d->p < d->end ? *d->p : 0) {
     case '"':
         out->kind = MCP20250618_REQUEST_ID_STRING;
-        out->string = schemac__mcp20250618_str(d).p;
+        out->string = schemac__mcp20250618_str(d);
         break;
     case '-': case '0': case '1': case '2': case '3': case '4': case '5':
     case '6': case '7': case '8': case '9':
@@ -4752,16 +4744,16 @@ static void schemac__mcp20250618_dec_CancelledNotification_Params(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (memcmp(k.p, "reason", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->reason = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "reason", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+            out->reason = schemac__mcp20250618_str(d);
             break;
         case 9:
-            if (memcmp(k.p, "requestId", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "requestId", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_RequestId(d, &out->requestId);
             break;
         default:
@@ -4782,17 +4774,17 @@ static void schemac__mcp20250618_dec_CancelledNotification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "notifications/cancelled", 23);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_CancelledNotification_Params(d, &out->params);
             break;
         default:
@@ -4813,11 +4805,11 @@ static void schemac__mcp20250618_dec_ClientCapabilities_Roots(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 11:
-            if (memcmp(k.p, "listChanged", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "listChanged", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->listChanged = schemac__mcp20250618_bool(d);
             out->has.listChanged = true;
             break;
@@ -4836,18 +4828,18 @@ static void schemac__mcp20250618_dec_ClientCapabilities(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 11:
-            if (memcmp(k.p, "elicitation", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "elicitation", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->elicitation = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->elicitation.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->elicitation.p, MCP20250618_ERR_TYPE);
             break;
         case 12:
-            if (memcmp(k.p, "experimental", 12) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "experimental", 12) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->experimental.n = n;
@@ -4855,7 +4847,7 @@ static void schemac__mcp20250618_dec_ClientCapabilities(
                 schemac__mcp20250618_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->experimental.v[i].k = schemac__mcp20250618_str(d).p;
+                    out->experimental.v[i].k = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                     schemac__mcp20250618_byte(d, ':');
                     out->experimental.v[i].v = schemac__mcp20250618_raw(d);
@@ -4868,14 +4860,14 @@ static void schemac__mcp20250618_dec_ClientCapabilities(
             }
             break;
         case 5:
-            if (memcmp(k.p, "roots", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "roots", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_dec_ClientCapabilities_Roots(d, &out->roots);
             out->has.roots = true;
             break;
         case 8:
-            if (memcmp(k.p, "sampling", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "sampling", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             out->sampling = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->sampling.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->sampling.p, MCP20250618_ERR_TYPE);
@@ -4896,11 +4888,11 @@ static void schemac__mcp20250618_dec_EmptyResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
@@ -4921,17 +4913,17 @@ static void schemac__mcp20250618_dec_InitializedNotification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "notifications/initialized", 25);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_EmptyResult(d, &out->params);
             out->has.params = true;
             break;
@@ -4953,7 +4945,7 @@ static void schemac__mcp20250618_dec_ProgressToken(
     switch (d->p < d->end ? *d->p : 0) {
     case '"':
         out->kind = MCP20250618_PROGRESS_TOKEN_STRING;
-        out->string = schemac__mcp20250618_str(d).p;
+        out->string = schemac__mcp20250618_str(d);
         break;
     case '-': case '0': case '1': case '2': case '3': case '4': case '5':
     case '6': case '7': case '8': case '9':
@@ -4971,26 +4963,26 @@ static void schemac__mcp20250618_dec_ProgressNotification_Params(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 7:
-            if (memcmp(k.p, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->message = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "message", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+            out->message = schemac__mcp20250618_str(d);
             break;
         case 8:
-            if (memcmp(k.p, "progress", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "progress", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             out->progress = schemac__mcp20250618_real(d, 64);
             break;
         case 13:
-            if (memcmp(k.p, "progressToken", 13) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "progressToken", 13) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_dec_ProgressToken(d, &out->progressToken);
             break;
         case 5:
-            if (memcmp(k.p, "total", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "total", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             out->total = schemac__mcp20250618_real(d, 64);
             out->has.total = true;
             break;
@@ -5012,17 +5004,17 @@ static void schemac__mcp20250618_dec_ProgressNotification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "notifications/progress", 22);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_ProgressNotification_Params(d, &out->params);
             break;
         default:
@@ -5043,17 +5035,17 @@ static void schemac__mcp20250618_dec_RootsListChangedNotification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "notifications/roots/list_changed", 32);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_EmptyResult(d, &out->params);
             out->has.params = true;
             break;
@@ -5072,23 +5064,23 @@ static void schemac__mcp20250618_dec_ClientNotification(
     struct Schemac__Dec *d, struct Mcp20250618ClientNotification *out
 ) {
     schemac__ws(d);
-    struct Schemac__Str tag = schemac__mcp20250618_peek_tag(d, "method", 6);
-    if (tag.n == 23 && schemac__spells(tag.p, "notifications/cancelled", 23)) {
+    const char *tag = schemac__mcp20250618_peek_tag(d, "method", 6);
+    if (d->len == 23 && schemac__spells(tag, "notifications/cancelled", 23)) {
         out->kind = MCP20250618_CLIENT_NOTIFICATION_CANCELLED_NOTIFICATION;
         schemac__mcp20250618_dec_CancelledNotification(d, &out->cancelled_notification);
         return;
     }
-    if (tag.n == 25 && schemac__spells(tag.p, "notifications/initialized", 25)) {
+    if (d->len == 25 && schemac__spells(tag, "notifications/initialized", 25)) {
         out->kind = MCP20250618_CLIENT_NOTIFICATION_INITIALIZED_NOTIFICATION;
         schemac__mcp20250618_dec_InitializedNotification(d, &out->initialized_notification);
         return;
     }
-    if (tag.n == 22 && schemac__spells(tag.p, "notifications/progress", 22)) {
+    if (d->len == 22 && schemac__spells(tag, "notifications/progress", 22)) {
         out->kind = MCP20250618_CLIENT_NOTIFICATION_PROGRESS_NOTIFICATION;
         schemac__mcp20250618_dec_ProgressNotification(d, &out->progress_notification);
         return;
     }
-    if (tag.n == 32 && schemac__spells(tag.p, "notifications/roots/list_changed", 32)) {
+    if (d->len == 32 && schemac__spells(tag, "notifications/roots/list_changed", 32)) {
         out->kind = MCP20250618_CLIENT_NOTIFICATION_ROOTS_LIST_CHANGED_NOTIFICATION;
         schemac__mcp20250618_dec_RootsListChangedNotification(d, &out->roots_list_changed_notification);
         return;
@@ -5103,22 +5095,22 @@ static void schemac__mcp20250618_dec_Implementation(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->name = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+            out->name = schemac__mcp20250618_str(d);
             break;
         case 5:
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         case 7:
-            if (memcmp(k.p, "version", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->version = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "version", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->version = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -5138,38 +5130,38 @@ static void schemac__mcp20250618_dec_InitializeRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "initialize", 10);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
                 struct Raw outer = d->obj;
                 d->obj = schemac__mcp20250618_extent(d);
-                for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-                    switch (k.n) {
+                for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+                    switch (d->len) {
                     case 12:
-                        if (memcmp(k.p, "capabilities", 12) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+                        if (memcmp(k, "capabilities", 12) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                         schemac__mcp20250618_dec_ClientCapabilities(d, &out->params.capabilities);
                         break;
                     case 10:
-                        if (memcmp(k.p, "clientInfo", 10) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+                        if (memcmp(k, "clientInfo", 10) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
                         schemac__mcp20250618_dec_Implementation(d, &out->params.clientInfo);
                         break;
                     case 15:
-                        if (memcmp(k.p, "protocolVersion", 15) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-                        out->params.protocolVersion = schemac__mcp20250618_str(d).p;
+                        if (memcmp(k, "protocolVersion", 15) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+                        out->params.protocolVersion = schemac__mcp20250618_str(d);
                         break;
                     default:
                     unknown_1:
@@ -5201,11 +5193,11 @@ static void schemac__mcp20250618_dec_PingRequest_ParamsMeta(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 13:
-            if (memcmp(k.p, "progressToken", 13) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "progressToken", 13) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             schemac__mcp20250618_dec_ProgressToken(d, &out->progressToken);
             out->has.progressToken = true;
             break;
@@ -5226,11 +5218,11 @@ static void schemac__mcp20250618_dec_PingRequest_Params(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             schemac__mcp20250618_dec_PingRequest_ParamsMeta(d, &out->_meta);
             out->has._meta = true;
             break;
@@ -5250,17 +5242,17 @@ static void schemac__mcp20250618_dec_PingRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "ping", 4);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_PingRequest_Params(d, &out->params);
             out->has.params = true;
             break;
@@ -5282,12 +5274,12 @@ static void schemac__mcp20250618_dec_Params(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (memcmp(k.p, "cursor", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->cursor = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "cursor", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+            out->cursor = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -5304,17 +5296,17 @@ static void schemac__mcp20250618_dec_ListResourcesRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "resources/list", 14);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_Params(d, &out->params);
             out->has.params = true;
             break;
@@ -5336,17 +5328,17 @@ static void schemac__mcp20250618_dec_ListResourceTemplatesRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "resources/templates/list", 24);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_Params(d, &out->params);
             out->has.params = true;
             break;
@@ -5368,28 +5360,28 @@ static void schemac__mcp20250618_dec_ReadResourceRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "resources/read", 14);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
                 struct Raw outer = d->obj;
                 d->obj = schemac__mcp20250618_extent(d);
-                for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-                    switch (k.n) {
+                for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+                    switch (d->len) {
                     case 3:
-                        if (memcmp(k.p, "uri", 3) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-                        out->params.uri = schemac__mcp20250618_str(d).p;
+                        if (memcmp(k, "uri", 3) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+                        out->params.uri = schemac__mcp20250618_str(d);
                         break;
                     default:
                     unknown_1:
@@ -5420,28 +5412,28 @@ static void schemac__mcp20250618_dec_SubscribeRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "resources/subscribe", 19);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
                 struct Raw outer = d->obj;
                 d->obj = schemac__mcp20250618_extent(d);
-                for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-                    switch (k.n) {
+                for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+                    switch (d->len) {
                     case 3:
-                        if (memcmp(k.p, "uri", 3) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-                        out->params.uri = schemac__mcp20250618_str(d).p;
+                        if (memcmp(k, "uri", 3) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+                        out->params.uri = schemac__mcp20250618_str(d);
                         break;
                     default:
                     unknown_1:
@@ -5472,28 +5464,28 @@ static void schemac__mcp20250618_dec_UnsubscribeRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "resources/unsubscribe", 21);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
                 struct Raw outer = d->obj;
                 d->obj = schemac__mcp20250618_extent(d);
-                for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-                    switch (k.n) {
+                for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+                    switch (d->len) {
                     case 3:
-                        if (memcmp(k.p, "uri", 3) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-                        out->params.uri = schemac__mcp20250618_str(d).p;
+                        if (memcmp(k, "uri", 3) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+                        out->params.uri = schemac__mcp20250618_str(d);
                         break;
                     default:
                     unknown_1:
@@ -5524,17 +5516,17 @@ static void schemac__mcp20250618_dec_ListPromptsRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "prompts/list", 12);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_Params(d, &out->params);
             out->has.params = true;
             break;
@@ -5556,11 +5548,11 @@ static void schemac__mcp20250618_dec_GetPromptRequest_Params(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 9:
-            if (memcmp(k.p, "arguments", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "arguments", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->arguments.n = n;
@@ -5568,10 +5560,10 @@ static void schemac__mcp20250618_dec_GetPromptRequest_Params(
                 schemac__mcp20250618_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->arguments.v[i].k = schemac__mcp20250618_str(d).p;
+                    out->arguments.v[i].k = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                     schemac__mcp20250618_byte(d, ':');
-                    out->arguments.v[i].v = schemac__mcp20250618_str(d).p;
+                    out->arguments.v[i].v = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -5579,9 +5571,9 @@ static void schemac__mcp20250618_dec_GetPromptRequest_Params(
             }
             break;
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->name = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->name = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -5601,17 +5593,17 @@ static void schemac__mcp20250618_dec_GetPromptRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "prompts/get", 11);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_GetPromptRequest_Params(d, &out->params);
             break;
         default:
@@ -5632,17 +5624,17 @@ static void schemac__mcp20250618_dec_ListToolsRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "tools/list", 10);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_Params(d, &out->params);
             out->has.params = true;
             break;
@@ -5664,47 +5656,47 @@ static void schemac__mcp20250618_dec_SetLevelRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "logging/setLevel", 16);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
                 struct Raw outer = d->obj;
                 d->obj = schemac__mcp20250618_extent(d);
-                for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-                    switch (k.n) {
+                for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+                    switch (d->len) {
                     case 5:
-                        if (memcmp(k.p, "level", 5) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+                        if (memcmp(k, "level", 5) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                         {
-                            struct Schemac__Str s = schemac__mcp20250618_str(d);
-                            if (s.n == 5 && s.p[0] == 'a' && schemac__spells(s.p, "alert", 5))
+                            char *s = schemac__mcp20250618_str(d);
+                            if (d->len == 5 && s[0] == 'a' && schemac__spells(s, "alert", 5))
                                 out->params.level = MCP20250618_LOGGING_LEVEL_ALERT;
-                            else if (s.n == 8 && s.p[0] == 'c' && schemac__spells(s.p, "critical", 8))
+                            else if (d->len == 8 && s[0] == 'c' && schemac__spells(s, "critical", 8))
                                 out->params.level = MCP20250618_LOGGING_LEVEL_CRITICAL;
-                            else if (s.n == 5 && s.p[0] == 'd' && schemac__spells(s.p, "debug", 5))
+                            else if (d->len == 5 && s[0] == 'd' && schemac__spells(s, "debug", 5))
                                 out->params.level = MCP20250618_LOGGING_LEVEL_DEBUG;
-                            else if (s.n == 9 && s.p[0] == 'e' && schemac__spells(s.p, "emergency", 9))
+                            else if (d->len == 9 && s[0] == 'e' && schemac__spells(s, "emergency", 9))
                                 out->params.level = MCP20250618_LOGGING_LEVEL_EMERGENCY;
-                            else if (s.n == 5 && s.p[0] == 'e' && schemac__spells(s.p, "error", 5))
+                            else if (d->len == 5 && s[0] == 'e' && schemac__spells(s, "error", 5))
                                 out->params.level = MCP20250618_LOGGING_LEVEL_ERROR;
-                            else if (s.n == 4 && s.p[0] == 'i' && schemac__spells(s.p, "info", 4))
+                            else if (d->len == 4 && s[0] == 'i' && schemac__spells(s, "info", 4))
                                 out->params.level = MCP20250618_LOGGING_LEVEL_INFO;
-                            else if (s.n == 6 && s.p[0] == 'n' && schemac__spells(s.p, "notice", 6))
+                            else if (d->len == 6 && s[0] == 'n' && schemac__spells(s, "notice", 6))
                                 out->params.level = MCP20250618_LOGGING_LEVEL_NOTICE;
-                            else if (s.n == 7 && s.p[0] == 'w' && schemac__spells(s.p, "warning", 7))
+                            else if (d->len == 7 && s[0] == 'w' && schemac__spells(s, "warning", 7))
                                 out->params.level = MCP20250618_LOGGING_LEVEL_WARNING;
                             else
-                                SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_ENUM);
+                                SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
                         }
                         break;
                     default:
@@ -5736,11 +5728,11 @@ static void schemac__mcp20250618_dec_CompleteRequest_ParamsContext(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 9:
-            if (memcmp(k.p, "arguments", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "arguments", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->arguments.n = n;
@@ -5748,10 +5740,10 @@ static void schemac__mcp20250618_dec_CompleteRequest_ParamsContext(
                 schemac__mcp20250618_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->arguments.v[i].k = schemac__mcp20250618_str(d).p;
+                    out->arguments.v[i].k = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                     schemac__mcp20250618_byte(d, ':');
-                    out->arguments.v[i].v = schemac__mcp20250618_str(d).p;
+                    out->arguments.v[i].v = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -5773,23 +5765,23 @@ static void schemac__mcp20250618_dec_PromptReference(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (k.p[0] == 'n') {
-                if (memcmp(k.p, "name", 4) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-                out->name = schemac__mcp20250618_str(d).p;
+            if (k[0] == 'n') {
+                if (memcmp(k, "name", 4) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+                out->name = schemac__mcp20250618_str(d);
                 break;
             }
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_const(d, "ref/prompt", 10);
             break;
         case 5:
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -5809,17 +5801,17 @@ static void schemac__mcp20250618_dec_ResourceTemplateReference(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             schemac__mcp20250618_const(d, "ref/resource", 12);
             break;
         case 3:
-            if (memcmp(k.p, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->uri = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "uri", 3) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->uri = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -5836,13 +5828,13 @@ static void schemac__mcp20250618_dec_CompleteRequest_ParamsRef(
     struct Schemac__Dec *d, struct Mcp20250618CompleteRequest_ParamsRef *out
 ) {
     schemac__ws(d);
-    struct Schemac__Str tag = schemac__mcp20250618_peek_tag(d, "type", 4);
-    if (tag.n == 10 && schemac__spells(tag.p, "ref/prompt", 10)) {
+    const char *tag = schemac__mcp20250618_peek_tag(d, "type", 4);
+    if (d->len == 10 && schemac__spells(tag, "ref/prompt", 10)) {
         out->kind = MCP20250618_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE;
         schemac__mcp20250618_dec_PromptReference(d, &out->prompt_reference);
         return;
     }
-    if (tag.n == 12 && schemac__spells(tag.p, "ref/resource", 12)) {
+    if (d->len == 12 && schemac__spells(tag, "ref/resource", 12)) {
         out->kind = MCP20250618_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE;
         schemac__mcp20250618_dec_ResourceTemplateReference(d, &out->resource_template_reference);
         return;
@@ -5857,27 +5849,27 @@ static void schemac__mcp20250618_dec_CompleteRequest_Params(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 8:
-            if (memcmp(k.p, "argument", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "argument", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             {
                 memset(&out->argument, 0, sizeof out->argument);
                 uint64_t seen[1] = {0};
                 struct Raw outer = d->obj;
                 d->obj = schemac__mcp20250618_extent(d);
-                for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-                    switch (k.n) {
+                for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+                    switch (d->len) {
                     case 4:
-                        if (memcmp(k.p, "name", 4) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-                        out->argument.name = schemac__mcp20250618_str(d).p;
+                        if (memcmp(k, "name", 4) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+                        out->argument.name = schemac__mcp20250618_str(d);
                         break;
                     case 5:
-                        if (memcmp(k.p, "value", 5) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-                        out->argument.value = schemac__mcp20250618_str(d).p;
+                        if (memcmp(k, "value", 5) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+                        out->argument.value = schemac__mcp20250618_str(d);
                         break;
                     default:
                     unknown_1:
@@ -5891,14 +5883,14 @@ static void schemac__mcp20250618_dec_CompleteRequest_Params(
             }
             break;
         case 7:
-            if (memcmp(k.p, "context", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "context", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_CompleteRequest_ParamsContext(d, &out->context);
             out->has.context = true;
             break;
         case 3:
-            if (memcmp(k.p, "ref", 3) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "ref", 3) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_dec_CompleteRequest_ParamsRef(d, &out->ref);
             break;
         default:
@@ -5919,17 +5911,17 @@ static void schemac__mcp20250618_dec_CompleteRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "completion/complete", 19);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_CompleteRequest_Params(d, &out->params);
             break;
         default:
@@ -5947,68 +5939,68 @@ static void schemac__mcp20250618_dec_ClientRequest(
     struct Schemac__Dec *d, struct Mcp20250618ClientRequest *out
 ) {
     schemac__ws(d);
-    struct Schemac__Str tag = schemac__mcp20250618_peek_tag(d, "method", 6);
-    if (tag.n == 10 && memcmp(tag.p, "initialize", 10) == 0) {
+    const char *tag = schemac__mcp20250618_peek_tag(d, "method", 6);
+    if (d->len == 10 && memcmp(tag, "initialize", 10) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_INITIALIZE_REQUEST;
         schemac__mcp20250618_dec_InitializeRequest(d, &out->initialize_request);
         return;
     }
-    if (tag.n == 4 && memcmp(tag.p, "ping", 4) == 0) {
+    if (d->len == 4 && memcmp(tag, "ping", 4) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_PING_REQUEST;
         schemac__mcp20250618_dec_PingRequest(d, &out->ping_request);
         return;
     }
-    if (tag.n == 14 && memcmp(tag.p, "resources/list", 14) == 0) {
+    if (d->len == 14 && memcmp(tag, "resources/list", 14) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_LIST_RESOURCES_REQUEST;
         schemac__mcp20250618_dec_ListResourcesRequest(d, &out->list_resources_request);
         return;
     }
-    if (tag.n == 24 && memcmp(tag.p, "resources/templates/list", 24) == 0) {
+    if (d->len == 24 && memcmp(tag, "resources/templates/list", 24) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_LIST_RESOURCE_TEMPLATES_REQUEST;
         schemac__mcp20250618_dec_ListResourceTemplatesRequest(d, &out->list_resource_templates_request);
         return;
     }
-    if (tag.n == 14 && memcmp(tag.p, "resources/read", 14) == 0) {
+    if (d->len == 14 && memcmp(tag, "resources/read", 14) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_READ_RESOURCE_REQUEST;
         schemac__mcp20250618_dec_ReadResourceRequest(d, &out->read_resource_request);
         return;
     }
-    if (tag.n == 19 && memcmp(tag.p, "resources/subscribe", 19) == 0) {
+    if (d->len == 19 && memcmp(tag, "resources/subscribe", 19) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_SUBSCRIBE_REQUEST;
         schemac__mcp20250618_dec_SubscribeRequest(d, &out->subscribe_request);
         return;
     }
-    if (tag.n == 21 && memcmp(tag.p, "resources/unsubscribe", 21) == 0) {
+    if (d->len == 21 && memcmp(tag, "resources/unsubscribe", 21) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_UNSUBSCRIBE_REQUEST;
         schemac__mcp20250618_dec_UnsubscribeRequest(d, &out->unsubscribe_request);
         return;
     }
-    if (tag.n == 12 && memcmp(tag.p, "prompts/list", 12) == 0) {
+    if (d->len == 12 && memcmp(tag, "prompts/list", 12) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_LIST_PROMPTS_REQUEST;
         schemac__mcp20250618_dec_ListPromptsRequest(d, &out->list_prompts_request);
         return;
     }
-    if (tag.n == 11 && memcmp(tag.p, "prompts/get", 11) == 0) {
+    if (d->len == 11 && memcmp(tag, "prompts/get", 11) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_GET_PROMPT_REQUEST;
         schemac__mcp20250618_dec_GetPromptRequest(d, &out->get_prompt_request);
         return;
     }
-    if (tag.n == 10 && memcmp(tag.p, "tools/list", 10) == 0) {
+    if (d->len == 10 && memcmp(tag, "tools/list", 10) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_LIST_TOOLS_REQUEST;
         schemac__mcp20250618_dec_ListToolsRequest(d, &out->list_tools_request);
         return;
     }
-    if (tag.n == 10 && memcmp(tag.p, "tools/call", 10) == 0) {
+    if (d->len == 10 && memcmp(tag, "tools/call", 10) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_CALL_TOOL_REQUEST;
         schemac__mcp20250618_dec_CallToolRequest(d, &out->call_tool_request);
         return;
     }
-    if (tag.n == 16 && memcmp(tag.p, "logging/setLevel", 16) == 0) {
+    if (d->len == 16 && memcmp(tag, "logging/setLevel", 16) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_SET_LEVEL_REQUEST;
         schemac__mcp20250618_dec_SetLevelRequest(d, &out->set_level_request);
         return;
     }
-    if (tag.n == 19 && memcmp(tag.p, "completion/complete", 19) == 0) {
+    if (d->len == 19 && memcmp(tag, "completion/complete", 19) == 0) {
         out->kind = MCP20250618_CLIENT_REQUEST_COMPLETE_REQUEST;
         schemac__mcp20250618_dec_CompleteRequest(d, &out->complete_request);
         return;
@@ -6020,18 +6012,18 @@ static void schemac__mcp20250618_dec_Content(
     struct Schemac__Dec *d, struct Mcp20250618Content *out
 ) {
     schemac__ws(d);
-    struct Schemac__Str tag = schemac__mcp20250618_peek_tag(d, "type", 4);
-    if (tag.n == 4 && tag.p[0] == 't' && schemac__spells(tag.p, "text", 4)) {
+    const char *tag = schemac__mcp20250618_peek_tag(d, "type", 4);
+    if (d->len == 4 && tag[0] == 't' && schemac__spells(tag, "text", 4)) {
         out->kind = MCP20250618_CONTENT_TEXT_CONTENT;
         schemac__mcp20250618_dec_TextContent(d, &out->text_content);
         return;
     }
-    if (tag.n == 5 && tag.p[0] == 'i' && schemac__spells(tag.p, "image", 5)) {
+    if (d->len == 5 && tag[0] == 'i' && schemac__spells(tag, "image", 5)) {
         out->kind = MCP20250618_CONTENT_IMAGE_CONTENT;
         schemac__mcp20250618_dec_ImageContent(d, &out->image_content);
         return;
     }
-    if (tag.n == 5 && tag.p[0] == 'a' && schemac__spells(tag.p, "audio", 5)) {
+    if (d->len == 5 && tag[0] == 'a' && schemac__spells(tag, "audio", 5)) {
         out->kind = MCP20250618_CONTENT_AUDIO_CONTENT;
         schemac__mcp20250618_dec_AudioContent(d, &out->audio_content);
         return;
@@ -6046,43 +6038,43 @@ static void schemac__mcp20250618_dec_CreateMessageResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (k.p[0] == '_') {
-                if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == '_') {
+                if (memcmp(k, "_meta", 5) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 out->_meta = schemac__mcp20250618_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
                 break;
             }
-            if (memcmp(k.p, "model", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->model = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "model", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->model = schemac__mcp20250618_str(d);
             break;
         case 7:
-            if (memcmp(k.p, "content", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "content", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_Content(d, &out->content);
             break;
         case 4:
-            if (memcmp(k.p, "role", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "role", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             {
-                struct Schemac__Str s = schemac__mcp20250618_str(d);
-                if (s.n == 9 && schemac__spells(s.p, "assistant", 9))
+                char *s = schemac__mcp20250618_str(d);
+                if (d->len == 9 && schemac__spells(s, "assistant", 9))
                     out->role = MCP20250618_ROLE_ASSISTANT;
-                else if (s.n == 4 && schemac__spells(s.p, "user", 4))
+                else if (d->len == 4 && schemac__spells(s, "user", 4))
                     out->role = MCP20250618_ROLE_USER;
                 else
-                    SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_ENUM);
+                    SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
             }
             break;
         case 10:
-            if (memcmp(k.p, "stopReason", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
-            out->stopReason = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "stopReason", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
+            out->stopReason = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -6102,24 +6094,24 @@ static void schemac__mcp20250618_dec_Root(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->name = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->name = schemac__mcp20250618_str(d);
             break;
         case 3:
-            if (memcmp(k.p, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->uri = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "uri", 3) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->uri = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -6139,19 +6131,19 @@ static void schemac__mcp20250618_dec_ListRootsResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (k.p[0] == '_') {
-                if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == '_') {
+                if (memcmp(k, "_meta", 5) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 out->_meta = schemac__mcp20250618_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
                 break;
             }
-            if (memcmp(k.p, "roots", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "roots", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->roots.n = n;
@@ -6184,7 +6176,7 @@ static void schemac__mcp20250618_dec_ElicitResult_Content(
     switch (d->p < d->end ? *d->p : 0) {
     case '"':
         out->kind = MCP20250618_ELICIT_RESULT_CONTENT_STRING;
-        out->string = schemac__mcp20250618_str(d).p;
+        out->string = schemac__mcp20250618_str(d);
         break;
     case '-': case '0': case '1': case '2': case '3': case '4': case '5':
     case '6': case '7': case '8': case '9':
@@ -6206,33 +6198,33 @@ static void schemac__mcp20250618_dec_ElicitResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 6:
-            if (memcmp(k.p, "action", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "action", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
-                struct Schemac__Str s = schemac__mcp20250618_str(d);
-                if (s.n == 6 && s.p[0] == 'a' && schemac__spells(s.p, "accept", 6))
+                char *s = schemac__mcp20250618_str(d);
+                if (d->len == 6 && s[0] == 'a' && schemac__spells(s, "accept", 6))
                     out->action = MCP20250618_ELICIT_RESULT_ACTION_ACCEPT;
-                else if (s.n == 6 && s.p[0] == 'c' && schemac__spells(s.p, "cancel", 6))
+                else if (d->len == 6 && s[0] == 'c' && schemac__spells(s, "cancel", 6))
                     out->action = MCP20250618_ELICIT_RESULT_ACTION_CANCEL;
-                else if (s.n == 7 && s.p[0] == 'd' && schemac__spells(s.p, "decline", 7))
+                else if (d->len == 7 && s[0] == 'd' && schemac__spells(s, "decline", 7))
                     out->action = MCP20250618_ELICIT_RESULT_ACTION_DECLINE;
                 else
-                    SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_ENUM);
+                    SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
             }
             break;
         case 7:
-            if (memcmp(k.p, "content", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "content", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->content.n = n;
@@ -6240,7 +6232,7 @@ static void schemac__mcp20250618_dec_ElicitResult(
                 schemac__mcp20250618_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->content.v[i].k = schemac__mcp20250618_str(d).p;
+                    out->content.v[i].k = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                     schemac__mcp20250618_byte(d, ':');
                     schemac__mcp20250618_dec_ElicitResult_Content(d, &out->content.v[i].v);
@@ -6298,23 +6290,23 @@ static void schemac__mcp20250618_dec_CompleteResult_Completion(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 7:
-            if (memcmp(k.p, "hasMore", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "hasMore", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->hasMore = schemac__mcp20250618_bool(d);
             out->has.hasMore = true;
             break;
         case 5:
-            if (memcmp(k.p, "total", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "total", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             out->total = schemac__mcp20250618_i64(d);
             out->has.total = true;
             break;
         case 6:
-            if (memcmp(k.p, "values", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "values", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->values.n = n;
@@ -6322,7 +6314,7 @@ static void schemac__mcp20250618_dec_CompleteResult_Completion(
                 schemac__mcp20250618_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->values.v[i] = schemac__mcp20250618_str(d).p;
+                    out->values.v[i] = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -6347,18 +6339,18 @@ static void schemac__mcp20250618_dec_CompleteResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 10:
-            if (memcmp(k.p, "completion", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "completion", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_CompleteResult_Completion(d, &out->completion);
             break;
         default:
@@ -6379,24 +6371,24 @@ static void schemac__mcp20250618_dec_SamplingMessage(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 7:
-            if (memcmp(k.p, "content", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "content", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             schemac__mcp20250618_dec_Content(d, &out->content);
             break;
         case 4:
-            if (memcmp(k.p, "role", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "role", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
-                struct Schemac__Str s = schemac__mcp20250618_str(d);
-                if (s.n == 9 && schemac__spells(s.p, "assistant", 9))
+                char *s = schemac__mcp20250618_str(d);
+                if (d->len == 9 && schemac__spells(s, "assistant", 9))
                     out->role = MCP20250618_ROLE_ASSISTANT;
-                else if (s.n == 4 && schemac__spells(s.p, "user", 4))
+                else if (d->len == 4 && schemac__spells(s, "user", 4))
                     out->role = MCP20250618_ROLE_USER;
                 else
-                    SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_ENUM);
+                    SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
             }
             break;
         default:
@@ -6417,12 +6409,12 @@ static void schemac__mcp20250618_dec_ModelHint(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->name = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+            out->name = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -6439,19 +6431,19 @@ static void schemac__mcp20250618_dec_ModelPreferences(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 12:
-            if (memcmp(k.p, "costPriority", 12) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "costPriority", 12) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->costPriority = schemac__mcp20250618_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->costPriority < 0 || out->costPriority > 1))
                 SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_RANGE);
             out->has.costPriority = true;
             break;
         case 5:
-            if (memcmp(k.p, "hints", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "hints", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->hints.n = n;
@@ -6467,16 +6459,16 @@ static void schemac__mcp20250618_dec_ModelPreferences(
             }
             break;
         case 20:
-            if (memcmp(k.p, "intelligencePriority", 20) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "intelligencePriority", 20) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             out->intelligencePriority = schemac__mcp20250618_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->intelligencePriority < 0 || out->intelligencePriority > 1))
                 SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_RANGE);
             out->has.intelligencePriority = true;
             break;
         case 13:
-            if (memcmp(k.p, "speedPriority", 13) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "speedPriority", 13) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             out->speedPriority = schemac__mcp20250618_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->speedPriority < 0 || out->speedPriority > 1))
                 SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_RANGE);
@@ -6497,33 +6489,33 @@ static void schemac__mcp20250618_dec_CreateMessageRequest_Params(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 14:
-            if (memcmp(k.p, "includeContext", 14) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "includeContext", 14) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             {
-                struct Schemac__Str s = schemac__mcp20250618_str(d);
-                if (s.n == 10 && s.p[0] == 'a' && schemac__spells(s.p, "allServers", 10))
+                char *s = schemac__mcp20250618_str(d);
+                if (d->len == 10 && s[0] == 'a' && schemac__spells(s, "allServers", 10))
                     out->includeContext = MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS;
-                else if (s.n == 4 && s.p[0] == 'n' && schemac__spells(s.p, "none", 4))
+                else if (d->len == 4 && s[0] == 'n' && schemac__spells(s, "none", 4))
                     out->includeContext = MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE;
-                else if (s.n == 10 && s.p[0] == 't' && schemac__spells(s.p, "thisServer", 10))
+                else if (d->len == 10 && s[0] == 't' && schemac__spells(s, "thisServer", 10))
                     out->includeContext = MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER;
                 else
-                    SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_ENUM);
+                    SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
             }
             out->has.includeContext = true;
             break;
         case 9:
-            if (memcmp(k.p, "maxTokens", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "maxTokens", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             out->maxTokens = schemac__mcp20250618_i64(d);
             break;
         case 8:
-            if (k.p[2] == 's') {
-                if (memcmp(k.p, "messages", 8) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (k[2] == 's') {
+                if (memcmp(k, "messages", 8) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->messages.n = n;
                 out->messages.v = SCHEMAC__MCP20250618_NEW(d->data, struct Mcp20250618SamplingMessage, n);
@@ -6537,21 +6529,21 @@ static void schemac__mcp20250618_dec_CreateMessageRequest_Params(
                 schemac__mcp20250618_byte(d, ']');
                 break;
             }
-            if (memcmp(k.p, "metadata", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "metadata", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             out->metadata = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->metadata.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->metadata.p, MCP20250618_ERR_TYPE);
             break;
         case 16:
-            if (memcmp(k.p, "modelPreferences", 16) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
+            if (memcmp(k, "modelPreferences", 16) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
             schemac__mcp20250618_dec_ModelPreferences(d, &out->modelPreferences);
             out->has.modelPreferences = true;
             break;
         case 13:
-            if (memcmp(k.p, "stopSequences", 13) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k.p);
+            if (memcmp(k, "stopSequences", 13) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->stopSequences.n = n;
@@ -6559,7 +6551,7 @@ static void schemac__mcp20250618_dec_CreateMessageRequest_Params(
                 schemac__mcp20250618_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->stopSequences.v[i] = schemac__mcp20250618_str(d).p;
+                    out->stopSequences.v[i] = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -6567,13 +6559,13 @@ static void schemac__mcp20250618_dec_CreateMessageRequest_Params(
             }
             break;
         case 12:
-            if (memcmp(k.p, "systemPrompt", 12) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 6, k.p);
-            out->systemPrompt = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "systemPrompt", 12) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 6, k);
+            out->systemPrompt = schemac__mcp20250618_str(d);
             break;
         case 11:
-            if (memcmp(k.p, "temperature", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 7, k.p);
+            if (memcmp(k, "temperature", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 7, k);
             out->temperature = schemac__mcp20250618_real(d, 64);
             out->has.temperature = true;
             break;
@@ -6595,17 +6587,17 @@ static void schemac__mcp20250618_dec_CreateMessageRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "sampling/createMessage", 22);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_CreateMessageRequest_Params(d, &out->params);
             break;
         default:
@@ -6626,52 +6618,52 @@ static void schemac__mcp20250618_dec_StringSchema(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 11:
-            if (memcmp(k.p, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->description = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "description", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+            out->description = schemac__mcp20250618_str(d);
             break;
         case 6:
-            if (memcmp(k.p, "format", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "format", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
-                struct Schemac__Str s = schemac__mcp20250618_str(d);
-                if (s.n == 4 && schemac__spells(s.p, "date", 4))
+                char *s = schemac__mcp20250618_str(d);
+                if (d->len == 4 && schemac__spells(s, "date", 4))
                     out->format = MCP20250618_STRING_SCHEMA_FORMAT_DATE;
-                else if (s.n == 9 && schemac__spells(s.p, "date-time", 9))
+                else if (d->len == 9 && schemac__spells(s, "date-time", 9))
                     out->format = MCP20250618_STRING_SCHEMA_FORMAT_DATE_TIME;
-                else if (s.n == 5 && schemac__spells(s.p, "email", 5))
+                else if (d->len == 5 && schemac__spells(s, "email", 5))
                     out->format = MCP20250618_STRING_SCHEMA_FORMAT_EMAIL;
-                else if (s.n == 3 && schemac__spells(s.p, "uri", 3))
+                else if (d->len == 3 && schemac__spells(s, "uri", 3))
                     out->format = MCP20250618_STRING_SCHEMA_FORMAT_URI;
                 else
-                    SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_ENUM);
+                    SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
             }
             out->has.format = true;
             break;
         case 9:
-            if (k.p[1] == 'a') {
-                if (memcmp(k.p, "maxLength", 9) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (k[1] == 'a') {
+                if (memcmp(k, "maxLength", 9) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
                 out->maxLength = schemac__mcp20250618_i64(d);
                 out->has.maxLength = true;
                 break;
             }
-            if (memcmp(k.p, "minLength", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "minLength", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             out->minLength = schemac__mcp20250618_i64(d);
             out->has.minLength = true;
             break;
         case 5:
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         case 4:
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k);
             schemac__mcp20250618_const(d, "string", 6);
             break;
         default:
@@ -6692,42 +6684,42 @@ static void schemac__mcp20250618_dec_NumberSchema(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 11:
-            if (memcmp(k.p, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->description = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "description", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+            out->description = schemac__mcp20250618_str(d);
             break;
         case 7:
-            if (k.p[1] == 'a') {
-                if (memcmp(k.p, "maximum", 7) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (k[1] == 'a') {
+                if (memcmp(k, "maximum", 7) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
                 out->maximum = schemac__mcp20250618_real(d, 64);
                 out->has.maximum = true;
                 break;
             }
-            if (memcmp(k.p, "minimum", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "minimum", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             out->minimum = schemac__mcp20250618_real(d, 64);
             out->has.minimum = true;
             break;
         case 5:
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         case 4:
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
             {
-                struct Schemac__Str s = schemac__mcp20250618_str(d);
-                if (s.n == 7 && schemac__spells(s.p, "integer", 7))
+                char *s = schemac__mcp20250618_str(d);
+                if (d->len == 7 && schemac__spells(s, "integer", 7))
                     out->type = MCP20250618_NUMBER_SCHEMA_TYPE_INTEGER;
-                else if (s.n == 6 && schemac__spells(s.p, "number", 6))
+                else if (d->len == 6 && schemac__spells(s, "number", 6))
                     out->type = MCP20250618_NUMBER_SCHEMA_TYPE_NUMBER;
                 else
-                    SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_ENUM);
+                    SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
             }
             break;
         default:
@@ -6748,37 +6740,37 @@ static void schemac__mcp20250618_dec_EnumSchema(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 11:
-            if (memcmp(k.p, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->description = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "description", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+            out->description = schemac__mcp20250618_str(d);
             break;
         case 4:
-            if (k.p[0] == 'e') {
-                if (memcmp(k.p, "enum", 4) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (k[0] == 'e') {
+                if (memcmp(k, "enum", 4) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->enum_.n = n;
                 out->enum_.v = SCHEMAC__MCP20250618_NEW(d->data, const char *, n);
                 schemac__mcp20250618_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->enum_.v[i] = schemac__mcp20250618_str(d).p;
+                    out->enum_.v[i] = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
                 schemac__mcp20250618_byte(d, ']');
                 break;
             }
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
             schemac__mcp20250618_const(d, "string", 6);
             break;
         case 9:
-            if (memcmp(k.p, "enumNames", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "enumNames", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->enumNames.n = n;
@@ -6786,7 +6778,7 @@ static void schemac__mcp20250618_dec_EnumSchema(
                 schemac__mcp20250618_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->enumNames.v[i] = schemac__mcp20250618_str(d).p;
+                    out->enumNames.v[i] = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -6794,9 +6786,9 @@ static void schemac__mcp20250618_dec_EnumSchema(
             }
             break;
         case 5:
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -6884,11 +6876,11 @@ static void schemac__mcp20250618_dec_ElicitRequest_ParamsRequestedSchema(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 10:
-            if (memcmp(k.p, "properties", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "properties", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->properties.n = n;
@@ -6896,7 +6888,7 @@ static void schemac__mcp20250618_dec_ElicitRequest_ParamsRequestedSchema(
                 schemac__mcp20250618_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->properties.v[i].k = schemac__mcp20250618_str(d).p;
+                    out->properties.v[i].k = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                     schemac__mcp20250618_byte(d, ':');
                     schemac__mcp20250618_dec_PrimitiveSchemaDefinition(d, &out->properties.v[i].v);
@@ -6907,8 +6899,8 @@ static void schemac__mcp20250618_dec_ElicitRequest_ParamsRequestedSchema(
             }
             break;
         case 8:
-            if (memcmp(k.p, "required", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "required", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->required.n = n;
@@ -6916,7 +6908,7 @@ static void schemac__mcp20250618_dec_ElicitRequest_ParamsRequestedSchema(
                 schemac__mcp20250618_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->required.v[i] = schemac__mcp20250618_str(d).p;
+                    out->required.v[i] = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -6924,8 +6916,8 @@ static void schemac__mcp20250618_dec_ElicitRequest_ParamsRequestedSchema(
             }
             break;
         case 4:
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_const(d, "object", 6);
             break;
         default:
@@ -6946,32 +6938,32 @@ static void schemac__mcp20250618_dec_ElicitRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "elicitation/create", 18);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
                 struct Raw outer = d->obj;
                 d->obj = schemac__mcp20250618_extent(d);
-                for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-                    switch (k.n) {
+                for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+                    switch (d->len) {
                     case 7:
-                        if (memcmp(k.p, "message", 7) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-                        out->params.message = schemac__mcp20250618_str(d).p;
+                        if (memcmp(k, "message", 7) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+                        out->params.message = schemac__mcp20250618_str(d);
                         break;
                     case 15:
-                        if (memcmp(k.p, "requestedSchema", 15) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+                        if (memcmp(k, "requestedSchema", 15) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
                         schemac__mcp20250618_dec_ElicitRequest_ParamsRequestedSchema(d, &out->params.requestedSchema);
                         break;
                     default:
@@ -7003,24 +6995,24 @@ static void schemac__mcp20250618_dec_PromptMessage(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 7:
-            if (memcmp(k.p, "content", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "content", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             schemac__mcp20250618_dec_ContentBlock(d, &out->content);
             break;
         case 4:
-            if (memcmp(k.p, "role", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "role", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
-                struct Schemac__Str s = schemac__mcp20250618_str(d);
-                if (s.n == 9 && schemac__spells(s.p, "assistant", 9))
+                char *s = schemac__mcp20250618_str(d);
+                if (d->len == 9 && schemac__spells(s, "assistant", 9))
                     out->role = MCP20250618_ROLE_ASSISTANT;
-                else if (s.n == 4 && schemac__spells(s.p, "user", 4))
+                else if (d->len == 4 && schemac__spells(s, "user", 4))
                     out->role = MCP20250618_ROLE_USER;
                 else
-                    SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_ENUM);
+                    SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
             }
             break;
         default:
@@ -7041,23 +7033,23 @@ static void schemac__mcp20250618_dec_GetPromptResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 11:
-            if (memcmp(k.p, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->description = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "description", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->description = schemac__mcp20250618_str(d);
             break;
         case 8:
-            if (memcmp(k.p, "messages", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "messages", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->messages.n = n;
@@ -7090,11 +7082,11 @@ static void schemac__mcp20250618_dec_ServerCapabilities_Prompts(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 11:
-            if (memcmp(k.p, "listChanged", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "listChanged", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->listChanged = schemac__mcp20250618_bool(d);
             out->has.listChanged = true;
             break;
@@ -7113,17 +7105,17 @@ static void schemac__mcp20250618_dec_ServerCapabilities_Resources(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 11:
-            if (memcmp(k.p, "listChanged", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "listChanged", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->listChanged = schemac__mcp20250618_bool(d);
             out->has.listChanged = true;
             break;
         case 9:
-            if (memcmp(k.p, "subscribe", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "subscribe", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             out->subscribe = schemac__mcp20250618_bool(d);
             out->has.subscribe = true;
             break;
@@ -7142,11 +7134,11 @@ static void schemac__mcp20250618_dec_ServerCapabilities_Tools(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 11:
-            if (memcmp(k.p, "listChanged", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "listChanged", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->listChanged = schemac__mcp20250618_bool(d);
             out->has.listChanged = true;
             break;
@@ -7165,18 +7157,18 @@ static void schemac__mcp20250618_dec_ServerCapabilities(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 11:
-            if (memcmp(k.p, "completions", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "completions", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->completions = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->completions.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->completions.p, MCP20250618_ERR_TYPE);
             break;
         case 12:
-            if (memcmp(k.p, "experimental", 12) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "experimental", 12) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->experimental.n = n;
@@ -7184,7 +7176,7 @@ static void schemac__mcp20250618_dec_ServerCapabilities(
                 schemac__mcp20250618_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->experimental.v[i].k = schemac__mcp20250618_str(d).p;
+                    out->experimental.v[i].k = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                     schemac__mcp20250618_byte(d, ':');
                     out->experimental.v[i].v = schemac__mcp20250618_raw(d);
@@ -7197,28 +7189,28 @@ static void schemac__mcp20250618_dec_ServerCapabilities(
             }
             break;
         case 7:
-            if (k.p[0] == 'l') {
-                if (memcmp(k.p, "logging", 7) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (k[0] == 'l') {
+                if (memcmp(k, "logging", 7) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
                 out->logging = schemac__mcp20250618_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->logging.p[0] == '{'))
                     SCHEMAC__MCP20250618_FAIL(out->logging.p, MCP20250618_ERR_TYPE);
                 break;
             }
-            if (memcmp(k.p, "prompts", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "prompts", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             schemac__mcp20250618_dec_ServerCapabilities_Prompts(d, &out->prompts);
             out->has.prompts = true;
             break;
         case 9:
-            if (memcmp(k.p, "resources", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
+            if (memcmp(k, "resources", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
             schemac__mcp20250618_dec_ServerCapabilities_Resources(d, &out->resources);
             out->has.resources = true;
             break;
         case 5:
-            if (memcmp(k.p, "tools", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k.p);
+            if (memcmp(k, "tools", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k);
             schemac__mcp20250618_dec_ServerCapabilities_Tools(d, &out->tools);
             out->has.tools = true;
             break;
@@ -7237,34 +7229,34 @@ static void schemac__mcp20250618_dec_InitializeResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 12:
-            if (k.p[0] == 'c') {
-                if (memcmp(k.p, "capabilities", 12) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (k[0] == 'c') {
+                if (memcmp(k, "capabilities", 12) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
                 schemac__mcp20250618_dec_ServerCapabilities(d, &out->capabilities);
                 break;
             }
-            if (memcmp(k.p, "instructions", 12) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->instructions = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "instructions", 12) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->instructions = schemac__mcp20250618_str(d);
             break;
         case 15:
-            if (memcmp(k.p, "protocolVersion", 15) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->protocolVersion = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "protocolVersion", 15) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->protocolVersion = schemac__mcp20250618_str(d);
             break;
         case 10:
-            if (memcmp(k.p, "serverInfo", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
+            if (memcmp(k, "serverInfo", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
             schemac__mcp20250618_dec_Implementation(d, &out->serverInfo);
             break;
         default:
@@ -7285,23 +7277,23 @@ static void schemac__mcp20250618_dec_JSONRPCError_Error(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (k.p[0] == 'c') {
-                if (memcmp(k.p, "code", 4) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'c') {
+                if (memcmp(k, "code", 4) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 out->code = schemac__mcp20250618_i64(d);
                 break;
             }
-            if (memcmp(k.p, "data", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "data", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             out->data = schemac__mcp20250618_raw(d);
             break;
         case 7:
-            if (memcmp(k.p, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->message = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "message", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->message = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -7321,21 +7313,21 @@ static void schemac__mcp20250618_dec_JSONRPCError(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "error", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "error", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             schemac__mcp20250618_dec_JSONRPCError_Error(d, &out->error);
             break;
         case 2:
-            if (memcmp(k.p, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "id", 2) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k.p, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_const(d, "2.0", 3);
             break;
         default:
@@ -7356,27 +7348,27 @@ static void schemac__mcp20250618_dec_JSONRPCRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 2:
-            if (memcmp(k.p, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "id", 2) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             schemac__mcp20250618_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k.p, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_const(d, "2.0", 3);
             break;
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-                out->method = schemac__mcp20250618_str(d).p;
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+                out->method = schemac__mcp20250618_str(d);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             schemac__mcp20250618_dec_PingRequest_Params(d, &out->params);
             out->has.params = true;
             break;
@@ -7398,22 +7390,22 @@ static void schemac__mcp20250618_dec_JSONRPCNotification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 7:
-            if (memcmp(k.p, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             schemac__mcp20250618_const(d, "2.0", 3);
             break;
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-                out->method = schemac__mcp20250618_str(d).p;
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+                out->method = schemac__mcp20250618_str(d);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_dec_EmptyResult(d, &out->params);
             out->has.params = true;
             break;
@@ -7435,21 +7427,21 @@ static void schemac__mcp20250618_dec_JSONRPCResponse(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 2:
-            if (memcmp(k.p, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "id", 2) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             schemac__mcp20250618_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k.p, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k.p, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "result", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_dec_EmptyResult(d, &out->result);
             break;
         default:
@@ -7500,28 +7492,28 @@ static void schemac__mcp20250618_dec_PromptArgument(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 11:
-            if (memcmp(k.p, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-            out->description = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "description", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+            out->description = schemac__mcp20250618_str(d);
             break;
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->name = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->name = schemac__mcp20250618_str(d);
             break;
         case 8:
-            if (memcmp(k.p, "required", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "required", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             out->required = schemac__mcp20250618_bool(d);
             out->has.required = true;
             break;
         case 5:
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -7541,24 +7533,24 @@ static void schemac__mcp20250618_dec_Prompt(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (k.p[0] == '_') {
-                if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == '_') {
+                if (memcmp(k, "_meta", 5) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 out->_meta = schemac__mcp20250618_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
                 break;
             }
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         case 9:
-            if (memcmp(k.p, "arguments", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "arguments", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->arguments.n = n;
@@ -7574,14 +7566,14 @@ static void schemac__mcp20250618_dec_Prompt(
             }
             break;
         case 11:
-            if (memcmp(k.p, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->description = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "description", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->description = schemac__mcp20250618_str(d);
             break;
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->name = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->name = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -7601,23 +7593,23 @@ static void schemac__mcp20250618_dec_ListPromptsResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 10:
-            if (memcmp(k.p, "nextCursor", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->nextCursor = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "nextCursor", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->nextCursor = schemac__mcp20250618_str(d);
             break;
         case 7:
-            if (memcmp(k.p, "prompts", 7) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "prompts", 7) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->prompts.n = n;
@@ -7650,48 +7642,48 @@ static void schemac__mcp20250618_dec_ResourceTemplate(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (k.p[0] == '_') {
-                if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == '_') {
+                if (memcmp(k, "_meta", 5) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 out->_meta = schemac__mcp20250618_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
                 break;
             }
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         case 11:
-            if (k.p[0] == 'a') {
-                if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (k[0] == 'a') {
+                if (memcmp(k, "annotations", 11) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
                 schemac__mcp20250618_dec_Annotations(d, &out->annotations);
                 out->has.annotations = true;
                 break;
             }
-            if (k.p[0] == 'd') {
-                if (memcmp(k.p, "description", 11) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-                out->description = schemac__mcp20250618_str(d).p;
+            if (k[0] == 'd') {
+                if (memcmp(k, "description", 11) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+                out->description = schemac__mcp20250618_str(d);
                 break;
             }
-            if (memcmp(k.p, "uriTemplate", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 6, k.p);
-            out->uriTemplate = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "uriTemplate", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 6, k);
+            out->uriTemplate = schemac__mcp20250618_str(d);
             break;
         case 8:
-            if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->mimeType = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->mimeType = schemac__mcp20250618_str(d);
             break;
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
-            out->name = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
+            out->name = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -7711,23 +7703,23 @@ static void schemac__mcp20250618_dec_ListResourceTemplatesResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 10:
-            if (memcmp(k.p, "nextCursor", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->nextCursor = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "nextCursor", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->nextCursor = schemac__mcp20250618_str(d);
             break;
         case 17:
-            if (memcmp(k.p, "resourceTemplates", 17) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "resourceTemplates", 17) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->resourceTemplates.n = n;
@@ -7760,54 +7752,54 @@ static void schemac__mcp20250618_dec_Resource(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (k.p[0] == '_') {
-                if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == '_') {
+                if (memcmp(k, "_meta", 5) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 out->_meta = schemac__mcp20250618_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
                 break;
             }
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 6, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 6, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         case 11:
-            if (k.p[0] == 'a') {
-                if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (k[0] == 'a') {
+                if (memcmp(k, "annotations", 11) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
                 schemac__mcp20250618_dec_Annotations(d, &out->annotations);
                 out->has.annotations = true;
                 break;
             }
-            if (memcmp(k.p, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->description = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "description", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->description = schemac__mcp20250618_str(d);
             break;
         case 8:
-            if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
-            out->mimeType = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
+            out->mimeType = schemac__mcp20250618_str(d);
             break;
         case 4:
-            if (k.p[0] == 'n') {
-                if (memcmp(k.p, "name", 4) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
-                out->name = schemac__mcp20250618_str(d).p;
+            if (k[0] == 'n') {
+                if (memcmp(k, "name", 4) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
+                out->name = schemac__mcp20250618_str(d);
                 break;
             }
-            if (memcmp(k.p, "size", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k.p);
+            if (memcmp(k, "size", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k);
             out->size = schemac__mcp20250618_i64(d);
             out->has.size = true;
             break;
         case 3:
-            if (memcmp(k.p, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 7, k.p);
-            out->uri = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "uri", 3) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 7, k);
+            out->uri = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -7827,23 +7819,23 @@ static void schemac__mcp20250618_dec_ListResourcesResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 10:
-            if (memcmp(k.p, "nextCursor", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->nextCursor = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "nextCursor", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->nextCursor = schemac__mcp20250618_str(d);
             break;
         case 9:
-            if (memcmp(k.p, "resources", 9) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "resources", 9) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->resources.n = n;
@@ -7876,17 +7868,17 @@ static void schemac__mcp20250618_dec_ListRootsRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "roots/list", 10);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_PingRequest_Params(d, &out->params);
             out->has.params = true;
             break;
@@ -7908,36 +7900,36 @@ static void schemac__mcp20250618_dec_ToolAnnotations(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 15:
-            if (memcmp(k.p, "destructiveHint", 15) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "destructiveHint", 15) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->destructiveHint = schemac__mcp20250618_bool(d);
             out->has.destructiveHint = true;
             break;
         case 14:
-            if (memcmp(k.p, "idempotentHint", 14) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "idempotentHint", 14) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             out->idempotentHint = schemac__mcp20250618_bool(d);
             out->has.idempotentHint = true;
             break;
         case 13:
-            if (memcmp(k.p, "openWorldHint", 13) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "openWorldHint", 13) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             out->openWorldHint = schemac__mcp20250618_bool(d);
             out->has.openWorldHint = true;
             break;
         case 12:
-            if (memcmp(k.p, "readOnlyHint", 12) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "readOnlyHint", 12) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             out->readOnlyHint = schemac__mcp20250618_bool(d);
             out->has.readOnlyHint = true;
             break;
         case 5:
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -7954,11 +7946,11 @@ static void schemac__mcp20250618_dec_Tool_InputSchema(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 10:
-            if (memcmp(k.p, "properties", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "properties", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->properties.n = n;
@@ -7966,7 +7958,7 @@ static void schemac__mcp20250618_dec_Tool_InputSchema(
                 schemac__mcp20250618_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->properties.v[i].k = schemac__mcp20250618_str(d).p;
+                    out->properties.v[i].k = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                     schemac__mcp20250618_byte(d, ':');
                     out->properties.v[i].v = schemac__mcp20250618_raw(d);
@@ -7979,8 +7971,8 @@ static void schemac__mcp20250618_dec_Tool_InputSchema(
             }
             break;
         case 8:
-            if (memcmp(k.p, "required", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "required", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->required.n = n;
@@ -7988,7 +7980,7 @@ static void schemac__mcp20250618_dec_Tool_InputSchema(
                 schemac__mcp20250618_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->required.v[i] = schemac__mcp20250618_str(d).p;
+                    out->required.v[i] = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -7996,8 +7988,8 @@ static void schemac__mcp20250618_dec_Tool_InputSchema(
             }
             break;
         case 4:
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_const(d, "object", 6);
             break;
         default:
@@ -8018,11 +8010,11 @@ static void schemac__mcp20250618_dec_Tool_OutputSchema(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 10:
-            if (memcmp(k.p, "properties", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "properties", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->properties.n = n;
@@ -8030,7 +8022,7 @@ static void schemac__mcp20250618_dec_Tool_OutputSchema(
                 schemac__mcp20250618_byte(d, '{');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->properties.v[i].k = schemac__mcp20250618_str(d).p;
+                    out->properties.v[i].k = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                     schemac__mcp20250618_byte(d, ':');
                     out->properties.v[i].v = schemac__mcp20250618_raw(d);
@@ -8043,8 +8035,8 @@ static void schemac__mcp20250618_dec_Tool_OutputSchema(
             }
             break;
         case 8:
-            if (memcmp(k.p, "required", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "required", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->required.n = n;
@@ -8052,7 +8044,7 @@ static void schemac__mcp20250618_dec_Tool_OutputSchema(
                 schemac__mcp20250618_byte(d, '[');
                 for (uint32_t i = 0; i < n; i++) {
                     if (i) schemac__mcp20250618_byte(d, ',');
-                    out->required.v[i] = schemac__mcp20250618_str(d).p;
+                    out->required.v[i] = schemac__mcp20250618_str(d);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -8060,8 +8052,8 @@ static void schemac__mcp20250618_dec_Tool_OutputSchema(
             }
             break;
         case 4:
-            if (memcmp(k.p, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "type", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             schemac__mcp20250618_const(d, "object", 6);
             break;
         default:
@@ -8082,47 +8074,47 @@ static void schemac__mcp20250618_dec_Tool(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (k.p[0] == '_') {
-                if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == '_') {
+                if (memcmp(k, "_meta", 5) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 out->_meta = schemac__mcp20250618_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
                 break;
             }
-            if (memcmp(k.p, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 6, k.p);
-            out->title = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "title", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 6, k);
+            out->title = schemac__mcp20250618_str(d);
             break;
         case 11:
-            if (k.p[0] == 'a') {
-                if (memcmp(k.p, "annotations", 11) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (k[0] == 'a') {
+                if (memcmp(k, "annotations", 11) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
                 schemac__mcp20250618_dec_ToolAnnotations(d, &out->annotations);
                 out->has.annotations = true;
                 break;
             }
-            if (k.p[0] == 'd') {
-                if (memcmp(k.p, "description", 11) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-                out->description = schemac__mcp20250618_str(d).p;
+            if (k[0] == 'd') {
+                if (memcmp(k, "description", 11) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+                out->description = schemac__mcp20250618_str(d);
                 break;
             }
-            if (memcmp(k.p, "inputSchema", 11) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k.p);
+            if (memcmp(k, "inputSchema", 11) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 3, k);
             schemac__mcp20250618_dec_Tool_InputSchema(d, &out->inputSchema);
             break;
         case 4:
-            if (memcmp(k.p, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k.p);
-            out->name = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "name", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 4, k);
+            out->name = schemac__mcp20250618_str(d);
             break;
         case 12:
-            if (memcmp(k.p, "outputSchema", 12) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k.p);
+            if (memcmp(k, "outputSchema", 12) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 5, k);
             schemac__mcp20250618_dec_Tool_OutputSchema(d, &out->outputSchema);
             out->has.outputSchema = true;
             break;
@@ -8144,19 +8136,19 @@ static void schemac__mcp20250618_dec_ListToolsResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (k.p[0] == '_') {
-                if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == '_') {
+                if (memcmp(k, "_meta", 5) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 out->_meta = schemac__mcp20250618_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
                 break;
             }
-            if (memcmp(k.p, "tools", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
+            if (memcmp(k, "tools", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->tools.n = n;
@@ -8172,9 +8164,9 @@ static void schemac__mcp20250618_dec_ListToolsResult(
             }
             break;
         case 10:
-            if (memcmp(k.p, "nextCursor", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->nextCursor = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "nextCursor", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->nextCursor = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -8195,42 +8187,42 @@ static void schemac__mcp20250618_dec_LoggingMessageNotification_Params(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 4:
-            if (memcmp(k.p, "data", 4) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "data", 4) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->data = schemac__mcp20250618_raw(d);
             break;
         case 5:
-            if (memcmp(k.p, "level", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "level", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
-                struct Schemac__Str s = schemac__mcp20250618_str(d);
-                if (s.n == 5 && s.p[0] == 'a' && schemac__spells(s.p, "alert", 5))
+                char *s = schemac__mcp20250618_str(d);
+                if (d->len == 5 && s[0] == 'a' && schemac__spells(s, "alert", 5))
                     out->level = MCP20250618_LOGGING_LEVEL_ALERT;
-                else if (s.n == 8 && s.p[0] == 'c' && schemac__spells(s.p, "critical", 8))
+                else if (d->len == 8 && s[0] == 'c' && schemac__spells(s, "critical", 8))
                     out->level = MCP20250618_LOGGING_LEVEL_CRITICAL;
-                else if (s.n == 5 && s.p[0] == 'd' && schemac__spells(s.p, "debug", 5))
+                else if (d->len == 5 && s[0] == 'd' && schemac__spells(s, "debug", 5))
                     out->level = MCP20250618_LOGGING_LEVEL_DEBUG;
-                else if (s.n == 9 && s.p[0] == 'e' && schemac__spells(s.p, "emergency", 9))
+                else if (d->len == 9 && s[0] == 'e' && schemac__spells(s, "emergency", 9))
                     out->level = MCP20250618_LOGGING_LEVEL_EMERGENCY;
-                else if (s.n == 5 && s.p[0] == 'e' && schemac__spells(s.p, "error", 5))
+                else if (d->len == 5 && s[0] == 'e' && schemac__spells(s, "error", 5))
                     out->level = MCP20250618_LOGGING_LEVEL_ERROR;
-                else if (s.n == 4 && s.p[0] == 'i' && schemac__spells(s.p, "info", 4))
+                else if (d->len == 4 && s[0] == 'i' && schemac__spells(s, "info", 4))
                     out->level = MCP20250618_LOGGING_LEVEL_INFO;
-                else if (s.n == 6 && s.p[0] == 'n' && schemac__spells(s.p, "notice", 6))
+                else if (d->len == 6 && s[0] == 'n' && schemac__spells(s, "notice", 6))
                     out->level = MCP20250618_LOGGING_LEVEL_NOTICE;
-                else if (s.n == 7 && s.p[0] == 'w' && schemac__spells(s.p, "warning", 7))
+                else if (d->len == 7 && s[0] == 'w' && schemac__spells(s, "warning", 7))
                     out->level = MCP20250618_LOGGING_LEVEL_WARNING;
                 else
-                    SCHEMAC__MCP20250618_FAIL(s.p, MCP20250618_ERR_ENUM);
+                    SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
             }
             break;
         case 6:
-            if (memcmp(k.p, "logger", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->logger = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "logger", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->logger = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -8250,17 +8242,17 @@ static void schemac__mcp20250618_dec_LoggingMessageNotification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "notifications/message", 21);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_LoggingMessageNotification_Params(d, &out->params);
             break;
         default:
@@ -8281,17 +8273,17 @@ static void schemac__mcp20250618_dec_Notification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-                out->method = schemac__mcp20250618_str(d).p;
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+                out->method = schemac__mcp20250618_str(d);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_EmptyResult(d, &out->params);
             out->has.params = true;
             break;
@@ -8313,17 +8305,17 @@ static void schemac__mcp20250618_dec_PaginatedRequest(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-                out->method = schemac__mcp20250618_str(d).p;
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+                out->method = schemac__mcp20250618_str(d);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_Params(d, &out->params);
             out->has.params = true;
             break;
@@ -8345,19 +8337,19 @@ static void schemac__mcp20250618_dec_PaginatedResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 10:
-            if (memcmp(k.p, "nextCursor", 10) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->nextCursor = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "nextCursor", 10) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->nextCursor = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -8374,17 +8366,17 @@ static void schemac__mcp20250618_dec_PromptListChangedNotification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "notifications/prompts/list_changed", 34);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_EmptyResult(d, &out->params);
             out->has.params = true;
             break;
@@ -8406,18 +8398,18 @@ static void schemac__mcp20250618_dec_ReadResourceResult(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 8:
-            if (memcmp(k.p, "contents", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "contents", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 uint32_t n = schemac__mcp20250618_count(d);
                 out->contents.n = n;
@@ -8450,17 +8442,17 @@ static void schemac__mcp20250618_dec_Request(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-                out->method = schemac__mcp20250618_str(d).p;
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+                out->method = schemac__mcp20250618_str(d);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_PingRequest_Params(d, &out->params);
             out->has.params = true;
             break;
@@ -8482,24 +8474,24 @@ static void schemac__mcp20250618_dec_ResourceContents(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (memcmp(k.p, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (memcmp(k, "_meta", 5) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
             out->_meta = schemac__mcp20250618_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20250618_FAIL(out->_meta.p, MCP20250618_ERR_TYPE);
             break;
         case 8:
-            if (memcmp(k.p, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
-            out->mimeType = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
+            out->mimeType = schemac__mcp20250618_str(d);
             break;
         case 3:
-            if (memcmp(k.p, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k.p);
-            out->uri = schemac__mcp20250618_str(d).p;
+            if (memcmp(k, "uri", 3) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 2, k);
+            out->uri = schemac__mcp20250618_str(d);
             break;
         default:
         unknown:
@@ -8520,17 +8512,17 @@ static void schemac__mcp20250618_dec_ResourceListChangedNotification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "notifications/resources/list_changed", 36);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_EmptyResult(d, &out->params);
             out->has.params = true;
             break;
@@ -8552,28 +8544,28 @@ static void schemac__mcp20250618_dec_ResourceUpdatedNotification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "notifications/resources/updated", 31);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             {
                 memset(&out->params, 0, sizeof out->params);
                 uint64_t seen[1] = {0};
                 struct Raw outer = d->obj;
                 d->obj = schemac__mcp20250618_extent(d);
-                for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-                    switch (k.n) {
+                for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+                    switch (d->len) {
                     case 3:
-                        if (memcmp(k.p, "uri", 3) != 0) goto unknown_1;
-                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
-                        out->params.uri = schemac__mcp20250618_str(d).p;
+                        if (memcmp(k, "uri", 3) != 0) goto unknown_1;
+                        SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
+                        out->params.uri = schemac__mcp20250618_str(d);
                         break;
                     default:
                     unknown_1:
@@ -8604,17 +8596,17 @@ static void schemac__mcp20250618_dec_ToolListChangedNotification(
     uint64_t seen[1] = {0};
     struct Raw outer = d->obj;
     d->obj = schemac__mcp20250618_extent(d);
-    for (struct Schemac__Str k = schemac__mcp20250618_first_key(d); k.p; k = schemac__mcp20250618_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
+        switch (d->len) {
         case 6:
-            if (k.p[0] == 'm') {
-                if (memcmp(k.p, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'm') {
+                if (memcmp(k, "method", 6) != 0) goto unknown;
+                SCHEMAC__MCP20250618_ONCE(seen, 0, 0, k);
                 schemac__mcp20250618_const(d, "notifications/tools/list_changed", 32);
                 break;
             }
-            if (memcmp(k.p, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k.p);
+            if (memcmp(k, "params", 6) != 0) goto unknown;
+            SCHEMAC__MCP20250618_ONCE(seen, 0, 1, k);
             schemac__mcp20250618_dec_EmptyResult(d, &out->params);
             out->has.params = true;
             break;
@@ -8633,38 +8625,38 @@ static void schemac__mcp20250618_dec_ServerNotification(
     struct Schemac__Dec *d, struct Mcp20250618ServerNotification *out
 ) {
     schemac__ws(d);
-    struct Schemac__Str tag = schemac__mcp20250618_peek_tag(d, "method", 6);
-    if (tag.n == 23 && schemac__spells(tag.p, "notifications/cancelled", 23)) {
+    const char *tag = schemac__mcp20250618_peek_tag(d, "method", 6);
+    if (d->len == 23 && schemac__spells(tag, "notifications/cancelled", 23)) {
         out->kind = MCP20250618_SERVER_NOTIFICATION_CANCELLED_NOTIFICATION;
         schemac__mcp20250618_dec_CancelledNotification(d, &out->cancelled_notification);
         return;
     }
-    if (tag.n == 22 && schemac__spells(tag.p, "notifications/progress", 22)) {
+    if (d->len == 22 && schemac__spells(tag, "notifications/progress", 22)) {
         out->kind = MCP20250618_SERVER_NOTIFICATION_PROGRESS_NOTIFICATION;
         schemac__mcp20250618_dec_ProgressNotification(d, &out->progress_notification);
         return;
     }
-    if (tag.n == 36 && schemac__spells(tag.p, "notifications/resources/list_changed", 36)) {
+    if (d->len == 36 && schemac__spells(tag, "notifications/resources/list_changed", 36)) {
         out->kind = MCP20250618_SERVER_NOTIFICATION_RESOURCE_LIST_CHANGED_NOTIFICATION;
         schemac__mcp20250618_dec_ResourceListChangedNotification(d, &out->resource_list_changed_notification);
         return;
     }
-    if (tag.n == 31 && schemac__spells(tag.p, "notifications/resources/updated", 31)) {
+    if (d->len == 31 && schemac__spells(tag, "notifications/resources/updated", 31)) {
         out->kind = MCP20250618_SERVER_NOTIFICATION_RESOURCE_UPDATED_NOTIFICATION;
         schemac__mcp20250618_dec_ResourceUpdatedNotification(d, &out->resource_updated_notification);
         return;
     }
-    if (tag.n == 34 && schemac__spells(tag.p, "notifications/prompts/list_changed", 34)) {
+    if (d->len == 34 && schemac__spells(tag, "notifications/prompts/list_changed", 34)) {
         out->kind = MCP20250618_SERVER_NOTIFICATION_PROMPT_LIST_CHANGED_NOTIFICATION;
         schemac__mcp20250618_dec_PromptListChangedNotification(d, &out->prompt_list_changed_notification);
         return;
     }
-    if (tag.n == 32 && schemac__spells(tag.p, "notifications/tools/list_changed", 32)) {
+    if (d->len == 32 && schemac__spells(tag, "notifications/tools/list_changed", 32)) {
         out->kind = MCP20250618_SERVER_NOTIFICATION_TOOL_LIST_CHANGED_NOTIFICATION;
         schemac__mcp20250618_dec_ToolListChangedNotification(d, &out->tool_list_changed_notification);
         return;
     }
-    if (tag.n == 21 && schemac__spells(tag.p, "notifications/message", 21)) {
+    if (d->len == 21 && schemac__spells(tag, "notifications/message", 21)) {
         out->kind = MCP20250618_SERVER_NOTIFICATION_LOGGING_MESSAGE_NOTIFICATION;
         schemac__mcp20250618_dec_LoggingMessageNotification(d, &out->logging_message_notification);
         return;
@@ -8676,23 +8668,23 @@ static void schemac__mcp20250618_dec_ServerRequest(
     struct Schemac__Dec *d, struct Mcp20250618ServerRequest *out
 ) {
     schemac__ws(d);
-    struct Schemac__Str tag = schemac__mcp20250618_peek_tag(d, "method", 6);
-    if (tag.n == 4 && schemac__spells(tag.p, "ping", 4)) {
+    const char *tag = schemac__mcp20250618_peek_tag(d, "method", 6);
+    if (d->len == 4 && schemac__spells(tag, "ping", 4)) {
         out->kind = MCP20250618_SERVER_REQUEST_PING_REQUEST;
         schemac__mcp20250618_dec_PingRequest(d, &out->ping_request);
         return;
     }
-    if (tag.n == 22 && schemac__spells(tag.p, "sampling/createMessage", 22)) {
+    if (d->len == 22 && schemac__spells(tag, "sampling/createMessage", 22)) {
         out->kind = MCP20250618_SERVER_REQUEST_CREATE_MESSAGE_REQUEST;
         schemac__mcp20250618_dec_CreateMessageRequest(d, &out->create_message_request);
         return;
     }
-    if (tag.n == 10 && schemac__spells(tag.p, "roots/list", 10)) {
+    if (d->len == 10 && schemac__spells(tag, "roots/list", 10)) {
         out->kind = MCP20250618_SERVER_REQUEST_LIST_ROOTS_REQUEST;
         schemac__mcp20250618_dec_ListRootsRequest(d, &out->list_roots_request);
         return;
     }
-    if (tag.n == 18 && schemac__spells(tag.p, "elicitation/create", 18)) {
+    if (d->len == 18 && schemac__spells(tag, "elicitation/create", 18)) {
         out->kind = MCP20250618_SERVER_REQUEST_ELICIT_REQUEST;
         schemac__mcp20250618_dec_ElicitRequest(d, &out->elicit_request);
         return;

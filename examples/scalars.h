@@ -168,10 +168,6 @@ static inline void heap_free(struct Arena *a) {
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
-// NUL-terminated string in input or data. Null p means absent.
-// An empty string has nonnull p and zero length.
-struct Schemac__Str { char *p; uint32_t n; };
-
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket
@@ -195,7 +191,7 @@ struct Schemac__Dec {
     uint32_t open_cap;
 
     uint32_t keep_depth; // preserve input while nonzero
-    uint32_t nuls;       // \u0000 kept in the last string
+    uint32_t len, nuls;  // of the last string or key: bytes, and \u0000 kept
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;
@@ -669,10 +665,8 @@ static struct Schemac__Count *schemac__scalars_container(
     if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_SYNTAX);
 }
 
-// In-place unescaping never overtakes the reader.
-[[maybe_unused]] static struct Schemac__Str schemac__scalars_str(
-    struct Schemac__Dec *d
-) {
+// Leave the length in d->len. In-place unescaping never overtakes the reader.
+[[maybe_unused]] static char *schemac__scalars_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     schemac__scalars_byte(d, '"');
 
@@ -732,10 +726,10 @@ static struct Schemac__Count *schemac__scalars_container(
         }
     }
 
-    d->p = r + 1;
-    *w   = '\0';
-    struct Schemac__Str s = {start, (uint32_t)(w - start)};
-    return s;
+    d->p   = r + 1;
+    d->len = (uint32_t)(w - start);
+    *w     = '\0';
+    return start;
 }
 
 static inline void schemac__scalars_number_head(struct Schemac__Dec *d) {
@@ -908,21 +902,17 @@ static const double schemac__scalars_pow10_exact[] = {
     }
 }
 
-// Read a key and its colon. Keys may lack a NUL terminator. Escaped keys use
-// scratch.
-[[maybe_unused]] static struct Schemac__Str schemac__scalars_key(
-    struct Schemac__Dec *d
-) {
+// Read a key and its colon. Keys may lack a NUL terminator, and have their
+// length in d->len. Escaped keys use scratch.
+[[maybe_unused]] static char *schemac__scalars_key(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *start = d->p;
     d->p = schemac__scalars_str_end(start, d->end);
     uint32_t n = (uint32_t)(d->p - start); // both quotes included
     schemac__ws(d);
     schemac__scalars_byte(d, ':');
-    if (!memchr(start, '\\', n)) {
-        struct Schemac__Str s = {start + 1, n - 2};
-        return s;
-    }
+    d->len = n - 2;
+    if (!memchr(start, '\\', n)) return start + 1;
 
     // Unescape in scratch to preserve the input.
     char *copy = SCHEMAC__SCALARS_NEW(d->scratch, char, n);
@@ -930,12 +920,14 @@ static const double schemac__scalars_pow10_exact[] = {
     struct Schemac__Dec tmp = *d;
     tmp.p   = copy;
     tmp.end = copy + n;
-    return schemac__scalars_str(&tmp);
+    copy    = schemac__scalars_str(&tmp);
+    d->len  = tmp.len;
+    return copy;
 }
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
 // Past the last member, step over the brace and return a null key.
-[[maybe_unused]] static struct Schemac__Str schemac__scalars_first_key(
+[[maybe_unused]] static char *schemac__scalars_first_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -943,11 +935,10 @@ static const double schemac__scalars_pow10_exact[] = {
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '}') return schemac__scalars_key(d);
     d->p++;
-    struct Schemac__Str none = {};
-    return none;
+    return NULL;
 }
 
-[[maybe_unused]] static struct Schemac__Str schemac__scalars_next_key(
+[[maybe_unused]] static char *schemac__scalars_next_key(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
@@ -956,8 +947,7 @@ static const double schemac__scalars_pow10_exact[] = {
         return schemac__scalars_key(d);
     }
     schemac__scalars_byte(d, '}');
-    struct Schemac__Str none = {};
-    return none;
+    return NULL;
 }
 
 [[maybe_unused]] static struct Raw schemac__scalars_raw(
@@ -970,20 +960,20 @@ static const double schemac__scalars_pow10_exact[] = {
     return r;
 }
 
-// Decode base64 in place after unescaping.
+// Decode the string just read from base64, in place.
 [[maybe_unused]] static struct Bytes schemac__scalars_b64(
-    struct Schemac__Str s
+    struct Schemac__Dec *d, char *s
 ) {
-    unsigned char *start = (unsigned char *)s.p, *w = start;
-    uint32_t       acc   = 0;
+    unsigned char *start = (unsigned char *)s, *w = start;
+    uint32_t       acc   = 0, n = d->len;
     int            bits  = 0;
 
     // Padding may be left out, but where there is any it completes a group of four.
-    if (s.n && s.n % 4 == 0)
-        for (int i = 0; i < 2 && s.p[s.n - 1] == '='; i++) s.n--;
-    if (SCHEMAC_VALIDATE && s.n % 4 == 1) SCHEMAC__SCALARS_FAIL(s.p, SCALARS_ERR_TYPE);
+    if (n && n % 4 == 0)
+        for (int i = 0; i < 2 && s[n - 1] == '='; i++) n--;
+    if (SCHEMAC_VALIDATE && n % 4 == 1) SCHEMAC__SCALARS_FAIL(s, SCALARS_ERR_TYPE);
 
-    for (const char *r = s.p; r < s.p + s.n; r++) {
+    for (const char *r = s; r < s + n; r++) {
         char c = *r;
         int  v;
         if      (c >= 'A' && c <= 'Z') v = c - 'A';
@@ -1181,55 +1171,55 @@ static void schemac__scalars_dec_Scalars(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    for (struct Schemac__Str k = schemac__scalars_first_key(d); k.p; k = schemac__scalars_next_key(d)) {
-        switch (k.n) {
+    for (char *k = schemac__scalars_first_key(d); k; k = schemac__scalars_next_key(d)) {
+        switch (d->len) {
         case 5:
-            if (k.p[0] == 'c') {
-                if (!schemac__spells(k.p, "count", 5)) goto unknown;
-                SCHEMAC__SCALARS_ONCE(seen, 0, 0, k.p);
+            if (k[0] == 'c') {
+                if (!schemac__spells(k, "count", 5)) goto unknown;
+                SCHEMAC__SCALARS_ONCE(seen, 0, 0, k);
                 out->count = schemac__scalars_u32(d);
                 out->has.count = true;
                 break;
             }
-            if (!schemac__spells(k.p, "ratio", 5)) goto unknown;
-            SCHEMAC__SCALARS_ONCE(seen, 0, 3, k.p);
+            if (!schemac__spells(k, "ratio", 5)) goto unknown;
+            SCHEMAC__SCALARS_ONCE(seen, 0, 3, k);
             out->ratio = (float)schemac__scalars_real(d, 32);
             out->has.ratio = true;
             break;
         case 6:
-            if (!schemac__spells(k.p, "offset", 6)) goto unknown;
-            SCHEMAC__SCALARS_ONCE(seen, 0, 1, k.p);
+            if (!schemac__spells(k, "offset", 6)) goto unknown;
+            SCHEMAC__SCALARS_ONCE(seen, 0, 1, k);
             out->offset = schemac__scalars_i32(d);
             if (SCHEMAC_VALIDATE && out->offset < -32768)
                 SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
             out->has.offset = true;
             break;
         case 4:
-            if (k.p[0] == 'w') {
-                if (!schemac__spells(k.p, "wide", 4)) goto unknown;
-                SCHEMAC__SCALARS_ONCE(seen, 0, 2, k.p);
+            if (k[0] == 'w') {
+                if (!schemac__spells(k, "wide", 4)) goto unknown;
+                SCHEMAC__SCALARS_ONCE(seen, 0, 2, k);
                 out->wide = schemac__scalars_i64(d);
                 out->has.wide = true;
                 break;
             }
-            if (!schemac__spells(k.p, "blob", 4)) goto unknown;
-            SCHEMAC__SCALARS_ONCE(seen, 0, 5, k.p);
-            out->blob = schemac__scalars_b64(schemac__scalars_str(d));
+            if (!schemac__spells(k, "blob", 4)) goto unknown;
+            SCHEMAC__SCALARS_ONCE(seen, 0, 5, k);
+            out->blob = schemac__scalars_b64(d, schemac__scalars_str(d));
             break;
         case 2:
-            if (!schemac__spells(k.p, "ok", 2)) goto unknown;
-            SCHEMAC__SCALARS_ONCE(seen, 0, 4, k.p);
+            if (!schemac__spells(k, "ok", 2)) goto unknown;
+            SCHEMAC__SCALARS_ONCE(seen, 0, 4, k);
             out->ok = schemac__scalars_bool(d);
             out->has.ok = true;
             break;
         case 3:
-            if (!schemac__spells(k.p, "any", 3)) goto unknown;
-            SCHEMAC__SCALARS_ONCE(seen, 0, 6, k.p);
+            if (!schemac__spells(k, "any", 3)) goto unknown;
+            SCHEMAC__SCALARS_ONCE(seen, 0, 6, k);
             out->any = schemac__scalars_raw(d);
             break;
         default:
         unknown:
-            if (SCHEMAC_VALIDATE) SCHEMAC__SCALARS_FAIL(k.p, SCALARS_ERR_UNKNOWN);
+            if (SCHEMAC_VALIDATE) SCHEMAC__SCALARS_FAIL(k, SCALARS_ERR_UNKNOWN);
             schemac__scalars_skip(d);
         }
     }
