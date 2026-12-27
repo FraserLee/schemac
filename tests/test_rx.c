@@ -182,6 +182,8 @@ static const struct { const char *pat, *subj; int n; bool want; } cases[] = {
     // the shapes states fold into: counted loops, literals, scans
     {"^[0-9a-f]{8}$", "deadbeef",  -1, true},  {"^[0-9a-f]{8}$", "deadbee",  -1, false},
     {"^[0-9a-f]{8}$", "deadbeefa", -1, false}, {"^[0-9a-f]{8}$", "deadbeeg", -1, false},
+    {"^(?:[ab]{6}|[ab]*c)", "c", -1, true},  // a loop that can leave early is not counted
+    {"^(?:[ab]{6}|[ab]*c)", "abab", -1, false},
     {"a{3}",     "aabaaa",   -1, true},  {"a{3}",     "aabaab",   -1, false},
     {"^(?:[a-z]{2}\\.){2}$", "ab.cd.", -1, true},
     {"^(?:[a-z]{2}\\.){2}$", "ab.c.",  -1, false},

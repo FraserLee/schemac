@@ -1461,7 +1461,8 @@ static void gen_block(Em *e, int32_t h, int32_t next)
         // Bytes that must all be there, or the match is lost, are counted once.
         const Arm *a    = e->arm[h];
         bool       sure = e->bytes && !e->d->eof[h] &&
-                          (e->narm[h] == 1 || a[!e->step[h]].to == DEAD);
+                          (e->narm[h] == 1 ||
+                           (e->narm[h] == 2 && a[!e->step[h]].to == DEAD));
         e->use_cnt = true;
         if (sure) sb_fmt(&e->body, "    if (n - i < %du) return false;\n", e->len[h]);
         sb_cstr(&e->body, "    cnt = 0u;\n    do {\n");
