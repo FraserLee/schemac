@@ -42,6 +42,23 @@ bootstrap: build/schemac
 		|| { echo "bootstrap: src/js.h was stale, and has been regenerated" >&2; \
 		     exit 1; }
 
+# Regenerate the tracked table of Unicode properties, for a new version of Unicode.
+# Nothing else needs the network or these files.
+UNICODE := 18.0.0
+UCD_DIR ?= build/ucd-$(UNICODE)
+UCD     := PropertyValueAliases Scripts ScriptExtensions PropList DerivedCoreProperties \
+           DerivedNormalizationProps extracted/DerivedGeneralCategory \
+           extracted/DerivedBinaryProperties emoji/emoji-data
+
+.PHONY: ucd
+ucd: | build
+	@mkdir -p $(UCD_DIR)
+	cd $(UCD_DIR) && curl -fsS --remote-name-all https://www.unicode.org/license.txt \
+	    $(UCD:%=https://www.unicode.org/Public/$(UNICODE)/ucd/%.txt)
+	$(CC) $(STD) $(SAN) -o build/ucd tools/ucd.c
+	./build/ucd $(UCD_DIR) > build/ucd.h
+	mv build/ucd.h src/ucd.h
+
 build/test_%: tests/test_%.c $(LIB) | build
 	$(TESTCC) -Isrc -o $@ $< $(LIB)
 
