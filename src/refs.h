@@ -22,12 +22,17 @@ typedef struct {
     // Outermost anchor first so #meta resolves to the root schema.
     Target *dynamic;
     int32_t n_dynamic, cap_dynamic;
+
+    struct Rebase *bases;
 } Refs;
 
 Refs  refs_new  (Arena *a, int32_t cap);
 
 // Index IDs and anchors with their active base URI, visiting only schema positions.
 void  refs_index (Refs *r, struct JsSchema *root, Str base);
+
+// The base URI inside o. Each $id resolves once, against the first base given.
+Str   refs_base (Refs *r, const struct JsObject *o, Str base);
 
 // RFC 3986 section 5: resolve `ref` against `base`.
 Str   uri_resolve (Arena *a, Str base, Str ref);

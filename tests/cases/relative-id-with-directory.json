@@ -1,0 +1,1 @@
+{"$id":"sub/x.json","type":"object","properties":{"a":{"$id":"y/z.json","type":"object","properties":{"v":{"$ref":"#/$defs/T"}},"$defs":{"T":{"type":"integer"}}},"b":{"$ref":"y/z.json"},"c":{"$ref":"#/properties/a"}}}

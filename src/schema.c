@@ -791,8 +791,7 @@ static bool composes_object(L *l, struct JsSchema *s, Str base, int depth)
     if (o->properties || type_is(o, JS_SIMPLE_TYPES_OBJECT) || o->additionalProperties ||
         (!o->type.kind && object_keywords(o)))
         return true;
-    Str id = str_of(o->_id);
-    if (id.n) base = uri_resolve(l->a, base, id);
+    base = refs_base(l->refs, o, base);
     Str ref = str_of(o->_ref);
     if (ref.n) {
         Str inner;
@@ -822,8 +821,7 @@ static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned ad
         o->unevaluatedProperties || array_keywords(o) || o->prefixItems ||
         string_keywords(o) || number_keywords(o) || o->_dynamicRef)
         return false;
-    Str id = str_of(o->_id);
-    if (id.n) base = uri_resolve(l->a, base, id);
+    base = refs_base(l->refs, o, base);
     Str ref = str_of(o->_ref);
     if (ref.n) {
         Str inner;
@@ -852,8 +850,7 @@ static void member_type(L *l, struct JsSchema *s, Str base, int depth,
         else if (num) *t = JS_SIMPLE_TYPES_INTEGER;
         else *clash = true;
     }
-    Str id = str_of(o->_id);
-    if (id.n) base = uri_resolve(l->a, base, id);
+    base = refs_base(l->refs, o, base);
     Str ref = str_of(o->_ref);
     if (ref.n) {
         Str inner;
@@ -952,8 +949,7 @@ static void walk_obj(L *l, Walk *w, const struct JsObject *o, Str base, uint64_t
                      uint64_t deny, int depth)
 {
     if (depth > 64) die("subschemas nested too deep");
-    Str id = str_of(o->_id);
-    if (id.n) base = uri_resolve(l->a, base, id);
+    base = refs_base(l->refs, o, base);
 
     Eval e = {.need = need, .deny = deny};
     if (!w->items) {
@@ -1337,8 +1333,7 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
     if (schema->kind != JS_SCHEMA_OBJECT) return;
     const struct JsObject *o = schema->object;
 
-    Str id = str_of(o->_id);
-    if (id.n) base = uri_resolve(l->a, base, id);
+    base = refs_base(l->refs, o, base);
 
     Str ref = str_of(o->_ref);
     if (ref.n) {
@@ -2015,8 +2010,7 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
     const struct JsObject *o = node->object;
 
     // An $id here rebases every reference below it.
-    Str self = str_of(o->_id);
-    if (self.n) base = uri_resolve(l->a, base, self);
+    base = refs_base(l->refs, o, base);
 
     // Follow lone references to preserve target identity, names and cycle membership.
     Str              ref, inner = base;
@@ -2281,7 +2275,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     struct JsSchema *shape = node, *target, **rest = New(l->a, struct JsSchema *, MAX_HOPS);
     uint32_t         n_rest = 0;
     Str              ref;
-    if (use->_id) base = uri_resolve(l->a, base, str_of(use->_id));
+    base = refs_base(l->refs, use, base);
     for (int hops = 0; !shape->object->allOf && !shape->object->properties; hops++) {
         Str at = base;
         if (!(target = one_ref(l, shape, &base, &ref))) break;

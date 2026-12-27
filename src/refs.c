@@ -200,17 +200,39 @@ static void record(Target *list, int32_t *n, int32_t cap, Str uri,
     list[(*n)++] = (Target){uri, node};
 }
 
+struct Rebase {
+    struct Rebase *prev;
+    const char    *id; // shared by copies of the schema
+    Str            uri;
+};
+
+static Str rebase(Refs *r, const char *id, Str uri)
+{
+    struct Rebase *b = New(r->a, struct Rebase, 1);
+    *b       = (struct Rebase){r->bases, id, uri};
+    r->bases = b;
+    return uri;
+}
+
+Str refs_base(Refs *r, const struct JsObject *o, Str base)
+{
+    Str id = str_of(o->_id);
+    if (!id.n) return base;
+    for (const struct Rebase *b = r->bases; b; b = b->prev)
+        if (b->id == o->_id) return b->uri;
+
+    // Strip the fragment from the base URI.
+    ptrdiff_t hash = find_char(id, '#');
+    return rebase(r, o->_id, uri_resolve(r->a, base, hash < 0 ? id : (Str){id.p, hash}));
+}
+
 static void index_node(Refs *r, struct JsSchema *node, Str base)
 {
     if (node->kind != JS_SCHEMA_OBJECT) return;
     const struct JsObject *o = node->object;
 
-    Str id = str_of(o->_id);
-    if (id.n) {
-        // Strip the fragment from the base URI.
-        ptrdiff_t hash = find_char(id, '#');
-        Str       bare = hash < 0 ? id : (Str){id.p, hash};
-        base = uri_resolve(r->a, base, bare);
+    if (o->_id) {
+        base = refs_base(r, o, base);
         record(r->ids, &r->n_ids, r->cap_ids, base, node);
     }
 
@@ -237,6 +259,7 @@ void refs_index(Refs *r, struct JsSchema *root, Str base)
 {
     // Register the base URI even without an explicit $id.
     record(r->ids, &r->n_ids, r->cap_ids, base, root);
+    if (root->kind == JS_SCHEMA_OBJECT) rebase(r, root->object->_id, base);
     index_node(r, root, base);
 }
 
