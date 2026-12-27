@@ -3980,50 +3980,6 @@ static const char *schemac__mcp20250618_raw_copy(
     schemac__mcp20250618_raw_copy(e, r.p, r.p + r.n, NULL);
 }
 
-[[maybe_unused]] static bool schemac__mcp20250618_val_is(
-    const char *p, const char *end, const char *lit, uint32_t n
-);
-
-// Merge remaining members after encoding declared fields and bags.
-// Exclude decoded keys in skip. If supplied, routed tests each quoted
-// key as written.
-[[maybe_unused]] static void schemac__mcp20250618_enc_raw_except(
-    struct Schemac__Enc *e,
-    struct Raw r,
-    const char *const *skip,
-    const uint32_t *lens,
-    uint32_t n_skip,
-    bool (*routed)(const void *, const char *, const char *),
-    const void *self
-) {
-    if (!r.n) return;
-    schemac__mcp20250618_raw_check(e, r);
-    const char *end = r.p + r.n, *p = schemac__mcp20250618_raw_ws(r.p, end);
-    if (p == end || *p != '{') return;
-
-    struct Schemac__Enc sink = {}; // discard members already encoded
-    for (p = schemac__mcp20250618_raw_ws(p + 1, end); p < end && *p == '"';) {
-        const char *key = p;
-        p = schemac__mcp20250618_raw_quote(p, end);
-        p += p < end;
-        uint32_t key_n = (uint32_t)(p - key);
-
-        // Compare decoded keys to catch escaped spellings.
-        bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
-        for (uint32_t i = 0; i < n_skip && !held; i++)
-            held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
-                         : schemac__mcp20250618_val_is(key, p, skip[i], lens[i]);
-        held = held || (routed && routed(self, key, p));
-        if (!held) schemac__enc_key(e, key, key_n);
-        p = schemac__mcp20250618_raw_ws(p, end);
-        p = schemac__mcp20250618_raw_ws(p + (p < end), end);
-        p = schemac__mcp20250618_raw_copy(held ? &sink : e, p, end, held ? e : NULL);
-        p = schemac__mcp20250618_raw_ws(p, end);
-        if (p == end || *p != ',') return;
-        p = schemac__mcp20250618_raw_ws(p + 1, end);
-    }
-}
-
 // The next decoded byte, or -1 at the closing quote.
 [[maybe_unused]] static int32_t schemac__mcp20250618_val_next(
     struct Schemac__Mcp20250618ValStr *s
@@ -4074,6 +4030,46 @@ static const char *schemac__mcp20250618_raw_copy(
         }
     }
     return schemac__mcp20250618_val_next(&s) < 0;
+}
+
+// Merge remaining members after encoding declared fields and bags.
+// Exclude decoded keys in skip. If supplied, routed tests each quoted
+// key as written.
+[[maybe_unused]] static void schemac__mcp20250618_enc_raw_except(
+    struct Schemac__Enc *e,
+    struct Raw r,
+    const char *const *skip,
+    const uint32_t *lens,
+    uint32_t n_skip,
+    bool (*routed)(const void *, const char *, const char *),
+    const void *self
+) {
+    if (!r.n) return;
+    schemac__mcp20250618_raw_check(e, r);
+    const char *end = r.p + r.n, *p = schemac__mcp20250618_raw_ws(r.p, end);
+    if (p == end || *p != '{') return;
+
+    struct Schemac__Enc sink = {}; // discard members already encoded
+    for (p = schemac__mcp20250618_raw_ws(p + 1, end); p < end && *p == '"';) {
+        const char *key = p;
+        p = schemac__mcp20250618_raw_quote(p, end);
+        p += p < end;
+        uint32_t key_n = (uint32_t)(p - key);
+
+        // Compare decoded keys to catch escaped spellings.
+        bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
+        for (uint32_t i = 0; i < n_skip && !held; i++)
+            held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
+                         : schemac__mcp20250618_val_is(key, p, skip[i], lens[i]);
+        held = held || (routed && routed(self, key, p));
+        if (!held) schemac__enc_key(e, key, key_n);
+        p = schemac__mcp20250618_raw_ws(p, end);
+        p = schemac__mcp20250618_raw_ws(p + (p < end), end);
+        p = schemac__mcp20250618_raw_copy(held ? &sink : e, p, end, held ? e : NULL);
+        p = schemac__mcp20250618_raw_ws(p, end);
+        if (p == end || *p != ',') return;
+        p = schemac__mcp20250618_raw_ws(p + 1, end);
+    }
 }
 
 #ifdef SCHEMAC_DEFAULTS
