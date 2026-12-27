@@ -2,7 +2,6 @@
 #include "shared.c"
 
 #include <stdio.h>
-
 //#opt DBL_MAX
 #include <float.h>
 //#end

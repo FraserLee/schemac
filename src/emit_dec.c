@@ -288,6 +288,7 @@ static Str loop_index(D *d)
     return sb_done(&b, d->a);
 }
 
+    // Counting leaves the cursor at the bracket.
 // Reject what storage in place cannot hold, even in trusted input: it would be
 // written past the end.
 static void check_capacity(D *d, const Type *t, const char *ind)
@@ -327,7 +328,6 @@ static void decode_elements(D *d, const Type *t, Str v, Str count, const char *i
 {
     Str i    = loop_index(d);
     Str deep = fmt(d, "$    ", str_from(ind), (Str){0});
-    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s%S_byte(d, '[');\n", ind, d->fn);
     sb_fmt(d->b, "%sfor (uint32_t %S = 0; %S < %S; %S++) {\n", ind, i, i, count, i);
     sb_fmt(d->b, "%s    if (%S) %S_byte(d, ',');\n", ind, i, d->fn);
@@ -448,7 +448,6 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
     if (!t->cap)
         sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, __typeof__(*%Sv), n);\n",
                ind, m, d->mac, m);
-    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s%S_byte(d, '{');\n", ind, d->fn);
     sb_fmt(d->b, "%sfor (uint32_t %S = 0; %S < n; %S++) {\n", ind, i, i, i);
     sb_fmt(d->b, "%s    if (%S) %S_byte(d, ',');\n", ind, i, d->fn);
