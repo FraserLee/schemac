@@ -1823,8 +1823,8 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
         collect(l, &o->allOf.v[i], acc, depth + 1, base, conditional);
     }
 
-    if (o->then)  collect(l, o->then,  acc, depth + 1, base, true);
-    if (o->else_) collect(l, o->else_, acc, depth + 1, base, true);
+    if (o->if_ && o->then)  collect(l, o->then,  acc, depth + 1, base, true);
+    if (o->if_ && o->else_) collect(l, o->else_, acc, depth + 1, base, true);
     for (uint32_t i = 0; i < o->dependentSchemas.n; i++)
         collect(l, &o->dependentSchemas.v[i].v, acc, depth + 1, base, true);
 

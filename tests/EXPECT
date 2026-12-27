@@ -222,6 +222,8 @@ rt          conditional-closure               {"k":"a","z":1} -> {"k":"a"}
 rt          conditional-closure               {"k":"a"} -> !SCHEMA
 rt          patternprops-const                {"id":1,"xa":"on","ya":"off"} -> {"id":1,"xa":"on","ya":"off"}
 rt          patternprops-const                {"xa":"off"} -> !ENUM
+rt          then-without-if                   {"id":1,"a":"x"} -> {"id":1}
+noident     then-without-if                   a
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
 
 # Union selection and overlapping patterns

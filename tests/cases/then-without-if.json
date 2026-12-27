@@ -1,0 +1,1 @@
+{"type":"object","properties":{"id":{"type":"integer"}},"then":{"properties":{"a":{"type":"integer"}},"required":["a"]},"else":{"properties":{"id":{"type":"string"}}}}
