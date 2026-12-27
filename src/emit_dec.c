@@ -1393,7 +1393,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         const Type *t = &ir->types[id];
-        if (t->kind == T_UNION &&
+        if (t->kind == T_UNION && t->name.n &&
             (t->un.disc == DISC_BEST || t->un.disc == DISC_NONE))
             d.choosers = true;
     }

@@ -208,7 +208,9 @@ static void test_nullable(Arena *a)
     CHECK(!field_of(&ir, n, "a")->required);
     CHECK(!field_of(&ir, n, "b")->nullable);
     CHECK(field_of(&ir, n, "c")->nullable && field_of(&ir, n, "c")->required);
-
+    // Folded unions are not emitted.
+    for (TypeId i = 1; i < (TypeId)ir.n; i++)
+        CHECK(ir.types[i].kind != T_UNION || !ir.types[i].name.n);
 }
 
 static void test_identifiers(Arena *a)
