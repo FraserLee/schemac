@@ -186,12 +186,13 @@ void ir_mark_cycles(Ir *ir)
         }
     }
 
-    // An array stored in place holds the structs of its cycle by pointer, so it
-    // needs none itself. Only arrays of arrays have no struct to stop at.
+    // An array or map stored in place holds the structs of its cycle by pointer, so
+    // it needs none itself. Only a cycle of containers has no struct to stop at.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->cap && t->in_cycle && ir_at(ir, child_at(ir, id, 0))->kind != T_ARRAY)
-            t->in_cycle = false;
+        if (!t->cap || !t->in_cycle) continue;
+        TypeKind held = ir_at(ir, child_at(ir, id, 0))->kind;
+        if (held != T_ARRAY && held != T_MAP) t->in_cycle = false;
     }
 }
 
