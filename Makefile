@@ -16,6 +16,7 @@ GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_two_versions build/cxx17 build/cxx20 \
            build/mcp_choose build/extras build/meta build/two_headers \
            build/with_runtime build/keys build/keys_trusted \
+           build/inline build/inline_trusted \
            build/rx_match build/rx_cxx17 build/rx_cxx20 build/rx_sim build/rx_diff
 
 .PHONY: all check clean bootstrap
@@ -181,8 +182,8 @@ rx_diff_big: build/rx_diff_gen
 	done
 
 # Check nested enum compatibility in C++17 and C++20.
-build/cxx%: tests/cxx.cpp $(MCP)
-	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -I$(dir $(MCP)) -Itests -o $@ $<
+build/cxx%: tests/cxx.cpp $(MCP) build/in.h
+	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -I$(dir $(MCP)) -Ibuild -Itests -o $@ $<
 
 # Each stamp covers a header and its validator .inc file.
 build/val_emit: tests/val_emit.c $(LIB) $(RUNTIME) | build
@@ -216,6 +217,16 @@ build/keys: tests/keys.c build/keys.h
 
 build/keys_trusted: tests/keys.c build/keys.h
 	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/keys.c
+
+# Values stored in place, as spans and raw, under validation and without it.
+build/in.h: build/schemac tests/inline.json
+	./build/schemac -p In -o build tests/inline.json
+
+build/inline: tests/inline.c build/in.h
+	$(TESTCC) -Ibuild -o $@ tests/inline.c
+
+build/inline_trusted: tests/inline.c build/in.h
+	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/inline.c
 
 build/meta: tests/meta.c src/js.h
 	$(TESTCC) -Isrc -o $@ tests/meta.c

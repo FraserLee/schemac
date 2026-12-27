@@ -1,0 +1,1 @@
+{"$id":"o","type":"object","properties":{"a":{"type":"array","items":{"type":"integer"},"maxItems":9,"schemac-inline-size":8}}}

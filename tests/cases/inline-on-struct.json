@@ -1,0 +1,1 @@
+{"$id":"o","type":"object","properties":{"a":{"type":"object","properties":{"b":{"type":"string"}},"schemac-inline":true}}}

@@ -1,0 +1,1 @@
+{"$id":"o","type":"object","properties":{"a":{"allOf":[{"type":"string","maxLength":3,"schemac-inline":true}]}}}

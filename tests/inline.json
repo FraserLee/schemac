@@ -1,0 +1,236 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$defs": {
+        "Name": {"type": "string", "maxLength": 31},
+        "Tag": {"type": "string", "maxLength": 7, "schemac-inline": true},
+        "Ids": {"type": "array", "items": {"type": "integer"}},
+        "Vec3": {
+            "type": "array", "items": {"type": "number"},
+            "minItems": 3, "maxItems": 3, "schemac-inline": true
+        },
+        "Entity": {
+            "type": "object",
+            "properties": {
+                "name": {"$ref": "#/$defs/Name", "schemac-inline": true},
+                "title": {"$ref": "#/$defs/Name"},
+                "nick": {"$ref": "#/$defs/Name", "schemac-inline-size": 40},
+                "initials": {
+                    "$ref": "#/$defs/Name", "maxLength": 3, "schemac-inline": true
+                },
+                "tag": {"$ref": "#/$defs/Tag"},
+                "heapTag": {"$ref": "#/$defs/Tag", "schemac-inline": false},
+                "note": {
+                    "type": ["string", "null"],
+                    "schemac-inline-size": 4
+                },
+                "position": {
+                    "type": "array", "items": {"type": "number", "format": "float"},
+                    "minItems": 3, "maxItems": 3, "schemac-inline": true
+                },
+                "velocity": {"$ref": "#/$defs/Vec3"},
+                "basis": {
+                    "type": "array", "minItems": 2, "maxItems": 2,
+                    "items": {
+                        "type": "array", "items": {"type": "integer"},
+                        "minItems": 3, "maxItems": 3, "schemac-inline": true
+                    },
+                    "schemac-inline": true
+                },
+                "scores": {
+                    "type": "array", "items": {"type": "integer"},
+                    "minItems": 1, "maxItems": 4, "schemac-inline": true
+                },
+                "ids": {"$ref": "#/$defs/Ids", "schemac-inline-size": 2},
+                "allIds": {"$ref": "#/$defs/Ids"},
+                "byteful": {
+                    "type": "array", "items": {"type": "boolean"},
+                    "maxItems": 255, "schemac-inline": true
+                },
+                "wide": {
+                    "type": "array", "items": {"type": "boolean"},
+                    "maxItems": 256, "schemac-inline": true
+                },
+                "words": {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/Tag"}
+                },
+                "points": {"type": "array", "items": {"$ref": "#/$defs/Vec3"}},
+                "path": {
+                    "type": "array",
+                    "items": {
+                        "type": "array", "items": {"type": "integer"},
+                        "minItems": 2, "maxItems": 2, "schemac-inline": true
+                    }
+                },
+                "digest": {
+                    "type": "string", "format": "byte",
+                    "maxLength": 8, "schemac-inline": true
+                },
+                "stats": {
+                    "type": "object", "maxProperties": 2,
+                    "additionalProperties": {"type": "integer"},
+                    "schemac-inline": true
+                },
+                "kids": {
+                    "type": "array", "items": {"$ref": "#/$defs/Entity"},
+                    "maxItems": 2, "schemac-inline": true
+                }
+            },
+            "required": ["name", "position"],
+            "additionalProperties": false
+        },
+        "Tree": {
+            "type": "object",
+            "properties": {
+                "both": {
+                    "type": "array", "items": {"$ref": "#/$defs/Tree"},
+                    "minItems": 2, "maxItems": 2, "schemac-inline": true
+                }
+            }
+        },
+        "Either": {
+            "oneOf": [
+                {"type": "string", "maxLength": 5, "schemac-inline": true},
+                {
+                    "type": "array", "items": {"type": "integer"},
+                    "minItems": 2, "maxItems": 2, "schemac-inline": true
+                },
+                {"type": "integer"}
+            ]
+        },
+        "Labels": {
+            "type": "object", "maxProperties": 2, "schemac-inline": true,
+            "additionalProperties": {"$ref": "#/$defs/Tag"}
+        },
+        "Point": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer"},
+                "label": {"type": "string"}
+            },
+            "required": ["x"],
+            "additionalProperties": false
+        },
+        "Later": {
+            "type": "object",
+            "properties": {"later": {"$ref": "#/$defs/Later"}},
+            "additionalProperties": false,
+            "schemac-store-as": "raw"
+        },
+        "Shape": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"const": "dot"}, "at": {"$ref": "#/$defs/Point"}
+                    },
+                    "required": ["kind", "at"],
+                    "schemac-store-as": "raw"
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"const": "ring"}, "r": {"type": "integer"}
+                    },
+                    "required": ["kind", "r"]
+                }
+            ]
+        },
+        "Held": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "schemac-store-as": "span"},
+                "maybe": {
+                    "type": ["string", "null"], "schemac-store-as": "span"
+                },
+                "name": {"$ref": "#/$defs/Name", "schemac-store-as": "span"},
+                "plain": {"$ref": "#/$defs/Name"},
+                "body": {"$ref": "#/$defs/Point", "schemac-store-as": "raw"},
+                "point": {"$ref": "#/$defs/Point"},
+                "bodies": {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/Point", "schemac-store-as": "raw"}
+                },
+                "few": {
+                    "type": "array", "items": {"type": "string"},
+                    "maxItems": 2, "schemac-store-as": "raw"
+                },
+                "later": {"$ref": "#/$defs/Later"},
+                "either": {
+                    "anyOf": [{"type": "string"}, {"type": "string", "maxLength": 3}],
+                    "schemac-store-as": "raw"
+                },
+                "shape": {"$ref": "#/$defs/Shape"}
+            },
+            "additionalProperties": false
+        },
+        "Mixed": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string", "minLength": 2, "maxLength": 4,
+                    "pattern": "^[a-z\u00e9]+$", "schemac-inline": true
+                },
+                "text": {
+                    "type": "string", "minLength": 2, "maxLength": 3,
+                    "pattern": "^[^x]*$", "schemac-store-as": "span"
+                },
+                "set": {
+                    "type": "array", "items": {"type": "integer"},
+                    "uniqueItems": true, "contains": {"const": 3},
+                    "maxItems": 4, "schemac-inline": true
+                },
+                "pair": {
+                    "type": "array", "items": {"type": "integer"},
+                    "minItems": 2, "maxItems": 2, "uniqueItems": true,
+                    "schemac-inline": true
+                },
+                "named": {
+                    "$ref": "#/$defs/Name", "pattern": "^A", "schemac-inline": true
+                },
+                "picked": {
+                    "type": "object",
+                    "properties": {"k": {"type": "string"}, "n": {"type": "integer"}},
+                    "if": {"properties": {"k": {"const": "a"}}, "required": ["k"]},
+                    "then": {"required": ["n"]},
+                    "schemac-store-as": "raw"
+                },
+                "sealed": {
+                    "allOf": [{"properties": {"k": {"type": "string"}}}],
+                    "anyOf": [{"properties": {"n": true}, "required": ["n"]}, true],
+                    "unevaluatedProperties": false,
+                    "schemac-store-as": "raw"
+                }
+            },
+            "patternProperties": {
+                "^s_": {"type": "string", "maxLength": 3, "schemac-inline": true},
+                "^a_": {
+                    "type": "array", "items": {"type": "integer"},
+                    "maxItems": 2, "schemac-inline": true
+                }
+            },
+            "additionalProperties": {"type": "string", "schemac-store-as": "span"}
+        },
+        "Boxed": {
+            "type": "object",
+            "properties": {
+                "it": {"$ref": "#/$defs/Mixed", "schemac-store-as": "raw"}
+            }
+        },
+        "Sieve": {
+            "type": "object",
+            "patternProperties": {"^x": {"type": "integer"}},
+            "schemac-inline-size": 2
+        },
+        "Kept": {
+            "type": "object",
+            "properties": {
+                "name": {"$ref": "#/$defs/Tag"},
+                "text": {"type": "string", "schemac-store-as": "span"},
+                "body": {"$ref": "#/$defs/Point", "schemac-store-as": "raw"}
+            },
+            "patternProperties": {"^t_": {"$ref": "#/$defs/Tag"}},
+            "additionalProperties": true
+        }
+    }
+}

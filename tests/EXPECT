@@ -27,6 +27,21 @@ bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subsch
 refuse      pattern-lookahead                 lookahead is not supported
 refuse      anchor-pattern                    an anchor is a letter or underscore
 
+# Storage keywords where they cannot mean anything.
+
+refuse      inline-unbounded                  schemac-inline: needs a maxLength above 0
+refuse      inline-on-integer                 schemac-inline-size: only a string, an array or a map
+refuse      inline-on-struct                  schemac-inline: only a string, an array or a map
+refuse      inline-size-under-max             8 is less than the 9 that maxItems allows
+refuse      inline-size-under-min             8 is less than the 9 that minLength needs
+refuse      inline-size-zero                  schemac-inline-size: must be at least 1
+refuse      inline-false-with-size            schemac-inline: false, though
+refuse      inline-in-allof                   schemac-inline: an allOf branch sets no layout
+refuse      store-as-with-inline              schemac-store-as: a value stored inline
+refuse      store-as-span-on-integer          schemac-store-as: only a string
+refuse      store-as-span-on-byte             note: base64 already is one
+refuse      store-as-unknown                  schemac-store-as: not a value this keyword allows
+
 # Compilation
 
 bug:nocc    null-required-in-inline-object    no member named 'is_null'
