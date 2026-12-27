@@ -51,6 +51,29 @@
             "$comment": "Store it inside its struct with room for this many bytes, items or members. Implies schemac-inline.",
             "type": "integer",
             "minimum": 1
+        },
+        "schemac-identifier": {
+            "$comment": "The C name of the member written here, or of the type anywhere else.",
+            "type": "string"
+        },
+        "schemac-indirect": {
+            "$comment": "Hold a struct member or union branch by pointer.",
+            "type": "boolean",
+            "default": false
+        },
+        "schemac-apply-default": {
+            "$comment": "Decode an absent optional member to its default, rather than tracking absence.",
+            "type": "boolean",
+            "default": false
+        },
+        "schemac-discard": {
+            "$comment": "Check an optional member without storing it.",
+            "type": "boolean",
+            "default": false
         }
+    },
+
+    "additionalProperties": {
+        "$comment": "Keep unknown keywords, to reject misspelled schemac- ones."
     }
 }
