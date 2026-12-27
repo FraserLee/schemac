@@ -16,7 +16,8 @@ TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_two_versions build/cxx17 build/cxx20 \
            build/mcp_choose build/extras build/meta build/two_headers \
-           build/with_runtime build/keys build/keys_trusted
+           build/with_runtime build/keys build/keys_trusted \
+           build/rx_match build/rx_cxx17 build/rx_cxx20
 
 .PHONY: all check clean bootstrap
 all: build/schemac
@@ -124,6 +125,17 @@ build/mcp_layout: tests/layout.c build/mcp.h
 # Naming an undecidable union's branch while it is read.
 build/mcp_choose: tests/choose.c build/mcp.h
 	$(TESTCC) -Ibuild -o $@ tests/choose.c
+
+# Compile the matchers test_rx emits and run them against their subjects, as C
+# and as C++.
+build/rx_cases.c: build/test_rx
+	./build/test_rx --emit $@
+
+build/rx_match: build/rx_cases.c
+	$(CC) $(STD) -g -O1 $(SAN) -Itests -o $@ $<
+
+build/rx_cxx%: build/rx_cases.c
+	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -Itests -x c++ -o $@ $<
 
 # Check nested enum compatibility in C++17 and C++20.
 build/cxx%: tests/cxx.cpp build/mcp.h

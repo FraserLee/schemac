@@ -1,0 +1,463 @@
+// Pattern compilation: what the parser accepts, what it refuses, and what the
+// emitted matchers and rx_matches answer. Run with no arguments to check the
+// parser and rx_matches; with --emit FILE to write a C program that compiles the
+// matchers for every match case below and runs them.
+#include "rx.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "check.h"
+
+// --- what compiles -----------------------------------------------------------
+
+static const char *const accepts[] = {
+    "", "a", "^a$", "a|b", "(a)(b)", "(?:ab)+", "a{0,3}", "a{3,}", "a{1000}",
+    ".", "[a-z]", "[^a-z]", "[^]", "[\\]]", "[a\\-z]", "[\\d\\s\\w]", "[\\D]",
+    "\\d\\D\\w\\W\\s\\S", "\\b\\B", "\\n\\r\\t\\f\\v\\0", "\\x41", "\\u0041",
+    "\\uD83D\\uDE00", "\\cA", "\\.\\*\\+\\?\\(\\)\\[\\]\\{\\}\\|\\^\\$\\/\\-\\\\",
+    "a{b", "a}", "]", "(a*)*", "((a*)*)*", "a*?", "a+?", "a??", "a{2,3}?",
+    "^[^#]*#?$", "^[A-Za-z_][-A-Za-z0-9._]*$", "(a|b){64}", "é", "[é-ê]", "[^\\W]",
+    // Bounded by the automaton, not by counts: a counted loop is one stretch of
+    // code. Searching, only the earliest `a` of a run of (a|b) matters; the last
+    // needs all 1024 states allowed.
+    "(a|b){1000}", "^[0-9a-f]{4000}$", "(a|b)*a(a|b){12}", "[ab]*a[ab]{9}$",
+};
+
+// The reason is matched as a substring, so these pin down which complaint comes out.
+static const struct { const char *pat, *why; } rejects[] = {
+    {"a\\1",        "backreference"},
+    {"\\k<x>",      "named backreference"},
+    {"(?=a)",       "lookahead"},
+    {"(?!a)",       "lookahead"},
+    {"(?<=a)",      "lookbehind"},
+    {"(?<!a)",      "lookbehind"},
+    {"(?<x>a)",     "named group"},
+    {"(?i)a",       "group extension"},
+    {"\\p{L}",      "unicode property"},
+    {"\\P{L}",      "unicode property"},
+    {"[\\p{L}]",    "unicode property"},
+    {"\\u{41}",     "\\u{...}"},
+    {"\\uD800",     "lone surrogate"},
+    {"\\uDC00x",    "lone surrogate"},
+    {"\\q",         "not a supported escape"},
+    {"\\",          "ends in a backslash"},
+    {"\\x4",        "two hex digits"},
+    {"\\u41",       "four hex digits"},
+    {"\\c1",        "needs a letter"},
+    {"\\01",        "octal"},
+    {"a**",         "cannot be quantified"},
+    {"a*+",         "cannot be quantified"},
+    {"*a",          "nothing to repeat"},
+    {"{2}",         "nothing to repeat"},
+    {"a*{2}",       "nothing to repeat"},
+    {"^*",          "anchor cannot be quantified"},
+    {"\\b*",        "anchor cannot be quantified"},
+    {"a{3,2}",      "out of order"},
+    {"a{100001}",   "too large"},
+    {"a{100000}",   "too large once its repetitions are written out"},
+    {".*a.{30}",    "too large to build"},      // each `a` in the window is a thread
+    {"[ab]*a[ab]{10}$", "over 1024 states"},    // each of the last 11 units counts
+    {"[z-a]",       "out of order"},
+    {"[a-\\d]",     "cannot bound a range"},
+    {"[\\d-z]",     "cannot bound a range"},
+    {"[",           "unterminated"},
+    {"[a",          "unterminated"},
+    {"[]",          "empty character class"},
+    {"(a",          "unbalanced ("},
+    {"a)",          "unbalanced )"},
+    {"\xff",        "not valid UTF-8"},
+    {"(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))"
+     ")))))))))))))))))))))))))))))))))))))))))))))))))))", "nests too deeply"},
+};
+
+// --- what matches ------------------------------------------------------------
+
+// n is the subject length; -1 asks for strlen.
+static const struct { const char *pat, *subj; int n; bool want; } cases[] = {
+    // the search is unanchored unless the pattern says otherwise
+    {"^a",       "a",        -1, true},  {"^a",       "ba",       -1, false},
+    {"a",        "ba",       -1, true},  {"a",        "bb",       -1, false},
+    {"a$",       "ba",       -1, true},  {"a$",       "ab",       -1, false},
+    {"^a$",      "a",        -1, true},  {"^a$",      "aa",       -1, false},
+    {"abc",      "xxabcyy",  -1, true},  {"abc",      "xxabyy",   -1, false},
+    {"foo",      "barfoo",   -1, true},  {"foo",      "barfo",    -1, false},
+    {"",         "",          0, true},  {"",         "x",        -1, true},
+    {"$",        "",          0, true},  {"$",        "a",        -1, true},
+    {"^$",       "",          0, true},  {"^$",       "x",        -1, false},
+    {"a$",       "a\n",      -1, false}, // $ is the end of the subject, not a line
+    {"^ab|cd$",  "abx",      -1, true},  {"^ab|cd$",  "xcd",      -1, true},
+    {"^ab|cd$",  "xab",      -1, false}, {"^ab|cd$",  "cdx",      -1, false},
+
+    // classes
+    {"^[abc]$",  "b",        -1, true},  {"^[abc]$",  "d",        -1, false},
+    {"^[a-c]$",  "c",        -1, true},  {"^[a-c]$",  "d",        -1, false},
+    {"^[^a-c]$", "d",        -1, true},  {"^[^a-c]$", "b",        -1, false},
+    {"^[a\\-z]$","-",        -1, true},  {"^[a\\-z]$","b",        -1, false},
+    {"^[\\]]$",  "]",        -1, true},  {"^[\\d]$",  "5",        -1, true},
+    {"^\\d$",    "5",        -1, true},  {"^\\D$",    "5",        -1, false},
+    {"^\\D$",    "a",        -1, true},  {"^\\w+$",   "a_9",      -1, true},
+    {"^\\w$",    "-",        -1, false}, {"^\\W$",    "\xc3\xa9", -1, true},
+    {"^\\s$",    " ",        -1, true},  {"^\\s$",    "\t",       -1, true},
+    {"^\\s$",    "\xc2\xa0", -1, true},  {"^\\s$",    "x",        -1, false},
+    {"^[\\D\\s]$","a",       -1, true},  {"^[\\D\\s]$","7",       -1, false},
+    {"^[^\\W]$", "x",        -1, true},  {"^[^\\W]$", "-",        -1, false},
+    {"^[^]$",    "\n",       -1, true},  {"^[^]$",    "ab",       -1, false},
+
+    // one code point at a time, and never half of one
+    {"^.$",      "\xc3\xa9", -1, true},  {"^..$",     "\xc3\xa9", -1, false},
+    {"^.$",      "\n",       -1, false}, {"^.$",      "\r",       -1, false},
+    {"^[^a]$",   "\xc3\xa9", -1, true},  {"^[^\xc3\xa9]$", "\xc3\xa9", -1, false},
+    {"^[^#]$",   "\xc3",     -1, false}, // malformed UTF-8 is in no class
+    {"^\xc3\xa9$", "\xc3\xa9", -1, true},
+    {"^\\u00e9$","\xc3\xa9", -1, true},  {"^\\uD83D\\uDE00$", "\xf0\x9f\x98\x80", -1, true},
+    {"^.$",      "\xf0\x9f\x98\x80", -1, true},  // an astral character is one code point
+    {"^[\xc3\xa9-\xc3\xaa]$", "\xc3\xa9", -1, true},
+    {"^[\xc3\xa9-\xc3\xaa]$", "\xc3\xab", -1, false},
+    {"^[^a]*$", "\xc3\xa9\xc3\xa9", -1, true},
+    {"\xc3\xa9",     "x\xc3\xa9y",  -1, true},  {"\xc3\xa9", "x\xc3\xab  y", -1, false},
+    {"^\\x41$",  "A",        -1, true},  {"^\\cA$",   "\x01",     -1, true},
+    {"^a\\tb$",  "a\tb",     -1, true},  {"^\\.$",    ".",        -1, true},
+    {"^\\.$",    "x",        -1, false}, {"^\\$$",    "$",        -1, true},
+    {"^a{b$",    "a{b",      -1, true},  // a brace that quantifies nothing is a brace
+
+    // groups and alternation
+    {"^(ab|cd)$","cd",       -1, true},  {"^(ab|cd)$","ad",       -1, false},
+    {"^a(b|c)d$","acd",      -1, true},  {"^a(b|c)d$","ad",       -1, false},
+    {"^(?:ab)+$","abab",     -1, true},  {"^(?:ab)+$","aba",      -1, false},
+    {"^((a|b)c)+$","acbc",   -1, true},  {"^((a|b)c)+$","acb",    -1, false},
+    {"^(a|ab)+c$","ababc",   -1, true},  {"^(a|ab)+c$","abab",    -1, false},
+
+    // quantifiers, including the bounds of {m,n}
+    {"^a*$",     "",          0, true},  {"^a*$",     "aaa",      -1, true},
+    {"^a+$",     "",          0, false}, {"^a+$",     "a",        -1, true},
+    {"^a?b$",    "b",        -1, true},  {"^a?b$",    "ab",       -1, true},
+    {"^a?b$",    "aab",      -1, false},
+    {"^a{3}$",   "aaa",      -1, true},  {"^a{3}$",   "aa",       -1, false},
+    {"^a{3}$",   "aaaa",     -1, false},
+    {"^a{2,}$",  "aa",       -1, true},  {"^a{2,}$",  "a",        -1, false},
+    {"^a{2,4}$", "aa",       -1, true},  {"^a{2,4}$", "aaaa",     -1, true},
+    {"^a{2,4}$", "a",        -1, false}, {"^a{2,4}$", "aaaaa",    -1, false},
+    {"^(ab){2,3}$","abab",   -1, true},  {"^(ab){2,3}$","ababab",  -1, true},
+    {"^(ab){2,3}$","ab",     -1, false}, {"^(ab){2,3}$","abababab",-1, false},
+    {"^(ab)*$",  "ababab",   -1, true},  {"^(ab)*$",  "aba",      -1, false},
+    {"^(ab)*$",  "",          0, true},
+
+    // giving bytes back to what follows
+    {"a*ab",     "aab",      -1, true},  {"^a*ab$",   "aaab",     -1, true},
+    {"^a*a$",    "a",        -1, true},  {"^[0-9]*5$","12345",    -1, true},
+    {"^[0-9]*5$","1234",     -1, false}, {"(ab)*abc", "ababc",    -1, true},
+    {"^.*b$",    "abcb",     -1, true},  {"^.*b$",    "abc",      -1, false},
+    {"^[^#]*#$", "ab#",      -1, true},  {"^[^#]*#$", "ab",       -1, false},
+
+    // lazy quantifiers accept the same strings as greedy ones
+    {"^a*?b$",   "aaab",     -1, true},  {"^a*?b$",   "aaa",      -1, false},
+    {"a+?",      "aaa",      -1, true},  {"^a{2,3}?$","aaa",      -1, true},
+
+    // a turn round a loop that consumes nothing is abandoned, not repeated
+    {"(a*)*b",   "b",        -1, true},  {"(a*)*b",   "aab",      -1, true},
+    {"(a*)*c",   "ab",       -1, false}, {"^(a*)*$",  "aaa",      -1, true},
+    {"^(a|)*$",  "aa",       -1, true},  {"((a*)*)*b","b",        -1, true},
+    {"((a*)*)*b","aaab",     -1, true},  {"((a*)*)*c","aab",      -1, false},
+    {"^(a?b?)*$","abba",     -1, true},  {"^(a?b?)*$","abc",      -1, false},
+    {"^(){0,2}$", "",         0, true},  {"^(|a)*$",  "aa",       -1, true},
+    {"^()*a$",   "a",        -1, true},
+
+    // word boundaries
+    {"\\bfoo\\b","a foo b",  -1, true},  {"\\bfoo\\b","afoo b",   -1, false},
+    {"\\bfoo\\b","a foob",   -1, false}, {"\\Bfoo",   "afoo",     -1, true},
+    {"\\Bfoo",   "a foo",    -1, false}, {"^\\ba",    "ab",       -1, true},
+
+    // word boundaries look at the unit before, which states carry along
+    {"a\\b",     "a-",       -1, true},  {"a\\b",     "ab",       -1, false},
+    {"a\\B",     "ab",       -1, true},  {"\\b\xc3\xa9", "a\xc3\xa9", -1, true},
+    {"\\B\xc3\xa9", "a\xc3\xa9", -1, false}, {"\\B\xc3\xa9", "-\xc3\xa9", -1, true},
+    {"^\\B$",    "",          0, true},  {"^\\b",     "",          0, false},
+
+    // a match begins only where a code point could, so never before a stray
+    // continuation byte, which only an empty match can show
+    {"\\B",      "a\x80\x80" "b", -1, false}, {"\\B", "\x80",   -1, true},
+    {"\\B",      "a\x80",   -1, true},
+
+    // the shapes states fold into: counted loops, literals, scans
+    {"^[0-9a-f]{8}$", "deadbeef",  -1, true},  {"^[0-9a-f]{8}$", "deadbee",  -1, false},
+    {"^[0-9a-f]{8}$", "deadbeefa", -1, false}, {"^[0-9a-f]{8}$", "deadbeeg", -1, false},
+    {"a{3}",     "aabaaa",   -1, true},  {"a{3}",     "aabaab",   -1, false},
+    {"^(?:[a-z]{2}\\.){2}$", "ab.cd.", -1, true},
+    {"^(?:[a-z]{2}\\.){2}$", "ab.c.",  -1, false},
+    {"^abc.def", "abcxdef",  -1, true},  {"^abc.def", "abcxde",   -1, false},
+    {"^abc.def", "abdxdef",  -1, false}, {"x\\.json$", "a.x.json", -1, true},
+    {"x\\.json$", "a.x.jsonx", -1, false},
+    {"\xc3\xa9{2}", "a\xc3\xa9\xc3\xa9" "b", -1, true},
+    {"\xc3\xa9{2}", "a\xc3\xa9\xc3\xa8", -1, false},
+    {"a\\?\\?\\(", "xa?\?(", -1, true},  // no trigraph in the emitted literal
+    {"^.{3}$",   "\xc3\xa9\xf0\x9f\x98\x80x", -1, true},
+    {"^.{3}$",   "\xc3\xa9\xf0\x9f\x98x",      -1, false},
+
+    // the two patterns the bundled schemas use
+    {"^[^#]*#?$",            "",            0, true},
+    {"^[^#]*#?$",            "path/to",    -1, true},
+    {"^[^#]*#?$",            "path#",      -1, true},
+    {"^[^#]*#?$",            "a#b",        -1, false},
+    {"^[^#]*#?$",            "#",          -1, true},
+    {"^[^#]*#?$",            "\xc3\xa9#",  -1, true},
+    {"^[A-Za-z_][-A-Za-z0-9._]*$", "schemac_x9.-", -1, true},
+    {"^[A-Za-z_][-A-Za-z0-9._]*$", "A",            -1, true},
+    {"^[A-Za-z_][-A-Za-z0-9._]*$", "9bad",         -1, false},
+    {"^[A-Za-z_][-A-Za-z0-9._]*$", "has space",    -1, false},
+    {"^[A-Za-z_][-A-Za-z0-9._]*$", "",              0, false},
+    {"^[A-Za-z_][-A-Za-z0-9._]*$", "a\xc3\xa9",    -1, false},
+};
+
+// Subjects too long to write out: reps copies of unit, then tail. Backtracking
+// took time exponential in the subject where nested quantifiers fail to match,
+// quadratic on (a*)*b, and a stack frame per turn of (ab|cd)*, which overflowed;
+// an automaton reads each subject once.
+static const struct { const char *pat, *unit; int reps; const char *tail; bool want; } longs[] = {
+    {"^(a+)+b$",          "a",     30000,   "",  false},
+    {"^(a+)+b$",          "a",     30000,   "b", true},
+    {"^(a|a)*b$",         "a",     30000,   "",  false},
+    {"^(a|aa)+$",         "a",     30000,   "!", false},
+    {"(x+x+)+y",          "x",     30000,   "",  false},
+    {"^(\\w+\\s?)*$",     "word ", 6000,    "!", false},
+    {"^(([a-z])+.)+[A-Z]([a-z])+$", "a", 30000, "!", false},
+    {"(a*)*b",            "a",     1 << 20, "",  false},
+    {"^(ab|cd)*$",        "abcd",  1 << 18, "",  true},
+    {"^(ab|cd)*$",        "abcd",  1 << 18, "a", false},
+    {"^(?:ab)*$",         "ab",    1 << 19, "",  true},
+    {"^(?:[^#]|#.)*$",    "#\xc3\xa9", 1 << 18, "", true},
+};
+
+// --- the emitted matchers ----------------------------------------------------
+
+static int subj_len(int i)
+{
+    return cases[i].n >= 0 ? cases[i].n : (int)strlen(cases[i].subj);
+}
+
+// Which earlier case already has a matcher for this pattern.
+static int matcher_for(int i)
+{
+    for (int j = 0; j < i; j++)
+        if (strcmp(cases[j].pat, cases[i].pat) == 0) return j;
+    return i;
+}
+
+// The body of a C string literal, with every ? escaped so that no ?? forms a
+// trigraph.
+static void sb_lit(Sb *b, const char *s)
+{
+    for (; *s; s++)
+        if (*s == '?') sb_cstr(b, "\\?");
+        else sb_fmt(b, "%Q", (Str){(char *)s, 1});
+}
+
+static void emit_program(Arena *a, const char *path)
+{
+    Sb b = sb_new(a);
+    sb_cstr(&b,
+        "// Generated by tests/test_rx.c. The matchers below are the output of\n"
+        "// rx_emit; the table runs each against its subject.\n"
+        "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n"
+        "#include <stdlib.h>\n\n#include \"check.h\"\n\n"
+        "// An exact-sized copy, so a read past p + n is a sanitizer error.\n"
+        "static bool run(bool (*m)(const char *, uint32_t), const char *s, uint32_t n)\n"
+        "{\n"
+        "    char *buf = (char *)malloc(n ? n : 1);\n"
+        "    memcpy(buf, s, n);\n"
+        "    bool got = m(buf, n);\n"
+        "    free(buf);\n"
+        "    return got;\n"
+        "}\n\n");
+
+    int n = (int)(sizeof cases / sizeof *cases);
+    for (int i = 0; i < n; i++) {
+        if (matcher_for(i) != i) continue;
+        char name[16];
+        snprintf(name, sizeof name, "rx%d", i);
+        rx_emit(a, &b, str_from(name), str_from(cases[i].pat));
+        sb_ch(&b, '\n');
+    }
+
+    int nl = (int)(sizeof longs / sizeof *longs);
+    for (int i = 0; i < nl; i++) {
+        char name[16];
+        snprintf(name, sizeof name, "lr%d", i);
+        rx_emit(a, &b, str_from(name), str_from(longs[i].pat));
+        sb_ch(&b, '\n');
+    }
+    sb_cstr(&b,
+        "static const struct {\n"
+        "    bool (*m)(const char *, uint32_t);\n"
+        "    const char *pat, *unit;\n"
+        "    int reps;\n"
+        "    const char *tail;\n"
+        "    bool want;\n"
+        "} longs[] = {\n");
+    for (int i = 0; i < nl; i++) {
+        sb_fmt(&b, "    {lr%d, \"", i);
+        sb_lit(&b, longs[i].pat);
+        sb_cstr(&b, "\", \"");
+        sb_lit(&b, longs[i].unit);
+        sb_fmt(&b, "\", %d, \"", longs[i].reps);
+        sb_lit(&b, longs[i].tail);
+        sb_fmt(&b, "\", %s},\n", longs[i].want ? "true" : "false");
+    }
+    sb_cstr(&b, "};\n\n");
+
+    sb_cstr(&b,
+        "static const struct {\n"
+        "    bool (*m)(const char *, uint32_t);\n"
+        "    const char *pat, *subj;\n"
+        "    uint32_t n;\n"
+        "    bool want;\n"
+        "} cases[] = {\n");
+    for (int i = 0; i < n; i++) {
+        sb_fmt(&b, "    {rx%d, \"", matcher_for(i));
+        sb_lit(&b, cases[i].pat);
+        sb_cstr(&b, "\", \"");
+        sb_lit(&b, cases[i].subj);
+        sb_fmt(&b, "\", %du, %s},\n", subj_len(i), cases[i].want ? "true" : "false");
+    }
+    sb_cstr(&b,
+        "};\n\n"
+        "int main(void)\n"
+        "{\n"
+        "    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {\n"
+        "        bool got = run(cases[i].m, cases[i].subj, cases[i].n);\n"
+        "        checks++;\n"
+        "        if (got != cases[i].want) {\n"
+        "            failures++;\n"
+        "            fprintf(stderr, \"\\n  /%s/ on \\\"%s\\\": %s\", cases[i].pat,\n"
+        "                    cases[i].subj, got ? \"matched\" : \"did not match\");\n"
+        "        }\n"
+        "    }\n"
+        "    for (size_t i = 0; i < sizeof longs / sizeof *longs; i++) {\n"
+        "        size_t u = strlen(longs[i].unit), t = strlen(longs[i].tail);\n"
+        "        uint32_t n = (uint32_t)(u * (size_t)longs[i].reps + t);\n"
+        "        char *s = (char *)malloc(n);\n"
+        "        for (int r = 0; r < longs[i].reps; r++) memcpy(s + u * (size_t)r, longs[i].unit, u);\n"
+        "        memcpy(s + n - t, longs[i].tail, t);\n"
+        "        bool got = run(longs[i].m, s, n);\n"
+        "        free(s);\n"
+        "        checks++;\n"
+        "        if (got != longs[i].want) {\n"
+        "            failures++;\n"
+        "            fprintf(stderr, \"\\n  /%s/ on %d of \\\"%s\\\": %s\", longs[i].pat,\n"
+        "                    longs[i].reps, longs[i].unit, got ? \"matched\" : \"did not match\");\n"
+        "        }\n"
+        "    }\n"
+        "    return check_report();\n"
+        "}\n");
+
+    Str   out = sb_done(&b, a);
+    FILE *f   = fopen(path, "wb");
+    if (!f) die("cannot write %s", path);
+    if (fwrite(out.p, 1, (size_t)out.n, f) != (size_t)out.n) die("short write on %s", path);
+    fclose(f);
+}
+
+// --- cases -------------------------------------------------------------------
+
+static void test_accepts(Arena *a)
+{
+    for (size_t i = 0; i < sizeof accepts / sizeof *accepts; i++) {
+        const char *why = rx_check(a, str_from(accepts[i]));
+        if (why) fprintf(stderr, "\n  /%s/ was refused: %s", accepts[i], why);
+        CHECK(why == NULL);
+    }
+}
+
+static void test_rejects(Arena *a)
+{
+    for (size_t i = 0; i < sizeof rejects / sizeof *rejects; i++) {
+        const char *why = rx_check(a, str_from(rejects[i].pat));
+        bool        ok  = why && strstr(why, rejects[i].why);
+        if (!ok)
+            fprintf(stderr, "\n  /%s/ gave \"%s\", wanted \"%s\"",
+                    rejects[i].pat, why ? why : "(accepted)", rejects[i].why);
+        CHECK(ok);
+    }
+}
+
+// Every pattern the match table uses must compile, or the emitted program will not.
+static void test_cases_compile(Arena *a)
+{
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        const char *why = rx_check(a, str_from(cases[i].pat));
+        if (why) fprintf(stderr, "\n  /%s/ was refused: %s", cases[i].pat, why);
+        CHECK(why == NULL);
+    }
+}
+
+// The emitted text is self-contained: no stray references to another pattern's
+// helpers, and nothing outside the three allowed headers.
+static void test_emitted_shape(Arena *a)
+{
+    Sb b = sb_new(a);
+    rx_emit(a, &b, S("only"), S("^(a|b)*[^#]{2,3}\\bx?$"));
+    Str out = sb_done(&b, a);
+
+    CHECK(strstr(out.p, "[[maybe_unused]] static bool only([[maybe_unused]] const char *p,"
+                        " [[maybe_unused]] uint32_t n)") != NULL);
+    CHECK(strstr(out.p, "only__cp") != NULL);
+    CHECK(strstr(out.p, "#include") == NULL);
+    CHECK(strstr(out.p, "malloc") == NULL);
+
+    // One function and its decoder: nothing calls itself, so the stack is constant.
+    int fns = 0;
+    for (const char *q = out.p; (q = strstr(q, "static ")); q++) fns++;
+    CHECK(fns == 2);
+
+    // A pattern of plain bytes needs no code point decoding at all.
+    Sb plain = sb_new(a);
+    rx_emit(a, &plain, S("abc"), S("^ab$"));
+    CHECK(strstr(sb_done(&plain, a).p, "__cp") == NULL);
+
+    // x{n} is one counted loop, however large n.
+    Sb hex = sb_new(a);
+    rx_emit(a, &hex, S("hex"), S("^[0-9a-f]{4000}$"));
+    Str h = sb_done(&hex, a);
+    CHECK(strstr(h.p, "while (++cnt < 4000u)") != NULL);
+    CHECK(h.n < 1000);
+}
+
+// rx_matches answers while generating what the emitted matchers answer at run
+// time, so it must pass the same tables.
+static void test_matches_here(Arena *a)
+{
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        Str  subj = {(char *)cases[i].subj, subj_len((int)i)};
+        bool got  = rx_matches(a, str_from(cases[i].pat), subj);
+        if (got != cases[i].want)
+            fprintf(stderr, "\n  rx_matches /%s/ on \"%s\": %s", cases[i].pat, cases[i].subj,
+                    got ? "matched" : "did not match");
+        CHECK(got == cases[i].want);
+    }
+    for (size_t i = 0; i < sizeof longs / sizeof *longs; i++) {
+        ptrdiff_t u = (ptrdiff_t)strlen(longs[i].unit), t = (ptrdiff_t)strlen(longs[i].tail);
+        Str       s = {New(a, char, u * longs[i].reps + t), u * longs[i].reps + t};
+        for (int r = 0; r < longs[i].reps; r++) memcpy(s.p + u * r, longs[i].unit, (size_t)u);
+        memcpy(s.p + s.n - t, longs[i].tail, (size_t)t);
+        CHECK(rx_matches(a, str_from(longs[i].pat), s) == longs[i].want);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    Arena a = arena_new((size_t)1 << 28);
+
+    if (argc == 3 && strcmp(argv[1], "--emit") == 0) {
+        emit_program(&a, argv[2]);
+        return 0;
+    }
+    if (argc != 1) die("usage: test_rx [--emit FILE]");
+
+    test_accepts(&a);
+    test_rejects(&a);
+    test_cases_compile(&a);
+    test_emitted_shape(&a);
+    test_matches_here(&a);
+
+    return check_report();
+}
