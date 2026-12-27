@@ -261,7 +261,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
                          "#endif\n",
                    ind, sb_done(&c, d->a), d->mac, lv, d->screaming);
         }
-        if (schemac_raw_checked(t))
+        if (schemac_raw_checked(d->ir, t))
             sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (!%S(%S.p, %S.n, d->scratch))"
                          " %S_FAIL(%S.p, %S_ERR_SCHEMA);\n#endif\n",
                    ind, schemac_validator(d->a, d->fn, id), lv, lv, d->mac, lv,

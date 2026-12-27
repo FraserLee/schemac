@@ -95,7 +95,9 @@ Str  schemac_span_fn   (Arena *a, Str fn, TypeId id);
 // none.
 bool *schemac_validated (Ir *ir, Arena *a);
 
-bool  schemac_raw_checked (const Type *t);
+// Whether a raw value must satisfy more than its kind, which the decoder asks
+// the type's own validator.
+bool  schemac_raw_checked (Ir *ir, const Type *t);
 
 // Watch up to 64 undeclared keys referenced by constraints. Mask bit k
 // corresponds to names[k].

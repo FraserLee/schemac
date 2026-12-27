@@ -56,10 +56,15 @@ int32_t ir_split_byte(const Str *keys, int32_t n)
 // --- union dispatch ----------------------------------------------------------
 
 // Which JSON tokens a type's value can begin with.
+static Type *shape_of(Ir *ir, TypeId id)
+{
+    return ir_at(ir, ir_shape(ir, id));
+}
+
 static unsigned tokens_of(Ir *ir, TypeId id, int depth)
 {
     if (depth > 16) return TOK_ANY;
-    Type *t = ir_at(ir, id);
+    Type *t = shape_of(ir, id);
     switch (t->kind) {
     case T_STRUCT: case T_MAP:                return TOK_OBJ;
     case T_ARRAY:  case T_TUPLE:              return TOK_ARR;
@@ -80,7 +85,7 @@ static unsigned tokens_of(Ir *ir, TypeId id, int depth)
 
 static bool declares(Ir *ir, TypeId id, Str key)
 {
-    Type *t = ir_at(ir, id);
+    Type *t = shape_of(ir, id);
     if (t->kind != T_STRUCT) return false;
     for (int32_t i = 0; i < t->st.n; i++)
         if (str_eq(t->st.fields[i].json, key)) return true;
@@ -90,12 +95,12 @@ static bool declares(Ir *ir, TypeId id, Str key)
 static Str *const_values(Ir *ir, TypeId id, Str key, int32_t *n)
 {
     *n = 0;
-    Type *t = ir_at(ir, id);
+    Type *t = shape_of(ir, id);
     if (t->kind != T_STRUCT) return NULL;
     for (int32_t i = 0; i < t->st.n; i++) {
         if (!str_eq(t->st.fields[i].json, key)) continue;
         if (!t->st.fields[i].required) return NULL;
-        Type *f = ir_at(ir, t->st.fields[i].type);
+        Type *f = shape_of(ir, t->st.fields[i].type);
         if (f->kind != T_ENUM) return NULL;
         *n = f->en.n;
         return f->en.values;
@@ -128,7 +133,7 @@ static bool key_masks(Ir *ir, Type *u, const int32_t *group, int32_t n)
     Str    *keys   = New(ir->a, Str, 64);
     int32_t n_keys = 0;
     for (int32_t g = 0; g < n; g++) {
-        Type *b = ir_at(ir, u->un.variants[group[g]].type);
+        Type *b = shape_of(ir, u->un.variants[group[g]].type);
         for (int32_t f = 0; f < b->st.n; f++) {
             bool seen = false;
             for (int32_t k = 0; k < n_keys; k++)
@@ -147,7 +152,7 @@ static bool key_masks(Ir *ir, Type *u, const int32_t *group, int32_t n)
                 v->deny |= 1ull << k;
                 continue;
             }
-            Type *b = ir_at(ir, v->type);
+            Type *b = shape_of(ir, v->type);
             for (int32_t f = 0; f < b->st.n; f++) {
                 Field *fd = &b->st.fields[f];
                 if (str_eq(fd->json, keys[k]) && fd->required)
@@ -189,7 +194,7 @@ static bool best_separates(Type *u, const int32_t *group, int32_t n)
 
 static TypeId member_type(Ir *ir, TypeId id, Str key)
 {
-    Type *t = ir_at(ir, id);
+    Type *t = shape_of(ir, id);
     if (t->kind != T_STRUCT) return NO_TYPE;
     for (int32_t i = 0; i < t->st.n; i++)
         if (str_eq(t->st.fields[i].json, key))
@@ -206,14 +211,14 @@ static bool plan_nested(Ir *ir, Type *u, const int32_t *group, int32_t n,
     shadow.un.n        = n;
     for (int32_t i = 0; i < n; i++) {
         TypeId mt = member_type(ir, u->un.variants[group[i]].type, key);
-        if (mt == NO_TYPE || ir_at(ir, mt)->kind != T_STRUCT) return false;
+        if (mt == NO_TYPE || shape_of(ir, mt)->kind != T_STRUCT) return false;
         shadow.un.variants[i] = (Variant){.type = mt, .tokens = TOK_OBJ};
     }
 
     int32_t *all = New(ir->a, int32_t, n);
     for (int32_t i = 0; i < n; i++) all[i] = i;
 
-    Type *first = ir_at(ir, shadow.un.variants[0].type);
+    Type *first = shape_of(ir, shadow.un.variants[0].type);
     for (int32_t f = 0; f < first->st.n; f++) {
         Str inner = first->st.fields[f].json;
         if (!tag_separates(ir, &shadow, all, n, inner)) continue;
@@ -274,7 +279,7 @@ static void plan_union(Ir *ir, Type *u)
     for (int32_t i = 0; i < u->un.n; i++) {
         unsigned tk = u->un.variants[i].tokens;
         if (tk == TOK_OBJ &&
-            ir_at(ir, u->un.variants[i].type)->kind == T_STRUCT) {
+            shape_of(ir, u->un.variants[i].type)->kind == T_STRUCT) {
             objs[n_objs++] = i;
         } else {
             if (tk & (others | TOK_OBJ)) others_clash = true;
@@ -283,7 +288,7 @@ static void plan_union(Ir *ir, Type *u)
     }
     if (others_clash || n_objs < 2) { u->un.disc = DISC_NONE; return; }
 
-    Type *first = ir_at(ir, u->un.variants[objs[0]].type);
+    Type *first = shape_of(ir, u->un.variants[objs[0]].type);
     for (int32_t f = 0; f < first->st.n; f++) {
         Str key = first->st.fields[f].json;
         if (!tag_separates(ir, u, objs, n_objs, key)) continue;

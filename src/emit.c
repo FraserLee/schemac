@@ -1015,8 +1015,9 @@ int32_t schemac_watched(Arena *a, const Type *t, Str **out)
     return n;
 }
 
-bool schemac_raw_checked(const Type *t)
+bool schemac_raw_checked(Ir *ir, const Type *t)
 {
+    if (t->raw.of) return !ir_accepts_any(ir, t->raw.of);
     for (int32_t k = 0; k < N_KINDS; k++)
         if (t->raw.as[k] != NO_TYPE) return true;
     return false;
@@ -1037,7 +1038,7 @@ bool *schemac_validated(Ir *ir, Arena *a)
     bool *want = ir->validate;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         const Type *t = &ir->types[id];
-        if (t->kind == T_RAW && schemac_raw_checked(t)) {
+        if (t->kind == T_RAW && schemac_raw_checked(ir, t)) {
             if (!want) want = New(a, bool, ir->n);
             want[id] = true;
         }

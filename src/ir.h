@@ -237,6 +237,8 @@ typedef struct {
             // TOK_ mask (zero allows all kinds) and constraints indexed by K_.
             uint8_t  kinds;
             TypeId   as[N_KINDS];
+            TypeId   of; // or the type they would decode to, had it not been
+                         // stored raw; else NO_TYPE
         } raw;
 
         struct { // T_BOOL
@@ -288,6 +290,9 @@ void    ir_add_alias (Ir *ir, TypeId id, Str name, const char *at);
 
 // Fixed values need no storage. Check on decode and emit literals on encode.
 bool    ir_stores   (Ir *ir, TypeId id);
+
+// The type a value has on the wire, whether decoded or stored raw.
+TypeId  ir_shape    (Ir *ir, TypeId id);
 
 // Plan union dispatch; report inseparable unions.
 void    ir_plan_dispatch (Ir *ir);
