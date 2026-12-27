@@ -190,6 +190,19 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtScalars", "{\"count\":01}"},
     {"VtScalars", "{\"count\":1.5}"},
     {"VtScalars", "{\"count\":1e3}"},
+    {"VtScalars", "{\"count\":-1.50e1}"},
+    {"VtScalars", "{\"count\":1e-1}"},
+    {"VtScalars", "{\"count\":1.}"},
+    {"VtScalars", "{\"count\":1.0.0}"},
+    {"VtScalars", "{\"count\":1e19}"},
+    {"VtScalars", "{\"count\":-9223372036854775808.0}"},
+    {"VtScalars", "{\"count\":1e999999999}"},
+    {"VtScalars", "{\"count\":100000000000000000000e-19}"},
+    {"VtScalars", "{\"ticket\":-0}"},
+    {"VtScalars", "{\"ticket\":-0.0}"},
+    {"VtScalars", "{\"ticket\":-1.0}"},
+    {"VtScalars", "{\"ticket\":429496729.5e1}"},
+    {"VtScalars", "{\"ticket\":429496729.6e1}"},
     {"VtScalars", "{\"count\":\"1\"}"},
     {"VtScalars", "{\"count\":+1}"},
     {"VtScalars", "{\"count\":-}"},
@@ -546,6 +559,7 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtChosen", "{\"grade\":0}"},
     {"VtChosen", "{\"grade\":4}"},
     {"VtChosen", "{\"grade\":1.0}"},
+    {"VtChosen", "{\"grade\":0.4e1}"},
     {"VtChosen", "{\"grade\":\"1\"}"},
     {"VtChosen", "{\"rate\":0.5}"},
     {"VtChosen", "{\"rate\":1.5}"},
@@ -941,6 +955,9 @@ int main(void)
     expect("VtNamed", "{\"\\u0061b\":[1]}", true, true);
     expect("VtNamed", "{\"abcde\":1}", false, false);
     expect("VtNameless", "{}", true, true);
+    expect("VtScalars", "{\"count\":1e3,\"ticket\":-0.0}", true, true);
+    expect("VtScalars", "{\"count\":15e-1}", false, false);
+    expect("VtChosen", "{\"grade\":0.3e1,\"fixed\":7.0}", true, true);
     expect("VtNameless", "{\"a\":1}", false, false);
     expect("VtListed", "{\"bag\":{\"\\u0062\":null}}", true, true);
     expect("VtListed", "{\"bag\":{\"a\":1,\"c\":2}}", false, false);

@@ -1,4 +1,6 @@
-// Test key collisions in both decoding modes.
+// What a decoder reads otherwise when trusted, both ways: keys no single byte
+// tells apart, undeclared keys that hash like declared ones, integers written
+// with a fraction or an exponent.
 #define KEYS_IMPLEMENTATION
 #include "keys.h"
 
@@ -103,6 +105,24 @@ static void test_routes_keep_lookalikes(void)
     CHECK(v.pattern.n == 1 && strcmp(v.pattern.v[0].k, "zbc") == 0);
 }
 
+static void test_integers_by_value(void)
+{
+    LOAD("{\"i\":-9007199254740993.0,\"u\":1844674407370955161.5E+1,\"w\":4e2,\"c\":7.0}");
+    struct KeysNumbers v;
+    keys_decode_numbers(buf, len, &perm, &scratch, &v);
+    CHECK(v.i == -9007199254740993);
+    CHECK(v.u == UINT64_MAX);
+    CHECK(v.w == 400);
+    CHECK(v.has.c);
+
+    char   out[128];
+    size_t n = keys_encode_numbers(&v, out, sizeof out);
+    CHECK(n < sizeof out);
+    out[n] = 0;
+    CHECK(strcmp(out, "{\"i\":-9007199254740993,\"u\":18446744073709551615,"
+                      "\"w\":400,\"c\":7}") == 0);
+}
+
 #if SCHEMAC_VALIDATE
 static void test_closed_rejects_lookalikes(void)
 {
@@ -125,6 +145,7 @@ int main(void)
     test_open_skips_lookalikes();
     test_bag_keeps_lookalikes();
     test_routes_keep_lookalikes();
+    test_integers_by_value();
 #if SCHEMAC_VALIDATE
     test_closed_rejects_lookalikes();
 #endif

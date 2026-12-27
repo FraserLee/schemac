@@ -319,92 +319,98 @@ static inline void schemac__number_head(struct Schemac__Dec *d) {
 }
 //#end
 
-//#opt schemac__digits
-// Overflow saturates at UINT64_MAX unless validation rejects it.
-static uint64_t schemac__digits(struct Schemac__Dec *d) {
-    schemac__number_head(d);
-    uint64_t u    = 0;
-    bool     over = false;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-        uint64_t digit = (uint64_t)(*d->p++ - '0');
-        over |= u > (UINT64_MAX - digit) / 10;
-        u     = over ? UINT64_MAX : u * 10 + digit;
+//#opt schemac__whole
+// The magnitude of the integer a number's text stands for, or an error code.
+static int schemac__whole(const char *p, const char *end, uint64_t *mag) {
+    const char *dot = p, *e;
+    while (dot < end && *dot >= '0' && *dot <= '9') dot++;
+    for (e = dot; e < end && *e != 'e' && *e != 'E';) e++;
+    int64_t exp = 0;
+    for (const char *q = e; q < end; q++)
+        if (*q >= '0' && *q <= '9' && exp < INT64_C(1) << 40) exp = exp * 10 + (*q - '0');
+    int64_t places = dot - p + (end - e > 1 && e[1] == '-' ? -exp : exp);
+    bool    over   = false;
+    *mag = 0;
+    for (int zeros = 64; p < e || (places > 0 && zeros--); places--) {
+        p += p == dot && p < e;
+        uint64_t digit = p < e ? (uint64_t)(*p++ - '0') : 0;
+        if (places <= 0 && digit) return SCHEMAC_ERR_TYPE;
+        if (places <= 0) continue;
+        over |= *mag > (UINT64_MAX - digit) / 10;
+        *mag  = over ? UINT64_MAX : *mag * 10 + digit;
     }
-    if (SCHEMAC_VALIDATE && over) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-    return u;
+    return over ? SCHEMAC_ERR_RANGE : 0;
+}
+//#end
+
+//#opt schemac__integer
+// Read an integer from -below to above. Others saturate unless validation rejects them.
+static uint64_t schemac__integer(struct Schemac__Dec *d, uint64_t below, uint64_t above) {
+    schemac__ws(d);
+    bool neg = d->p < d->end && *d->p == '-';
+    d->p += neg;
+    schemac__number_head(d);
+    char    *p   = d->p;
+    uint64_t u   = 0;
+    int      err = 0;
+    for (; p < d->end && *p >= '0' && *p <= '9'; p++) u = u * 10 + (uint64_t)(*p - '0');
+    if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
+        p   = schemac__num_end(d->p, d->end);
+        err = schemac__whole(d->p, p, &u);
+    }
+    uint64_t limit = neg ? below : above;
+    if (u > limit && err != SCHEMAC_ERR_TYPE) err = SCHEMAC_ERR_RANGE, u = limit;
+    if (SCHEMAC_VALIDATE && err) SCHEMAC__FAIL(d->p, (enum SchemacErr)err);
+    d->p = p;
+    return neg ? ~u + 1 : u;
 }
 //#end
 
 //#opt schemac__i64
 SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    bool neg = d->p < d->end && *d->p == '-';
-    d->p += neg;
-    uint64_t u = schemac__digits(d);
-
-    // The magnitude of INT64_MIN only fits in an unsigned 64-bit integer.
-    uint64_t limit = (uint64_t)INT64_MAX + neg;
-    if (SCHEMAC_VALIDATE && u > limit) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-    if (u > limit) u = limit;
-    return neg ? (int64_t)(~u + 1) : (int64_t)u;
+    return (int64_t)schemac__integer(d, (uint64_t)INT64_MAX + 1, INT64_MAX);
 }
 //#end
 
 //#opt schemac__u64
 SCHEMAC__API uint64_t schemac__u64(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    return schemac__digits(d);
+    return schemac__integer(d, 0, UINT64_MAX);
 }
 //#end
 
 //#opt schemac__i8
 SCHEMAC__API int8_t schemac__i8(struct Schemac__Dec *d) {
-    int64_t v = schemac__i64(d);
-    if (SCHEMAC_VALIDATE && (v < INT8_MIN || v > INT8_MAX))
-        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-    return (int8_t)v;
+    return (int8_t)schemac__integer(d, (uint64_t)INT8_MAX + 1, INT8_MAX);
 }
 //#end
 
 //#opt schemac__i16
 SCHEMAC__API int16_t schemac__i16(struct Schemac__Dec *d) {
-    int64_t v = schemac__i64(d);
-    if (SCHEMAC_VALIDATE && (v < INT16_MIN || v > INT16_MAX))
-        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-    return (int16_t)v;
+    return (int16_t)schemac__integer(d, (uint64_t)INT16_MAX + 1, INT16_MAX);
 }
 //#end
 
 //#opt schemac__i32
 SCHEMAC__API int32_t schemac__i32(struct Schemac__Dec *d) {
-    int64_t v = schemac__i64(d);
-    if (SCHEMAC_VALIDATE && (v < INT32_MIN || v > INT32_MAX))
-        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-    return (int32_t)v;
+    return (int32_t)schemac__integer(d, (uint64_t)INT32_MAX + 1, INT32_MAX);
 }
 //#end
 
 //#opt schemac__u8
 SCHEMAC__API uint8_t schemac__u8(struct Schemac__Dec *d) {
-    uint64_t v = schemac__u64(d);
-    if (SCHEMAC_VALIDATE && v > UINT8_MAX) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-    return (uint8_t)v;
+    return (uint8_t)schemac__integer(d, 0, UINT8_MAX);
 }
 //#end
 
 //#opt schemac__u16
 SCHEMAC__API uint16_t schemac__u16(struct Schemac__Dec *d) {
-    uint64_t v = schemac__u64(d);
-    if (SCHEMAC_VALIDATE && v > UINT16_MAX) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-    return (uint16_t)v;
+    return (uint16_t)schemac__integer(d, 0, UINT16_MAX);
 }
 //#end
 
 //#opt schemac__u32
 SCHEMAC__API uint32_t schemac__u32(struct Schemac__Dec *d) {
-    uint64_t v = schemac__u64(d);
-    if (SCHEMAC_VALIDATE && v > UINT32_MAX) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
-    return (uint32_t)v;
+    return (uint32_t)schemac__integer(d, 0, UINT32_MAX);
 }
 //#end
 
@@ -1438,24 +1444,14 @@ SCHEMAC__API const char *schemac__val_num_end(const char *p, const char *end) {
 //#end
 
 //#opt schemac__val_int
-// Reject fractions, exponents and magnitudes over 64 bits.
+// Reject fractional values and magnitudes over 64 bits.
 SCHEMAC__API const char *schemac__val_int(const char *p, const char *end,
                                           bool neg_ok, uint64_t *mag,
                                           bool *neg) {
-    *neg = neg_ok && p < end && *p == '-';
-    p += *neg;
-    if (p >= end || *p < '0' || *p > '9') return NULL;
-    if (*p == '0' && end - p >= 2 && p[1] >= '0' && p[1] <= '9') return NULL;
-
-    uint64_t u = 0;
-    for (; p < end && *p >= '0' && *p <= '9'; p++) {
-        uint64_t digit = (uint64_t)(*p - '0');
-        if (u > (UINT64_MAX - digit) / 10) return NULL;
-        u = u * 10 + digit;
-    }
-    if (p < end && (*p == '.' || *p == 'e' || *p == 'E')) return NULL;
-    *mag = u;
-    return p;
+    *neg = p < end && *p == '-';
+    const char *q = schemac__val_num_end(p, end);
+    if (!q || schemac__whole(p + *neg, q, mag)) return NULL;
+    return *neg && *mag && !neg_ok ? NULL : q;
 }
 //#end
 

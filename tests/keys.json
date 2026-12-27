@@ -1,5 +1,15 @@
 {
   "$defs": {
+    "Numbers": {
+      "description": "Integers, however their numbers are written.",
+      "type": "object",
+      "properties": {
+        "i": {"type": "integer"},
+        "u": {"type": "integer", "format": "uint64"},
+        "w": {"type": "integer", "format": "uint32"},
+        "c": {"const": 7}
+      }
+    },
     "Lengths": {
       "description": "Dispatch by length, then by one byte.",
       "type": "object",

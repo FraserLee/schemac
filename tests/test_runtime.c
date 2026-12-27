@@ -229,6 +229,63 @@ static void test_numbers(void)
         WITH("18446744073709551615", d);
         CHECK(schemac__u64(&d) == UINT64_MAX);
     }
+    struct { const char *text; int64_t want; } whole[] = {
+        {"1.0", 1},                {"1e2", 100},           {"-1.50E+1", -15},
+        {"-0", 0},                 {"-0.0e5", 0},          {"0e999999999999999999999", 0},
+        {"100e-2", 1},             {"9007199254740993.0", 9007199254740993},
+        {"123456789012345678e1", 1234567890123456780},
+        {"0.0001234e+7", 1234},    {"9223372036854775807.000", INT64_MAX},
+        {"-9223372036854775.808e3", INT64_MIN},
+        {"100000000000000000000000000000e-28", 10},
+    };
+    for (size_t i = 0; i < sizeof whole / sizeof *whole; i++) {
+        WITH(whole[i].text, d);
+        CHECK(schemac__i64(&d) == whole[i].want);
+        CHECK(d.p == d.end);
+    }
+    {
+        WITH("1844674407370955161.5e1", d);
+        CHECK(schemac__u64(&d) == UINT64_MAX);
+    }
+    {
+        WITH("-0.0", d);
+        CHECK(schemac__u64(&d) == 0);
+    }
+    struct { const char *text; int is_u; enum SchemacErr err; } not_whole[] = {
+        {"1.5", 0, SCHEMAC_ERR_TYPE},     {"1e-1", 0, SCHEMAC_ERR_TYPE},
+        {"1.05e1", 1, SCHEMAC_ERR_TYPE},  {"1e-999999999999999999999", 1, SCHEMAC_ERR_TYPE},
+        {"1e19", 0, SCHEMAC_ERR_RANGE},   {"-9223372036854775809.0", 0, SCHEMAC_ERR_RANGE},
+        {"1e20", 1, SCHEMAC_ERR_RANGE},   {"18446744073709551616.0", 1, SCHEMAC_ERR_RANGE},
+        {"1e999999999", 0, SCHEMAC_ERR_RANGE}, {"-1", 1, SCHEMAC_ERR_RANGE},
+        {"1.", 0, SCHEMAC_ERR_SYNTAX},    {"1.e2", 0, SCHEMAC_ERR_SYNTAX},
+        {"1e", 1, SCHEMAC_ERR_SYNTAX},    {"1e+", 1, SCHEMAC_ERR_SYNTAX},
+    };
+    for (volatile size_t i = 0; i < sizeof not_whole / sizeof *not_whole; i++) {
+        checks++;
+        trapped = 1;
+        if (setjmp(trap) == 0) {
+            WITH(not_whole[i].text, d);
+            if (not_whole[i].is_u) schemac__u64(&d);
+            else                   schemac__i64(&d);
+            failures++;
+            fprintf(stderr, "\n  read %s as an integer", not_whole[i].text);
+        } else {
+            CHECK(last_err == not_whole[i].err);
+        }
+        trapped = 0;
+    }
+    {
+        static char big[1000016];
+        memset(big, '0', sizeof big);
+        big[0] = '7';
+        memcpy(big + 1000001, "e-1000000", 9);
+        struct Schemac__Dec d = {0};
+        d.p   = big;
+        d.end = big + 1000010;
+        CHECK(schemac__i64(&d) == 7);
+        CHECK(d.p == d.end);
+    }
+
     {
         checks++;
         trapped = 1;

@@ -1,0 +1,5 @@
+{"type":"object","properties":{
+  "i8":{"type":"integer","format":"int8"},"u16":{"type":"integer","format":"uint16"},
+  "i":{"type":"integer"},"u":{"type":"integer","format":"uint32"},
+  "e":{"type":"integer","enum":[1,2]},"c":{"type":"integer","const":7},
+  "m":{"type":"integer","multipleOf":5},"b":{"type":"integer","maximum":10}}}

@@ -97,8 +97,8 @@ static void test_widths(void)
     REJECTS(DECODE(widths, "{\"volume\":101}", &v),  MEMBERS_ERR_RANGE);
     REJECTS(DECODE(widths, "{\"bytes\":[256]}", &v), MEMBERS_ERR_RANGE);
 #else
-    DECODE(widths, "{\"i8\":129,\"u8\":257,\"u16\":65537}", &v); // cast
-    CHECK(v.i8 == -127 && v.u8 == 1 && v.u16 == 1);
+    DECODE(widths, "{\"i8\":129,\"u8\":257,\"u16\":65537}", &v); // clamped
+    CHECK(v.i8 == 127 && v.u8 == 255 && v.u16 == 65535);
 #endif
 }
 

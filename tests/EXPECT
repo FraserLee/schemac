@@ -21,7 +21,6 @@ refuse      number-outside-a-double           outside what a double can hold
 bug:refuse  items-array-form                  items: this dialect does not take an array
 bug:refuse  required-true-draft3              required: this dialect does not take true
 bug:refuse  exclusive-maximum-boolean         exclusiveMaximum: this dialect does not take true
-bug:refuse  integer-keyword-written-as-float  maxItems: this dialect does not take 2.0
 bug:refuse  dependencies-as-schema            note: dependencies lists property names
 bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subschemas
 refuse      pattern-lookahead                 lookahead is not supported
@@ -79,6 +78,25 @@ rt          number-round-trip                 {"x":24.9} -> {"x":24.9}
 rt          null-required-in-inline-object    {"a":{"b":null}} -> {"a":{"b":null}}
 rt          null-required-in-inline-object    {"a":{"b":{"c":1}}} -> {"a":{"b":{"c":1}}}
 rt          null-required-in-inline-object    {"a":{}} -> !MISSING
+rt          integer-keyword-written-as-float  {"a":[1.0,2e0]} -> {"a":[1,2]}
+rt          integer-keyword-written-as-float  {"a":[1,2,3]} -> !RANGE
+rt          integer-by-value                  {"i":9007199254740993.0,"u":4294967295.0} -> {"i":9007199254740993,"u":4294967295}
+rt          integer-by-value                  {"i":123456789012345678e1} -> {"i":1234567890123456780}
+rt          integer-by-value                  {"i":1.5} -> !TYPE
+rt          integer-by-value                  {"i":1e-1} -> !TYPE
+rt          integer-by-value                  {"i":1e999999999} -> !RANGE
+rt          integer-by-value                  {"u":429496729.6e1} -> !RANGE
+rt          integer-by-value                  {"e":2.0,"c":7.0,"m":1.5e1,"b":1e1} -> {"e":2,"c":7,"m":15,"b":10}
+rt          integer-by-value                  {"e":3.0} -> !ENUM
+rt          integer-by-value                  {"c":8.0} -> !RANGE
+rt          integer-by-value                  {"m":1.6e1} -> !RANGE
+rt          integer-by-value                  {"b":1.1e1} -> !RANGE
+rt          integer-by-value                  {"i8":-1.28e2,"u16":6553.5e1} -> {"i8":-128,"u16":65535}
+rt          integer-by-value                  {"i8":1.28e2} -> !RANGE
+rt          integer-by-value                  {"i8":-129} -> !RANGE
+rt          integer-by-value                  {"i8":0.5} -> !TYPE
+rt          integer-by-value                  {"u16":65536} -> !RANGE
+rt          integer-by-value                  {"u16":-0} -> {"u16":0}
 rt          inline-bag                        {"o":{"a":1,"z":2}} -> {"o":{"a":1,"z":2}}
 rt          kept-optional-members             {"z":1} -> {"z":1}
 rt          kept-optional-members             {"name":"a","z":1} -> {"name":"a","z":1}
