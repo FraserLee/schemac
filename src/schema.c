@@ -12,6 +12,15 @@
 
 enum { CACHE_SLOTS = 1 << 16 }; // power of two, keyed by struct JsSchema address
 
+// A type whose schema has storage keywords.
+typedef struct Stored Stored;
+struct Stored {
+    Stored                *prev;
+    TypeId                 id;
+    const struct JsObject *o;    // the keywords, and the shape they store
+    const struct JsSchema *node; // where they are written
+};
+
 typedef struct {
     Ir       *ir;
     Arena    *a; // persists for the run
@@ -27,6 +36,7 @@ typedef struct {
     // Track the current node and which constraints its layout enforces.
     const struct JsObject *node;
     bool                   took_props, took_items;
+    Stored   *stored; // newest first
 } L;
 
 static TypeId lower(L *l, struct JsSchema *node, Str path, Str base);
@@ -114,6 +124,7 @@ static void explain(Sb *b, Where w, enum JsErr err)
         named(b, w.key);
         if (w.found == '[')      sb_str(b, empty_array(w.key));
         else if (w.found == '-') sb_cstr(b, "must not be negative");
+        else if (str_eq(w.token, S("0"))) sb_cstr(b, "must be at least 1");
         else                     sb_cstr(b, "does not fit in a 64-bit integer");
         return;
 
@@ -180,6 +191,16 @@ static int arena_grow(struct Arena *ja, size_t need)
     return 1;
 }
 
+// The documents read, for finding keywords in their text.
+typedef struct Source Source;
+struct Source {
+    Source          *prev;
+    struct JsSchema *root;
+    Str              live, pristine;
+};
+
+static Source *last_source;
+
 struct JsSchema *schema_read(Arena *a, Str text, const char *path)
 {
     struct Arena     perm    = {.grow = arena_grow, .grow_ctx = a};
@@ -193,7 +214,25 @@ struct JsSchema *schema_read(Arena *a, Str text, const char *path)
     diag_document(a, path, text, pristine);
 
     js_decode_schema(text.p, (size_t)text.n, &perm, &scratch, doc);
+
+    Source *src = New(a, Source, 1);
+    *src        = (Source){last_source, doc, text, pristine};
+    last_source = src;
     return doc;
+}
+
+// Report msg at a keyword of node, which msg need not name.
+[[noreturn]] static void keyword_die(const struct JsSchema *node, Str key, Sb *msg,
+                                     Str note)
+{
+    Where w = {0};
+    for (const Source *s = last_source; s; s = s->prev) {
+        const char *at = refs_keyword(s->pristine.p, s->root, node, key);
+        if (at) w = diag_at(s->live.p + (at - s->pristine.p));
+    }
+    Sb m = diag_msg();
+    sb_fmt(&m, "%S: %S", key, diag_text(msg));
+    diag_die(w, &m, note);
 }
 
 // Treat boolean schemas as empty keyword objects here.
@@ -496,6 +535,162 @@ static TypeId lower_any(L *l, Str path)
     ir_at(l->ir, id)->uses = 1;
     return id;
 }
+
+// --- storage keywords --------------------------------------------------------
+
+static bool has_storage(const struct JsObject *o)
+{
+    return o->has.schemac_inline || o->has.schemac_inline_size;
+}
+
+static Str storage_key(const struct JsObject *o)
+{
+    return o->has.schemac_inline ? S("schemac-inline") : S("schemac-inline-size");
+}
+
+static void set_storage(struct JsObject *to, const struct JsObject *from)
+{
+    to->schemac_inline          = from->schemac_inline;
+    to->schemac_inline_size     = from->schemac_inline_size;
+    to->has.schemac_inline      = from->has.schemac_inline;
+    to->has.schemac_inline_size = from->has.schemac_inline_size;
+}
+
+static struct JsSchema *object_schema(Arena *a, const struct JsObject *o)
+{
+    struct JsSchema *s = New(a, struct JsSchema, 1);
+    s->kind    = JS_SCHEMA_OBJECT;
+    s->object  = New(a, struct JsObject, 1);
+    *s->object = *o;
+    return s;
+}
+
+// Both a reference and the schema it names bound the value: move the bounds
+// beside the reference into a copy of that schema, and return the rest.
+static struct JsSchema *tighten(Arena *a, struct JsObject *to, const struct JsObject *by)
+{
+    struct JsSchema *rest = object_schema(a, by);
+#define TIGHTEN(key, op)                                                       \
+    if (by->has.key) {                                                         \
+        if (!to->has.key || by->key op to->key) to->key = by->key;             \
+        to->has.key           = true;                                          \
+        rest->object->has.key = false;                                         \
+    }
+    TIGHTEN(maxLength, <)
+    TIGHTEN(maxItems, <)
+    TIGHTEN(maxProperties, <)
+    TIGHTEN(minLength, >)
+    TIGHTEN(minItems, >)
+    TIGHTEN(minProperties, >)
+#undef TIGHTEN
+    set_storage(rest->object, &empty);
+    rest->object->_id = rest->object->_ref = rest->object->_dynamicRef = nullptr;
+    return rest;
+}
+
+// See to a type's storage once all are lowered: a cycle may still be lowering it.
+static void store(L *l, TypeId id, const struct JsObject *o, const struct JsSchema *node)
+{
+    Stored *s = New(l->a, Stored, 1);
+    *s        = (Stored){l->stored, id, o, node};
+    l->stored = s;
+}
+
+// The branch beside null in a union of two, or NO_TYPE.
+static TypeId beside_null(L *l, TypeId id)
+{
+    Type *t = ir_at(l->ir, id);
+    if (t->kind != T_UNION || t->un.n != 2) return NO_TYPE;
+
+    TypeId other = NO_TYPE;
+    bool   saw_null = false;
+    for (int32_t i = 0; i < 2; i++) {
+        if (ir_at(l->ir, t->un.variants[i].type)->kind == T_NULL) saw_null = true;
+        else other = t->un.variants[i].type;
+    }
+    return saw_null ? other : NO_TYPE;
+}
+
+// The keywords beside "type": ["string", "null"] speak of the string.
+static Type *stored_type(L *l, const Stored *s)
+{
+    TypeId bare = s->o->type.kind == JS_OBJECT_TYPE_ARRAY ? beside_null(l, s->id)
+                                                          : NO_TYPE;
+    return ir_at(l->ir, bare ? bare : s->id);
+}
+
+// Report storage keywords where they would decide nothing.
+static void reject_storage(const struct JsSchema *s, const char *why, Str note)
+{
+    const struct JsObject *o = keywords(s);
+    if (!has_storage(o)) return;
+    Sb m = diag_msg();
+    sb_cstr(&m, why);
+    keyword_die(s, storage_key(o), &m, note);
+}
+
+static void reject_branch_storage(const struct JsSchema *branch)
+{
+    reject_storage(branch, "an allOf branch sets no layout, so has no storage",
+                   S("write it beside allOf"));
+}
+
+// Size a value stored in place. Decoding cannot fit more than its capacity, so the
+// schema may not admit more.
+static void size_inline(L *l, const Stored *s)
+{
+    const struct JsObject *o    = s->o;
+    Type                  *t    = stored_type(l, s);
+    bool                   told = o->has.schemac_inline_size;
+    Str                    key  = told ? S("schemac-inline-size") : S("schemac-inline");
+    Sb                     m    = diag_msg();
+
+    const char *max, *min;
+    int64_t     hi, lo;
+    switch (t->kind) {
+    case T_STR:
+    case T_BYTES:
+        max = "maxLength", hi = t->str.has_max_len ? t->str.max_len : -1;
+        min = "minLength", lo = t->str.min_len;
+        if (t->kind == T_BYTES) { // four base64 characters, two perhaps padding
+            if (hi >= 0) hi = hi / 4 * 3;
+            lo = lo / 4 * 3 - 2;
+        }
+        break;
+    case T_ARRAY:
+        max = "maxItems", hi = t->arr.max_items;
+        min = "minItems", lo = t->arr.min_items;
+        break;
+    case T_MAP:
+        max = "maxProperties", hi = t->map.max_props;
+        min = "minProperties", lo = t->map.min_props;
+        break;
+    default:
+        sb_cstr(&m, "only a string, an array or a map can be stored inline");
+        keyword_die(s->node, key, &m,
+                    S("a map is an object with additionalProperties and no properties"));
+    }
+
+    int64_t cap = told ? o->schemac_inline_size : hi;
+    if (cap < 1) {
+        sb_fmt(&m, "needs a %s above %d, or schemac-inline-size, to size it", max,
+               t->kind == T_BYTES ? 3 : 0);
+        keyword_die(s->node, key, &m, (Str){0});
+    }
+    if (cap > UINT32_MAX) {
+        sb_fmt(&m, "%l is more than a 32-bit count holds", cap);
+        keyword_die(s->node, key, &m, (Str){0});
+    }
+    if (hi > cap || lo > cap) {
+        sb_fmt(&m, "%l is less than the %l that %s %s", cap, hi > cap ? hi : lo,
+               hi > cap ? max : min, hi > cap ? "allows" : "needs");
+        keyword_die(s->node, key, &m, (Str){0});
+    }
+    t->cap   = cap;
+    t->exact = t->kind == T_ARRAY && lo == cap && hi == cap;
+}
+
+// --- what a schema constrains -------------------------------------------------
 
 // Keywords that say something only of one kind of value.
 static bool string_keywords(const struct JsObject *o)
@@ -949,6 +1144,7 @@ static void lower_members(L *l, TypeId id, struct JsSchema *node, Str path,
     if (o->allOf)
         for (uint32_t i = 0; i < o->allOf->n; i++) {
             struct JsSchema *m = o->allOf->v[i];
+            reject_branch_storage(m);
             if (merged && mergeable(l, m, base, 0, admits)) continue;
             if (only_type(l, m, base, shape_kinds(l, id), 0)) continue;
             Str    at = path_index(l, path_child(l, path, S("allOf")), (int32_t)i);
@@ -1134,8 +1330,10 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
     }
 
     if (o->allOf)
-        for (uint32_t i = 0; i < o->allOf->n; i++)
+        for (uint32_t i = 0; i < o->allOf->n; i++) {
+            reject_branch_storage(o->allOf->v[i]);
             collect(l, o->allOf->v[i], acc, depth + 1, base, conditional);
+        }
 
     if (o->then)  collect(l, o->then,  acc, depth + 1, base, true);
     if (o->else_) collect(l, o->else_, acc, depth + 1, base, true);
@@ -1368,18 +1566,9 @@ static void lower_array(L *l, TypeId id, const struct JsObject *o, Str path, Str
 // Lower nullable two-branch member unions to a type plus a null bit.
 static TypeId without_null(L *l, TypeId id)
 {
-    Type *t = ir_at(l->ir, id);
-    if (t->kind != T_UNION || t->un.n != 2 || t->name.n) return NO_TYPE;
     // A field holds the branch alone, and an assertion holds against null too.
-    if (t->n_asserts) return NO_TYPE;
-
-    TypeId other = NO_TYPE;
-    bool   saw_null = false;
-    for (int32_t i = 0; i < 2; i++) {
-        if (ir_at(l->ir, t->un.variants[i].type)->kind == T_NULL) saw_null = true;
-        else other = t->un.variants[i].type;
-    }
-    return saw_null ? other : NO_TYPE;
+    const Type *t = ir_at(l->ir, id);
+    return t->name.n || t->n_asserts ? NO_TYPE : beside_null(l, id);
 }
 
 // Copy before adding assertions to a shared type. Lowered children are
@@ -1395,6 +1584,11 @@ static TypeId copy_type(L *l, TypeId src, Str path)
     t->n_aliases = 0;
     t->path      = path;
     t->uses      = 1;
+    for (const Stored *s = l->stored; s; s = s->prev) {
+        if (s->id != src) continue;
+        store(l, id, s->o, s->node);
+        break;
+    }
     return id;
 }
 
@@ -1427,6 +1621,9 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
         use[k++] = &d[i];
     }
     if (k > 1 && cond) {
+        for (int32_t i = 0; i < k; i++)
+            reject_storage(use[i]->schema, "branches that differ keep the member raw",
+                           (Str){0});
         *primary = use[0];
         return lower_any(l, path);
     }
@@ -1442,6 +1639,13 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
         lay = lower(l, use[top]->schema, path, use[top]->base);
     }
     *primary = use[top];
+    for (int32_t i = 0; i < n; i++) {
+        const struct JsSchema *s = d[i].schema;
+        if (has_storage(keywords(s)) &&
+            !str_eq(encode(l->a, s), encode(l->a, use[top]->schema)))
+            reject_storage(s, "another declaration of the member lays it out",
+                           S("write it beside that one's type"));
+    }
 
     unsigned shape = shape_kinds(l, lay);
     TypeId   f     = NO_TYPE;
@@ -1759,7 +1963,24 @@ static bool lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, S
     return type_kinds(o) & TOK_OBJ;
 }
 
-static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
+// The schema node refers to, if it refers to one, or null. *base becomes the base
+// URI that schema resolves against.
+static struct JsSchema *one_ref(L *l, struct JsSchema *node, Str *base, Str *ref)
+{
+    const struct JsObject *o   = keywords(node);
+    bool                   dyn = o->_dynamicRef;
+    *ref = str_of(dyn ? o->_dynamicRef : o->_ref);
+    if (!ref->n || (dyn && o->_ref)) return nullptr;
+
+    Str              inner;
+    struct JsSchema *target = dyn ? refs_find_dynamic(l->refs, *ref, &inner)
+                                  : refs_find(l->refs, *ref, *base, &inner);
+    if (target == node) return nullptr; // a self reference cannot be followed
+    if (inner.n) *base = inner;
+    return target;
+}
+
+static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
 {
     if (node->kind == JS_SCHEMA_BOOLEAN) {
         TypeId id = lower_any(l, path);
@@ -1774,17 +1995,9 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     if (self.n) base = uri_resolve(l->a, base, self);
 
     // Follow lone references to preserve target identity, names and cycle membership.
-    for (int dyn = 0; dyn < 2; dyn++) {
-        Str rn = dyn ? str_of(o->_dynamicRef) : str_of(o->_ref);
-        if (!rn.n) continue;
-        if (constrains(o) || (o->_ref && o->_dynamicRef)) break; // an implicit allOf
-
-        Str       inner;
-        struct JsSchema *target = dyn ? refs_find_dynamic(l->refs, rn, &inner)
-                               : refs_find(l->refs, rn, base, &inner);
-        if (target == node) break; // a self reference cannot be followed
-        return used(l, lower(l, target, rn, inner.n ? inner : base), rn);
-    }
+    Str              ref, inner = base;
+    struct JsSchema *target = constrains(o) ? nullptr : one_ref(l, node, &inner, &ref);
+    if (target) return used(l, lower(l, target, ref, inner), ref);
 
     TypeId *slot = cache_slot(l, node);
     if (*slot != NO_TYPE) return used(l, *slot, path);
@@ -2023,6 +2236,60 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
     return false;
 }
 
+// Storage keywords beside a reference speak for that use alone, so lower a copy of
+// what it names with them in place of the target's own.
+static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
+{
+    const struct JsObject *use = keywords(node);
+    if (!has_storage(use)) return lower_type(l, node, path, base);
+
+    TypeId *slot = cache_slot(l, node);
+    if (*slot != NO_TYPE) return used(l, *slot, path);
+
+    if (use->has.schemac_inline && !use->schemac_inline &&
+        use->has.schemac_inline_size) {
+        Sb m = diag_msg();
+        sb_cstr(&m, "false, though schemac-inline-size implies it");
+        keyword_die(node, S("schemac-inline"), &m, (Str){0});
+    }
+
+    enum { MAX_HOPS = 64 };
+    struct JsSchema *shape = node, *target, **rest = New(l->a, struct JsSchema *, MAX_HOPS);
+    uint32_t         n_rest = 0;
+    Str              ref;
+    if (use->_id) base = uri_resolve(l->a, base, str_of(use->_id));
+    for (int hops = 0; !shape->object->allOf && !shape->object->properties; hops++) {
+        Str at = base;
+        if (!(target = one_ref(l, shape, &base, &ref))) break;
+        if (hops == MAX_HOPS) die("references nested too deep");
+        // The target first, so that what is inside it is named after it.
+        lower(l, target, ref, base);
+        struct JsSchema *copy = object_schema(l->a, keywords(target));
+        set_storage(copy->object, use);
+        struct JsSchema *beside = tighten(l->a, copy->object, shape->object);
+        if (constrains(beside->object)) {
+            if (!str_eq(at, base)) beside->object->_id = at.p;
+            rest[n_rest++] = beside;
+        }
+        shape = copy;
+    }
+    // What else a reference says beside it holds as allOf holds it.
+    if (n_rest) {
+        const struct JsSchemaArray *all = shape->object->allOf;
+        for (uint32_t i = 0; all && i < all->n; i++) {
+            if (n_rest == MAX_HOPS) die("references nested too deep");
+            rest[n_rest++] = all->v[i];
+        }
+        shape->object->allOf  = New(l->a, struct JsSchemaArray, 1);
+        *shape->object->allOf = (struct JsSchemaArray){rest, n_rest};
+    }
+
+    TypeId id = lower_type(l, shape, path, base);
+    *slot     = id;
+    if (use->schemac_inline || use->has.schemac_inline_size) store(l, id, shape->object, node);
+    return id;
+}
+
 // --- entry -------------------------------------------------------------------
 
 // Reserve runtime type names to prevent generated declaration conflicts.
@@ -2106,6 +2373,8 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
                              : str_cat(a, ir->prefix, S("Root"));
         }
     }
+
+    for (const Stored *s = l.stored; s; s = s->prev) size_inline(&l, s);
 
     ir_mark_cycles(ir);
     ir_assign_names(ir);

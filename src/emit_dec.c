@@ -350,6 +350,15 @@ static void check_bounds(D *d, int64_t lo, int64_t hi, int64_t cap, const char *
     sb_fmt(d->b, ") %S_FAIL(d->p, %S_ERR_RANGE);\n#endif\n", d->mac, d->screaming);
 }
 
+// Compare the raw elements, before any of them is unescaped.
+static void check_unique(D *d, const Type *t, const char *ind)
+{
+    if (t->arr.unique)
+        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (!%S_unique_items(d))\n"
+                     "%s    %S_FAIL(d->p, %S_ERR_DUPLICATE);\n#endif\n",
+               ind, d->fn, ind, d->mac, d->screaming);
+}
+
 // The elements, once their count is known and there is room for them.
 static void decode_elements(D *d, const Type *t, Str v, Str count, const char *ind)
 {
@@ -378,6 +387,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
         sb_i64(&n, t->cap);
         sb_fmt(d->b, "%sif (%S_count(d) != %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                d->fn, t->cap, d->mac, d->screaming);
+        check_unique(d, t, ind);
         decode_elements(d, t, schemac_c_array(t) ? lv : fmt(d, "$v", m, (Str){0}),
                         sb_done(&n, d->a), ind);
         return;
@@ -386,11 +396,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
     check_capacity(d, t, ind);
     check_bounds(d, t->arr.min_items, t->arr.max_items, t->cap, ind);
-    // Checked over the raw elements, before any of them is unescaped.
-    if (t->arr.unique)
-        sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (!%S_unique_items(d))\n"
-                     "%s    %S_FAIL(d->p, %S_ERR_DUPLICATE);\n#endif\n",
-               ind, d->fn, ind, d->mac, d->screaming);
+    check_unique(d, t, ind);
     sb_fmt(d->b, "%s%Sn = n;\n", ind, m);
     // Allocate even empty arrays to distinguish [] from absence.
     if (!t->cap) {
@@ -472,8 +478,8 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
     Str   at    = fmt(d, sieve ? "$v[@n]" : "$v[i]", m, m);
 
     sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
-    check_capacity(d, t, ind);
-    check_bounds(d, t->map.min_props, t->map.max_props, t->cap, ind);
+    if (!sieve) check_capacity(d, t, ind);
+    check_bounds(d, t->map.min_props, t->map.max_props, sieve ? 0 : t->cap, ind);
     sb_fmt(d->b, "%s%Sn = %s;\n", ind, m, sieve ? "0" : "n");
     if (!t->cap)
         sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, __typeof__(*%Sv), n);\n",
@@ -494,6 +500,9 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s        %S_skip(d);\n", ind, d->fn);
             sb_fmt(d->b, "%s        schemac__ws(d);\n", ind);
             sb_fmt(d->b, "%s        continue;\n%s    }\n", ind, ind);
+            if (t->cap)
+                sb_fmt(d->b, "%s    if (%Sn == %l) %S_FAIL(k.p, %S_ERR_RANGE);\n", ind, m,
+                       t->cap, d->mac, d->screaming);
         } else {
             sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n"
                          "%s    if (!%S(k.p, k.n)) %S_FAIL(k.p, %S_ERR_UNKNOWN);\n"
