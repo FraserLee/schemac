@@ -1,0 +1,12 @@
+{"type":"object","properties":{
+  "either":{"properties":{"id":{"type":"string"},"email":{"type":"string"}},
+    "anyOf":[{"required":["id"]},{"required":["email"]}]},
+  "one":{"properties":{"kind":{"type":"string"},"n":{"type":"integer"},
+      "pos":{"properties":{"x":{"type":"number"},"y":{"type":"number"}}}},
+    "oneOf":[
+      {"properties":{"kind":{"const":"a"},"pos":{"$ref":"#/properties/one/properties/pos"}},"required":["kind","n"]},
+      {"properties":{"kind":{"const":"b"},"pos":{"required":["y"]},"n":false},"required":["pos"]}]},
+  "typed":{"properties":{"v":{},"w":{}},
+    "anyOf":[{"properties":{"v":{"type":"integer"}},"required":["v"]},{"properties":{"w":{"type":"string"}},"required":["w"]}]},
+  "named":{"properties":{"a":{"type":"integer"},"b":{"type":"string"}},
+    "anyOf":[{"schemac-identifier":"by_a","required":["a"]},{"schemac-identifier":"by_b","required":["b"]}]}}}

@@ -1173,9 +1173,70 @@ static bool only_type(L *l, struct JsSchema *s, Str base, unsigned shape, int de
 
 #define CLEAR(m) ((m) = (typeof(m)){0})
 
-// Validate constraints outside the const, enum or union layout separately.
-static void lower_beside(L *l, TypeId id, const struct JsObject *o, Str path, Str base)
+// Whether s, held beside own, describes something own's layout would not store:
+// a member it does not declare, a type for a value it leaves open, or how to store it.
+static bool adds(L *l, struct JsSchema *own, Str own_base, struct JsSchema *s, Str base,
+                 int depth)
 {
+    if (depth > 16) return true;
+    while (own->kind == JS_SCHEMA_OBJECT && own->object->_ref && !constrains(own->object)) {
+        Str inner;
+        own_base = refs_base(l->refs, own->object, own_base);
+        own = refs_find(l->refs, str_of(own->object->_ref), own_base, &inner);
+        if (inner.n) own_base = inner;
+    }
+    if (s == own || s->kind == JS_SCHEMA_BOOLEAN) return false;
+    const struct JsObject *o = s->object, *w = keywords(own);
+    base = refs_base(l->refs, o, base);
+    if (o->_ref) {
+        Str              inner;
+        struct JsSchema *t = refs_find(l->refs, str_of(o->_ref), base, &inner);
+        if (adds(l, own, own_base, t, inner.n ? inner : base, depth + 1)) return true;
+    }
+    if (has_storage(o) || is_marked(o) || o->_dynamicRef) return true;
+    if (!constrains(o)) return false;
+    if (!constrains(w)) return true;
+
+    const struct JsSchema *ap = o->additionalProperties;
+    if (o->patternProperties.v || o->prefixItems.v || o->unevaluatedItems ||
+        o->unevaluatedProperties || (ap && (ap->kind != JS_SCHEMA_BOOLEAN || ap->boolean)))
+        return true;
+    if (o->items && (!w->items || adds(l, w->items, own_base, o->items, base, depth + 1)))
+        return true;
+    for (uint32_t i = 0; i < o->properties.n; i++) {
+        struct JsSchema *member = nullptr;
+        for (uint32_t k = 0; k < w->properties.n; k++)
+            if (str_eq(str_of(w->properties.v[k].k), str_of(o->properties.v[i].k)))
+                member = &w->properties.v[k].v;
+        if (!member || adds(l, member, own_base, &o->properties.v[i].v, base, depth + 1))
+            return true;
+    }
+
+    const struct { struct JsSchema *v; uint32_t n; } all[] = {
+        {o->allOf.v, o->allOf.n}, {o->anyOf.v, o->anyOf.n}, {o->oneOf.v, o->oneOf.n},
+    };
+    for (int k = 0; k < 3; k++)
+        for (uint32_t i = 0; i < all[k].n; i++)
+            if (adds(l, own, own_base, &all[k].v[i], base, depth + 1)) return true;
+    for (uint32_t i = 0; i < o->dependentSchemas.n; i++)
+        if (adds(l, own, own_base, &o->dependentSchemas.v[i].v, base, depth + 1)) return true;
+    return (o->then && adds(l, own, own_base, o->then, base, depth + 1)) ||
+           (o->else_ && adds(l, own, own_base, o->else_, base, depth + 1));
+}
+
+// Whether an anyOf or oneOf gives node its layout, or only checks its properties.
+static bool lays_out(L *l, struct JsSchema *node, struct JsSchema *alts, uint32_t n, Str base)
+{
+    if (!alts || !node->object->properties.v) return alts;
+    for (uint32_t i = 0; i < n; i++)
+        if (adds(l, node, base, &alts[i], base, 0)) return true;
+    return false;
+}
+
+// Validate constraints outside the const, enum or union layout separately.
+static void lower_beside(L *l, TypeId id, struct JsSchema *node, Str path, Str base)
+{
+    const struct JsObject *o = node->object;
     struct JsObject *rest = New(l->a, struct JsObject, 1);
     *rest = *o;
     if (o->x_kubernetes_int_or_string) {
@@ -1190,10 +1251,12 @@ static void lower_beside(L *l, TypeId id, const struct JsObject *o, Str path, St
         if (all_numbers(o)) // the layout checks their bounds
             rest->has.minimum = rest->has.maximum = rest->has.multipleOf =
                 rest->has.exclusiveMinimum = rest->has.exclusiveMaximum = false;
-    } else if (o->anyOf.v) {
+    } else if (lays_out(l, node, o->anyOf.v, o->anyOf.n, base)) {
         CLEAR(rest->anyOf);
-    } else if (o->oneOf.v) {
+    } else if (lays_out(l, node, o->oneOf.v, o->oneOf.n, base)) {
         CLEAR(rest->oneOf);
+    } else if (o->anyOf.v || o->oneOf.v) {
+        *rest = (struct JsObject){.anyOf = o->anyOf, .oneOf = o->oneOf};
     } else {
         return;
     }
@@ -2456,7 +2519,7 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
     l->node       = o;
     l->took_props = l->took_items = false;
     bool merged   = lower_shape(l, id, node, path, base);
-    lower_beside(l, id, o, path, base);
+    lower_beside(l, id, node, path, base);
     lower_members(l, id, node, path, base, merged);
     lower_asserts(l, id, o, path, base);
     l->node       = outer;
@@ -2587,12 +2650,12 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
             t->raw.allowed[i] = (Str){(char *)o->enum_.v[i].p, o->enum_.v[i].n};
         return false;
     }
-    if (o->anyOf.v) {
+    if (lays_out(l, node, o->anyOf.v, o->anyOf.n, base)) {
         lower_union(l, id, o->anyOf.v, o->anyOf.n, path, base);
         apply_discriminator(l, id, o, base);
         return false;
     }
-    if (o->oneOf.v) {
+    if (lays_out(l, node, o->oneOf.v, o->oneOf.n, base)) {
         lower_union(l, id, o->oneOf.v, o->oneOf.n, path, base);
         ir_at(l->ir, id)->un.one = true;
         apply_discriminator(l, id, o, base);

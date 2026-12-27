@@ -260,10 +260,11 @@ becomes an optional field.
 If the declarations disagree, the field stores raw JSON.
 Otherwise the decoder enforces the declared type even outside the branch.
 .Pp
-The decoder checks properties declared alongside
+When a branch of
 .Ic anyOf
 or
 .Ic oneOf
+declares further properties, the decoder checks those beside the union
 without storing them.
 .Pp
 Arrays must fill every
