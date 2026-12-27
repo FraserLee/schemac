@@ -85,6 +85,36 @@ if (tool.has.outputSchema) use_schema(tool);
 size_t n = mcp_encode_tool(&tool, out, sizeof out);
 ```
 
+The interface, for the header above:
+
+```c
+// A decoder and an encoder for each named type.
+void   mcp_decode_tool(char *buf, size_t n, struct Arena *perm,
+                       struct Arena *scratch, struct McpTool *out);
+size_t mcp_encode_tool(const struct McpTool *v, char *out, size_t cap);
+
+// Arenas. heap() and heap_free() come with SCHEMAC_DEFAULTS.
+struct Arena {
+    char *beg, *end;
+    int  (*grow)(struct Arena *a, size_t need); // optional
+    void  *grow_ctx;
+};
+struct Arena arena(void *mem, size_t n); // over caller memory, fixed size
+struct Arena heap(void);                 // grows through malloc
+void         heap_free(struct Arena *a);
+
+// Failure hooks, defined by the caller unless SCHEMAC_DEFAULTS.
+[[noreturn]] void schemac_mcp_fail_hook(const char *at, enum McpErr err);
+[[noreturn]] void schemac_mcp_enc_fail_hook(const char *what, enum McpErr err);
+
+// Members kept as raw JSON, and decoded base64.
+struct Raw   { const char *p; uint32_t n; };
+struct Bytes { unsigned char *p; uint32_t n; };
+
+// In a union chooser: a member of the object the union sits in.
+struct Raw mcp_member(struct Schemac__Dec *d, const char *key, uint32_t key_n);
+```
+
 Define MCP_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS supplies
 heap arenas and aborting failure hooks; omit it to supply your own hooks.
 
