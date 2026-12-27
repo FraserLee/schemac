@@ -1831,9 +1831,11 @@ const char *rx_check(Arena *a, Str pat)
     const char *err  = NULL;
     Node       *root = rx_parse(a, pat, &err);
     if (!root) return err;
-    if (sim_size(root) + 1 > SIM_LIMIT)
-        return "the pattern is too large once its repetitions are written out";
-    return NULL;
+    if (sim_size(root) + 1 <= SIM_LIMIT) return NULL;
+    Sb b = sb_new(a);
+    sb_fmt(&b, "the pattern is too large once its repetitions are written out: over %d "
+               "instructions", SIM_LIMIT);
+    return sb_done(&b, a).p;
 }
 
 void rx_emit(Arena *a, Sb *b, Str fn_name, Str pat)
