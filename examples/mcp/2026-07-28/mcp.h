@@ -327,10 +327,15 @@ struct McpRequestId {
     };
 };
 
+struct McpJSONObject {
+    struct McpJSONObjectEntry *v;
+    uint32_t n;
+};
+
 // Present if the client supports elicitation from the server.
 struct McpClientCapabilities_Elicitation {
-    struct McpJSONObject *form;
-    struct McpJSONObject *url;
+    struct McpJSONObject form;
+    struct McpJSONObject url;
 };
 
 // Present if the client supports sampling from an LLM.
@@ -339,10 +344,10 @@ struct McpClientCapabilities_Sampling {
     // Whether the client supports context inclusion via `includeContext` parameter.
     // If not declared, servers SHOULD only use `includeContext: "none"` (or omit
     // it).
-    struct McpJSONObject *context;
+    struct McpJSONObject context;
 
     // Whether the client supports tool use via `tools` and `toolChoice` parameters.
-    struct McpJSONObject *tools;
+    struct McpJSONObject tools;
 };
 
 // Capabilities a client may support. Known capabilities are defined here, in
@@ -354,7 +359,7 @@ struct McpClientCapabilities {
     struct McpClientCapabilities_Elicitation elicitation;
 
     // Experimental, non-standard capabilities that the client supports.
-    struct { struct { const char *k; struct McpJSONObject *v; } *v; uint32_t n; } experimental;
+    struct { struct { const char *k; struct McpJSONObject v; } *v; uint32_t n; } experimental;
 
     // Optional MCP extensions that the client supports. Keys are extension identifiers
     // (e.g., "io.modelcontextprotocol/oauth-client-credentials"), and values are
@@ -363,7 +368,7 @@ struct McpClientCapabilities {
     // 
     // Keys MUST follow the {@link MetaObject`_meta` key naming rules}, with a
     // mandatory prefix.
-    struct { struct { const char *k; struct McpJSONObject *v; } *v; uint32_t n; } extensions;
+    struct { struct { const char *k; struct McpJSONObject v; } *v; uint32_t n; } extensions;
 
     // Present if the client supports listing roots.
     struct Raw roots;
@@ -836,8 +841,8 @@ struct McpCallToolRequest {
     struct McpCallToolRequestParams params;
 };
 
-struct McpJSONObject {
-    struct { const char *k; struct McpJSONValue *v; } *v;
+struct McpJSONArray {
+    struct McpJSONValue *v;
     uint32_t n;
 };
 
@@ -849,15 +854,15 @@ struct McpJSONValue {
     } kind;
 
     union {
-        struct McpJSONObject *json_object;
-        struct McpJSONArray *json_array;
+        struct McpJSONObject json_object;
+        struct McpJSONArray json_array;
         struct McpJSONValue_Alt json_value_alt;
     };
 };
 
-struct McpJSONArray {
-    struct McpJSONValue **v;
-    uint32_t n;
+struct McpJSONObjectEntry {
+    const char *k;
+    struct McpJSONValue v;
 };
 
 // The result returned by the server for a {@link CallToolRequesttools/call}
@@ -1202,7 +1207,7 @@ struct McpCreateMessageRequestParams {
 
     // Optional metadata to pass through to the LLM provider. The format of this
     // metadata is provider-specific.
-    struct McpJSONObject *metadata;
+    struct McpJSONObject metadata;
 
     // The server's preferences for which model to select. The client MAY ignore
     // these preferences.
@@ -1923,10 +1928,10 @@ struct McpServerCapabilities_Tools {
 struct McpServerCapabilities {
 
     // Present if the server supports argument autocompletion suggestions.
-    struct McpJSONObject *completions;
+    struct McpJSONObject completions;
 
     // Experimental, non-standard capabilities that the server supports.
-    struct { struct { const char *k; struct McpJSONObject *v; } *v; uint32_t n; } experimental;
+    struct { struct { const char *k; struct McpJSONObject v; } *v; uint32_t n; } experimental;
 
     // Optional MCP extensions that the server supports. Keys are extension identifiers
     // (e.g., "io.modelcontextprotocol/tasks"), and values are per-extension settings
@@ -1934,10 +1939,10 @@ struct McpServerCapabilities {
     // 
     // Keys MUST follow the {@link MetaObject`_meta` key naming rules}, with a
     // mandatory prefix.
-    struct { struct { const char *k; struct McpJSONObject *v; } *v; uint32_t n; } extensions;
+    struct { struct { const char *k; struct McpJSONObject v; } *v; uint32_t n; } extensions;
 
     // Present if the server supports sending log messages to the client.
-    struct McpJSONObject *logging;
+    struct McpJSONObject logging;
 
     // Present if the server offers any prompt templates.
     struct McpServerCapabilities_Prompts prompts;
@@ -4599,12 +4604,6 @@ static inline void heap_free(struct Arena *a) {
 #ifdef MCP_IMPLEMENTATION
 
 // --- runtime -----------------------------------------------------------------
-#ifndef SCHEMAC__STR
-#define SCHEMAC__STR
-// Decoded text, with p[n] a NUL past its end. Null p means absent; nonnull p
-// with n == 0 means empty.
-struct Str { char *p; uint32_t n; };
-#endif
 
 #include <string.h>
 
@@ -4622,6 +4621,10 @@ struct Str { char *p; uint32_t n; };
 #ifndef SCHEMAC_MAX_DEPTH
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
+
+// NUL-terminated string in input or perm. Null p means absent.
+// An empty string has nonnull p and zero length.
+struct Str { char *p; uint32_t n; };
 
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
@@ -6321,12 +6324,11 @@ static void schemac__mcp_dec_JSONArray(
 ) {
     uint32_t n = schemac__mcp_count(d);
     out->n = n;
-    out->v = SCHEMAC__MCP_NEW(d->perm, struct McpJSONValue *, n);
+    out->v = SCHEMAC__MCP_NEW(d->perm, struct McpJSONValue, n);
     schemac__mcp_byte(d, '[');
     for (uint32_t i = 0; i < n; i++) {
         if (i) schemac__mcp_byte(d, ',');
-        out->v[i] = SCHEMAC__MCP_NEW(d->perm, struct McpJSONValue, 1);
-        schemac__mcp_dec_JSONValue(d, out->v[i]);
+        schemac__mcp_dec_JSONValue(d, &out->v[i]);
         schemac__ws(d);
     }
     schemac__ws(d);
@@ -6362,8 +6364,7 @@ static void schemac__mcp_dec_JSONValue(
     switch (d->p < d->end ? *d->p : 0) {
     case '[':
         out->kind = MCP_JSON_VALUE_JSON_ARRAY;
-        out->json_array = SCHEMAC__MCP_NEW(d->perm, struct McpJSONArray, 1);
-        schemac__mcp_dec_JSONArray(d, out->json_array);
+        schemac__mcp_dec_JSONArray(d, &out->json_array);
         break;
     case '"': case '-': case '0': case '1': case '2': case '3': case '4':
     case '5': case '6': case '7': case '8': case '9': case 't': case 'f':
@@ -6372,8 +6373,7 @@ static void schemac__mcp_dec_JSONValue(
         break;
     default:
         out->kind = MCP_JSON_VALUE_JSON_OBJECT;
-        out->json_object = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-        schemac__mcp_dec_JSONObject(d, out->json_object);
+        schemac__mcp_dec_JSONObject(d, &out->json_object);
     }
 }
 
@@ -6389,8 +6389,7 @@ static void schemac__mcp_dec_JSONObject(
         out->v[i].k = schemac__mcp_str(d).p;
         schemac__ws(d);
         schemac__mcp_byte(d, ':');
-        out->v[i].v = SCHEMAC__MCP_NEW(d->perm, struct McpJSONValue, 1);
-        schemac__mcp_dec_JSONValue(d, out->v[i].v);
+        schemac__mcp_dec_JSONValue(d, &out->v[i].v);
         schemac__ws(d);
     }
     schemac__ws(d);
@@ -6409,14 +6408,12 @@ static void schemac__mcp_dec_ClientCapabilities_Elicitation(
         case 4:
             if (memcmp(k.p, "form", 4) != 0) goto unknown;
             SCHEMAC__MCP_ONCE(seen, 0, 0, k.p);
-            out->form = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-            schemac__mcp_dec_JSONObject(d, out->form);
+            schemac__mcp_dec_JSONObject(d, &out->form);
             break;
         case 3:
             if (memcmp(k.p, "url", 3) != 0) goto unknown;
             SCHEMAC__MCP_ONCE(seen, 0, 1, k.p);
-            out->url = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-            schemac__mcp_dec_JSONObject(d, out->url);
+            schemac__mcp_dec_JSONObject(d, &out->url);
             break;
         default:
         unknown:
@@ -6438,14 +6435,12 @@ static void schemac__mcp_dec_ClientCapabilities_Sampling(
         case 7:
             if (memcmp(k.p, "context", 7) != 0) goto unknown;
             SCHEMAC__MCP_ONCE(seen, 0, 0, k.p);
-            out->context = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-            schemac__mcp_dec_JSONObject(d, out->context);
+            schemac__mcp_dec_JSONObject(d, &out->context);
             break;
         case 5:
             if (memcmp(k.p, "tools", 5) != 0) goto unknown;
             SCHEMAC__MCP_ONCE(seen, 0, 1, k.p);
-            out->tools = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-            schemac__mcp_dec_JSONObject(d, out->tools);
+            schemac__mcp_dec_JSONObject(d, &out->tools);
             break;
         default:
         unknown:
@@ -6483,8 +6478,7 @@ static void schemac__mcp_dec_ClientCapabilities(
                     out->experimental.v[i].k = schemac__mcp_str(d).p;
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
-                    out->experimental.v[i].v = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-                    schemac__mcp_dec_JSONObject(d, out->experimental.v[i].v);
+                    schemac__mcp_dec_JSONObject(d, &out->experimental.v[i].v);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -6504,8 +6498,7 @@ static void schemac__mcp_dec_ClientCapabilities(
                     out->extensions.v[i].k = schemac__mcp_str(d).p;
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
-                    out->extensions.v[i].v = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-                    schemac__mcp_dec_JSONObject(d, out->extensions.v[i].v);
+                    schemac__mcp_dec_JSONObject(d, &out->extensions.v[i].v);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -7928,8 +7921,7 @@ static void schemac__mcp_dec_CreateMessageRequestParams(
             }
             if (memcmp(k.p, "metadata", 8) != 0) goto unknown;
             SCHEMAC__MCP_ONCE(seen, 0, 3, k.p);
-            out->metadata = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-            schemac__mcp_dec_JSONObject(d, out->metadata);
+            schemac__mcp_dec_JSONObject(d, &out->metadata);
             break;
         case 16:
             if (memcmp(k.p, "modelPreferences", 16) != 0) goto unknown;
@@ -10294,8 +10286,7 @@ static void schemac__mcp_dec_ServerCapabilities(
         case 11:
             if (memcmp(k.p, "completions", 11) != 0) goto unknown;
             SCHEMAC__MCP_ONCE(seen, 0, 0, k.p);
-            out->completions = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-            schemac__mcp_dec_JSONObject(d, out->completions);
+            schemac__mcp_dec_JSONObject(d, &out->completions);
             break;
         case 12:
             if (memcmp(k.p, "experimental", 12) != 0) goto unknown;
@@ -10310,8 +10301,7 @@ static void schemac__mcp_dec_ServerCapabilities(
                     out->experimental.v[i].k = schemac__mcp_str(d).p;
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
-                    out->experimental.v[i].v = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-                    schemac__mcp_dec_JSONObject(d, out->experimental.v[i].v);
+                    schemac__mcp_dec_JSONObject(d, &out->experimental.v[i].v);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -10331,8 +10321,7 @@ static void schemac__mcp_dec_ServerCapabilities(
                     out->extensions.v[i].k = schemac__mcp_str(d).p;
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
-                    out->extensions.v[i].v = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-                    schemac__mcp_dec_JSONObject(d, out->extensions.v[i].v);
+                    schemac__mcp_dec_JSONObject(d, &out->extensions.v[i].v);
                     schemac__ws(d);
                 }
                 schemac__ws(d);
@@ -10343,8 +10332,7 @@ static void schemac__mcp_dec_ServerCapabilities(
             if (k.p[0] == 'l') {
                 if (memcmp(k.p, "logging", 7) != 0) goto unknown;
                 SCHEMAC__MCP_ONCE(seen, 0, 3, k.p);
-                out->logging = SCHEMAC__MCP_NEW(d->perm, struct McpJSONObject, 1);
-                schemac__mcp_dec_JSONObject(d, out->logging);
+                schemac__mcp_dec_JSONObject(d, &out->logging);
                 break;
             }
             if (memcmp(k.p, "prompts", 7) != 0) goto unknown;
@@ -15096,7 +15084,7 @@ static void schemac__mcp_enc_JSONArray(
     schemac__enc_open(e, '[');
     for (uint32_t i = 0; i < v->n; i++) {
         schemac__enc_next(e, i == 0);
-        schemac__mcp_enc_JSONValue(e, v->v[i]);
+        schemac__mcp_enc_JSONValue(e, &v->v[i]);
     }
     schemac__enc_close(e, ']');
 }
@@ -15124,10 +15112,10 @@ static void schemac__mcp_enc_JSONValue(
 ) {
     switch (v->kind) {
     case MCP_JSON_VALUE_JSON_OBJECT:
-        schemac__mcp_enc_JSONObject(e, v->json_object);
+        schemac__mcp_enc_JSONObject(e, &v->json_object);
         break;
     case MCP_JSON_VALUE_JSON_ARRAY:
-        schemac__mcp_enc_JSONArray(e, v->json_array);
+        schemac__mcp_enc_JSONArray(e, &v->json_array);
         break;
     case MCP_JSON_VALUE_JSON_VALUE_ALT:
         schemac__mcp_enc_JSONValue_Alt(e, &v->json_value_alt);
@@ -15145,7 +15133,7 @@ static void schemac__mcp_enc_JSONObject(
         schemac__enc_next(e, i == 0);
         schemac__enc_cstr(e, v->v[i].k);
         schemac__enc_colon(e);
-        schemac__mcp_enc_JSONValue(e, v->v[i].v);
+        schemac__mcp_enc_JSONValue(e, &v->v[i].v);
     }
     schemac__enc_close(e, '}');
 }
@@ -15155,14 +15143,14 @@ static void schemac__mcp_enc_ClientCapabilities_Elicitation(
 ) {
     schemac__enc_open(e, '{');
     int first = 1;
-    if (v->form) {
+    if (v->form.v) {
         schemac__enc_key(e, 1, "\"form\"", 6);
         first = 0;
-        schemac__mcp_enc_JSONObject(e, v->form);
+        schemac__mcp_enc_JSONObject(e, &v->form);
     }
-    if (v->url) {
+    if (v->url.v) {
         schemac__enc_key(e, first, "\"url\"", 5);
-        schemac__mcp_enc_JSONObject(e, v->url);
+        schemac__mcp_enc_JSONObject(e, &v->url);
     }
     schemac__enc_close(e, '}');
 }
@@ -15172,14 +15160,14 @@ static void schemac__mcp_enc_ClientCapabilities_Sampling(
 ) {
     schemac__enc_open(e, '{');
     int first = 1;
-    if (v->context) {
+    if (v->context.v) {
         schemac__enc_key(e, 1, "\"context\"", 9);
         first = 0;
-        schemac__mcp_enc_JSONObject(e, v->context);
+        schemac__mcp_enc_JSONObject(e, &v->context);
     }
-    if (v->tools) {
+    if (v->tools.v) {
         schemac__enc_key(e, first, "\"tools\"", 7);
-        schemac__mcp_enc_JSONObject(e, v->tools);
+        schemac__mcp_enc_JSONObject(e, &v->tools);
     }
     schemac__enc_close(e, '}');
 }
@@ -15202,7 +15190,7 @@ static void schemac__mcp_enc_ClientCapabilities(
             schemac__enc_next(e, i == 0);
             schemac__enc_cstr(e, v->experimental.v[i].k);
             schemac__enc_colon(e);
-            schemac__mcp_enc_JSONObject(e, v->experimental.v[i].v);
+            schemac__mcp_enc_JSONObject(e, &v->experimental.v[i].v);
         }
         schemac__enc_close(e, '}');
     }
@@ -15214,7 +15202,7 @@ static void schemac__mcp_enc_ClientCapabilities(
             schemac__enc_next(e, i == 0);
             schemac__enc_cstr(e, v->extensions.v[i].k);
             schemac__enc_colon(e);
-            schemac__mcp_enc_JSONObject(e, v->extensions.v[i].v);
+            schemac__mcp_enc_JSONObject(e, &v->extensions.v[i].v);
         }
         schemac__enc_close(e, '}');
     }
@@ -16052,9 +16040,9 @@ static void schemac__mcp_enc_CreateMessageRequestParams(
         schemac__mcp_enc_SamplingMessage(e, &v->messages.v[i]);
     }
     schemac__enc_close(e, ']');
-    if (v->metadata) {
+    if (v->metadata.v) {
         schemac__enc_key(e, 0, "\"metadata\"", 10);
-        schemac__mcp_enc_JSONObject(e, v->metadata);
+        schemac__mcp_enc_JSONObject(e, &v->metadata);
     }
     if (v->has.modelPreferences) {
         schemac__enc_key(e, 0, "\"modelPreferences\"", 18);
@@ -17225,10 +17213,10 @@ static void schemac__mcp_enc_ServerCapabilities(
 ) {
     schemac__enc_open(e, '{');
     int first = 1;
-    if (v->completions) {
+    if (v->completions.v) {
         schemac__enc_key(e, 1, "\"completions\"", 13);
         first = 0;
-        schemac__mcp_enc_JSONObject(e, v->completions);
+        schemac__mcp_enc_JSONObject(e, &v->completions);
     }
     if (v->experimental.v) {
         schemac__enc_key(e, first, "\"experimental\"", 14);
@@ -17238,7 +17226,7 @@ static void schemac__mcp_enc_ServerCapabilities(
             schemac__enc_next(e, i == 0);
             schemac__enc_cstr(e, v->experimental.v[i].k);
             schemac__enc_colon(e);
-            schemac__mcp_enc_JSONObject(e, v->experimental.v[i].v);
+            schemac__mcp_enc_JSONObject(e, &v->experimental.v[i].v);
         }
         schemac__enc_close(e, '}');
     }
@@ -17250,14 +17238,14 @@ static void schemac__mcp_enc_ServerCapabilities(
             schemac__enc_next(e, i == 0);
             schemac__enc_cstr(e, v->extensions.v[i].k);
             schemac__enc_colon(e);
-            schemac__mcp_enc_JSONObject(e, v->extensions.v[i].v);
+            schemac__mcp_enc_JSONObject(e, &v->extensions.v[i].v);
         }
         schemac__enc_close(e, '}');
     }
-    if (v->logging) {
+    if (v->logging.v) {
         schemac__enc_key(e, first, "\"logging\"", 9);
         first = 0;
-        schemac__mcp_enc_JSONObject(e, v->logging);
+        schemac__mcp_enc_JSONObject(e, &v->logging);
     }
     if (v->has.prompts) {
         schemac__enc_key(e, first, "\"prompts\"", 9);

@@ -24,15 +24,10 @@
 // --- types -------------------------------------------------------------------
 #include <stdint.h>
 
-// The recursive field is a pointer.
+// A self reference through an array, whose pointer closes the cycle.
 struct Recursive {
     const char *name;
-    struct Children *children;
-};
-
-struct Children {
-    struct Recursive **v;
-    uint32_t n;
+    struct { struct Recursive *v; uint32_t n; } children;
 };
 
 // --- decode and encode -------------------------------------------------------
@@ -141,13 +136,6 @@ static inline void heap_free(struct Arena *a) {
 struct Raw { const char *p; uint32_t n; };
 #endif
 
-#ifndef SCHEMAC__STR
-#define SCHEMAC__STR
-// Decoded text, with p[n] a NUL past its end. Null p means absent; nonnull p
-// with n == 0 means empty.
-struct Str { char *p; uint32_t n; };
-#endif
-
 #include <string.h>
 
 #ifndef SCHEMAC__SHARED
@@ -164,6 +152,10 @@ struct Str { char *p; uint32_t n; };
 #ifndef SCHEMAC_MAX_DEPTH
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
+
+// NUL-terminated string in input or perm. Null p means absent.
+// An empty string has nonnull p and zero length.
+struct Str { char *p; uint32_t n; };
 
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
@@ -823,27 +815,6 @@ void schemac_recursive_enc_fail_hook(const char *what, enum Err err) {
 
 static void schemac__recursive_dec_Recursive(
     struct Schemac__Dec *d, struct Recursive *out
-);
-
-static void schemac__recursive_dec_Children(
-    struct Schemac__Dec *d, struct Children *out
-) {
-    uint32_t n = schemac__recursive_count(d);
-    out->n = n;
-    out->v = SCHEMAC__RECURSIVE_NEW(d->perm, struct Recursive *, n);
-    schemac__recursive_byte(d, '[');
-    for (uint32_t i = 0; i < n; i++) {
-        if (i) schemac__recursive_byte(d, ',');
-        out->v[i] = SCHEMAC__RECURSIVE_NEW(d->perm, struct Recursive, 1);
-        schemac__recursive_dec_Recursive(d, out->v[i]);
-        schemac__ws(d);
-    }
-    schemac__ws(d);
-    schemac__recursive_byte(d, ']');
-}
-
-static void schemac__recursive_dec_Recursive(
-    struct Schemac__Dec *d, struct Recursive *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
@@ -857,8 +828,19 @@ static void schemac__recursive_dec_Recursive(
         case 8:
             if (!schemac__spells(k.p, "children", 8)) goto unknown;
             SCHEMAC__RECURSIVE_ONCE(seen, 0, 1, k.p);
-            out->children = SCHEMAC__RECURSIVE_NEW(d->perm, struct Children, 1);
-            schemac__recursive_dec_Children(d, out->children);
+            {
+                uint32_t n = schemac__recursive_count(d);
+                out->children.n = n;
+                out->children.v = SCHEMAC__RECURSIVE_NEW(d->perm, struct Recursive, n);
+                schemac__recursive_byte(d, '[');
+                for (uint32_t i = 0; i < n; i++) {
+                    if (i) schemac__recursive_byte(d, ',');
+                    schemac__recursive_dec_Recursive(d, &out->children.v[i]);
+                    schemac__ws(d);
+                }
+                schemac__ws(d);
+                schemac__recursive_byte(d, ']');
+            }
             break;
         default:
         unknown:
@@ -883,30 +865,20 @@ void decode_Recursive(char *buf,
 
 static void schemac__recursive_enc_Recursive(
     struct Schemac__Enc *e, const struct Recursive *v
-);
-
-static void schemac__recursive_enc_Children(
-    struct Schemac__Enc *e, const struct Children *v
-) {
-    schemac__enc_open(e, '[');
-    for (uint32_t i = 0; i < v->n; i++) {
-        schemac__enc_next(e, i == 0);
-        schemac__recursive_enc_Recursive(e, v->v[i]);
-    }
-    schemac__enc_close(e, ']');
-}
-
-static void schemac__recursive_enc_Recursive(
-    struct Schemac__Enc *e, const struct Recursive *v
 ) {
     schemac__enc_open(e, '{');
     if (!v->name)
         SCHEMAC__RECURSIVE_ENC_FAIL("Recursive.name", RECURSIVE_ERR_MISSING);
     schemac__enc_key(e, 1, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
-    if (v->children) {
+    if (v->children.v) {
         schemac__enc_key(e, 0, "\"children\"", 10);
-        schemac__recursive_enc_Children(e, v->children);
+        schemac__enc_open(e, '[');
+        for (uint32_t i = 0; i < v->children.n; i++) {
+            schemac__enc_next(e, i == 0);
+            schemac__recursive_enc_Recursive(e, &v->children.v[i]);
+        }
+        schemac__enc_close(e, ']');
     }
     schemac__enc_close(e, '}');
 }

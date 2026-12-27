@@ -24,20 +24,18 @@
 // --- types -------------------------------------------------------------------
 #include <stdint.h>
 
-struct Entry {
-    const char *label;
-    struct Mutual *folder;
-};
-
-// Mutually recursive types.
+// Two types that reference each other; the array's pointer lets one be defined
+// first.
 struct Mutual {
     const char *name;
-    struct Entries *entries;
+    struct { struct Entry *v; uint32_t n; } entries;
 };
 
-struct Entries {
-    struct Entry **v;
-    uint32_t n;
+struct Entry {
+    const char *label;
+    struct Mutual folder;
+
+    struct { bool folder : 1; } has;
 };
 
 // --- decode and encode -------------------------------------------------------
@@ -150,13 +148,6 @@ static inline void heap_free(struct Arena *a) {
 struct Raw { const char *p; uint32_t n; };
 #endif
 
-#ifndef SCHEMAC__STR
-#define SCHEMAC__STR
-// Decoded text, with p[n] a NUL past its end. Null p means absent; nonnull p
-// with n == 0 means empty.
-struct Str { char *p; uint32_t n; };
-#endif
-
 #include <string.h>
 
 #ifndef SCHEMAC__SHARED
@@ -173,6 +164,10 @@ struct Str { char *p; uint32_t n; };
 #ifndef SCHEMAC_MAX_DEPTH
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
+
+// NUL-terminated string in input or perm. Null p means absent.
+// An empty string has nonnull p and zero length.
+struct Str { char *p; uint32_t n; };
 
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
@@ -828,23 +823,6 @@ static void schemac__mutual_dec_Entry(
     struct Schemac__Dec *d, struct Entry *out
 );
 
-static void schemac__mutual_dec_Entries(
-    struct Schemac__Dec *d, struct Entries *out
-) {
-    uint32_t n = schemac__mutual_count(d);
-    out->n = n;
-    out->v = SCHEMAC__MUTUAL_NEW(d->perm, struct Entry *, n);
-    schemac__mutual_byte(d, '[');
-    for (uint32_t i = 0; i < n; i++) {
-        if (i) schemac__mutual_byte(d, ',');
-        out->v[i] = SCHEMAC__MUTUAL_NEW(d->perm, struct Entry, 1);
-        schemac__mutual_dec_Entry(d, out->v[i]);
-        schemac__ws(d);
-    }
-    schemac__ws(d);
-    schemac__mutual_byte(d, ']');
-}
-
 static void schemac__mutual_dec_Mutual(
     struct Schemac__Dec *d, struct Mutual *out
 ) {
@@ -860,8 +838,19 @@ static void schemac__mutual_dec_Mutual(
         case 7:
             if (!schemac__spells(k.p, "entries", 7)) goto unknown;
             SCHEMAC__MUTUAL_ONCE(seen, 0, 1, k.p);
-            out->entries = SCHEMAC__MUTUAL_NEW(d->perm, struct Entries, 1);
-            schemac__mutual_dec_Entries(d, out->entries);
+            {
+                uint32_t n = schemac__mutual_count(d);
+                out->entries.n = n;
+                out->entries.v = SCHEMAC__MUTUAL_NEW(d->perm, struct Entry, n);
+                schemac__mutual_byte(d, '[');
+                for (uint32_t i = 0; i < n; i++) {
+                    if (i) schemac__mutual_byte(d, ',');
+                    schemac__mutual_dec_Entry(d, &out->entries.v[i]);
+                    schemac__ws(d);
+                }
+                schemac__ws(d);
+                schemac__mutual_byte(d, ']');
+            }
             break;
         default:
         unknown:
@@ -889,8 +878,8 @@ static void schemac__mutual_dec_Entry(
         case 6:
             if (!schemac__spells(k.p, "folder", 6)) goto unknown;
             SCHEMAC__MUTUAL_ONCE(seen, 0, 1, k.p);
-            out->folder = SCHEMAC__MUTUAL_NEW(d->perm, struct Mutual, 1);
-            schemac__mutual_dec_Mutual(d, out->folder);
+            schemac__mutual_dec_Mutual(d, &out->folder);
+            out->has.folder = true;
             break;
         default:
         unknown:
@@ -927,17 +916,6 @@ static void schemac__mutual_enc_Entry(
     struct Schemac__Enc *e, const struct Entry *v
 );
 
-static void schemac__mutual_enc_Entries(
-    struct Schemac__Enc *e, const struct Entries *v
-) {
-    schemac__enc_open(e, '[');
-    for (uint32_t i = 0; i < v->n; i++) {
-        schemac__enc_next(e, i == 0);
-        schemac__mutual_enc_Entry(e, v->v[i]);
-    }
-    schemac__enc_close(e, ']');
-}
-
 static void schemac__mutual_enc_Mutual(
     struct Schemac__Enc *e, const struct Mutual *v
 ) {
@@ -946,9 +924,14 @@ static void schemac__mutual_enc_Mutual(
         SCHEMAC__MUTUAL_ENC_FAIL("Mutual.name", MUTUAL_ERR_MISSING);
     schemac__enc_key(e, 1, "\"name\"", 6);
     schemac__enc_cstr(e, v->name);
-    if (v->entries) {
+    if (v->entries.v) {
         schemac__enc_key(e, 0, "\"entries\"", 9);
-        schemac__mutual_enc_Entries(e, v->entries);
+        schemac__enc_open(e, '[');
+        for (uint32_t i = 0; i < v->entries.n; i++) {
+            schemac__enc_next(e, i == 0);
+            schemac__mutual_enc_Entry(e, &v->entries.v[i]);
+        }
+        schemac__enc_close(e, ']');
     }
     schemac__enc_close(e, '}');
 }
@@ -961,9 +944,9 @@ static void schemac__mutual_enc_Entry(
         SCHEMAC__MUTUAL_ENC_FAIL("Entry.label", MUTUAL_ERR_MISSING);
     schemac__enc_key(e, 1, "\"label\"", 7);
     schemac__enc_cstr(e, v->label);
-    if (v->folder) {
+    if (v->has.folder) {
         schemac__enc_key(e, 0, "\"folder\"", 8);
-        schemac__mutual_enc_Mutual(e, v->folder);
+        schemac__mutual_enc_Mutual(e, &v->folder);
     }
     schemac__enc_close(e, '}');
 }

@@ -3196,6 +3196,7 @@ static void schemac__js_enc_Schema(
 ) {
     switch (v->kind) {
     case JS_SCHEMA_OBJECT:
+        if (!v->object) SCHEMAC__JS_ENC_FAIL("Schema.object", JS_ERR_MISSING);
         schemac__js_enc_Object(e, v->object);
         break;
     case JS_SCHEMA_BOOLEAN:
