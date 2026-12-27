@@ -4,31 +4,60 @@ Generate a header containing structs, decoders and encoders. The generated
 code requires <stdint.h>, <stddef.h> and <string.h>.
 
 
-schemas/examples/shape.json (omitting metadata):
+schemas/examples/monster.json (omitting metadata):
 
     {
         "type": "object",
         "properties": {
             "name": {"type": "string"},
-            "geometry": {"anyOf": [
-                {"$ref": "#/$defs/Circle"},
-                {"$ref": "#/$defs/Rect"},
-                {"type": "string"}
+            "health": {"type": "integer", "format": "uint32"},
+            "level": {"type": "integer", "format": "uint32"},
+            "position": {"$ref": "#/$defs/Vec3"},
+            "resistances": {
+                "type": "object",
+                "additionalProperties": {"type": "number", "format": "float"}
+            },
+            "species": {"oneOf": [
+                {"$ref": "#/$defs/Slime"},
+                {"$ref": "#/$defs/Goblin"},
+                {"$ref": "#/$defs/Skeleton"}
             ]}
         },
-        "required": ["geometry"],
+        "required": ["name", "health", "species"],
         "additionalProperties": false,
         "$defs": {
-            "Circle": {
+            "Vec3": {
                 "type": "object",
-                "properties": {"radius": {"type": "number"}},
-                "required": ["radius"],
+                "properties": {
+                    "x": {"type": "number", "format": "float"},
+                    "y": {"type": "number", "format": "float"},
+                    "z": {"type": "number", "format": "float"}
+                },
+                "required": ["x", "y", "z"],
                 "additionalProperties": false
             },
-            "Rect": {
+            "Slime": {
                 "type": "object",
-                "properties": {"w": {"type": "number"}, "h": {"type": "number"}},
-                "required": ["w", "h"],
+                "properties": {
+                    "kind": {"const": "slime"},
+                    "splitsInto": {"type": "integer", "format": "uint32"}
+                },
+                "required": ["kind"],
+                "additionalProperties": false
+            },
+            "Goblin": {
+                "type": "object",
+                "properties": {"kind": {"const": "goblin"}},
+                "required": ["kind"],
+                "additionalProperties": false
+            },
+            "Skeleton": {
+                "type": "object",
+                "properties": {
+                    "kind": {"const": "skeleton"},
+                    "weapon": {"enum": ["sword", "bow", "staff"]}
+                },
+                "required": ["kind", "weapon"],
                 "additionalProperties": false
             }
         }
@@ -36,38 +65,57 @@ schemas/examples/shape.json (omitting metadata):
 
 Generated header:
 
-    struct Circle {
-        double radius;
+    struct Vec3 {
+        float x;
+        float y;
+        float z;
     };
 
-    struct Rect {
-        double w;
-        double h;
+    struct Slime {
+        uint32_t splitsInto;
+
+        struct { bool splitsInto : 1; } has;
     };
 
-    struct Geometry {
-        enum GeometryKind : uint8_t {
-            GEOMETRY_CIRCLE = 1,
-            GEOMETRY_RECT,
-            GEOMETRY_STRING,
+    enum Skeleton_Weapon : uint8_t {
+        SKELETON_WEAPON_SWORD = 1, // "sword"
+        SKELETON_WEAPON_BOW,       // "bow"
+        SKELETON_WEAPON_STAFF,     // "staff"
+    };
+
+    struct Skeleton {
+        enum Skeleton_Weapon weapon;
+    };
+
+    struct Species {
+        enum SpeciesKind : uint8_t {
+            SPECIES_SLIME = 1,
+            SPECIES_GOBLIN,
+            SPECIES_SKELETON,
         } kind;
 
         union {
-            struct Circle circle;
-            struct Rect rect;
-            const char *string;
+            struct Slime slime;
+            struct Skeleton skeleton;
         };
     };
 
-    struct Shape {
+    struct Monster {
         const char *name;
-        struct Geometry geometry;
+        uint32_t health;
+        uint32_t level;
+        struct Vec3 position;
+        struct { struct { const char *k; float v; } *v; uint32_t n; } resistances;
+        struct Species species;
+
+        struct { bool level : 1; bool position : 1; } has;
     };
 
-    // A decoder and an encoder for each named type: Circle, Rect and Shape.
-    void   decode_Shape(char *buf, size_t n, struct Arena *perm,
-                        struct Arena *scratch, struct Shape *out);
-    size_t encode_Shape(const struct Shape *v, char *out, size_t cap);
+    // A decoder and an encoder for each named type: Vec3, Slime, Skeleton and
+    // Monster. Goblin stores nothing, so it is only SPECIES_GOBLIN.
+    void   decode_Monster(char *buf, size_t n, struct Arena *perm,
+                          struct Arena *scratch, struct Monster *out);
+    size_t encode_Monster(const struct Monster *v, char *out, size_t cap);
 
     // Arenas. heap() and heap_free() come with SCHEMAC_DEFAULTS.
     struct Arena {
@@ -80,8 +128,8 @@ Generated header:
     void         heap_free(struct Arena *a);
 
     // Failure hooks, defined by the caller unless SCHEMAC_DEFAULTS.
-    [[noreturn]] void schemac_shape_fail_hook(const char *at, enum Err err);
-    [[noreturn]] void schemac_shape_enc_fail_hook(const char *what, enum Err err);
+    [[noreturn]] void schemac_monster_fail_hook(const char *at, enum Err err);
+    [[noreturn]] void schemac_monster_enc_fail_hook(const char *what, enum Err err);
 
 Usage
 -----
