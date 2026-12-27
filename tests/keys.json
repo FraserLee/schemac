@@ -43,6 +43,14 @@
       },
       "additionalProperties": false
     },
+    "Repeats": {
+      "type": "object",
+      "properties": {
+        "n": {"type": ["integer", "null"]},
+        "far": {"enum": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac"]}
+      },
+      "required": ["n"]
+    },
     "Bag": {
       "type": "object",
       "properties": {

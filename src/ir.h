@@ -317,7 +317,7 @@ bool    ir_rivals   (Ir *ir, const Type *u, int32_t i, int32_t j);
 
 // String dispatch: -1 for distinct lengths, byte offset to break ties, -2 for full
 // comparison.
-int8_t  ir_min_byte (const Str *values, int32_t n);
+int32_t ir_min_byte (const Str *values, int32_t n);
 
 // Best split byte for equal-length keys.
 int32_t ir_split_byte (const Str *keys, int32_t n);

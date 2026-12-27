@@ -250,7 +250,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     }
 }
 
-static void spells(D *d, const char *s, const Str *vs, int32_t n, int8_t byte,
+static void spells(D *d, const char *s, const Str *vs, int32_t n, int32_t byte,
                    const char *ind)
 {
     for (int32_t i = 0; i < n; i++) {
@@ -273,7 +273,7 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%sstruct Str s = %S_str(d);\n", ind, d->fn);
 
     // Use object-key dispatch planning for enum constants.
-    int8_t byte = ir_min_byte(t->en.values, t->en.n);
+    int32_t byte = ir_min_byte(t->en.values, t->en.n);
     for (int32_t i = 0; i < t->en.n; i++) {
         Str v = t->en.values[i];
         sb_fmt(d->b, "%s%sif (", ind, i ? "else " : "");
@@ -1064,7 +1064,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
             if (t->un.variants[i].tokens == (1u << 0))
                 for (int32_t k = 0; k < t->un.variants[i].n_disc; k++)
                     tags[n_tags++] = t->un.variants[i].disc_values[k];
-        int8_t tbyte = ir_min_byte(tags, n_tags);
+        int32_t tbyte = ir_min_byte(tags, n_tags);
 
         for (int32_t i = 0; i < t->un.n; i++) {
             Variant *v = &t->un.variants[i];

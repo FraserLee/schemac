@@ -140,6 +140,20 @@ static void test_short_prefix(void)
     }
 }
 
+// Two values alike for 128 bytes.
+static void test_enum_values_alike_for_long(void)
+{
+    LOAD("{\"n\":1,\"far\":\""
+         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+         "c\"}");
+    char text[sizeof buf];
+    memcpy(text, buf, len);
+    struct KeysRepeats v;
+    keys_decode_repeats(buf, len, &perm, &scratch, &v);
+    CHECK(keys_encode_repeats(&v, buf, sizeof buf) == len && !memcmp(buf, text, len));
+}
+
 #if SCHEMAC_VALIDATE
 static void test_closed_rejects_lookalikes(void)
 {
@@ -164,6 +178,7 @@ int main(void)
     test_routes_keep_lookalikes();
     test_integers_by_value();
     test_short_prefix();
+    test_enum_values_alike_for_long();
 #if SCHEMAC_VALIDATE
     test_closed_rejects_lookalikes();
 #endif

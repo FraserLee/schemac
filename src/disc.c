@@ -7,7 +7,7 @@
 
 // --- minimum differentiation -------------------------------------------------
 
-int8_t ir_min_byte(const Str *values, int32_t n)
+int32_t ir_min_byte(const Str *values, int32_t n)
 {
     if (n < 2) return -1;
 
@@ -27,7 +27,7 @@ int8_t ir_min_byte(const Str *values, int32_t n)
                 if (values[i].n == values[j].n &&
                     values[i].p[k] == values[j].p[k])
                     ok = false;
-        if (ok) return (int8_t)k;
+        if (ok) return (int32_t)k;
     }
     return -2;
 }
