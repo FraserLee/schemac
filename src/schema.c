@@ -7,6 +7,8 @@
 #include "rx.h"
 
 #include <assert.h>
+#include <errno.h>
+#include <float.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,6 +31,24 @@ struct Pointed {
     const struct JsSchema *node;
 };
 
+// One schema a property is declared with, and the base URI its references
+// resolve against: two declarations may come from different documents.
+typedef struct {
+    struct JsSchema *schema;
+    Str              base;
+    bool             conditional; // from then, else or dependentSchemas
+} Decl;
+
+// A use of schemac-apply-default, checked once types are laid out.
+typedef struct Defaulted Defaulted;
+struct Defaulted {
+    Defaulted       *prev;
+    Field           *f;
+    struct JsSchema *node;
+    Decl            *decl;
+    int32_t          n_decl;
+};
+
 typedef struct {
     Ir       *ir;
     Arena    *a; // persists for the run
@@ -46,6 +66,7 @@ typedef struct {
     bool                   took_props, took_items;
     Stored   *stored; // newest first
     Pointed  *pointed;
+    Defaulted *defaulted;
 } L;
 
 static TypeId lower(L *l, struct JsSchema *node, Str path, Str base);
@@ -584,6 +605,7 @@ static void unmark(struct JsObject *o)
 {
     o->schemac_identifier = nullptr;
     o->schemac_indirect = o->has.schemac_indirect = false;
+    o->schemac_apply_default = o->has.schemac_apply_default = false;
 }
 
 static void set_storage(struct JsObject *to, const struct JsObject *from)
@@ -1378,6 +1400,8 @@ static void check_marked(L *l)
         if (o->schemac_identifier) check_identifier(l, m);
         if (o->schemac_indirect && !property && !branch)
             misplaced(m->node, S("schemac-indirect"), "a property or a union branch");
+        if (o->schemac_apply_default && !property)
+            misplaced(m->node, S("schemac-apply-default"), "a property");
     }
 }
 
@@ -1429,9 +1453,151 @@ static Str type_text(L *l, const struct JsSchema *node, Str base)
     struct JsObject o = *node->object;
     if (is_member(l, node)) o.schemac_identifier = nullptr;
     o.schemac_indirect = o.has.schemac_indirect = false;
+    o.schemac_apply_default = o.has.schemac_apply_default = false;
     return canonical_text(l->a, &(struct JsSchema){.kind = JS_SCHEMA_OBJECT, .object = &o},
                           base);
 }
+
+// --- defaults ----------------------------------------------------------------
+
+static bool is_number(struct Raw v) { return *v.p == '-' || (*v.p >= '0' && *v.p <= '9'); }
+
+static bool same_scalar(Arena *a, struct Raw x, struct Raw y)
+{
+    if (*x.p == '"' && *y.p == '"') return str_eq(unquote(a, x), unquote(a, y));
+    if (is_number(x) && is_number(y)) return strtod(x.p, nullptr) == strtod(y.p, nullptr);
+    return *x.p == *y.p;
+}
+
+// Distance to the nearest integer. Doubles past 2^53 have no fraction.
+static double fraction(double v)
+{
+    if (v < 0) v = -v;
+    if (v >= 0x1p53) return 0;
+    double off = v - (double)(int64_t)(v + 0.5);
+    return off < 0 ? -off : off;
+}
+
+static bool admits_number(const struct JsObject *o, double v)
+{
+    if (o->has.minimum && v < o->minimum) return false;
+    if (o->has.maximum && v > o->maximum) return false;
+    if (o->has.exclusiveMinimum && v <= o->exclusiveMinimum) return false;
+    if (o->has.exclusiveMaximum && v >= o->exclusiveMaximum) return false;
+    return !o->has.multipleOf || fraction(v / o->multipleOf) <= 1e-9;
+}
+
+// Ignores pattern, format, not and if.
+static bool admits(L *l, struct JsSchema *node, Str base, struct Raw v, int depth)
+{
+    if (depth > 64) die("subschemas nested too deep");
+    if (node->kind == JS_SCHEMA_BOOLEAN) return node->boolean;
+    const struct JsObject *o = node->object;
+    if (o->_id) base = uri_resolve(l->a, base, str_of(o->_id));
+
+    Str inner = {0};
+    if (o->_ref && !admits(l, refs_find(l->refs, str_of(o->_ref), base, &inner),
+                           inner.n ? inner : base, v, depth + 1)) return false;
+    for (uint32_t i = 0; i < o->allOf.n; i++)
+        if (!admits(l, &o->allOf.v[i], base, v, depth + 1)) return false;
+    uint32_t any = 0, one = 0;
+    for (uint32_t i = 0; i < o->anyOf.n; i++)
+        any += admits(l, &o->anyOf.v[i], base, v, depth + 1);
+    for (uint32_t i = 0; i < o->oneOf.n; i++)
+        one += admits(l, &o->oneOf.v[i], base, v, depth + 1);
+    if ((o->anyOf.v && !any) || (o->oneOf.v && one != 1)) return false;
+
+    if (*v.p == 'n' && o->nullable) return true;
+    if (o->const_.p && !same_scalar(l->a, o->const_, v)) return false;
+    bool listed = !o->enum_.n;
+    for (uint32_t i = 0; i < o->enum_.n; i++)
+        listed |= same_scalar(l->a, o->enum_.v[i], v);
+    if (!listed) return false;
+
+    if (is_number(v)) {
+        double d = strtod(v.p, nullptr);
+        return admits_number(o, d) &&
+               (!o->type.kind || type_is(o, JS_SIMPLE_TYPES_NUMBER) ||
+                (type_is(o, JS_SIMPLE_TYPES_INTEGER) && !fraction(d)));
+    }
+    if (*v.p == '"') {
+        Str     s = unquote(l->a, v);
+        int64_t n = 0;
+        for (ptrdiff_t i = 0; i < s.n; i++) n += (s.p[i] & 0xC0) != 0x80;
+        return (!o->has.minLength || n >= o->minLength) &&
+               (!o->has.maxLength || n <= o->maxLength) &&
+               (!o->type.kind || type_is(o, JS_SIMPLE_TYPES_STRING));
+    }
+    return !o->type.kind || type_is(o, *v.p == 'n' ? JS_SIMPLE_TYPES_NULL
+                                                   : JS_SIMPLE_TYPES_BOOLEAN);
+}
+
+static bool integer_fits(NumRepr repr, struct Raw v)
+{
+    static const uint64_t top[] = {
+        [NUM_I64] = INT64_MAX,  [NUM_I32] = INT32_MAX,  [NUM_I16] = INT16_MAX,
+        [NUM_I8]  = INT8_MAX,   [NUM_U64] = UINT64_MAX, [NUM_U32] = UINT32_MAX,
+        [NUM_U16] = UINT16_MAX, [NUM_U8]  = UINT8_MAX,
+    };
+    bool minus = *v.p == '-', is_int;
+    const_num(v, &is_int);
+    if (!is_int || (minus && num_is_unsigned(repr))) return false;
+    errno = 0;
+    uint64_t u = strtoull(v.p + minus, nullptr, 10);
+    return !errno && u <= top[repr] + minus;
+}
+
+static void check_defaulted(L *l)
+{
+    for (const Defaulted *d = l->defaulted; d; d = d->prev) {
+        struct Raw  v    = d->node->object->default_;
+        Field      *f    = d->f;
+        const Type *t    = ir_at(l->ir, f->type);
+        Str         key  = S("schemac-apply-default");
+        Str         note = {0};
+        Sb          m    = diag_msg();
+        if (f->required) {
+            sb_cstr(&m, "a required member is never absent");
+            keyword_die(d->node, key, &m, note);
+        }
+        if (!v.p) {
+            sb_cstr(&m, "needs a default beside it");
+            keyword_die(d->node, key, &m, note);
+        }
+
+        bool fits = false;
+        switch (t->kind) {
+        case T_BOOL: fits = *v.p == 't' || *v.p == 'f'; break;
+        case T_INT:  fits = is_number(v) && integer_fits(t->num.repr, v); break;
+        case T_NUM: {
+            double x   = is_number(v) ? strtod(v.p, nullptr) : INFINITY;
+            double top = t->num.repr == NUM_F32 ? FLT_MAX : DBL_MAX;
+            fits       = x >= -top && x <= top;
+            break;
+        }
+        case T_ENUM:
+        case T_STR:
+            if (*v.p != '"') break;
+            f->default_str = unquote(l->a, v);
+            fits           = !t->cap || f->default_str.n <= t->cap;
+            break;
+        default:
+            sb_cstr(&m, "only a boolean, number, string or enum can hold its default");
+            keyword_die(d->node, key, &m, note);
+        }
+        fits |= *v.p == 'n' && f->nullable;
+        bool ok = fits;
+        for (int32_t i = 0; i < d->n_decl; i++)
+            ok &= d->decl[i].conditional ||
+                  admits(l, d->decl[i].schema, d->decl[i].base, v, 0);
+        if (ok) continue;
+        sb_cstr(&m, fits ? "default: the schema does not admit this value"
+                         : "default: the member cannot hold this value");
+        diag_die(diag_at(v.p), &m, note);
+    }
+}
+
+// --- member names ------------------------------------------------------------
 
 // Number colliding names, except ones the schema gives.
 static void number_fields(L *l, Field *fields, int32_t n)
@@ -1464,13 +1630,6 @@ static void number_fields(L *l, Field *fields, int32_t n)
 }
 
 // --- object accumulation -----------------------------------------------------
-
-// Keep each declaration's base URI. Duplicate properties can span documents.
-typedef struct {
-    struct JsSchema *schema;
-    Str              base;
-    bool             conditional; // from then, else or dependentSchemas
-} Decl;
 
 enum { MAX_DECL = 16 };
 typedef Decl Decls[MAX_DECL]; // a property's
@@ -1523,11 +1682,12 @@ static void acc_put(Acc *acc, Str name, struct JsSchema *schema, Str base,
 }
 
 // The last declaration with member keywords wins.
-static const Decl *member_of(const Acc *acc, int32_t i)
+static struct JsSchema *member_of(const Acc *acc, int32_t i)
 {
-    const Decl *d = acc->decl[i], *last = d;
+    const Decl      *d    = acc->decl[i];
+    struct JsSchema *last = d->schema;
     for (int32_t k = 1; k < acc->ndecl[i]; k++)
-        if (is_marked(keywords(d[k].schema))) last = &d[k];
+        if (is_marked(keywords(d[k].schema))) last = d[k].schema;
     return last;
 }
 
@@ -2032,8 +2192,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         TypeId      type = lower_member(l, acc.decl[i], acc.ndecl[i], at, &primary);
         struct JsSchema       *sub = primary->schema;
         const struct JsObject *so  = keywords(sub);
-        const Decl            *by     = member_of(&acc, i);
-        struct JsSchema       *member = by->schema;
+        struct JsSchema       *member = member_of(&acc, i);
         Str                    given  = str_of(keywords(member)->schemac_identifier);
         fields[i] = (Field){
             .json         = name,
@@ -2059,6 +2218,17 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             ir_at(l->ir, bare)->uses++;
         }
         fields[i].boxed |= is_indirect(l, member, fields[i].type);
+        if (keywords(member)->schemac_apply_default) {
+            struct Raw v = keywords(member)->default_;
+            fields[i].apply_default = true;
+            fields[i].default_json  = (Str){(char *)v.p, v.n};
+
+            int32_t    n   = acc.ndecl[i];
+            Defaulted *def = New(l->a, Defaulted, 1);
+            *def = (Defaulted){l->defaulted, &fields[i], member, New(l->a, Decl, n), n};
+            memcpy(def->decl, acc.decl[i], (size_t)n * sizeof *def->decl);
+            l->defaulted = def;
+        }
     }
 
     number_fields(l, fields, acc.nprops);
@@ -2658,6 +2828,7 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
     }
 
     for (const Stored *s = l.stored; s; s = s->prev) size_inline(&l, s);
+    check_defaulted(&l);
 
     ir_mark_cycles(ir);
     ir_assign_names(ir);

@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"a": {"type": "integer", "format": "uint8", "default": 256, "schemac-apply-default": true}}}

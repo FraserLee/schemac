@@ -160,8 +160,47 @@ static void test_indirect(void)
     ENCODES(before, &b, text);
 }
 
+// --- schemac-apply-default ----------------------------------------------------
+
+#define TITLE "a \\\"b\\\"\\n\u00e9"
+
+static void test_apply_default(void)
+{
+    struct MembersDefaults v;
+    static_assert(sizeof v.has == 1);
+    DECODE(defaults, "{}", &v);
+    CHECK(v.visible && v.count == -3 && v.least == INT64_MIN && v.most == UINT64_MAX);
+    CHECK(v.scale == 1 && v.ratio == 0.25f);
+    CHECK(strcmp(v.title, "a \"b\"\n\u00e9") == 0 && v.unit == MEMBERS_DEFAULTS_UNIT_EM);
+    CHECK(v.is_null.limit && !v.is_null.wrap && v.wrap == 80);
+    CHECK(strcmp(v.short_, "seven!!") == 0);
+    CHECK(!v.has.plain);
+
+    // Applied defaults are always encoded.
+    const char *all =
+        "{\"visible\":true,\"count\":-3,\"least\":-9223372036854775808,"
+        "\"most\":18446744073709551615,\"scale\":1,\"ratio\":0.25,"
+        "\"title\":\"" TITLE "\",\"unit\":\"em\",\"limit\":null,\"wrap\":80,"
+        "\"short\":\"seven!!\"}";
+    ENCODES(defaults, &v, all);
+    DECODE(defaults, all, &v);
+    ENCODES(defaults, &v, all);
+
+    const char *other =
+        "{\"visible\":false,\"count\":0,\"least\":1,\"most\":0,\"scale\":0.5,"
+        "\"ratio\":0,\"title\":\"\",\"unit\":\"px\",\"limit\":0,\"wrap\":null,"
+        "\"short\":\"\",\"plain\":5}";
+    DECODE(defaults, other, &v);
+    CHECK(!v.is_null.limit && v.is_null.wrap && !v.visible && !*v.short_);
+    ENCODES(defaults, &v, other);
+
+    v.title = nullptr;
+    REJECTS(members_encode_defaults(&v, out, sizeof out), MEMBERS_ERR_MISSING);
+}
+
 int main(void)
 {
+    test_apply_default();
     test_indirect();
     test_widths();
     test_identifier();

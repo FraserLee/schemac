@@ -262,7 +262,8 @@ bool ir_stores(Ir *ir, TypeId id)
             return true;
         for (int32_t i = 0; i < t->st.n; i++) {
             Field *f = &t->st.fields[i];
-            if (!f->required || f->nullable || ir_stores(ir, f->type)) return true;
+            if ((!f->required && !f->apply_default) || f->nullable ||
+                ir_stores(ir, f->type)) return true;
         }
         return false;
     default:     return true;

@@ -298,6 +298,9 @@ static void emit_routed(N *n, TypeId id)
     sb_cstr(n->b, "    return false;\n}\n\n");
 }
 
+// Always write applied defaults: the reader's default can differ.
+static bool is_always_written(const Field *f) { return f->required || f->apply_default; }
+
 static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t = ir_at(n->ir, id);
@@ -313,7 +316,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     state[0] = FIRST;
     for (int32_t i = 0; i < t->st.n; i++) {
         if (state[i] == OPEN) last = i;
-        state[i + 1] = t->st.fields[i].required ? LATER
+        state[i + 1] = is_always_written(&t->st.fields[i]) ? LATER
                      : state[i] == FIRST         ? OPEN : state[i];
     }
     if ((extras || t->st.keep_raw) && state[t->st.n] != LATER) last = t->st.n;
@@ -323,21 +326,22 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 
     for (int32_t i = 0; i < t->st.n; i++) {
         Field      *f     = &t->st.fields[i];
-        Str         inner = f->required ? str_from(ind)
+        bool        always = is_always_written(f);
+        Str         inner = always ? str_from(ind)
                                         : join(n, "$    ", str_from(ind), (Str){0});
         const char *at    = schemac_absent_at(n->ir, f);
 
         // NULL means absent. A present empty span has a nonnull pointer.
-        if (!f->required && !at)
+        if (!always && !at)
             sb_fmt(n->b, "%sif (%Shas.%S) {\n", ind, m, f->cname);
-        else if (!f->required && f->nullable)
+        else if (!always && f->nullable)
             sb_fmt(n->b, "%sif (%S%S%s || %Sis_null.%S) {\n", ind, m,
                    f->cname, at, m, f->cname);
-        else if (!f->required)
+        else if (!always)
             sb_fmt(n->b, "%sif (%S%S%s) {\n", ind, m, f->cname, at);
 
         // Reject null required values rather than emitting empty strings.
-        if (f->required && at) {
+        if (always && at) {
             sb_fmt(n->b, "%sif (!%S%S%s", ind, m, f->cname, at);
             if (f->nullable) sb_fmt(n->b, " && !%Sis_null.%S", m, f->cname);
             sb_fmt(n->b, ")\n%s    %S_ENC_FAIL(\"", ind, n->mac);
@@ -364,7 +368,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             encode_value(n, f->type, value, inner.p);
         }
 
-        if (!f->required) sb_fmt(n->b, "%s}\n", ind);
+        if (!always) sb_fmt(n->b, "%s}\n", ind);
     }
 
     bool later = state[t->st.n] == LATER;

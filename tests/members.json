@@ -81,6 +81,59 @@
             },
             "required": ["need"]
         },
+        "Defaults": {
+            "type": "object",
+            "properties": {
+                "visible": {"type": "boolean", "default": true, "schemac-apply-default": true},
+                "count": {"type": "integer", "default": -3, "schemac-apply-default": true},
+                "least": {
+                    "type": "integer",
+                    "default": -9223372036854775808,
+                    "schemac-apply-default": true
+                },
+                "most": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "default": 18446744073709551615,
+                    "schemac-apply-default": true
+                },
+                "scale": {"type": "number", "default": 1, "schemac-apply-default": true},
+                "ratio": {
+                    "type": "number",
+                    "format": "float",
+                    "default": 2.5e-1,
+                    "schemac-apply-default": true
+                },
+                "title": {
+                    "$ref": "#/$defs/Text",
+                    "default": "a \"b\"\n\u00e9",
+                    "schemac-apply-default": true
+                },
+                "unit": {
+                    "enum": ["px", "em"],
+                    "default": "em",
+                    "schemac-apply-default": true
+                },
+                "limit": {
+                    "type": ["integer", "null"],
+                    "default": null,
+                    "schemac-apply-default": true
+                },
+                "wrap": {
+                    "type": ["integer", "null"],
+                    "default": 80,
+                    "schemac-apply-default": true
+                },
+                "short": {
+                    "type": "string",
+                    "maxLength": 7,
+                    "schemac-inline": true,
+                    "default": "seven!!",
+                    "schemac-apply-default": true
+                },
+                "plain": {"type": "integer", "default": 5}
+            }
+        },
         "Before": {
             "type": "object",
             "properties": {

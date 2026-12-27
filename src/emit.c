@@ -531,6 +531,11 @@ const char *schemac_absent_at(Ir *ir, const Field *f)
     }
 }
 
+bool schemac_wants_has(Ir *ir, const Field *f)
+{
+    return !f->required && !f->apply_default && !schemac_absent_at(ir, f);
+}
+
 // Emit a member type. Return true if it ends in `*`.
 static bool emit_ref(E *e, TypeId id, const char *indent);
 
@@ -675,11 +680,6 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
 
 // --- definitions -------------------------------------------------------------
 
-static bool wants_has(Ir *ir, const Field *f)
-{
-    return !f->required && !schemac_absent_at(ir, f);
-}
-
 static void emit_aliases(E *e, const Type *t)
 {
     for (int32_t i = 0; i < t->n_aliases; i++)
@@ -693,14 +693,14 @@ static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
     bool any = false;
     for (int32_t i = 0; i < t->st.n; i++)
         any |= nulls ? t->st.fields[i].nullable
-                     : wants_has(e->ir, &t->st.fields[i]);
+                     : schemac_wants_has(e->ir, &t->st.fields[i]);
     if (!any) return;
 
     sb_cstr(&e->b, "\n    struct {");
     ptrdiff_t col = 12;
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
-        if (!(nulls ? f->nullable : wants_has(e->ir, f))) continue;
+        if (!(nulls ? f->nullable : schemac_wants_has(e->ir, f))) continue;
         if (col + 11 + f->cname.n > 78) { sb_cstr(&e->b, "\n            "); col = 12; }
         sb_fmt(&e->b, " bool %S : 1;", f->cname);
         col += 11 + f->cname.n;
@@ -736,6 +736,7 @@ static void emit_struct(E *e, TypeId id)
         if (f->default_json.n) {
             sb_cstr(&e->b, " // default ");
             schemac_comment(&e->b, f->default_json);
+            if (f->apply_default) sb_cstr(&e->b, ", applied");
         }
         sb_ch(&e->b, '\n');
     }

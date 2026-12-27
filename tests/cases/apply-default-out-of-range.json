@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"a": {"type": "integer", "maximum": 5, "default": 6, "schemac-apply-default": true}}}

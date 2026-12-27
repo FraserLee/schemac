@@ -4,6 +4,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -536,6 +537,8 @@ static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
         sb_fmt(d->b, "%sif (%S_is_null(d)) {\n", in, d->fn);
         sb_fmt(d->b, "%s    %Sis_null.%S = true;\n", in, m, f->cname);
         sb_fmt(d->b, "%s} else {\n", in);
+        if (f->apply_default && f->default_json.p[0] == 'n')
+            sb_fmt(d->b, "%s    %Sis_null.%S = false;\n", in, m, f->cname);
         decode_member(d, f->type, f->boxed, target,
                       fmt(d, "$    ", str_from(in), (Str){0}).p, true);
         sb_fmt(d->b, "%s}\n", in);
@@ -543,7 +546,7 @@ static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
         decode_member(d, f->type, f->boxed, target, in, fresh);
     }
 
-    if (!f->required && !schemac_absent_at(d->ir, f))
+    if (schemac_wants_has(d->ir, f))
         sb_fmt(d->b, "%s%Shas.%S = true;\n", in, m, f->cname);
     sb_fmt(d->b, "%sbreak;\n", in);
 }
@@ -598,6 +601,56 @@ static void bag_put(D *d, TypeId type, Str m, Str bag, const char *ind, bool fre
     sb_fmt(d->b, "%s%S%S.n++;\n", ind, m, bag);
 }
 
+static void apply_default(D *d, const Field *f, Str m, const char *ind)
+{
+    Type *t    = ir_at(d->ir, f->type);
+    Str   json = f->default_json, s = f->default_str;
+    if (json.p[0] == 'n') {
+        sb_fmt(d->b, "%s%Sis_null.%S = true;\n", ind, m, f->cname);
+        return;
+    }
+    if (!ir_stores(d->ir, f->type)) return;
+
+    if (t->cap) {
+        sb_fmt(d->b, "%smemcpy(%S%S, \"%Q\", %d);\n", ind, m, f->cname, s,
+               (int)s.n + 1);
+        return;
+    }
+    sb_fmt(d->b, "%s%S%S = ", ind, m, f->cname);
+    switch (t->kind) {
+    case T_STR:
+        sb_fmt(d->b, "\"%Q\"", s);
+        break;
+    case T_ENUM: {
+        int32_t i = 0;
+        while (!str_eq(t->en.values[i], s)) i++;
+        sb_fmt(d->b, "%S%S_%S", d->tag,
+               schemac_screaming(d->a, schemac_bare(d->ir, t->name)), t->en.names[i]);
+        break;
+    }
+    case T_INT:
+        if (str_eq(json, S("-9223372036854775808"))) { // C has no negative literals
+            sb_cstr(d->b, "INT64_MIN");
+            break;
+        }
+        sb_str(d->b, json);
+        if (strtoull(json.p, nullptr, 10) > INT64_MAX && json.p[0] != '-')
+            sb_ch(d->b, 'u');
+        break;
+    case T_NUM: {
+        bool point = false;
+        for (ptrdiff_t i = 0; i < json.n; i++)
+            point |= json.p[i] == '.' || json.p[i] == 'e' || json.p[i] == 'E';
+        sb_fmt(d->b, "%S%s%s", json, point ? "" : ".0",
+               t->num.repr == NUM_F32 ? "f" : "");
+        break;
+    }
+    default:
+        sb_str(d->b, json);
+    }
+    sb_cstr(d->b, ";\n");
+}
+
 // Dispatches on key length, then on the bytes that settle the ties.
 static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
@@ -620,6 +673,9 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // Arena memory is uninitialized and absent fields are never written.
     if (p.n)       sb_fmt(d->b, "%smemset(%S, 0, sizeof *%S);\n", ind, p, p);
     else if (lv.n) sb_fmt(d->b, "%smemset(&%S, 0, sizeof %S);\n", ind, lv, lv);
+
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (t->st.fields[i].apply_default) apply_default(d, &t->st.fields[i], m, ind);
 
     if (t->st.keep_raw)
         sb_fmt(d->b, "%s%Sraw = %S_keep(d);\n", ind, m, d->fn);

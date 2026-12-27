@@ -49,6 +49,7 @@ bool schemac_overfills (const Type *t);     // its count can exceed its capacity
 // Return the nullable-pointer suffix ("", ".p", or ".v") for self-tracking members, or
 // null if a presence bit is required.
 const char *schemac_absent_at (Ir *ir, const Field *f);
+bool        schemac_wants_has (Ir *ir, const Field *f);
 
 // Sanitize schema text for a single comment line.
 void schemac_comment   (Sb *b, Str text);

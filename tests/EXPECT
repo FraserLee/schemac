@@ -214,3 +214,12 @@ refuse      indirect-on-array                 this value is behind one already
 refuse      indirect-on-unnamed-struct        needs a name
 refuse      indirect-on-constant              stores nothing to point at
 refuse      indirect-on-definition            a property or a union branch
+refuse      apply-default-without-default     needs a default beside it
+refuse      apply-default-on-required         a required member is never absent
+refuse      apply-default-on-array            only a boolean, number, string or enum
+refuse      apply-default-on-definition       only a property can say this
+refuse      apply-default-out-of-range        the schema does not admit this value
+refuse      apply-default-not-in-enum         the schema does not admit this value
+refuse      apply-default-of-wrong-type       the member cannot hold this value
+refuse      apply-default-past-width          the member cannot hold this value
+refuse      apply-default-null                the member cannot hold this value

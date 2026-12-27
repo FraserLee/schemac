@@ -61,6 +61,8 @@ typedef struct {
     bool    write_only; // clients may send it, never returned
     bool    boxed; // held by pointer, as asked or to close a cycle
     Str     default_json; // verbatim JSON of `default`, or empty
+    bool    apply_default; // when absent
+    Str     default_str; // decoded default_json, if a string
 } Field;
 
 // Keep dependency names verbatim. They can refer to undeclared keys.

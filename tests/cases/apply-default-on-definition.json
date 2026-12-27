@@ -1,0 +1,1 @@
+{"$defs": {"N": {"type": "integer", "default": 1, "schemac-apply-default": true}}}
