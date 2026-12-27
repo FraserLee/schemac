@@ -120,6 +120,13 @@ name.
 Decoders take a writable input buffer, its length, permanent and scratch
 arenas, and an output pointer.
 They modify the input while unescaping strings and decoding base64.
+A C string cannot hold a NUL, so
+.Ql \eu0000
+stays as those six characters and encodes back unchanged.
+The text
+.Ql \e\eu0000
+decodes to the same six, so it too encodes as
+.Ql \eu0000 .
 Keep the input and permanent allocations alive while using decoded values.
 Within preserved raw objects, decoded strings and bytes are copied into the
 permanent arena so the original bytes remain intact.
