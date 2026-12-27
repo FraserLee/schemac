@@ -403,7 +403,7 @@ static void test_pattern_warning(Arena *a)
 
 int main(void)
 {
-    Arena a = arena_new((size_t)1 << 28);
+    Arena a = arena_new((size_t)1 << 29);
 
     test_object_shapes(&a);
     test_allof_merge(&a);

@@ -36,4 +36,7 @@ enum SchemacErr {
 //#opt SCHEMAC_ERR_DUPLICATE
     SCHEMAC_ERR_DUPLICATE, // a member or a uniqueItems element given twice
 //#end
+//#opt SCHEMAC_ERR_SCHEMA
+    SCHEMAC_ERR_SCHEMA, // a value failing a subschema held against it whole
+//#end
 };

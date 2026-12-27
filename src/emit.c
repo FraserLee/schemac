@@ -929,6 +929,19 @@ Patterns schemac_patterns(Ir *ir, Arena *a)
     return ps;
 }
 
+bool *schemac_validated(Ir *ir, Arena *a)
+{
+    bool *want = ir->validate;
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        const Type *t = &ir->types[id];
+        for (int32_t i = 0; i < t->n_asserts; i++) {
+            if (!want) want = New(a, bool, ir->n);
+            want[t->asserts[i].on] = true;
+        }
+    }
+    return want;
+}
+
 Str schemac_matcher(Patterns ps, Str pattern)
 {
     int32_t i = 0;
@@ -982,8 +995,9 @@ Str emit_header(Ir *ir, Arena *a)
     };
     Str lower = nm.lower;
 
-    // Emit codecs first to find runtime dependencies, behind the matchers they
-    // call.
+    // Emit codecs first to find runtime dependencies. The matchers serve both
+    // the validators and the decoders, and the validators serve the decoders,
+    // so each comes before what calls it.
     Sb       gen = sb_new(a);
     Patterns rx  = schemac_patterns(ir, a);
     RxTable *tables = NULL;
@@ -991,6 +1005,8 @@ Str emit_header(Ir *ir, Arena *a)
         rx_emit(a, &gen, &tables, rx.at[i].fn, rx.at[i].pattern);
         sb_ch(&gen, '\n');
     }
+    bool *validated = schemac_validated(ir, a);
+    if (validated) emit_validators(ir, a, &gen, rx, validated);
     emit_decoders(ir, a, &gen, rx);
     emit_encoders(ir, a, &gen);
     Str code = sb_done(&gen, a);

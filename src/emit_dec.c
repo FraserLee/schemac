@@ -1062,9 +1062,33 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
 
 // --- dispatch ----------------------------------------------------------------
 
+// Hold each assertion against the value while its span is still as the document
+// wrote it, before decoding unescapes over it.
+static void decode_asserts(D *d, TypeId id, const char *ind)
+{
+    Type *t = ir_at(d->ir, id);
+    sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%s{\n", ind);
+    sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
+    sb_fmt(d->b, "%s    struct Raw span = %S_raw(d);\n", ind, d->fn);
+    sb_fmt(d->b, "%s    %S_release(d, here);\n", ind, d->fn);
+    for (int32_t i = 0; i < t->n_asserts; i++) {
+        Assert *a = &t->asserts[i];
+        switch (a->kind) {
+        case A_NOT:
+            sb_fmt(d->b, "%s    if (%S(span.p, span.n, d->scratch))"
+                         " %S_FAIL(span.p, %S_ERR_SCHEMA); // not\n",
+                   ind, schemac_validator(d->a, d->fn, a->on), d->mac,
+                   d->screaming);
+            break;
+        }
+    }
+    sb_fmt(d->b, "%s}\n#endif\n", ind);
+}
+
 // The statements that decode one value of this type, whatever its name.
 static void decode_body(D *d, TypeId id, Str lv, const char *ind)
 {
+    if (ir_at(d->ir, id)->n_asserts) decode_asserts(d, id, ind);
     switch (ir_at(d->ir, id)->kind) {
     case T_ENUM:
         decode_enum(d, id, lv, ind);

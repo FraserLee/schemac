@@ -203,6 +203,27 @@ rx_diff_big: build/rx_diff_gen
 build/cxx%: tests/cxx.cpp $(MCP)
 	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -I$(dir $(MCP)) -Itests -o $@ $<
 
+# Validators for the differential test, beside the headers whose decoders
+# they are compared against. Each stamp stands for a header and its .inc.
+build/val_emit: tests/val_emit.c $(LIB) $(RUNTIME) | build
+	$(CC) $(STD) -g -O1 -Isrc -o $@ tests/val_emit.c $(LIB)
+
+build/val/vt.stamp: build/val_emit tests/val.json
+	@mkdir -p build/val
+	./build/val_emit Vt tests/val.json build/val
+	@touch $@
+
+# A real protocol, for the unions a hand-written schema does not reach.
+build/val/mv.stamp: build/val_emit examples/mcp/2026-07-28/schema.json
+	@mkdir -p build/val
+	./build/val_emit Mv examples/mcp/2026-07-28/schema.json build/val \
+	    Tool JSONRPCMessage PrimitiveSchemaDefinition ServerResult
+	@touch $@
+
+# The generated headers carry the validators and every helper they use.
+build/test_val: tests/test_val.c build/val/vt.stamp build/val/mv.stamp | build
+	$(TESTCC) -Ibuild/val -Itests -o $@ tests/test_val.c
+
 # Test typed extras, bounds, integer widths and nullable optional members.
 build/ex.h: build/schemac tests/extras.json
 	./build/schemac -p Ex -o build tests/extras.json
@@ -224,7 +245,7 @@ build/meta: tests/meta.c src/js.h
 	$(TESTCC) -Isrc -o $@ tests/meta.c
 
 # bootstrap rewrites src/js.h, so under -j what includes it waits.
-$(TESTBIN) build/meta: | bootstrap
+$(TESTBIN) build/meta build/val_emit: | bootstrap
 
 # The standalone runtime beside a generated header, included in either order.
 build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)

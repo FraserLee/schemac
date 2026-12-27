@@ -90,4 +90,15 @@ Str      schemac_matcher  (Patterns ps, Str pattern);
 void emit_decoders  (Ir *ir, Arena *a, Sb *b, Patterns rx);
 void emit_encoders  (Ir *ir, Arena *a, Sb *b);
 
+// Emit, for every type `want` marks by TypeId, a validator named by
+// schemac_validator: `static bool v(const char *p, uint32_t n, struct Arena *s)`,
+// whether the JSON value in the span satisfies the type. Reports rather than
+// fails, leaves the span unmodified, and gives scratch back.
+void emit_validators   (Ir *ir, Arena *a, Sb *b, Patterns rx, const bool *want);
+Str  schemac_validator (Arena *a, Str fn, TypeId id);
+
+// Mark what the header must validate rather than decode: every subschema an
+// assertion holds against a value. Null when there is none.
+bool *schemac_validated (Ir *ir, Arena *a);
+
 #endif

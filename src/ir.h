@@ -63,6 +63,17 @@ typedef struct {
     int32_t  n_need;
 } Dep;
 
+// A subschema held against a whole value by a span validator: what a keyword
+// asks of the value that no layout can say.
+typedef enum : uint8_t {
+    A_NOT = 1, // the value must not satisfy it
+} AssertKind;
+
+typedef struct {
+    AssertKind kind;
+    TypeId     on;
+} Assert;
+
 // How a decoder tells a union's branches apart.
 typedef enum : uint8_t {
     DISC_TOKEN, // by the JSON token that opens the value
@@ -99,6 +110,10 @@ typedef struct {
     // Alias name and source location for collision diagnostics.
     Alias    *aliases;
     int32_t   n_aliases;
+
+    // Checked against the value before it is decoded; empty for nearly all.
+    Assert   *asserts;
+    int32_t   n_asserts;
 
     union {
         struct { // T_STRUCT
@@ -200,6 +215,10 @@ typedef struct {
     Str         prefix;
     Str         module;
     Str         command; // the argv that produced it, for the header
+
+    // By TypeId: give the header a validator for it beside the ones its
+    // assertions need. Null for every caller but tests/val_emit.c.
+    bool       *validate;
 } Ir;
 
 Ir      ir_new      (Arena *a, Str prefix, Str module);

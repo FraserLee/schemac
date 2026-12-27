@@ -257,3 +257,129 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                           uint32_t n_skip,
                                           int *first);
 //#end
+
+//# --- validating a span -------------------------------------------------------
+//# Generated validators answer whether a span satisfies a type: where the
+//# decoder fails, they report. These helpers never fail, never allocate and
+//# never write to the span. Each takes the byte a value starts at and the end
+//# of the span holding it. Nothing here is emitted unless a validator is.
+
+//#opt schemac__val_ws
+static inline const char *schemac__val_ws(const char *p, const char *end) {
+    for (; p < end; p++)
+        if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') break;
+    return p;
+}
+//#end
+
+//#opt schemac__val_str_end
+// Past the JSON string at p, or null. Escapes and UTF-8 are checked the way
+// the scanner checks them, so the two agree on what a string is.
+SCHEMAC__API const char *schemac__val_str_end(const char *p, const char *end);
+//#end
+
+//#opt schemac__val_num_end
+// Past the JSON number at p, or null.
+SCHEMAC__API const char *schemac__val_num_end(const char *p, const char *end);
+//#end
+
+//#opt schemac__val_int
+// Past the JSON integer at p, or null. A fraction or an exponent ends the
+// token, as it does for the decoder, which then finds them where a separator
+// belongs; the magnitude must fit 64 bits.
+SCHEMAC__API const char *schemac__val_int(const char *p, const char *end,
+                                          bool neg_ok, uint64_t *mag,
+                                          bool *neg);
+//#end
+
+//#opt schemac__val_f64
+// The double the decoder reads from a scanned number token.
+SCHEMAC__API double schemac__val_f64(const char *p, const char *end);
+//#end
+
+//#opt schemac__val_end
+// Past the well-formed JSON value at p, or null. depth counts the containers
+// already open around it; nesting stops at SCHEMAC_MAX_DEPTH.
+SCHEMAC__API const char *schemac__val_end(const char *p, const char *end,
+                                          int depth);
+//#end
+
+//#opt schemac__val_next
+//# Keep the cursor and next in the same optional block.
+// Reads a scanned string's decoded bytes without writing them: the bytes a
+// decode would leave behind, so lengths and comparisons agree with it.
+struct Schemac__ValStr {
+    const char   *p, *end;
+    unsigned char buf[6]; // one code point, or \u0000 as its six bytes
+    uint32_t      n, at;
+};
+
+static inline struct Schemac__ValStr schemac__val_bytes(const char *p,
+                                                        const char *end) {
+    struct Schemac__ValStr s = {p + 1, end, {0}, 0, 0}; // past the quote
+    return s;
+}
+
+// The next decoded byte, or -1 at the closing quote.
+SCHEMAC__API int32_t schemac__val_next(struct Schemac__ValStr *s);
+//#end
+
+//#opt schemac__val_cps
+// Code points in a scanned string, counted no further than cap, as the
+// decoder counts them over the bytes it decoded.
+SCHEMAC__API uint32_t schemac__val_cps(const char *p, const char *end,
+                                       uint32_t cap);
+//#end
+
+//#opt schemac__val_is
+// Whether a scanned string decodes to exactly these bytes.
+SCHEMAC__API bool schemac__val_is(const char *p, const char *end,
+                                  const char *lit, uint32_t n);
+//#end
+
+//#opt schemac__val_b64
+// Whether a scanned string decodes to base64, which is all the decoder asks
+// of one before decoding it.
+SCHEMAC__API bool schemac__val_b64(const char *p, const char *end);
+//#end
+
+//#opt schemac__val_keys
+// A bit per key present in the object at p, for dispatch by key set.
+SCHEMAC__API uint64_t schemac__val_keys(const char *p, const char *end,
+                                        const char *const *keys,
+                                        const uint32_t *lens, uint32_t n_keys);
+//#end
+
+//#opt schemac__val_tag
+// The bytes of a string member, quotes excluded, or null; *n takes its length.
+// The decoder's peek compares a tag as written, so this does not decode it.
+SCHEMAC__API const char *schemac__val_tag(const char *p, const char *end,
+                                          const char *key, uint32_t key_n,
+                                          uint32_t *n);
+//#end
+
+//#opt schemac__val_enter
+// The value of a member, or null: where branches are alike at this level,
+// dispatch reads the member they share instead.
+SCHEMAC__API const char *schemac__val_enter(const char *p, const char *end,
+                                            const char *key, uint32_t key_n);
+//#end
+
+//#opt schemac__val_match
+// Match a pattern over a scanned string's decoded bytes, which is the text the
+// decoder matches: the body itself where no escape stands in it, else a copy
+// in scratch, because a matcher reads its bytes contiguous and the span cannot
+// be written to. p is the opening quote and end is past the closing one. The
+// copy is given back unless scratch had to grow to hold it.
+SCHEMAC__API bool schemac__val_match(const char *p, const char *end,
+                                     bool (*re)(const char *, uint32_t),
+                                     struct Arena *scratch);
+//#end
+
+//#opt schemac__val_unique
+// Whether every element of the array at p -- its opening bracket -- is
+// distinct under JSON equality, which is what uniqueItems asks. Pairwise over
+// the raw elements, like the decoder's, and under the same comparison.
+SCHEMAC__API bool schemac__val_unique(const char *p, const char *end,
+                                      int depth);
+//#end

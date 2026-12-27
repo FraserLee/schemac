@@ -1,0 +1,307 @@
+{
+  "description": "Every kind and constraint a validator must answer for. Each definition decodes, so a document's two verdicts can be compared.",
+  "$defs": {
+    "Scalars": {
+      "type": "object",
+      "properties": {
+        "flag":    { "type": "boolean" },
+        "count":   { "type": "integer" },
+        "small":   { "type": "integer", "format": "int32" },
+        "ticket":  { "type": "integer", "format": "uint32" },
+        "huge":    { "type": "integer", "format": "uint64" },
+        "ratio":   { "type": "number" },
+        "single":  { "type": "number", "format": "float" },
+        "name":    { "type": "string" },
+        "nothing": { "type": "null" },
+        "any":     { }
+      }
+    },
+    "Limits": {
+      "type": "object",
+      "properties": {
+        "score":  { "type": "integer", "minimum": 1, "maximum": 10 },
+        "even":   { "type": "integer", "multipleOf": 2 },
+        "half":   { "type": "number", "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 10, "multipleOf": 0.5 },
+        "narrow": { "type": "integer", "format": "int32",
+                    "minimum": -5, "maximum": 5 },
+        "label":  { "type": "string", "minLength": 2, "maxLength": 5 },
+        "blob":   { "type": "string", "format": "byte" },
+        "colour": { "type": "string", "enum": ["red", "green", "café"] }
+      },
+      "required": ["score"]
+    },
+    "Closed": {
+      "type": "object",
+      "properties": {
+        "a": { "type": "string" },
+        "b": { "type": "integer" }
+      },
+      "required": ["a"],
+      "additionalProperties": false
+    },
+    "Extras": {
+      "type": "object",
+      "properties": { "name": { "type": "string" } },
+      "required": ["name"],
+      "additionalProperties": { "type": "integer" }
+    },
+    "Kept": {
+      "description": "Declared members beside an open bag: the decoder keeps the whole object, scanning all of it.",
+      "type": "object",
+      "properties": { "a": { "type": "string" } },
+      "additionalProperties": true
+    },
+    "Counted": {
+      "type": "object",
+      "properties": { "a": { "type": "string" } },
+      "minProperties": 2,
+      "maxProperties": 3
+    },
+    "Deps": {
+      "type": "object",
+      "properties": {
+        "card":   { "type": "string" },
+        "expiry": { "type": "string" }
+      },
+      "dependentRequired": {
+        "card": ["expiry", "holder"]
+      }
+    },
+    "Maybes": {
+      "type": "object",
+      "properties": {
+        "member": { "type": ["string", "null"] },
+        "needed": { "type": ["integer", "null"] }
+      },
+      "required": ["needed"]
+    },
+    "Items": {
+      "type": "array",
+      "items": { "type": "integer" },
+      "minItems": 1,
+      "maxItems": 3
+    },
+    "Pair": {
+      "type": "array",
+      "prefixItems": [{ "type": "string" }, { "type": "integer" }],
+      "items": { "type": "boolean" }
+    },
+    "Fixed": {
+      "type": "array",
+      "prefixItems": [{ "type": "string" }, { "type": "integer" }],
+      "items": false
+    },
+    "Table": {
+      "type": "object",
+      "additionalProperties": { "type": "integer" }
+    },
+    "Tagged": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "text" },
+            "text": { "type": "string" }
+          },
+          "required": ["kind", "text"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "number" },
+            "size": { "type": "integer" }
+          },
+          "required": ["kind", "size"]
+        }
+      ]
+    },
+    "Shaped": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": { "left": { "type": "string" } },
+          "required": ["left"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "right": { "type": "integer" } },
+          "required": ["right"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Mixed": {
+      "type": "object",
+      "properties": {
+        "one": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "integer" },
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": { "boxed": { "type": "string" } },
+              "required": ["boxed"]
+            }
+          ]
+        }
+      },
+      "required": ["one"]
+    },
+    "Tree": {
+      "type": "object",
+      "properties": {
+        "name":     { "type": "string" },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/Tree" } }
+      },
+      "required": ["name"]
+    },
+    "Nested": {
+      "description": "Branches alike at this level, told apart inside a member they share.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": { "type": "integer" },
+            "params": {
+              "type": "object",
+              "properties": {
+                "op": { "const": "add" },
+                "x":  { "type": "integer" }
+              },
+              "required": ["op", "x"]
+            }
+          },
+          "required": ["id", "params"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": { "type": "integer" },
+            "params": {
+              "type": "object",
+              "properties": {
+                "op": { "const": "del" },
+                "y":  { "type": "string" }
+              },
+              "required": ["op", "y"]
+            }
+          },
+          "required": ["id", "params"]
+        }
+      ]
+    },
+    "Either": {
+      "description": "Nothing separates these branches: the decoder asks a chooser, and the validator tries them.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": { "a": { "type": "string" } }
+        },
+        {
+          "type": "object",
+          "properties": { "a": { "type": "integer" } }
+        }
+      ]
+    },
+    "Raws": {
+      "type": "object",
+      "properties": { "body": { } },
+      "required": ["body"]
+    },
+    "Patterned": {
+      "description": "Patterns, which match the decoded text and not the bytes the document spells it with.",
+      "type": "object",
+      "properties": {
+        "slug":    { "type": "string", "pattern": "^[a-z]+$" },
+        "again":   { "type": "string", "pattern": "^[a-z]+$" },
+        "upper":   { "type": "string", "pattern": "^A$" },
+        "within":  { "type": "string", "pattern": "oo" },
+        "bounded": { "type": "string", "pattern": "^[a-z]+$",
+                     "minLength": 2, "maxLength": 4 },
+        "coded":   { "type": "string", "format": "byte", "pattern": "^Z" }
+      }
+    },
+    "Blobs": {
+      "description": "base64, whose length bounds measure the encoded text.",
+      "type": "object",
+      "properties": {
+        "small": { "type": "string", "format": "byte",
+                   "minLength": 4, "maxLength": 8 },
+        "exact": { "type": "string", "format": "byte",
+                   "minLength": 4, "maxLength": 4 },
+        "least": { "type": "string", "format": "byte", "minLength": 1 }
+      }
+    },
+    "Chosen": {
+      "description": "const and enum over numbers and booleans, which keep their C types.",
+      "type": "object",
+      "properties": {
+        "grade":  { "type": "integer", "enum": [1, 2, 3] },
+        "rate":   { "type": "number", "enum": [0.5, 1.5] },
+        "fixed":  { "const": 7 },
+        "narrow": { "type": "integer", "format": "int32",
+                    "enum": [-1, 2147483647] },
+        "banded": { "type": "integer", "enum": [2, 4, 6], "minimum": 3 },
+        "on":     { "const": true },
+        "off":    { "enum": [false] },
+        "either": { "enum": [true, false] }
+      }
+    },
+    "Literals": {
+      "description": "const and enum no single C type holds: membership is JSON equality.",
+      "type": "object",
+      "properties": {
+        "nothing": { "const": null },
+        "shape":   { "const": { "a": 1, "b": 2 } },
+        "list":    { "const": [1, 2] },
+        "mixed":   { "enum": [1, "two", null, [1, 2], { "a": 1 }] },
+        "tricky":  { "enum": ["dq \"", "nl \na", 1e2] }
+      }
+    },
+    "Uniques": {
+      "type": "array",
+      "items": { },
+      "uniqueItems": true
+    },
+    "Bounded": {
+      "description": "uniqueItems beside the bounds the decoder tests before it.",
+      "type": "array",
+      "items": { "type": "integer" },
+      "minItems": 2,
+      "maxItems": 3,
+      "uniqueItems": true
+    },
+    "Trio": {
+      "description": "A prefix, a tail, and bounds over the whole array.",
+      "type": "array",
+      "prefixItems": [{ "type": "integer" }, { "type": "integer" }],
+      "items": { "type": "integer" },
+      "minItems": 3,
+      "maxItems": 4,
+      "uniqueItems": true
+    },
+    "Stuck": {
+      "description": "minItems past a prefix that no tail can extend: nothing satisfies it, and both sides must say so.",
+      "type": "array",
+      "prefixItems": [{ "type": "integer" }],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 1
+    },
+    "Hostile": {
+      "description": "Keys and values a C literal cannot hold raw.",
+      "type": "object",
+      "properties": {
+        "a\"b":        { "type": "string" },
+        "back\\slash": { "type": "string" },
+        "quoted": {
+          "enum": ["dq \"", "nl \na", "bs \\", "nul \u0000a", "café"]
+        }
+      },
+      "required": ["a\"b"]
+    }
+  }
+}

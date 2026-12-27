@@ -1321,3 +1321,387 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
     }
 }
 //#end
+
+//# --- validating a span -------------------------------------------------------
+//# The scanner's counterparts for generated validators: same acceptance, no
+//# failure, no allocation, no writes. See the notes in schemac.h.
+
+//#opt schemac__val_str_end
+// Four hex digits, or -1.
+static int32_t schemac__val_hex4(const char *p, const char *end) {
+    if (end - p < 4) return -1;
+    int32_t v = 0;
+    for (int i = 0; i < 4; i++) {
+        char    c = p[i];
+        int32_t x;
+        if      (c >= '0' && c <= '9') x = c - '0';
+        else if (c >= 'a' && c <= 'f') x = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') x = c - 'A' + 10;
+        else return -1;
+        v = (v << 4) | x;
+    }
+    return v;
+}
+
+// Past an escape, or null. p is the byte after the backslash.
+static const char *schemac__val_esc(const char *p, const char *end) {
+    if (p >= end) return NULL;
+    switch (*p) {
+    case '"': case '\\': case '/': case 'b':
+    case 'f': case 'n': case 'r': case 't':
+        return p + 1;
+    case 'u': break;
+    default:
+        return NULL;
+    }
+    int32_t cp = schemac__val_hex4(p + 1, end);
+    if (cp < 0) return NULL;
+    if (cp >= 0xD800 && cp <= 0xDBFF) {
+        if (end - p < 11 || p[5] != '\\' || p[6] != 'u') return NULL;
+        int32_t lo = schemac__val_hex4(p + 7, end);
+        return lo >= 0xDC00 && lo <= 0xDFFF ? p + 11 : NULL;
+    }
+    return cp >= 0xDC00 && cp <= 0xDFFF ? NULL : p + 5;
+}
+
+// Past one UTF-8 sequence, or null.
+static const char *schemac__val_utf8(const char *p, const char *end) {
+    unsigned char c = (unsigned char)*p;
+    int           extra;
+    uint32_t      cp;
+
+    if      (c >= 0xC2 && c <= 0xDF) { extra = 1; cp = c & 0x1Fu; }
+    else if (c >= 0xE0 && c <= 0xEF) { extra = 2; cp = c & 0x0Fu; }
+    else if (c >= 0xF0 && c <= 0xF4) { extra = 3; cp = c & 0x07u; }
+    else return NULL;
+    if (p + extra >= end) return NULL;
+    for (int i = 1; i <= extra; i++) {
+        unsigned char cc = (unsigned char)p[i];
+        if ((cc & 0xC0) != 0x80) return NULL;
+        cp = (cp << 6) | (cc & 0x3Fu);
+    }
+    if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
+        (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
+        return NULL;
+    return p + extra + 1;
+}
+
+SCHEMAC__API const char *schemac__val_str_end(const char *p, const char *end) {
+    if (p >= end || *p != '"') return NULL;
+    for (p++; p < end;) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '"')  return p + 1;
+        if (c == '\\') p = schemac__val_esc(p + 1, end);
+        else if (c < 0x20) return NULL;
+        else if (c < 0x80) p++;
+        else p = schemac__val_utf8(p, end);
+        if (!p) return NULL;
+    }
+    return NULL;
+}
+//#end
+
+//#opt schemac__val_num_end
+SCHEMAC__API const char *schemac__val_num_end(const char *p, const char *end) {
+    if (p < end && *p == '-') p++;
+    if (p >= end) return NULL;
+    if (*p == '0') {
+        p++;
+    } else {
+        if (*p < '1' || *p > '9') return NULL;
+        while (p < end && *p >= '0' && *p <= '9') p++;
+    }
+    if (p < end && *p == '.') {
+        p++;
+        if (p >= end || *p < '0' || *p > '9') return NULL;
+        while (p < end && *p >= '0' && *p <= '9') p++;
+    }
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        p++;
+        if (p < end && (*p == '+' || *p == '-')) p++;
+        if (p >= end || *p < '0' || *p > '9') return NULL;
+        while (p < end && *p >= '0' && *p <= '9') p++;
+    }
+    return p;
+}
+//#end
+
+//#opt schemac__val_int
+SCHEMAC__API const char *schemac__val_int(const char *p, const char *end,
+                                          bool neg_ok, uint64_t *mag,
+                                          bool *neg) {
+    *neg = neg_ok && p < end && *p == '-';
+    p += *neg;
+    if (p >= end || *p < '0' || *p > '9') return NULL;
+    if (*p == '0' && end - p >= 2 && p[1] >= '0' && p[1] <= '9') return NULL;
+
+    uint64_t u = 0;
+    for (; p < end && *p >= '0' && *p <= '9'; p++) {
+        uint64_t digit = (uint64_t)(*p - '0');
+        if (u > (UINT64_MAX - digit) / 10) return NULL;
+        u = u * 10 + digit;
+    }
+    *mag = u;
+    return p;
+}
+//#end
+
+//#opt schemac__val_f64
+SCHEMAC__API double schemac__val_f64(const char *p, const char *end) {
+    // The token was scanned, so the decoder's own conversion cannot fail on
+    // it, and it only reads.
+    struct Schemac__Dec d = {.p = (char *)p, .end = (char *)end};
+    return schemac__f64(&d);
+}
+//#end
+
+//#opt schemac__val_end
+static const char *schemac__val_lit(const char *p, const char *end,
+                                    const char *lit, size_t n) {
+    return (size_t)(end - p) >= n && memcmp(p, lit, n) == 0 ? p + n : NULL;
+}
+
+SCHEMAC__API const char *schemac__val_end(const char *p, const char *end,
+                                          int depth) {
+    char close[SCHEMAC_MAX_DEPTH]; // the bracket each open container awaits
+    int  n = 0;
+    for (;;) {
+        p = schemac__val_ws(p, end);
+        if (n && close[n - 1] == '}') { // a member starts with its key
+            p = schemac__val_str_end(p, end);
+            if (!p) return NULL;
+            p = schemac__val_ws(p, end);
+            if (p == end || *p != ':') return NULL;
+            p = schemac__val_ws(p + 1, end);
+        }
+        if (p == end) return NULL;
+
+        switch (*p) {
+        case '{':
+        case '[':
+            if (depth + n >= SCHEMAC_MAX_DEPTH) return NULL;
+            close[n++] = *p == '{' ? '}' : ']';
+            p = schemac__val_ws(p + 1, end);
+            if (p == end || *p != close[n - 1]) continue; // its first member
+            p++;
+            n--;
+            break;
+        case '"': p = schemac__val_str_end(p, end);             break;
+        case 't': p = schemac__val_lit(p, end, "true", 4);      break;
+        case 'f': p = schemac__val_lit(p, end, "false", 5);     break;
+        case 'n': p = schemac__val_lit(p, end, "null", 4);      break;
+        default:  p = schemac__val_num_end(p, end);             break;
+        }
+        if (!p) return NULL;
+
+        // Close whatever this value finished, then expect another member.
+        for (;;) {
+            if (!n) return p;
+            p = schemac__val_ws(p, end);
+            if (p == end) return NULL;
+            if (*p != close[n - 1]) break;
+            p++;
+            n--;
+        }
+        if (*p != ',') return NULL;
+        p++;
+    }
+}
+//#end
+
+//#opt schemac__val_next
+SCHEMAC__API int32_t schemac__val_next(struct Schemac__ValStr *s) {
+    if (s->at < s->n) return s->buf[s->at++];
+    s->at = s->n = 0;
+    if (s->p >= s->end) return -1;
+
+    unsigned char c = (unsigned char)*s->p;
+    if (c == '"')  return -1;
+    if (c != '\\') { s->p++; return (int32_t)c; }
+
+    char e = s->p[1];
+    s->p += 2;
+    switch (e) {
+    case 'b': return '\b';
+    case 'f': return '\f';
+    case 'n': return '\n';
+    case 'r': return '\r';
+    case 't': return '\t';
+    case 'u': break;
+    default:  return (int32_t)(unsigned char)e; // " \ /
+    }
+
+    uint32_t cp = schemac__hex4(s->p);
+    // Decoding preserves \u0000 as six bytes; so does reading it back.
+    if (cp == 0) {
+        memcpy(s->buf, s->p - 2, 6);
+        s->p += 4;
+        s->n  = 6;
+        s->at = 1;
+        return s->buf[0];
+    }
+    s->p += 4;
+    if (cp >= 0xD800 && cp <= 0xDBFF) {
+        cp = 0x10000 + ((cp - 0xD800) << 10) +
+             (schemac__hex4(s->p + 2) - 0xDC00);
+        s->p += 6;
+    }
+    s->n  = (uint32_t)(schemac__utf8_put((char *)s->buf, cp) - (char *)s->buf);
+    s->at = 1;
+    return s->buf[0];
+}
+//#end
+
+//#opt schemac__val_cps
+SCHEMAC__API uint32_t schemac__val_cps(const char *p, const char *end,
+                                       uint32_t cap) {
+    struct Schemac__ValStr s = schemac__val_bytes(p, end);
+    uint32_t k = 0;
+    for (int32_t c; k < cap && (c = schemac__val_next(&s)) >= 0; )
+        k += (c & 0xc0) != 0x80;
+    return k;
+}
+//#end
+
+//#opt schemac__val_is
+SCHEMAC__API bool schemac__val_is(const char *p, const char *end,
+                                  const char *lit, uint32_t n) {
+    struct Schemac__ValStr s = schemac__val_bytes(p, end);
+    for (uint32_t i = 0; i < n; i++)
+        if (schemac__val_next(&s) != (int32_t)(unsigned char)lit[i])
+            return false;
+    return schemac__val_next(&s) < 0;
+}
+//#end
+
+//#opt schemac__val_b64
+SCHEMAC__API bool schemac__val_b64(const char *p, const char *end) {
+    struct Schemac__ValStr s = schemac__val_bytes(p, end);
+    for (int32_t c; (c = schemac__val_next(&s)) >= 0; ) {
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=';
+        if (!ok) return false;
+    }
+    return true;
+}
+//#end
+
+//#opt schemac__val_walk
+// Step over one member of an object whose brace p has passed: *key spans the
+// key with its quotes, and the member's value is returned. Null ends the walk,
+// whether the object closed or its bytes are not members at all.
+static const char *schemac__val_walk(const char **at, const char *end,
+                                     const char **key, const char **key_end) {
+    const char *p = schemac__val_ws(*at, end);
+    if (p == end || *p == '}') return NULL;
+
+    const char *ke = schemac__val_str_end(p, end);
+    if (!ke) return NULL;
+    *key     = p;
+    *key_end = ke;
+
+    p = schemac__val_ws(ke, end);
+    if (p == end || *p != ':') return NULL;
+
+    const char *v  = schemac__val_ws(p + 1, end);
+    const char *ve = schemac__val_end(v, end, 1);
+    if (!ve) return NULL;
+
+    p = schemac__val_ws(ve, end);
+    *at = p + (p < end && *p == ',');
+    return v;
+}
+//#end
+
+//#opt schemac__val_keys
+SCHEMAC__API uint64_t schemac__val_keys(const char *p, const char *end,
+                                        const char *const *keys,
+                                        const uint32_t *lens,
+                                        uint32_t n_keys) {
+    p = schemac__val_ws(p, end);
+    if (p == end || *p != '{') return 0;
+    p++;
+
+    uint64_t seen = 0;
+    for (const char *k, *ke; schemac__val_walk(&p, end, &k, &ke); )
+        for (uint32_t j = 0; j < n_keys; j++)
+            if (schemac__val_is(k, ke, keys[j], lens[j]))
+                seen |= UINT64_C(1) << j;
+    return seen;
+}
+//#end
+
+//#opt schemac__val_tag
+SCHEMAC__API const char *schemac__val_tag(const char *p, const char *end,
+                                          const char *key, uint32_t key_n,
+                                          uint32_t *n) {
+    p = schemac__val_ws(p, end);
+    if (p == end || *p != '{') return NULL;
+    p++;
+
+    for (const char *k, *ke, *v; (v = schemac__val_walk(&p, end, &k, &ke)); ) {
+        if (*v != '"' || !schemac__val_is(k, ke, key, key_n)) continue;
+        *n = (uint32_t)(schemac__val_str_end(v, end) - v - 2);
+        return v + 1;
+    }
+    return NULL;
+}
+//#end
+
+//#opt schemac__val_enter
+SCHEMAC__API const char *schemac__val_enter(const char *p, const char *end,
+                                            const char *key, uint32_t key_n) {
+    p = schemac__val_ws(p, end);
+    if (p == end || *p != '{') return NULL;
+    p++;
+
+    for (const char *k, *ke, *v; (v = schemac__val_walk(&p, end, &k, &ke)); )
+        if (schemac__val_is(k, ke, key, key_n)) return v;
+    return NULL;
+}
+//#end
+
+//#opt schemac__val_match
+SCHEMAC__API bool schemac__val_match(const char *p, const char *end,
+                                     bool (*re)(const char *, uint32_t),
+                                     struct Arena *scratch) {
+    uint32_t body = (uint32_t)(end - p - 2); // between the quotes
+    if (!memchr(p + 1, '\\', body)) return re(p + 1, body);
+
+    // Unescaping never lengthens text, so the body bounds the copy.
+    char                  *beg = scratch->beg, *lim = scratch->end;
+    char                  *buf = SCHEMAC__NEW(scratch, char, body);
+    struct Schemac__ValStr s   = schemac__val_bytes(p, end);
+    uint32_t               n   = 0;
+    for (int32_t c; (c = schemac__val_next(&s)) >= 0; ) buf[n++] = (char)c;
+    bool hit = re(buf, n);
+    if (scratch->end == lim) scratch->beg = beg;
+    return hit;
+}
+//#end
+
+//#opt schemac__val_unique
+SCHEMAC__API bool schemac__val_unique(const char *p, const char *end,
+                                      int depth) {
+    for (const char *a = schemac__val_ws(p + 1, end); a < end && *a != ']'; ) {
+        // Whatever is not a value is the walk's to reject, not a duplicate.
+        const char *ae = schemac__val_end(a, end, depth);
+        if (!ae) return true;
+
+        for (const char *b = schemac__val_ws(ae, end); b < end && *b == ','; ) {
+            b = schemac__val_ws(b + 1, end);
+            const char *be = schemac__val_end(b, end, depth);
+            if (!be) return true;
+            if (schemac__json_eq(a, (uint32_t)(ae - a), b,
+                                 (uint32_t)(be - b)))
+                return false;
+            b = schemac__val_ws(be, end);
+        }
+
+        a = schemac__val_ws(ae, end);
+        if (a == end || *a != ',') break;
+        a = schemac__val_ws(a + 1, end);
+    }
+    return true;
+}
+//#end
