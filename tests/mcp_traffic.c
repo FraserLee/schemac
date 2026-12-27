@@ -217,7 +217,6 @@ static void test_unknown_keys_like_declared_ones(void)
     struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &perm, &scratch, &tool);
     CHECK(strcmp(tool.name, "t") == 0);
-    CHECK(tool.inputSchema.type == MCP_TOOL_INPUT_SCHEMA_TYPE_OBJECT);
     CHECK(!tool.title);
     CHECK(!tool.icons.v);
     CHECK(!tool.description);
@@ -570,8 +569,7 @@ static void test_encode_refuses_an_unset_union(void)
 {
     static char out[256];
     struct McpCallToolResultResponse res = {
-        .id      = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 3},
-        .jsonrpc = MCP_JSONRPC_N2_0,
+        .id = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 3},
     };
 
     checks++;

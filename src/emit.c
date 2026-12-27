@@ -510,9 +510,10 @@ bool schemac_indirect(Ir *ir, TypeId id)
 }
 
 // Null pointers mark absent spans; present empty spans have nonnull pointers.
-// Inline structs need presence bits.
+// Inline structs, and members with no storage, need presence bits.
 const char *schemac_absent_at(Ir *ir, TypeId id)
 {
+    if (!ir_stores(ir, id)) return nullptr;
     if (schemac_indirect(ir, id)) return ""; // the member is the pointer
     switch (ir_at(ir, id)->kind) {
     case T_STR:   return "";    // so is a string
@@ -577,6 +578,7 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
     case T_STRUCT: {
         sb_cstr(&e->b, "struct {\n");
         for (int32_t i = 0; i < t->st.n; i++) {
+            if (!ir_stores(e->ir, t->st.fields[i].type)) continue;
             sb_fmt(&e->b, "%s    ", indent);
             bool ptr = emit_ref(e, t->st.fields[i].type, indent);
             sb_fmt(&e->b, "%s%s%S;\n", GAP(ptr),
@@ -642,6 +644,7 @@ static void emit_struct(E *e, TypeId id)
 
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
+        if (!ir_stores(e->ir, f->type)) continue;
         if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
         sb_cstr(&e->b, "    ");
         bool ptr = emit_ref(e, f->type, "    ");
@@ -694,17 +697,21 @@ static void emit_union(E *e, TypeId id)
         sb_fmt(&e->b, "        %S%S_%S%s,\n", e->tag, up,
                schemac_screaming(e->a, t->un.variants[i].cname),
                i ? "" : " = 1");
-    sb_cstr(&e->b, "    } kind;\n\n    union {\n");
+    sb_cstr(&e->b, "    } kind;\n");
+    // A branch that stores nothing is its kind alone.
+    bool any = false;
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
-        if (ir_at(e->ir, v->type)->kind == T_NULL) continue;
+        if (!ir_stores(e->ir, v->type)) continue;
+        if (!any) sb_cstr(&e->b, "\n    union {\n");
+        any = true;
         sb_cstr(&e->b, "        ");
         bool ptr = emit_ref(e, v->type, "        ");
         sb_fmt(&e->b, "%s%s%S;\n", GAP(ptr),
                schemac_indirect(e->ir, v->type) ? "*" : "",
                schemac_snake(e->a, v->cname));
     }
-    sb_cstr(&e->b, "    };\n};\n\n");
+    sb_cstr(&e->b, any ? "    };\n};\n\n" : "};\n\n");
 }
 
 // Expose nested enum tags at file scope for callers and generated codecs.

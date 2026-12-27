@@ -345,9 +345,34 @@ static void encode_body(N *n, TypeId id, Str v, const char *ind)
     }
 }
 
+// A value with no storage is the one the schema allows.
+static void encode_pinned(N *n, TypeId id, const char *ind)
+{
+    Type *t   = ir_at(n->ir, id);
+    Sb    lit = sb_new(n->a);
+    switch (t->kind) {
+    case T_STRUCT:
+        encode_struct(n, id, (Str){0}, ind);
+        return;
+    case T_NULL: sb_cstr(&lit, "null"); break;
+    case T_ENUM:
+        sb_fmt(&lit, "\"%S\"", schemac_json(n->a, t->en.values[0]));
+        break;
+    case T_INT:
+    case T_NUM:  sb_f64(&lit, t->num.min); break;
+    default:     die("no pinned encoder for %.*s", (int)t->path.n, t->path.p);
+    }
+    Str l = sb_done(&lit, n->a);
+    sb_fmt(n->b, "%sschemac__put(e, \"%Q\", %d);\n", ind, l, (int)l.n);
+}
+
 static void encode_value(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t = ir_at(n->ir, id);
+    if (!ir_stores(n->ir, id)) {
+        encode_pinned(n, id, ind);
+        return;
+    }
 
     // A member whose type closes a cycle is a pointer, so it is read through.
     if (schemac_indirect(n->ir, id)) v = join(n, "(*$)", v, (Str){0});
@@ -382,9 +407,6 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b)
         Type  *t  = &ir->types[id];
         sb_fmt(b, "static void %S(struct Schemac__Enc *e, "
                   "const struct %S *v)\n{\n", enc_fn(&n, id), t->name);
-        if (t->kind == T_STRUCT && t->st.n == 0 && t->st.extra == NO_TYPE &&
-            !t->st.keep_raw)
-            sb_cstr(b, "    (void)v;\n");
         encode_body(&n, id, S("(*v)"), "    ");
         sb_cstr(b, "}\n\n");
     }

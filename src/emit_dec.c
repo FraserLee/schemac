@@ -399,9 +399,9 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     int32_t seen_words = (t->st.n + 63) / 64;
 
     // Zero structs before decoding: absent members are untouched and arena memory is
-    // uninitialized.
-    if (p.n) sb_fmt(d->b, "%smemset(%S, 0, sizeof *%S);\n", ind, p, p);
-    else     sb_fmt(d->b, "%smemset(&%S, 0, sizeof %S);\n", ind, lv, lv);
+    // uninitialized. An object that stores nothing has no lvalue.
+    if (p.n)       sb_fmt(d->b, "%smemset(%S, 0, sizeof *%S);\n", ind, p, p);
+    else if (lv.n) sb_fmt(d->b, "%smemset(&%S, 0, sizeof %S);\n", ind, lv, lv);
 
     // Retain open objects verbatim. schemac_keep preserves input bytes until the object
     // closes.
@@ -884,11 +884,56 @@ static bool has_locals(const D *d, const Type *t)
     }
 }
 
+// A value with no storage: validation checks it is the one the schema allows,
+// and trusted input skips it.
+static void decode_pinned(D *d, TypeId id, const char *ind, bool fresh)
+{
+    Type *t = ir_at(d->ir, id);
+    if (t->kind == T_NULL) {
+        decode_scalar(d, id, (Str){0}, ind);
+        return;
+    }
+    bool        block = !fresh && t->kind != T_INT && t->kind != T_NUM &&
+                        has_locals(d, t);
+    const char *in    = block ? fmt(d, "$    ", str_from(ind), (Str){0}).p : ind;
+    sb_cstr(d->b, "#if SCHEMAC_VALIDATE\n");
+    if (block) sb_fmt(d->b, "%s{\n", ind);
+    switch (t->kind) {
+    case T_ENUM: {
+        Str v = t->en.values[0];
+        sb_fmt(d->b, "%sstruct Str s = %S_str(d);\n", in, d->fn);
+        sb_fmt(d->b, "%sif (s.n != %d || memcmp(s.p, \"%Q\", %d) != 0)\n"
+                     "%s    %S_FAIL(s.p, %S_ERR_ENUM);\n",
+               in, (int)v.n, v, (int)v.n, in, d->mac, d->screaming);
+        break;
+    }
+    case T_INT:
+    case T_NUM: {
+        bool is_u = t->num.repr == NUM_U32 || t->num.repr == NUM_U64;
+        sb_fmt(d->b, "%sif (%S_%s(d) != %f) %S_FAIL(d->p, %S_ERR_RANGE);\n", in,
+               d->fn, t->kind == T_NUM ? "f64" : is_u ? "u64" : "i64",
+               t->num.min, d->mac, d->screaming);
+        break;
+    }
+    case T_STRUCT:
+        decode_struct_body(d, id, (Str){0}, in);
+        break;
+    default:
+        die("no pinned decoder for %.*s", (int)t->path.n, t->path.p);
+    }
+    if (block) sb_fmt(d->b, "%s}\n", ind);
+    sb_fmt(d->b, "#else\n%s%S_skip(d);\n#endif\n", ind, d->fn);
+}
+
 // Decode into lv. A fresh position may take the body's locals; any other gets a
 // block for them, so they neither collide nor are jumped over by a case label.
 static void decode_into(D *d, TypeId id, Str lv, const char *ind, bool fresh)
 {
     Type *t = ir_at(d->ir, id);
+    if (!ir_stores(d->ir, id)) {
+        decode_pinned(d, id, ind, fresh);
+        return;
+    }
 
     // Allocate cycle-closing pointer members before decoding.
     if (schemac_indirect(d->ir, id)) {
@@ -929,7 +974,7 @@ static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w);
 static void order_edge(Ir *ir, TypeId from, TypeId to, Walk *w)
 {
     Type *f = ir_at(ir, from);
-    if (!schemac_has_fn(ir_at(ir, to))) {
+    if (!schemac_has_fn(ir_at(ir, to)) || !ir_stores(ir, to)) {
         order_kids(ir, from, to, w);
         return;
     }

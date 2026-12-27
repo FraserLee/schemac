@@ -174,6 +174,11 @@ void    ir_assign_names (Ir *ir);
 
 void    ir_add_alias (Ir *ir, TypeId id, Str name, const char *at);
 
+// Whether a value needs storage. Null, a value a const or a one-member enum pins,
+// and an object of only required such members need none: a member of such a type
+// is checked when decoded and written as its literal when encoded.
+bool    ir_stores   (Ir *ir, TypeId id);
+
 // Plan union dispatch; report inseparable unions.
 void    ir_plan_dispatch (Ir *ir);
 

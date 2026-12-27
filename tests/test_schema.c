@@ -39,6 +39,13 @@ static TypeId by_name(Ir *ir, const char *name)
     die("test looked for type %s, which the lowering did not produce", name);
 }
 
+static TypeId by_path(Ir *ir, const char *path)
+{
+    for (TypeId i = 1; i < (TypeId)ir->n; i++)
+        if (str_eq(ir->types[i].path, str_from(path))) return i;
+    die("test looked for type at %s, which the lowering did not produce", path);
+}
+
 static Field *field_of(Ir *ir, TypeId id, const char *json_name)
 {
     Type *t = ir_at(ir, id);
@@ -71,9 +78,9 @@ static void test_object_shapes(Arena *a)
     CHECK(ir_at(&ir, by_name(&ir, "TOpenBag"))->kind  == T_RAW);
     CHECK(ir_at(&ir, by_name(&ir, "TEmptyBag"))->kind == T_RAW);
     // additionalProperties:false with no properties is a struct with no fields,
-    // not a bag: it accepts exactly {}.
-    CHECK(ir_at(&ir, by_name(&ir, "TClosed"))->kind == T_STRUCT);
-    CHECK(ir_at(&ir, by_name(&ir, "TClosed"))->st.closed);
+    // not a bag: it accepts exactly {}, so it stores nothing and goes unnamed.
+    Type *closed = ir_at(&ir, by_path(&ir, "#/$defs/Closed"));
+    CHECK(closed->kind == T_STRUCT && closed->st.closed && !closed->name.n);
     CHECK(ir_at(&ir, by_name(&ir, "TStrMap"))->kind == T_MAP);
     CHECK(ir_at(&ir, ir_at(&ir, by_name(&ir, "TStrMap"))->map.val)->kind == T_STR);
     // Properties plus an open bag keeps the whole object for lossless echo.
@@ -247,8 +254,9 @@ static void test_names_are_unique(Arena *a)
     CHECK(ir_at(&ir, by_name(&ir, "TV"))->is_def);
 
     // Branches that want one name are numbered in schema order.
-    ir = lower_at(a, "{\"anyOf\":[{\"enum\":[\"a\"]},{\"enum\":[\"b\"]},"
-                     "{\"enum\":[\"c\"]}]}", S("file:top.json"));
+    ir = lower_at(a, "{\"anyOf\":[{\"enum\":[\"a\",\"x\"]},"
+                     "{\"enum\":[\"b\",\"y\"]},{\"enum\":[\"c\",\"z\"]}]}",
+                  S("file:top.json"));
     Type *u = ir_at(&ir, by_name(&ir, "TTop"));
     CHECK(str_eq(u->un.variants[0].cname, S("_Alt")));
     CHECK(str_eq(u->un.variants[1].cname, S("_Alt_2")));

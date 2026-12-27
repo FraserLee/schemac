@@ -184,6 +184,27 @@ void ir_mark_cycles(Ir *ir)
     }
 }
 
+bool ir_stores(Ir *ir, TypeId id)
+{
+    Type *t = ir_at(ir, id);
+    switch (t->kind) {
+    case T_NULL: return false;
+    case T_ENUM: return t->en.n > 1;
+    case T_INT:
+    case T_NUM:
+        return !t->num.has_min || !t->num.has_max || t->num.min != t->num.max;
+    case T_STRUCT:
+        // A cycle is held through a pointer, so it stores that much.
+        if (t->in_cycle || t->st.extra != NO_TYPE || t->st.keep_raw) return true;
+        for (int32_t i = 0; i < t->st.n; i++) {
+            Field *f = &t->st.fields[i];
+            if (!f->required || f->nullable || ir_stores(ir, f->type)) return true;
+        }
+        return false;
+    default:     return true;
+    }
+}
+
 // --- naming ------------------------------------------------------------------
 
 static const char *kind_name(TypeKind k)
@@ -431,6 +452,7 @@ static void name_variants(Ir *ir)
                     else {
                         const Type *bt = &ir->types[v->type];
                         Str derived = bt->kind == T_STRUCT ? struct_cname(ir, bt)
+                                    : bt->kind == T_ENUM   ? bt->en.values[0]
                                                            : (Str){0};
                         v->cname = derived.n ? derived
                                              : str_from(kind_name(bt->kind));
@@ -459,12 +481,24 @@ static void name_variants(Ir *ir)
 
 void ir_assign_names(Ir *ir)
 {
+    // A type that stores nothing is laid out only where a container holds it.
+    bool *held = New(ir->a, bool, ir->n);
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->kind == T_STRUCT) held[t->st.extra] = true;
+        if (t->kind == T_TUPLE) {
+            for (int32_t i = 0; i < t->tup.n; i++) held[t->tup.fields[i].type] = true;
+            held[t->tup.rest] = true;
+        }
+    }
+
     // Name pointer element types instead of nesting their definitions.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         TypeId elem = t->kind == T_ARRAY ? t->arr.elem
                     : t->kind == T_MAP   ? t->map.val : NO_TYPE;
         if (elem == NO_TYPE) continue;
+        held[elem] = true;
         // Name composite elements so repeated declarations denote the same C type.
         switch (ir->types[elem].kind) {
         case T_STRUCT:
@@ -481,7 +515,10 @@ void ir_assign_names(Ir *ir)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!wants_name(t)) { t->name = (Str){0}; continue; }
+        if (!wants_name(t) || (!t->is_def && !held[id] && !ir_stores(ir, id))) {
+            t->name = (Str){0};
+            continue;
+        }
         if (t->name.n == 0)
             t->name = name_from_path(ir, t->path, !t->is_def && t->uses >= 2);
     }
@@ -551,6 +588,10 @@ void ir_assign_names(Ir *ir)
     }
 
     name_variants(ir);
+
+    // A definition that stores nothing kept its name only to name branches.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++)
+        if (!held[id] && !ir_stores(ir, id)) ir->types[id].name = (Str){0};
 }
 
 // --- dump --------------------------------------------------------------------

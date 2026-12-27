@@ -35,13 +35,12 @@ static void reply_discover(struct McpRequestId id)
     const char *versions[] = {"2025-11-25"};
 
     struct McpDiscoverResultResponse res = {
-        .id      = id,
-        .jsonrpc = MCP_JSONRPC_N2_0,
+        .id     = id,
         // Required enums need explicit values; zero means unset.
-        .result  = {.resultType        = "complete",
-                    .cacheScope        = MCP_CACHE_SCOPE_PRIVATE,
-                    .supportedVersions = {versions, 1},
-                    .capabilities      = {.has.tools = true}},
+        .result = {.resultType        = "complete",
+                   .cacheScope        = MCP_CACHE_SCOPE_PRIVATE,
+                   .supportedVersions = {versions, 1},
+                   .capabilities      = {.has.tools = true}},
     };
 
     emit(mcp_encode_discover_result_response(&res, out, sizeof out));
@@ -49,8 +48,9 @@ static void reply_discover(struct McpRequestId id)
 
 static void reply_tools(struct McpRequestId id)
 {
-    // inputSchema is an open object: the struct carries `type` and `$schema`,
-    // everything else arrives as bytes.
+    // inputSchema is an open object: the struct carries `$schema`, everything
+    // else arrives as bytes. Its `type` can only be "object", so the encoder
+    // writes it.
     static const char schema[] =
         "{\"properties\":{\"a\":{\"type\":\"integer\"}"
                         ",\"b\":{\"type\":\"integer\"}}"
@@ -59,16 +59,14 @@ static void reply_tools(struct McpRequestId id)
     struct McpTool add = {
         .name        = "add",
         .description = "Add two integers.",
-        .inputSchema = {.type = MCP_TOOL_INPUT_SCHEMA_TYPE_OBJECT,
-                        .raw  = {schema, sizeof schema - 1}},
+        .inputSchema = {.raw = {schema, sizeof schema - 1}},
     };
 
     struct McpListToolsResultResponse res = {
-        .id      = id,
-        .jsonrpc = MCP_JSONRPC_N2_0,
-        .result  = {.resultType = "complete",
-                    .cacheScope = MCP_CACHE_SCOPE_PRIVATE,
-                    .tools      = {&add, 1}},
+        .id     = id,
+        .result = {.resultType = "complete",
+                   .cacheScope = MCP_CACHE_SCOPE_PRIVATE,
+                   .tools      = {&add, 1}},
     };
 
     emit(mcp_encode_list_tools_result_response(&res, out, sizeof out));
@@ -95,16 +93,13 @@ static void reply_call(const struct McpCallToolRequest *req,
     char text[32];
     snprintf(text, sizeof text, "%lld", (long long)(a + b));
 
-    // Two tags, and both have to be set: `kind` picks the C union's branch,
-    // `type` is the schema's own const, which the peer discriminates on.
+    // `kind` picks the C union's branch; the encoder writes the schema's
+    // `"type": "text"` const that the peer discriminates on.
     struct McpContentBlock content = {
         .kind         = MCP_CONTENT_BLOCK_TEXT_CONTENT,
-        .text_content = {.type = MCP_TEXT_CONTENT_TYPE_TEXT, .text = text},
+        .text_content = {.text = text},
     };
-    struct McpCallToolResultResponse res = {
-        .id      = req->id,
-        .jsonrpc = MCP_JSONRPC_N2_0,
-    };
+    struct McpCallToolResultResponse res = {.id = req->id};
     res.result.kind = MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT;
     res.result.call_tool_result = (struct McpCallToolResult){
         .resultType = "complete",

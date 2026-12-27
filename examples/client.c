@@ -50,10 +50,8 @@ static const struct McpRequestMetaObject meta = {
 static void ask_discover(void)
 {
     struct McpDiscoverRequest req = {
-        .id      = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 1},
-        .jsonrpc = MCP_JSONRPC_N2_0,
-        .method  = MCP_DISCOVER_REQUEST_METHOD_SERVER_DISCOVER,
-        .params  = {._meta = meta},
+        .id     = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 1},
+        .params = {._meta = meta},
     };
     send(mcp_encode_discover_request(&req, out, sizeof out));
 }
@@ -61,10 +59,8 @@ static void ask_discover(void)
 static void ask_tools(void)
 {
     struct McpListToolsRequest req = {
-        .id      = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 2},
-        .jsonrpc = MCP_JSONRPC_N2_0,
-        .method  = MCP_LIST_TOOLS_REQUEST_METHOD_TOOLS_LIST,
-        .params  = {._meta = meta},
+        .id     = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 2},
+        .params = {._meta = meta},
     };
     send(mcp_encode_list_tools_request(&req, out, sizeof out));
 }
@@ -78,12 +74,10 @@ static void ask_add(int64_t a, int64_t b)
                            (long long)a, (long long)b);
 
     struct McpCallToolRequest req = {
-        .id      = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 3},
-        .jsonrpc = MCP_JSONRPC_N2_0,
-        .method  = MCP_CALL_TOOL_REQUEST_METHOD_TOOLS_CALL,
-        .params  = {._meta     = meta,
-                    .name      = "add",
-                    .arguments = {args, (uint32_t)args_n}},
+        .id     = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 3},
+        .params = {._meta     = meta,
+                   .name      = "add",
+                   .arguments = {args, (uint32_t)args_n}},
     };
 
     send(mcp_encode_call_tool_request(&req, out, sizeof out));
