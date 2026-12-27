@@ -234,10 +234,6 @@ JSON Schema 2020-12, including $id, $anchor, $dynamicRef and cross-document
 $ref. Objects become structs, anyOf/oneOf become tagged unions, arrays become
 slices, and schema-valued additionalProperties become key/value slices.
 
-Validation is partial. In particular, pattern is not checked. Conditional
-schemas contribute optional fields without enforcing their conditions.
-See schemac.1 for details.
-
     make check                  # unit, runtime and generated-code tests
     make gallery                # regenerate the headers in examples/
     make types H=<header>       # print its public types and entry points

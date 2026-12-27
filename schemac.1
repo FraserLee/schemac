@@ -184,14 +184,41 @@ Load external reference documents:
 schemac -p Js -r meta/core.json -r meta/applicator.json schema.json
 .Ed
 .Sh LIMITATIONS
-Supports JSON Schema 2020-12 types and selected validation keywords,
-not full schema validation.
-.Ic pattern
-is not checked.
-.Ic if , then , else
-and
+A schema without
+.Ic type
+that uses object keywords, such as
+.Ic required ,
+describes an object and rejects other values; array keywords likewise
+describe an array.
+Other keywords without
+.Ic type
+hold only for values of their kind.
+.Pp
+.Ic additionalProperties
+beside
+.Ic allOf
+or
+.Ic $ref
+admits the properties those members declare, which the specification
+rejects;
+.Nm
+warns.
+.Ic unevaluatedProperties
+says it portably.
+.Pp
+A property declared only under
+.Ic then ,
+.Ic else
+or
 .Ic dependentSchemas
-contribute optional fields; their conditions are not evaluated.
+is an optional member, typed when those declarations agree and raw
+otherwise.
+A typed member rejects other types even where its branch does not apply.
+.Pp
+.Ic pattern
+must not use lookaround, backreferences or Unicode property escapes;
+.Nm
+refuses such a schema.
 .Pp
 Reference resolution uses RFC 3986 URIs and RFC 6901 pointers.
 .Ic $dynamicRef
