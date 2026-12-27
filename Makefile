@@ -26,7 +26,7 @@ all: build/schemac
 build:
 	@mkdir -p build
 
-build/schemac: $(SRC) $(RUNTIME) src/js.h src/ucd.h src/dialect/schemac-dialect.json | build
+build/schemac: $(SRC) $(RUNTIME) src/js.h src/ucd.bin src/dialect/schemac-dialect.json | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
 
 # Bootstrap the tracked schema reader from the extended 2020-12 dialect.
@@ -55,8 +55,8 @@ ucd: | build
 	cd $(UCD_DIR) && curl -fsS --remote-name-all https://www.unicode.org/license.txt \
 	    $(UCD:%=https://www.unicode.org/Public/$(UNICODE)/ucd/%.txt)
 	$(CC) $(STD) $(SAN) -o build/ucd tools/ucd.c
-	./build/ucd $(UCD_DIR) > build/ucd.h
-	mv build/ucd.h src/ucd.h
+	./build/ucd $(UCD_DIR) > build/ucd.bin
+	mv build/ucd.bin src/ucd.bin
 
 build/test_%: tests/test_%.c $(LIB) | build
 	$(TESTCC) -Isrc -o $@ $< $(LIB)
@@ -137,7 +137,7 @@ build/mcp_choose: tests/choose.c $(MCP)
 	$(TESTCC) -I$(dir $(MCP)) -o $@ tests/choose.c
 
 # test_rx includes rx.c to force simulation.
-build/test_rx: tests/test_rx.c src/rx.c src/rx.h src/ucd.h src/base.c | build
+build/test_rx: tests/test_rx.c src/rx.c src/rx.h src/ucd.bin src/base.c | build
 	$(TESTCC) -Isrc -o $@ tests/test_rx.c src/base.c
 
 build/rx_cases.c: build/test_rx
@@ -159,7 +159,7 @@ build/rx_cxx%: build/rx_cases.c
 # RX_DIFF sets the pattern seed, pattern count and subjects per pattern.
 RX_DIFF ?= 1 400 300
 
-build/rx_diff_gen: tests/rx_diff.c tests/rx_backtrack.c src/rx.c src/rx.h src/ucd.h \
+build/rx_diff_gen: tests/rx_diff.c tests/rx_backtrack.c src/rx.c src/rx.h src/ucd.bin \
                    src/base.c | build
 	$(TESTCC) -Isrc -o $@ tests/rx_diff.c src/base.c
 

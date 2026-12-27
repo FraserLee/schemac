@@ -5,7 +5,6 @@
 // terminators. Anchors refer to the whole input. Accept Unicode property and
 // code point escapes.
 #include "rx.h"
-#include "ucd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -191,58 +190,101 @@ static void set_add_complement(Set *s, const Range *r, int32_t n)
 
 // --- Unicode properties ------------------------------------------------------
 
-static const UcdProp *prop_find(const UcdProp *v, size_t n, Str name)
+// Written by tools/ucd.c: the Unicode version, the license its data comes under,
+// then the properties. Strings end with a NUL.
+static const uint8_t ucd[] = {
+#embed "ucd.bin"
+};
+
+static const char *ucd_licence(void) { return (const char *)ucd + strlen((const char *)ucd) + 1; }
+
+typedef struct {
+    char           kind;  // 'c' category, 's' script, 'x' script extensions, 'b' binary
+    const char    *names; // separated by spaces
+    const uint8_t *runs;  // lengths, alternately outside and inside the property
+} Prop;
+
+// Seven bits to a byte, least significant first. Bit 7 signals another byte.
+static uint32_t run_length(const uint8_t **p)
 {
-    for (size_t i = 0; i < n; i++)
-        for (const char *w = v[i].names;;) {
-            size_t len = strcspn(w, " ");
-            if (len == (size_t)name.n && !memcmp(w, name.p, len)) return &v[i];
-            if (!w[len]) break;
-            w += len + 1;
-        }
+    uint32_t n = 0, shift = 0;
+    do { n |= (**p & 0x7Fu) << shift; shift += 7; } while (*(*p)++ & 0x80);
+    return n;
+}
+
+static bool prop_next(Prop *q)
+{
+    const uint8_t *p = q->runs;
+    if (p) for (uint32_t c = 0; c < 0x110000;) c += run_length(&p);
+    else p = (const uint8_t *)ucd_licence() + strlen(ucd_licence()) + 1;
+    if (p == ucd + sizeof ucd) return false;
+    q->kind  = (char)*p;
+    q->names = (const char *)p + 1;
+    q->runs  = p + 1 + strlen(q->names) + 1;
+    return true;
+}
+
+static bool has_name(const char *names, Str name)
+{
+    for (;;) {
+        size_t len = strcspn(names, " ");
+        if (len == (size_t)name.n && !memcmp(names, name.p, len)) return true;
+        if (!names[len]) return false;
+        names += len + 1;
+    }
+}
+
+// Exact ECMA-262 names.
+static const uint8_t *prop_find(char kind, Str name)
+{
+    for (Prop q = {}; prop_next(&q);)
+        if (q.kind == kind && has_name(q.names, name)) return q.runs;
     return NULL;
 }
-#define FIND(v, name) prop_find(v, sizeof v / sizeof *v, name)
 
 // The properties of strings, which ECMA-262 allows only under the `v` flag.
-static const UcdProp string_props[] = {
-    {"Basic_Emoji Emoji_Keycap_Sequence RGI_Emoji RGI_Emoji_Flag_Sequence "
-     "RGI_Emoji_Modifier_Sequence RGI_Emoji_Tag_Sequence RGI_Emoji_ZWJ_Sequence", 0, 0},
-};
+static const char string_props[] =
+    "Basic_Emoji Emoji_Keycap_Sequence RGI_Emoji RGI_Emoji_Flag_Sequence "
+    "RGI_Emoji_Modifier_Sequence RGI_Emoji_Tag_Sequence RGI_Emoji_ZWJ_Sequence";
 
 static bool bad_prop(P *ps, Str name, const char *why)
 {
     Sb b = sb_new(ps->a);
-    sb_fmt(&b, "\"%Q\" %s", name, why);
+    sb_fmt(&b, "\"%Q\" ", name);
+    sb_fmt(&b, why, (const char *)ucd);
     return bad(ps, sb_done(&b, ps->a).p);
 }
 
-// Look up exact ECMA-262 names in ucd_runs.
-static bool prop_runs(P *ps, Str name, uint32_t *at)
+static const uint8_t *prop_runs(P *ps, Str name)
 {
-    const UcdProp *p;
+    const uint8_t *r;
     const char    *eq = memchr(name.p, '=', (size_t)name.n);
     if (!eq) {
-        if ((p = FIND(ucd_gc, name)) || (p = FIND(ucd_bin, name))) { *at = p->at; return true; }
-        if (FIND(string_props, name))
-            return bad_prop(ps, name, "is a property of strings, which needs the v flag");
-        if (FIND(ucd_sc, name))
-            return bad_prop(ps, name, "is a script, which is written \\p{Script=...}");
-        return bad_prop(ps, name, "is not a Unicode property that patterns can use");
+        if ((r = prop_find('c', name)) || (r = prop_find('b', name))) return r;
+        bad_prop(ps, name, has_name(string_props, name)
+                               ? "is a property of strings, which needs the v flag"
+                           : prop_find('s', name)
+                               ? "is a script, which is written \\p{Script=...}"
+                               : "is not a Unicode property that patterns can use");
+        return NULL;
     }
 
     Str  value = str_cut(name, eq + 1 - name.p);
     name.n     = eq - name.p;
     bool ext   = str_eq(name, S("scx")) || str_eq(name, S("Script_Extensions"));
     if (str_eq(name, S("gc")) || str_eq(name, S("General_Category"))) {
-        if (!(p = FIND(ucd_gc, value)))
-            return bad_prop(ps, value, "is not a general category in Unicode " UCD_VERSION);
-    } else if (ext || str_eq(name, S("sc")) || str_eq(name, S("Script"))) {
-        if (!(p = FIND(ucd_sc, value)))
-            return bad_prop(ps, value, "is not a script in Unicode " UCD_VERSION);
-    } else return bad_prop(ps, name, "is not a Unicode property that takes a value");
-    *at = ext ? p->ext : p->at;
-    return true;
+        if (!(r = prop_find('c', value)))
+            bad_prop(ps, value, "is not a general category in Unicode %s");
+        return r;
+    }
+    if (ext || str_eq(name, S("sc")) || str_eq(name, S("Script"))) {
+        // Only scripts that differ have extensions listed.
+        if (!(ext && (r = prop_find('x', value))) && !(r = prop_find('s', value)))
+            bad_prop(ps, value, "is not a script in Unicode %s");
+        return r;
+    }
+    bad_prop(ps, name, "is not a Unicode property that takes a value");
+    return NULL;
 }
 
 static bool parse_prop(P *ps, bool neg, Set *s)
@@ -253,13 +295,11 @@ static bool parse_prop(P *ps, bool neg, Set *s)
     ps->p    = end + 1;
     ps->prop = true;
 
-    uint32_t at;
-    if (!prop_runs(ps, (Str){beg, end - beg}, &at)) return false;
-    const uint8_t *r  = &ucd_runs[at];
-    bool           in = neg;
+    const uint8_t *r = prop_runs(ps, (Str){beg, end - beg});
+    if (!r) return false;
+    bool in = neg;
     for (uint32_t c = 0; c < 0x110000; in = !in) {
-        uint32_t n = 0, shift = 0;
-        do { n |= (*r & 0x7Fu) << shift; shift += 7; } while (*r++ & 0x80);
+        uint32_t n = run_length(&r);
         if (in && n) set_add(s, c, c + n - 1);
         c += n;
     }
@@ -1378,7 +1418,7 @@ static void gen_range_test(Sb *b, const Range *r, int32_t n, uint32_t top)
 }
 
 static const char NOTICE[] =
-    "// The sets below come from the Unicode Character Database, version " UCD_VERSION ",\n"
+    "// The sets below come from the Unicode Character Database, version %s,\n"
     "// under this licence:\n//\n";
 
 struct RxTable {
@@ -2029,8 +2069,8 @@ void rx_emit(Arena *a, Sb *b, RxTable **tabs, Str fn_name, Str pat)
     Node *root = parse_or_die(a, pat, "rx_emit");
     if (root->prop && !*tabs) { // the first in its header; an empty set heads the list
         *tabs = New(a, RxTable, 1);
-        sb_cstr(b, NOTICE);
-        sb_cstr(b, ucd_licence);
+        sb_fmt(b, NOTICE, (const char *)ucd);
+        sb_cstr(b, ucd_licence());
         sb_ch(b, '\n');
     }
     sb_fmt(b, "// pattern \"%Q\"\n", pat);

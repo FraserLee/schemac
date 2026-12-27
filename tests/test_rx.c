@@ -495,7 +495,7 @@ static void test_shared_tables(Arena *a)
     Str out = sb_done(&b, a);
     CHECK(count_of(out.p, "static const uint64_t") == 1);
     CHECK(strstr(out.p, "static bool x__set0(uint32_t c)") != NULL);
-    CHECK(out.n < 16000 + (ptrdiff_t)sizeof ucd_licence);
+    CHECK(out.n < 16000 + (ptrdiff_t)strlen(ucd_licence()));
 }
 
 // Include the Unicode license once if the header uses Unicode data.
@@ -510,8 +510,8 @@ static void test_licence(Arena *a)
     rx_emit(a, &b, &tables, S("z"), S("^\\p{L}+$"));
     Str out = sb_done(&b, a);
     CHECK(strstr(out.p, "y__prog") != NULL);
-    CHECK(count_of(out.p, ucd_licence) == 1);
-    CHECK(strstr(out.p, ucd_licence) > strstr(out.p, "static bool w("));
+    CHECK(count_of(out.p, ucd_licence()) == 1);
+    CHECK(strstr(out.p, ucd_licence()) > strstr(out.p, "static bool w("));
 }
 
 // Each code point has exactly one general category and one script.
@@ -519,13 +519,12 @@ static void test_properties(Arena *a)
 {
     const char *err;
     for (int by_script = 0; by_script < 2; by_script++) {
-        const UcdProp *v    = by_script ? ucd_sc : ucd_gc;
-        int            n    = by_script ? sizeof ucd_sc / sizeof *ucd_sc : sizeof ucd_gc / sizeof *ucd_gc;
-        int64_t        size = 0;
-        Sb             all  = sb_new(a);
+        int64_t size = 0;
+        Sb      all  = sb_new(a);
         sb_ch(&all, '[');
-        for (int i = 0; i < n; i++) {
-            Str name = {(char *)v[i].names, (ptrdiff_t)strcspn(v[i].names, " ")};
+        for (Prop q = {}; prop_next(&q);) {
+            if (q.kind != (by_script ? 's' : 'c')) continue;
+            Str name = {(char *)q.names, (ptrdiff_t)strcspn(q.names, " ")};
             if (!by_script && (name.n == 1 || str_eq(name, S("LC")))) continue;
             Sb one = sb_new(a);
             sb_fmt(&one, by_script ? "\\p{sc=%S}" : "\\p{%S}", name);
