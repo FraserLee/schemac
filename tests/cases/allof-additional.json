@@ -1,0 +1,4 @@
+{"type":"object","properties":{
+    "typed":{"type":"object","allOf":[{"additionalProperties":{"type":"string","maxLength":2}},{"additionalProperties":{"type":"string"}}]},
+    "shut":{"type":"object","properties":{"a":{"type":"integer"}},"allOf":[{"additionalProperties":false},{"additionalProperties":{"type":"string"}},{"additionalProperties":true}]},
+    "based":{"type":"object","minProperties":1,"allOf":[{"$id":"other","$defs":{"T":{"type":"string"}},"additionalProperties":{"$ref":"#/$defs/T"}}]}}}

@@ -1727,8 +1727,10 @@ typedef struct {
     Str       *required;
     int32_t    nreq;
 
-    struct JsSchema  *additional; // last additionalProperties seen
-    const struct JsObject *additional_in;
+    // Each additionalProperties, and the object whose members it exempts.
+    Decl                   *additional;
+    const struct JsObject **additional_in;
+    int32_t                 nadditional;
 
     int64_t    min_props, max_props;
     bool       has_min_props, has_max_props;
@@ -1839,8 +1841,10 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
         acc_require(l->a, acc, str_of(o->required.v[i]));
 
     if (o->additionalProperties) {
-        acc->additional    = o->additionalProperties;
-        acc->additional_in = o;
+        GROW(l->a, acc->additional, acc->nadditional);
+        GROW(l->a, acc->additional_in, acc->nadditional);
+        acc->additional_in[acc->nadditional] = o;
+        acc->additional[acc->nadditional++]  = (Decl){o->additionalProperties, base, false};
     }
 
     // Compositions intersect, so the tightest bound of any member governs.
@@ -2167,20 +2171,21 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
                              acc.pat_base[i]),
         };
     }
-    if (acc.additional) {
-        struct JsSchema *ap = acc.additional;
-        if (ap->kind == JS_SCHEMA_BOOLEAN) {
-            open_bag = ap->boolean;
-            closed   = !ap->boolean;
-        } else if (no_keywords(ap->object)) {
-            open_bag = true; // an object with no keywords constrains nothing
-        } else {
-            extra = lower(l, ap, path_child(l, path, S("additionalProperties")),
-                          base);
-        }
+    Decl   *typed   = New(l->a, Decl, acc.nadditional ? acc.nadditional : 1);
+    int32_t n_typed = 0;
+    for (int32_t i = 0; i < acc.nadditional; i++) {
+        Unevaluated says = unevaluated(acc.additional[i].schema);
+        if (says == U_CLOSED) closed = true;
+        if (says == U_TYPED)  typed[n_typed++] = acc.additional[i];
     }
+    if (!closed && n_typed) {
+        const Decl *primary;
+        extra = lower_member(l, typed, n_typed,
+                             path_child(l, path, S("additionalProperties")), &primary);
+    }
+    open_bag = acc.nadditional && !closed && !n_typed;
     struct JsSchema *up = keywords(schema)->unevaluatedProperties;
-    if (up && !acc.additional && keywords(schema) == l->node) {
+    if (up && !acc.nadditional && keywords(schema) == l->node) {
         Walk w = walk_node(l, l->node, base, false);
         if (walk_fixed(&w) && !walk_all(&w)) {
             l->took_props = true;
@@ -2196,12 +2201,13 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     bool keep_raw = open_bag || keywords(schema)->x_kubernetes_preserve_unknown_fields;
 
     // additionalProperties only sees adjacent properties and patterns.
-    struct JsSchema *ap = acc.additional;
-    if (ap && (ap->kind == JS_SCHEMA_BOOLEAN ? !ap->boolean : !no_keywords(ap->object)))
-        for (int32_t i = 0; i < acc.nprops; i++) {
+    bool warned = false;
+    for (int32_t a = 0; a < acc.nadditional && !warned; a++) {
+        const struct JsObject *in = acc.additional_in[a];
+        if (vacuous(in->additionalProperties)) continue;
+        for (int32_t i = 0; i < acc.nprops && !warned; i++) {
             Str  name   = acc.props[i].name;
             bool beside = false;
-            const struct JsObject *in = acc.additional_in;
             for (uint32_t k = 0; k < in->properties.n; k++)
                 beside |= str_eq(str_of(in->properties.v[k].k), name);
             for (uint32_t k = 0; k < in->patternProperties.n && !beside; k++) {
@@ -2215,8 +2221,9 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
                        "unevaluatedProperties says so to every validator",
                    name);
             diag_warn(diag_at(name.p), &m, (Str){0});
-            break;
+            warned = true;
         }
+    }
 
     if (acc.nprops == 0 && acc.npats == 0 && extra == NO_TYPE) {
         if (closed) {
