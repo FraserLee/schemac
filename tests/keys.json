@@ -1,0 +1,39 @@
+{
+  "$defs": {
+    "Lengths": {
+      "description": "Keys told apart by length, then by one byte.",
+      "type": "object",
+      "properties": {
+        "a": {"type": "string"},
+        "bb": {"type": "integer"},
+        "bc": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "Open": {
+      "description": "Keys of one length that no single byte tells apart.",
+      "type": "object",
+      "properties": {
+        "abc": {"type": "string"},
+        "bbc": {"type": "integer"},
+        "abd": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "Closed": {
+      "type": "object",
+      "properties": {
+        "abc": {"type": "string"},
+        "bbc": {"type": "integer"},
+        "abd": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "Bag": {
+      "type": "object",
+      "properties": {
+        "a": {"type": "string"},
+        "bb": {"type": "integer"}
+      },
+      "additionalProperties": {"type": "string"}
+    }
+  }
+}
