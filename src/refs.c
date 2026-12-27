@@ -255,7 +255,7 @@ static int32_t own_keywords(Str *names, int32_t cap)
     diag_die(diag_at(value.p), &m, diag_text(&note));
 }
 
-static void index_node(Refs *r, struct JsSchema *node, Str base)
+static void index_node(Refs *r, struct JsSchema *node, Str base, Str in)
 {
     if (node->kind != JS_SCHEMA_OBJECT) return;
     struct JsObject *o = node->object;
@@ -265,6 +265,12 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
         if (strncmp(o->extra.v[i].k, "schemac-", 8) == 0)
             unknown_keyword(o->extra.v[i].k, o->extra.v[i].v);
     o->extra = (typeof(o->extra)){0};
+
+    if (is_marked(o)) {
+        Marked *m = New(r->a, Marked, 1);
+        *m        = (Marked){r->marked, node, in};
+        r->marked = m;
+    }
 
     if (o->_id) {
         base = refs_base(r, o, base);
@@ -287,7 +293,7 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
     struct JsSchema *entry;
     for (int i = 0; schema_slot(o, i, &s); i++)
         for (uint32_t k = 0; slot_entry(&s, k, &entry); k++)
-            if (entry) index_node(r, entry, base);
+            if (entry) index_node(r, entry, base, s.key);
 }
 
 void refs_index(Refs *r, struct JsSchema *root, Str base)
@@ -295,7 +301,7 @@ void refs_index(Refs *r, struct JsSchema *root, Str base)
     // Register the base URI even without an explicit $id.
     record(r->ids, &r->n_ids, r->cap_ids, base, root, base);
     if (root->kind == JS_SCHEMA_OBJECT) rebase(r, root->object->_id, base);
-    index_node(r, root, base);
+    index_node(r, root, base, (Str){0});
 }
 
 // --- lookup ------------------------------------------------------------------

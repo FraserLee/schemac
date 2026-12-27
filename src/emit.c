@@ -347,6 +347,11 @@ Str schemac_snake(Arena *a, Str s)
     return is_c_keyword(up) ? str_cat(a, up, S("_")) : up;
 }
 
+Str schemac_branch(Arena *a, const Variant *v)
+{
+    return v->named ? v->cname : schemac_snake(a, v->cname);
+}
+
 // Capitalize after separators; preserve existing case within words.
 Str schemac_pascal(Arena *a, Str s)
 {
@@ -783,7 +788,7 @@ static void emit_union(E *e, TypeId id)
         if (!any) sb_cstr(&e->b, "\n    union {\n");
         any = true;
         sb_cstr(&e->b, "        ");
-        emit_member(e, v->type, v->boxed, schemac_snake(e->a, v->cname), "        ");
+        emit_member(e, v->type, v->boxed, schemac_branch(e->a, v), "        ");
         sb_cstr(&e->b, ";\n");
     }
     sb_cstr(&e->b, any ? "    };\n};\n\n" : "};\n\n");

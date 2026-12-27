@@ -14,8 +14,24 @@ typedef struct {
     Str              base; // for the references in node
 } Target;
 
+// A schema with member keywords.
+typedef struct Marked Marked;
+struct Marked {
+    Marked                *prev;
+    const struct JsSchema *node;
+    Str                    in; // parent keyword; empty at the root
+};
+
+static inline bool is_marked(const struct JsObject *o)
+{
+    return o->schemac_identifier || o->has.schemac_indirect ||
+           o->has.schemac_apply_default || o->has.schemac_discard;
+}
+
 typedef struct {
     Arena  *a;
+
+    Marked *marked;
 
     Target *ids; // $id and $anchor, by absolute URI
     int32_t n_ids, cap_ids;

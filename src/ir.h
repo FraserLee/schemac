@@ -51,6 +51,7 @@ typedef struct {
 typedef struct {
     Str     json; // key as it appears in the document
     Str     cname; // sanitised C identifier
+    bool    named; // by the schema, which cname points into
     Str     doc;
     TypeId  type;
     bool    required;
@@ -135,6 +136,7 @@ typedef enum : uint8_t {
 
 typedef struct {
     Str     cname; // variant tag suffix
+    bool    named; // by the schema, which cname points into
     Str     doc;
     TypeId  type;
     bool    boxed; // held by pointer, to close a cycle
@@ -155,6 +157,7 @@ typedef struct {
     const char *at; // the document byte that path's last key starts at
     int32_t   uses; // how many places reference it
     bool      is_def; // came from $defs, so always named
+    bool      is_named; // by schemac-identifier
     int32_t   in_cycle; // cycle number, or 0
     bool      must_name; // an array element or map value, so never nested
 

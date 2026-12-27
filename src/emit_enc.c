@@ -403,7 +403,7 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%scase %S%S_%S:\n", ind, n->tag, up,
                schemac_screaming(n->a, var->cname));
         encode_value(n, var->type,
-                     member(n, m, schemac_snake(n->a, var->cname), var->boxed),
+                     member(n, m, schemac_branch(n->a, var), var->boxed),
                      deep.p);
         sb_fmt(n->b, "%s    break;\n", ind);
     }

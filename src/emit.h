@@ -37,6 +37,7 @@ Str schemac_entry (Ir *ir, Arena *a, const char *verb, Str name);
 // Shared by the header and the body emitters, so their names agree.
 Str  schemac_screaming (Arena *a, Str s);   // TextContent -> TEXT_CONTENT
 Str  schemac_snake     (Arena *a, Str s);   // TextContent -> text_content
+Str  schemac_branch    (Arena *a, const Variant *v); // its union member
 Str  schemac_pascal    (Arena *a, Str s);   // text_content -> TextContent
 Str  schemac_bare      (Ir *ir, Str name);  // strips the prefix
 bool schemac_has_fn    (const Type *t);     // a named composite: gets a

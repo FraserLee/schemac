@@ -850,7 +850,7 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind,
     sb_fmt(d->b, "%s%Skind = %S%S_%S;\n", ind, m, d->tag, up,
            schemac_screaming(d->a, v->cname));
     decode_member(d, v->type, v->boxed,
-                  fmt(d, "$@", m, schemac_snake(d->a, v->cname)), ind, fresh);
+                  fmt(d, "$@", m, schemac_branch(d->a, v)), ind, fresh);
 }
 
 // Among branches with all required keys, choose the unique one with the most

@@ -196,3 +196,15 @@ rt          duplicate-past-the-first-word     {"p001":1,"p065":2} -> {"p001":1,"
 # Member keywords
 
 refuse      unknown-schemac-keyword           did you mean schemac-inline-size?
+
+refuse      identifier-malformed              aria-label is not a C identifier
+refuse      identifier-is-keyword             class is a keyword of C or C++
+refuse      identifier-is-reserved-member     extra is reserved
+refuse      identifier-is-union-kind          kind is reserved
+refuse      identifier-is-runtime-type        Raw is reserved
+refuse      identifier-names-two-members      size already names another member
+refuse      identifier-names-two-branches     another branch answers to
+refuse      identifier-names-two-types        both answer to
+refuse      identifier-in-allof               neither a member nor a type
+refuse      identifier-on-folded-union        a union with null alone
+refuse      identifier-beside-element-ref     a type is named where it is defined

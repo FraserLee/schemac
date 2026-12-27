@@ -94,8 +94,39 @@ static void test_widths(void)
 #endif
 }
 
+// --- schemac-identifier -------------------------------------------------------
+
+static void test_identifier(void)
+{
+    // Member identifiers do not split types.
+    struct MembersNamed v;
+    static_assert(_Generic(v.start, typeof(v.stop): 1, default: 0));
+
+    const char *text =
+        "{\"class\":\"c\",\"aria-label\":\"l\",\"from\":{\"line\":1},\"to\":{\"line\":2},"
+        "\"size\":[3,4],\"steps\":[{\"by\":5}],\"where\":{\"x\":6,\"y\":7}}";
+    DECODE(named, text, &v);
+    CHECK(strcmp(v.className, "c") == 0 && strcmp(v.label, "l") == 0);
+    CHECK(v.start.line == 1 && v.stop.line == 2);
+    CHECK(v.size.width == 3 && v.size.height == 4);
+    struct MembersStep *step = v.steps.v;
+    CHECK(step->by == 5);
+    struct MembersVec2 at = v.where.atPoint;
+    CHECK(v.where.kind == MEMBERS_NAMED_WHERE_AT_POINT && at.x == 6 && at.y == 7);
+    ENCODES(named, &v, text);
+
+    DECODE(named, "{\"where\":\"here\"}", &v);
+    CHECK(v.where.kind == MEMBERS_NAMED_WHERE_AT_LABEL);
+    CHECK(strcmp(v.where.atLabel, "here") == 0);
+    ENCODES(named, &v, "{\"where\":\"here\"}");
+
+    DECODE(vec2, "{\"x\":1,\"y\":2}", &at);
+    CHECK(at.y == 2);
+}
+
 int main(void)
 {
     test_widths();
+    test_identifier();
     return check_report();
 }

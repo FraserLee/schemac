@@ -1,0 +1,1 @@
+{"$defs": {"Image": {"schemac-identifier": "Raw", "type": "object", "properties": {"w": {"type": "integer"}}}}}

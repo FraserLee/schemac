@@ -316,11 +316,13 @@ static void lay_out(Ir *ir, TypeId id, bool *seen)
     }
 }
 
+static bool name_is_fixed(const Type *t) { return t->is_def || t->is_named; }
+
 static bool wants_name(const Type *t, bool laid_out)
 {
     if (t->is_def) return true;
     if (!laid_out) return false;
-    if (t->must_name) return true;
+    if (t->is_named || t->must_name) return true;
     if (t->kind == T_UNION || t->kind == T_ENUM || t->kind == T_TUPLE) return true;
     if (t->kind != T_STRUCT) return false;
     if (t->in_cycle) return true;
@@ -550,6 +552,7 @@ static void name_variants(Ir *ir)
         if (t->kind != T_UNION) continue;
         for (int32_t i = 0; i < t->un.n; i++) {
             Variant *v = &t->un.variants[i];
+            if (v->named) continue;
             if (v->cname.n == 0) {
                 if (v->n_disc == 1) {
                     v->cname = v->disc_values[0];
@@ -572,6 +575,23 @@ static void name_variants(Ir *ir)
             }
             // Sanitize both schema-supplied and inferred variant names.
             v->cname = variant_cname(ir, v->cname);
+        }
+
+        for (int32_t i = 0; i < t->un.n; i++) {
+            if (!t->un.variants[i].named) continue;
+            Str given = t->un.variants[i].cname;
+            Sb  m     = diag_msg();
+            if (!t->name.n) {
+                sb_fmt(&m, "schemac-identifier: %S names nothing: a union with null "
+                           "alone is a member that can be null", given);
+                diag_die(diag_at(given.p), &m, (Str){0});
+            }
+            for (int32_t j = 0; j < t->un.n; j++) {
+                if (i == j || !same_ident(t->un.variants[j].cname, given)) continue;
+                sb_fmt(&m, "schemac-identifier: another branch answers to %S, give or "
+                           "take case and underscores", given);
+                diag_die(diag_at(given.p), &m, (Str){0});
+            }
         }
 
         // Number duplicate variant names to keep enum constants unique.
@@ -652,10 +672,10 @@ void ir_assign_names(Ir *ir)
     // Reject definition and alias collisions after C identifier sanitization.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->is_def || t->name.n == 0) continue;
+        if (!name_is_fixed(t) || t->name.n == 0) continue;
         for (TypeId j = id + 1; j < (TypeId)ir->n; j++) {
             Type *u = &ir->types[j];
-            if (!u->is_def || u->name.n == 0) continue;
+            if (!name_is_fixed(u) || u->name.n == 0) continue;
             for (int32_t x = 0; x <= t->n_aliases; x++)
                 for (int32_t y = 0; y <= u->n_aliases; y++) {
                     Alias a = x ? t->aliases[x - 1] : (Alias){t->name, t->at};
@@ -673,11 +693,11 @@ void ir_assign_names(Ir *ir)
     // Reject conflicts between fixed definition names and generated <name>Kind types.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->kind != T_UNION || !t->is_def || t->name.n == 0) continue;
+        if (t->kind != T_UNION || !name_is_fixed(t) || t->name.n == 0) continue;
 
         Str kind = str_cat(ir->a, t->name, S("Kind"));
         for (TypeId j = 1; j < (TypeId)ir->n; j++) {
-            if (j == id || !ir->types[j].is_def) continue;
+            if (j == id || !name_is_fixed(&ir->types[j])) continue;
             if (!same_ident(ir->types[j].name, kind)) continue;
             Sb m = diag_msg();
             sb_fmt(&m, "definition %S is a union, so it also spells %S, which "
@@ -690,7 +710,7 @@ void ir_assign_names(Ir *ir)
     Str *full = New(ir->a, Str, ir->n);
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->name.n == 0 || t->is_def) continue;
+        if (t->name.n == 0 || name_is_fixed(t)) continue;
         if (!name_taken(ir, t->name, id)) continue;
 
         t->name = name_from_path(ir, t->path, false);

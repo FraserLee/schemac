@@ -570,6 +570,12 @@ static Str storage_key(const struct JsObject *o)
     return o->has.schemac_inline ? S("schemac-inline") : S("schemac-inline-size");
 }
 
+// Member keywords do not carry over to copies.
+static void unmark(struct JsObject *o)
+{
+    o->schemac_identifier = nullptr;
+}
+
 static void set_storage(struct JsObject *to, const struct JsObject *from)
 {
     to->schemac_inline          = from->schemac_inline;
@@ -635,6 +641,7 @@ static struct JsSchema *tighten(Arena *a, struct JsObject *to, const struct JsOb
 #undef MOVE
     if (by->description) to->description = by->description;
     set_storage(left, &empty);
+    unmark(left);
     left->_ref = left->_dynamicRef = nullptr;
     return rest;
 }
@@ -1159,6 +1166,7 @@ static void lower_beside(L *l, TypeId id, const struct JsObject *o, Str path, St
         return;
     }
 
+    unmark(rest);
     rest->_id = rest->_ref = rest->_dynamicRef = nullptr;
     CLEAR(rest->allOf);
     rest->not_          = rest->if_ = rest->contains = rest->propertyNames = nullptr;
@@ -1275,6 +1283,119 @@ static Str doc_of(const struct JsSchema *schema)
     return str_of(keywords(schema)->description);
 }
 
+// --- member keywords ---------------------------------------------------------
+
+static bool holds_member(Str in)
+{
+    return str_eq(in, S("properties")) || str_eq(in, S("anyOf")) ||
+           str_eq(in, S("oneOf")) || str_eq(in, S("prefixItems"));
+}
+
+static bool holds_type(Str in)
+{
+    return !in.n || str_eq(in, S("$defs")) || str_eq(in, S("definitions")) ||
+           str_eq(in, S("items")) || str_eq(in, S("additionalProperties")) ||
+           str_eq(in, S("patternProperties"));
+}
+
+// Whether node's identifier names a member rather than a type.
+static bool is_member(const L *l, const struct JsSchema *node)
+{
+    for (const Marked *m = l->refs->marked; m; m = m->prev)
+        if (m->node == node) return holds_member(m->in);
+    return false;
+}
+
+static bool is_identifier(Str s)
+{
+    for (ptrdiff_t i = 0; i < s.n; i++) {
+        char c = s.p[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
+              (i && c >= '0' && c <= '9'))) return false;
+    }
+    return s.n > 0;
+}
+
+[[noreturn]] static void identifier_die(Str name, const char *msg, Str note)
+{
+    Sb m = diag_msg();
+    sb_fmt(&m, "schemac-identifier: %S %s", name, msg);
+    diag_die(diag_at(name.p), &m, note);
+}
+
+static bool runtime_owns(Str bare);
+
+static void check_identifier(L *l, const Marked *m)
+{
+    Str  name   = str_of(m->node->object->schemac_identifier);
+    bool member = holds_member(m->in);
+    if (!member && !holds_type(m->in))
+        identifier_die(name, "names nothing: this schema is neither a member nor a type",
+                       (Str){0});
+    if (!is_identifier(name)) identifier_die(name, "is not a C identifier", (Str){0});
+    if (is_c_keyword(name))
+        identifier_die(name, "is a keyword of C or C++", (Str){0});
+
+    Str  spelled  = member ? name : str_cat(l->a, l->ir->prefix, name);
+    bool reserved = !str_eq(cname_of(l->a, spelled), spelled) ||
+                    (member ? !str_eq(m->in, S("properties")) && str_eq(name, S("kind"))
+                            : runtime_owns(name));
+    if (reserved || strncmp(name.p, "schemac", 7) == 0 ||
+        strncmp(name.p, "SCHEMAC", 7) == 0)
+        identifier_die(name, "is reserved", (Str){0});
+    const struct JsObject *o = m->node->object;
+    if (!member && m->in.n && !str_eq(m->in, S("$defs")) &&
+        !str_eq(m->in, S("definitions")) && (o->_ref || o->_dynamicRef) &&
+        !o->allOf.v && !o->properties.v)
+        identifier_die(name, "names nothing: a type is named where it is defined",
+                       (Str){0});
+}
+
+static void check_marked(L *l)
+{
+    for (const Marked *m = l->refs->marked; m; m = m->prev)
+        if (m->node->object->schemac_identifier) check_identifier(l, m);
+}
+
+// Deduplicate without keywords that describe the member.
+static Str type_text(L *l, const struct JsSchema *node, Str base)
+{
+    struct JsObject o = *node->object;
+    if (is_member(l, node)) o.schemac_identifier = nullptr;
+    return canonical_text(l->a, &(struct JsSchema){.kind = JS_SCHEMA_OBJECT, .object = &o},
+                          base);
+}
+
+// Number colliding names, except ones the schema gives.
+static void number_fields(L *l, Field *fields, int32_t n)
+{
+    for (int32_t i = 0; i < n; i++) {
+        for (int32_t j = 0; j < n; j++)
+            if (fields[i].named && i != j && str_eq(fields[i].cname, fields[j].cname))
+                identifier_die(fields[i].cname, "already names another member", (Str){0});
+
+        for (int32_t j = 0; j < i; j++) {
+            if (fields[i].named || fields[j].named ||
+                !same_ident(fields[i].cname, fields[j].cname)) continue;
+            for (int32_t suffix = 2;; suffix++) {
+                Sb b = sb_new(l->a);
+                sb_str(&b, fields[i].cname);
+                sb_ch(&b, '_');
+                sb_i64(&b, suffix);
+                Str candidate = sb_done(&b, l->a);
+                bool taken = false;
+                for (int32_t k = 0; k < i; k++)
+                    if (same_ident(fields[k].cname, candidate)) taken = true;
+                if (!taken) {
+                    fields[i].cname = candidate;
+                    break;
+                }
+            }
+            break;
+        }
+    }
+}
+
 // --- object accumulation -----------------------------------------------------
 
 // Keep each declaration's base URI. Duplicate properties can span documents.
@@ -1332,6 +1453,15 @@ static void acc_put(Acc *acc, Str name, struct JsSchema *schema, Str base,
         die("property %.*s declared by more than %d schemas", (int)name.n, name.p,
             MAX_DECL);
     acc->decl[i][acc->ndecl[i]++] = (Decl){schema, base, conditional};
+}
+
+// The last declaration with member keywords wins.
+static const Decl *member_of(const Acc *acc, int32_t i)
+{
+    const Decl *d = acc->decl[i], *last = d;
+    for (int32_t k = 1; k < acc->ndecl[i]; k++)
+        if (is_marked(keywords(d[k].schema))) last = &d[k];
+    return last;
 }
 
 static void acc_pattern(Acc *acc, const char *at, struct JsSchema *schema, Str base)
@@ -1546,10 +1676,12 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o, Str path, Str
         Sb b = sb_new(l->a);
         sb_ch(&b, '_');
         sb_i64(&b, i);
-        Str name = sb_done(&b, l->a);
+        Str name  = sb_done(&b, l->a);
+        Str given = str_of(keywords(at)->schemac_identifier);
         fields[i] = (Field){
             .json     = name,
-            .cname    = name,
+            .cname    = given.n ? given : name,
+            .named    = given.n,
             .doc      = doc_of(at),
             .type     = lower(l, at,
                               path_index(l, path_child(l, path, S("prefixItems")), i),
@@ -1557,6 +1689,7 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o, Str path, Str
             .required = true,
         };
     }
+    number_fields(l, fields, n);
 
     struct JsSchema *items = o->items;
     Str              tail  = S("items");
@@ -1623,6 +1756,7 @@ static TypeId copy_type(L *l, TypeId src, Str path)
     *t           = *ir_at(l->ir, src);
     t->name      = (Str){0};
     t->is_def    = false;
+    t->is_named  = false;
     t->aliases   = nullptr;
     t->n_aliases = 0;
     t->path      = path;
@@ -1831,9 +1965,11 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         TypeId      type = lower_member(l, acc.decl[i], acc.ndecl[i], at, &primary);
         struct JsSchema       *sub = primary->schema;
         const struct JsObject *so  = keywords(sub);
+        Str given = str_of(keywords(member_of(&acc, i)->schema)->schemac_identifier);
         fields[i] = (Field){
             .json         = name,
-            .cname        = cname_of(l->a, name),
+            .cname        = given.n ? given : cname_of(l->a, name),
+            .named        = given.n,
             .doc          = doc_of(sub),
             .type         = type,
             .required     = is_required(&acc, name),
@@ -1852,27 +1988,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         }
     }
 
-    // Number member names that collide after sanitization.
-    for (int32_t i = 0; i < acc.nprops; i++) {
-        for (int32_t j = 0; j < i; j++) {
-            if (!same_ident(fields[i].cname, fields[j].cname)) continue;
-            for (int32_t suffix = 2;; suffix++) {
-                Sb b = sb_new(l->a);
-                sb_str(&b, fields[i].cname);
-                sb_ch(&b, '_');
-                sb_i64(&b, suffix);
-                Str candidate = sb_done(&b, l->a);
-                bool taken = false;
-                for (int32_t k = 0; k < i; k++)
-                    if (same_ident(fields[k].cname, candidate)) taken = true;
-                if (!taken) {
-                    fields[i].cname = candidate;
-                    break;
-                }
-            }
-            break;
-        }
-    }
+    number_fields(l, fields, acc.nprops);
 
     for (int32_t i = 0, number = 1; i < acc.npats; i++, number++) {
         for (;; number++) {
@@ -1939,7 +2055,9 @@ static void lower_union(L *l, TypeId id, struct JsSchema *alts, uint32_t n_alts,
     Variant *vs = New(l->a, Variant, n);
     for (int32_t i = 0; i < n; i++) {
         TypeId bt = lower(l, &alts[i], path_index(l, path_child(l, path, S("anyOf")), i), base);
-        vs[i] = (Variant){.type = bt, .doc = doc_of(&alts[i])};
+        Str    given = str_of(keywords(&alts[i])->schemac_identifier);
+        vs[i] = (Variant){.cname = given, .named = given.n, .type = bt,
+                          .doc = doc_of(&alts[i])};
     }
     Type *t = ir_at(l->ir, id);
     t->kind        = T_UNION;
@@ -1991,6 +2109,8 @@ static bool lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, S
         t->path     = keep.path;
         t->uses     = keep.uses;
         t->is_def   = keep.is_def;
+        t->is_named = keep.is_named;
+        t->at       = keep.at;
         t->name     = keep.name;
         t->doc      = keep.doc;
         t->aliases  = keep.aliases;
@@ -2044,7 +2164,7 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
 
     // Deduplicate using schema re-encoding in declaration order, independent of input
     // key order.
-    Str canonical = canonical_text(l->a, node, base);
+    Str canonical = type_text(l, node, base);
     TypeId existing = ir_lookup(l->ir, canonical);
     if (existing != NO_TYPE) {
         *slot = existing;
@@ -2060,6 +2180,11 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
         t->path = path;
         t->doc        = doc_of(node);
         t->uses       = !l->checking;
+        if (o->schemac_identifier && !is_member(l, node)) {
+            t->is_named = true;
+            t->name     = str_cat(l->a, l->ir->prefix, str_of(o->schemac_identifier));
+            t->at       = o->schemac_identifier;
+        }
     }
 
     const struct JsObject *outer = l->node;
@@ -2335,9 +2460,11 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         if (!has_storage(use)) node = target, use = keywords(target);
         struct JsSchema *copy = object_schema(l->a, keywords(target)), *beside;
         set_storage(copy->object, use);
+        unmark(copy->object);
         if (entangled(copy->object, by)) {
             beside = object_schema(l->a, by);
             set_storage(beside->object, &empty);
+            unmark(beside->object);
         } else {
             beside = tighten(l->a, copy->object, by, told || !has_storage(use));
         }
@@ -2408,6 +2535,7 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         .scratch = arena_new(1 << 22),
     };
     const struct JsObject *o = keywords(root);
+    check_marked(&l);
 
     for (int pass = 0; pass < 2; pass++) {
         // js.h names these identical pairs separately.
@@ -2422,7 +2550,9 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
             Type  *t   = ir_at(ir, id);
             t->is_def  = true;
 
-            Str cname = def_cname(a, ir->prefix, name);
+            Str given = str_of(keywords(&defs[i].v)->schemac_identifier);
+            Str cname = given.n ? str_cat(a, ir->prefix, given)
+                                : def_cname(a, ir->prefix, name);
             if (t->name.n == 0) {
                 t->name = cname;
                 t->at   = name.p;
@@ -2442,6 +2572,10 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
     Type  *t  = ir_at(ir, id);
     if (t->kind != T_RAW || o->type.kind) {
         t->is_def = true;
+        if (o->schemac_identifier && t->name.n == 0) {
+            t->name = str_cat(a, ir->prefix, str_of(o->schemac_identifier));
+            t->at   = o->schemac_identifier;
+        }
         if (t->name.n == 0) {
             Str leaf = str_stem(base);
             t->name = leaf.n ? def_cname(a, ir->prefix, leaf)

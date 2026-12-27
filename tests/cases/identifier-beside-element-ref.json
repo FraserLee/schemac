@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"a": {"type": "array", "items": {"$ref": "#/$defs/P", "schemac-identifier": "Q"}}}, "$defs": {"P": {"type": "object", "properties": {"x": {"type": "integer"}}}}}

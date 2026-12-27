@@ -1,0 +1,1 @@
+{"$defs": {"A": {"type": "object", "properties": {"x": {"type": "integer"}}}, "B": {"schemac-identifier": "A", "type": "object", "properties": {"y": {"type": "integer"}}}}}

@@ -11,6 +11,53 @@
                 "ratio": {"type": "number", "format": "uint8"},
                 "bytes": {"type": "array", "items": {"type": "integer", "format": "uint8"}}
             }
-        }
+        },
+
+        "geo.point": {
+            "schemac-identifier": "Vec2",
+            "type": "object",
+            "properties": {"x": {"type": "number"}, "y": {"type": "number"}},
+            "required": ["x", "y"]
+        },
+        "Named": {
+            "type": "object",
+            "properties": {
+                "class": {"type": "string", "schemac-identifier": "className"},
+                "aria-label": {"$ref": "#/$defs/Text", "schemac-identifier": "label"},
+                "from": {
+                    "schemac-identifier": "start",
+                    "type": "object",
+                    "properties": {"line": {"type": "integer"}}
+                },
+                "to": {
+                    "schemac-identifier": "stop",
+                    "type": "object",
+                    "properties": {"line": {"type": "integer"}}
+                },
+                "size": {
+                    "type": "array",
+                    "prefixItems": [
+                        {"type": "integer", "schemac-identifier": "width"},
+                        {"type": "integer", "schemac-identifier": "height"}
+                    ],
+                    "items": false
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "schemac-identifier": "Step",
+                        "type": "object",
+                        "properties": {"by": {"type": "integer"}}
+                    }
+                },
+                "where": {
+                    "anyOf": [
+                        {"$ref": "#/$defs/geo.point", "schemac-identifier": "atPoint"},
+                        {"type": "string", "schemac-identifier": "atLabel"}
+                    ]
+                }
+            }
+        },
+        "Text": {"type": "string"}
     }
 }
