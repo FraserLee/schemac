@@ -52,7 +52,7 @@ build/test_runtime: tests/test_runtime.c runtime/schemac.c | build
 # Define before check expands its prerequisites; run via tests/examples.sh.
 EXAMPLES := build/ex_server build/ex_client
 
-build/ex_%: examples/%.c build/mcp.h
+build/ex_%: examples/mcp/%.c build/mcp.h
 	$(CC) $(STD) $(CFLAGS) -Ibuild -o $@ $<
 
 # Generate one header per example schema.
