@@ -1,0 +1,1 @@
+{"type":"object","properties":{"k":{"const":"x"}},"required":["k"],"$id":"root"}

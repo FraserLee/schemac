@@ -476,6 +476,9 @@ static void encode_pinned(N *n, TypeId id, const char *ind)
     case T_STRUCT:
         encode_struct(n, id, (Str){0}, ind);
         return;
+    case T_TUPLE:
+        encode_tuple(n, id, (Str){0}, ind);
+        return;
     case T_NULL: sb_cstr(&lit, "null"); break;
     case T_ENUM:
         sb_fmt(&lit, "\"%S\"", schemac_json(n->a, t->en.values[0]));
@@ -539,6 +542,7 @@ void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
                   "const struct %S *v)\n{\n", enc_fn(&n, id), t->name);
         // The decoder bounds how deep a recursive value nests, a caller need not. A
         // union opens nothing itself.
+        if (!ir_stores(ir, id)) sb_cstr(b, "    (void)v;\n");
         bool nests = t->in_cycle && t->kind != T_UNION;
         if (nests)
             sb_fmt(b, "    if (++e->nest > SCHEMAC_MAX_DEPTH)\n"

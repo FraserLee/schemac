@@ -58,6 +58,12 @@ rt          key-with-newline                  {"foo\nbar":1} -> {"foo\nbar":1}
 rt          ref-empty-pointer-segment         {"a":"x"} -> {"a":"x"}
 rt          empty-struct                      {"a":{}} -> {"a":{}}
 rt          empty-struct                      {"a":{"b":1}} -> !UNKNOWN
+clean       only-constants
+rt          only-constants                    {"k":"x"} -> {"k":"x"}
+rt          only-constants                    {"k":"y"} -> !ENUM
+clean       only-constants-in-tuples
+rt          only-constants-in-tuples          {"t":["a",{"k":"x"}],"l":[{"k":"x"}]} -> {"t":["a",{"k":"x"}],"l":[{"k":"x"}]}
+rt          only-constants-in-tuples          {"t":["b",{"k":"x"}]} -> !ENUM
 rt          addlprops-array-uninitialised     {"a":[1],"b":[2,3]} -> {"a":[1],"b":[2,3]}
 rt          relative-id                       {"p":{"x":1},"q":{"x":2}} -> {"p":{"x":1},"q":{"x":2}}
 rt          ref-alike-in-two-documents        {"a":{"v":[1]},"b":{"v":["x"]}} -> {"a":{"v":[1]},"b":{"v":["x"]}}

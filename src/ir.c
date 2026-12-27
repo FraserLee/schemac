@@ -267,6 +267,12 @@ bool ir_stores(Ir *ir, TypeId id)
                 ir_stores(ir, f->type)) return true;
         }
         return false;
+    case T_TUPLE:
+        if (t->in_cycle || t->tup.rest != NO_TYPE || t->tup.min_items < t->tup.n)
+            return true;
+        for (int32_t i = 0; i < t->tup.n; i++)
+            if (ir_stores(ir, t->tup.fields[i].type)) return true;
+        return false;
     default:     return true;
     }
 }
@@ -630,10 +636,7 @@ void ir_assign_names(Ir *ir)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (t->kind == T_STRUCT) held[t->st.extra] = true;
-        if (t->kind == T_TUPLE) {
-            for (int32_t i = 0; i < t->tup.n; i++) held[t->tup.fields[i].type] = true;
-            held[t->tup.rest] = true;
-        }
+        if (t->kind == T_TUPLE) held[t->tup.rest] = true;
     }
 
     // Name pointer element types instead of nesting their definitions.
@@ -743,8 +746,13 @@ void ir_assign_names(Ir *ir)
 
     name_variants(ir);
 
-    for (TypeId id = 1; id < (TypeId)ir->n; id++)
-        if (!held[id] && !ir_stores(ir, id)) ir->types[id].name = (Str){0};
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        // One that nothing refers to is there to be decoded itself.
+        bool entry = t->is_def && t->uses == 1 &&
+                     (t->kind == T_STRUCT || t->kind == T_TUPLE);
+        if (!held[id] && !entry && !ir_stores(ir, id)) t->name = (Str){0};
+    }
 }
 
 // --- dump --------------------------------------------------------------------

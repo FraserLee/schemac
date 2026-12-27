@@ -721,6 +721,9 @@ static void emit_bag(E *e, Str entry, TypeId type, Str name)
     sb_fmt(&e->b, " uint32_t n; } %S;\n", name);
 }
 
+// C has no empty struct.
+#define NOTHING "    char none; // holds only constants\n"
+
 static void emit_struct(E *e, TypeId id)
 {
     Type *t = ir_at(e->ir, id);
@@ -760,6 +763,8 @@ static void emit_struct(E *e, TypeId id)
     if (t->st.keep_raw)
         sb_cstr(&e->b, "\n    // original JSON object\n"
                        "    struct Raw raw;\n");
+
+    if (!ir_stores(e->ir, id)) sb_cstr(&e->b, NOTHING);
 
     // Required nullable members need null bits but no presence bits.
     emit_bank(e, t, "has", false);
@@ -921,6 +926,7 @@ static void emit_tuple(E *e, TypeId id)
     sb_fmt(&e->b, "struct %S {\n", t->name);
     for (int32_t i = 0; i < t->tup.n; i++) {
         Field *f = &t->tup.fields[i];
+        if (!ir_stores(e->ir, f->type)) continue;
         if (f->doc.n) {
             sb_ch(&e->b, '\n');
             emit_doc(e, f->doc, "    ");
@@ -937,6 +943,7 @@ static void emit_tuple(E *e, TypeId id)
     if (schemac_short(t))
         sb_fmt(&e->b, "\n    uint%d_t n; // leading positions present\n",
                (int)count_bits(t->tup.n));
+    if (!ir_stores(e->ir, id)) sb_cstr(&e->b, NOTHING);
     sb_cstr(&e->b, "};\n\n");
 }
 

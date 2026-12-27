@@ -38,13 +38,6 @@ static TypeId by_name(Ir *ir, const char *name)
     die("test looked for type %s, which the lowering did not produce", name);
 }
 
-static TypeId by_path(Ir *ir, const char *path)
-{
-    for (TypeId i = 1; i < (TypeId)ir->n; i++)
-        if (str_eq(ir->types[i].path, str_from(path))) return i;
-    die("test looked for type at %s, which the lowering did not produce", path);
-}
-
 static Field *field_of(Ir *ir, TypeId id, const char *json_name)
 {
     Type *t = ir_at(ir, id);
@@ -77,8 +70,8 @@ static void test_object_shapes(Arena *a)
     CHECK(ir_at(&ir, by_name(&ir, "TOpenBag"))->kind  == T_RAW);
     CHECK(ir_at(&ir, by_name(&ir, "TEmptyBag"))->kind == T_RAW);
     // A closed object with no properties accepts only {}.
-    Type *closed = ir_at(&ir, by_path(&ir, "#/$defs/Closed"));
-    CHECK(closed->kind == T_STRUCT && closed->st.closed && !closed->name.n);
+    Type *closed = ir_at(&ir, by_name(&ir, "TClosed"));
+    CHECK(closed->kind == T_STRUCT && closed->st.closed);
     CHECK(ir_at(&ir, by_name(&ir, "TStrMap"))->kind == T_MAP);
     CHECK(ir_at(&ir, ir_at(&ir, by_name(&ir, "TStrMap"))->map.val)->kind == T_STR);
     // An open object retains the original bytes for re-encoding.

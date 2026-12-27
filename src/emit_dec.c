@@ -1372,6 +1372,10 @@ static void decode_pinned(D *d, TypeId id, const char *ind)
         sb_cstr(d->b, "{\n");
         decode_struct_body(d, id, (Str){0}, in);
         break;
+    case T_TUPLE:
+        sb_cstr(d->b, "{\n");
+        decode_tuple(d, id, (Str){0}, in);
+        break;
     default:
         die("no pinned decoder for %.*s", (int)t->path.n, t->path.p);
     }
@@ -1538,6 +1542,7 @@ void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
                   "struct %S *out)\n{\n",
                o.chosen[id] ? "[[maybe_unused]] " : "",
                dec_fn(&d, id), t->name);
+        if (t->kind == T_TUPLE && !ir_stores(ir, id)) sb_cstr(b, "    (void)out;\n");
         decode_body(&d, id, S("(*out)"), "    ");
         sb_cstr(b, "}\n\n");
     }
