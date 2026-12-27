@@ -121,13 +121,14 @@ int main(int argc, char **argv)
 
     Str  lower  = schemac_snake(&a, ir.module);
     Str  header = emit_header(&ir, &a);
-    char name[256];
-    snprintf(name, sizeof name, "%s/%.*s.h", outdir, (int)lower.n, lower.p);
+    Sb   at     = sb_new(&a);
+    sb_fmt(&at, "%s/%S.h", outdir, lower);
+    const char *name = sb_done(&at, &a).p;
 
     FILE *f = fopen(name, "wb");
     if (!f) die("cannot write %s", name);
-    fwrite(header.p, 1, (size_t)header.n, f);
-    fclose(f);
+    bool sent = fwrite(header.p, 1, (size_t)header.n, f) == (size_t)header.n;
+    if (fclose(f) || !sent) die("cannot finish writing %s", name);
     fprintf(stderr, "wrote %s (%td bytes)\n", name, header.n);
     return 0;
 }
