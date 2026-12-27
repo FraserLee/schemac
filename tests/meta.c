@@ -71,7 +71,7 @@ int main(void)
 
     // Decode the meta-schema itself to exercise references, anchors and recursion.
     {
-        FILE *f = fopen("schemas/json-schema-2020-12/schema.json", "rb");
+        FILE *f = fopen("src/dialect/json-schema-2020-12/schema.json", "rb");
         if (!f) {
             fprintf(stderr, "\n  cannot open the meta-schema");
             return 1;

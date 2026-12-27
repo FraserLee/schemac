@@ -29,8 +29,8 @@ build/schemac: $(SRC) $(RUNTIME) src/js.h | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
 
 # Bootstrap the tracked schema reader from the extended 2020-12 dialect.
-DIALECT := schemas/schemac-dialect.json
-META    := $(wildcard schemas/json-schema-2020-12/*.json)
+DIALECT := src/dialect/schemac-dialect.json
+META    := $(wildcard src/dialect/json-schema-2020-12/*.json)
 
 # Compare with the js.h this schemac was built from, not with git: a fixpoint
 # need not be committed yet.
@@ -56,8 +56,8 @@ build/ex_%: examples/%.c build/mcp.h
 	$(CC) $(STD) $(CFLAGS) -Ibuild -o $@ $<
 
 # Generate one header per example schema.
-GALLERY := $(patsubst schemas/examples/%.json,build/examples/%.h,\
-                      $(wildcard schemas/examples/*.json))
+GALLERY := $(patsubst examples/%.json,build/examples/%.h,\
+                      $(wildcard examples/*.json))
 
 .PHONY: gallery
 gallery: $(GALLERY)
@@ -79,7 +79,7 @@ H ?= build/examples/point.h
 types: $(H)
 	@awk '/^\/\/ --- types/{p=1} /^\/\/ --- runtime/{p=0} p' $(H)
 
-build/examples/%.h: schemas/examples/%.json build/schemac
+build/examples/%.h: examples/%.json build/schemac
 	@mkdir -p build/examples
 	./build/schemac -o build/examples $<
 
@@ -100,12 +100,12 @@ cases: build/schemac
 	@$(RUNCASES)
 
 # Compile generated headers and decode protocol messages.
-build/mcp.h: build/schemac schemas/mcp/draft/schema.json
-	./build/schemac -p Mcp -o build schemas/mcp/draft/schema.json
+build/mcp.h: build/schemac examples/mcp/draft/schema.json
+	./build/schemac -p Mcp -o build examples/mcp/draft/schema.json
 
 # The draft-07 MCP schema exercises definitions and older vocabulary.
-build/mcp20250618.h: build/schemac schemas/mcp/2025-06-18/schema.json
-	./build/schemac -p Mcp20250618 -o build schemas/mcp/2025-06-18/schema.json
+build/mcp20250618.h: build/schemac examples/mcp/2025-06-18/schema.json
+	./build/schemac -p Mcp20250618 -o build examples/mcp/2025-06-18/schema.json
 
 build/mcp_two_versions: tests/mcp_two_versions.c build/mcp.h build/mcp20250618.h
 	$(TESTCC) -Ibuild -o $@ $<

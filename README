@@ -4,7 +4,7 @@ Generate a header containing structs, decoders and encoders. The generated
 code requires <stdint.h>, <stddef.h> and <string.h>.
 
 
-schemas/examples/monster.json (omitting metadata):
+examples/monster.json (omitting metadata):
 
     {
         "type": "object",
@@ -180,7 +180,7 @@ branches are open and so deny nothing, by which of them declares most of the
 keys that arrived. Only that last rule weighs evidence instead of proving a
 branch, so only it can be overruled.
 
-In schemas/examples/override.json the branches differ by one optional member,
+In examples/override.json the branches differ by one optional member,
 so `{"text": "ok", "note": "n"}` is a Detailed, while `{"text": "ok"}`
 accounts for both equally:
 
@@ -252,7 +252,7 @@ schemas contribute optional fields without enforcing their conditions.
 See schemac.1 for details.
 
     make check                  # unit, runtime and generated-code tests
-    make gallery                # compile schemas/examples into headers
+    make gallery                # compile the example schemas into headers
     make types H=build/mcp.h     # print public types and entry points
 
 Performance
