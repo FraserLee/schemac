@@ -9,6 +9,8 @@
                 "u16": {"type": "integer", "format": "uint16"},
                 "volume": {"type": "integer", "format": "uint8", "maximum": 100},
                 "ratio": {"type": "number", "format": "uint8"},
+                "score": {"type": "number", "format": "int32"},
+                "total": {"type": "number", "format": "uint64"},
                 "bytes": {"type": "array", "items": {"type": "integer", "format": "uint8"}}
             }
         },

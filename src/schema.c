@@ -508,10 +508,6 @@ static double const_num(struct Raw raw, bool *is_int)
 static NumRepr num_repr_of(const struct JsObject *o, bool is_integer)
 {
     Str f = str_of(o->format);
-    if (str_eq(f, S("int32")))     return NUM_I32;
-    if (str_eq(f, S("int64")))     return NUM_I64;
-    if (str_eq(f, S("uint32")))    return NUM_U32;
-    if (str_eq(f, S("uint64")))    return NUM_U64;
     if (str_eq(f, S("float")))     return NUM_F32;
     if (str_eq(f, S("double")))    return NUM_F64;
     // Represent epoch timestamps as integers.
@@ -519,8 +515,11 @@ static NumRepr num_repr_of(const struct JsObject *o, bool is_integer)
     if (!is_integer) return NUM_F64;
     if (str_eq(f, S("int8")))      return NUM_I8;
     if (str_eq(f, S("int16")))     return NUM_I16;
+    if (str_eq(f, S("int32")))     return NUM_I32;
     if (str_eq(f, S("uint8")))     return NUM_U8;
     if (str_eq(f, S("uint16")))    return NUM_U16;
+    if (str_eq(f, S("uint32")))    return NUM_U32;
+    if (str_eq(f, S("uint64")))    return NUM_U64;
     return NUM_I64;
 }
 

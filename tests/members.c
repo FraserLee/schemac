@@ -65,7 +65,9 @@ static void test_widths(void)
     struct MembersWidths v;
     static_assert(sizeof v.i8 == 1 && sizeof v.i16 == 2 && sizeof v.u8 == 1 &&
                   sizeof v.u16 == 2 && sizeof *v.bytes.v == 1);
-    static_assert(_Generic(v.ratio, double: 1, default: 0));
+    static_assert(_Generic(v.ratio, double: 1, default: 0) &&
+                  _Generic(v.score, double: 1, default: 0) &&
+                  _Generic(v.total, double: 1, default: 0));
     static_assert((typeof(v.i8))-1 < 0 && (typeof(v.i16))-1 < 0 &&
                   (typeof(v.u8))-1 > 0 && (typeof(v.u16))-1 > 0);
 
@@ -79,6 +81,11 @@ static void test_widths(void)
     CHECK(v.i8 == INT8_MAX && v.i16 == INT16_MAX);
     CHECK(v.u8 == UINT8_MAX && v.u16 == UINT16_MAX && v.bytes.v[2] == 255);
     ENCODES(widths, &v, high);
+
+    const char *reals = "{\"score\":2.5,\"total\":-1e+30}";
+    DECODE(widths, reals, &v);
+    CHECK(v.score == 2.5 && v.total == -1e30);
+    ENCODES(widths, &v, reals);
 
 #if SCHEMAC_VALIDATE
     REJECTS(DECODE(widths, "{\"i8\":128}", &v),      MEMBERS_ERR_RANGE);
