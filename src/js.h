@@ -285,6 +285,51 @@ size_t js_encode_schema(const struct JsSchema *v, char *out, size_t cap);
 }
 #endif
 
+#endif // SCHEMAC_JS_H
+
+#ifdef SCHEMAC_DEFAULTS
+#include <stdlib.h>
+
+#ifndef SCHEMAC__HEAP
+#define SCHEMAC__HEAP
+
+// Heap arenas chain their blocks through grow_ctx; freeing resets for reuse.
+// Blocks never move, since decoded values point into them.
+struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
+
+static inline int schemac__heap_grow(struct Arena *a, size_t need) {
+    struct Schemac__Block *last = (struct Schemac__Block *)a->grow_ctx;
+    size_t size = last ? last->size * 2 : (size_t)1 << 17;
+    while (size < need + sizeof(struct Schemac__Block)) size *= 2;
+
+    struct Schemac__Block *b = (struct Schemac__Block *)malloc(size);
+    if (!b) return 0;
+    b->prev     = last;
+    b->size     = size;
+    a->grow_ctx = b;
+    a->beg      = (char *)(b + 1);
+    a->end      = (char *)b + size;
+    return 1;
+}
+
+static inline struct Arena heap(void) {
+    return (struct Arena){.grow = schemac__heap_grow};
+}
+
+static inline void heap_free(struct Arena *a) {
+    struct Schemac__Block *b = (struct Schemac__Block *)a->grow_ctx;
+    while (b) {
+        struct Schemac__Block *prev = b->prev;
+        free(b);
+        b = prev;
+    }
+    *a = heap();
+}
+#endif
+#endif
+
+#ifdef JS_IMPLEMENTATION
+
 // --- runtime -----------------------------------------------------------------
 
 #include <string.h>
@@ -489,49 +534,6 @@ static inline void schemac__js_byte(struct Schemac__Dec *d, char c) {
 [[maybe_unused]] static void schemac__js_enc_raw(
     struct Schemac__Enc *e, struct Raw r
 );
-
-#endif // SCHEMAC_JS_H
-
-#ifdef SCHEMAC_DEFAULTS
-#ifndef SCHEMAC__HEAP
-#define SCHEMAC__HEAP
-
-// Heap arenas chain their blocks through grow_ctx; freeing resets for reuse.
-// Blocks never move, since decoded values point into them.
-struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
-
-static inline int schemac__heap_grow(struct Arena *a, size_t need) {
-    struct Schemac__Block *last = (struct Schemac__Block *)a->grow_ctx;
-    size_t size = last ? last->size * 2 : (size_t)1 << 17;
-    while (size < need + sizeof(struct Schemac__Block)) size *= 2;
-
-    struct Schemac__Block *b = (struct Schemac__Block *)malloc(size);
-    if (!b) return 0;
-    b->prev     = last;
-    b->size     = size;
-    a->grow_ctx = b;
-    a->beg      = (char *)(b + 1);
-    a->end      = (char *)b + size;
-    return 1;
-}
-
-static inline struct Arena heap(void) {
-    return (struct Arena){.grow = schemac__heap_grow};
-}
-
-static inline void heap_free(struct Arena *a) {
-    struct Schemac__Block *b = (struct Schemac__Block *)a->grow_ctx;
-    while (b) {
-        struct Schemac__Block *prev = b->prev;
-        free(b);
-        b = prev;
-    }
-    *a = heap();
-}
-#endif
-#endif
-
-#ifdef JS_IMPLEMENTATION
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL

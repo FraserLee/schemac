@@ -1,5 +1,8 @@
 //# Emitted outside the declaration guard when SCHEMAC_DEFAULTS is defined.
-//# Static, so units implementing different headers never collide.
+//# Static, so units implementing different headers never collide. Units that
+//# only declare see none of schemac.h, so name what the heap needs here.
+#include <stdlib.h>
+
 #include "schemac.h"
 
 #ifndef SCHEMAC__HEAP

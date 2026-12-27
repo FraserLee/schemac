@@ -1044,6 +1044,14 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, hooks_h, &sp, opts, 0);
     sb_cstr(&e.b, "\n" EXTERN_C_END);
 
+    sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
+    sb_cstr(&e.b, "#ifdef SCHEMAC_DEFAULTS\n");
+    emit_runtime(&e.b, defaults_h, &sp, opts, 0);
+    sb_cstr(&e.b, "#endif\n\n");
+
+    // The private runtime declares static functions only the implementation
+    // defines, so no other unit may see it.
+    sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n", e.screaming);
     emit_banner(&e, "runtime");
     if (!ints) sb_cstr(&e.b, "#include <stdint.h>\n\n");
     for (int32_t i = 0; i < n_val; i++) opts[i].want = below[i];
@@ -1051,13 +1059,7 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, shared_h, &sp, opts, n_opt);
     sb_ch(&e.b, '\n');
     emit_runtime(&e.b, runtime_h, &sp, opts, n_opt);
-
-    sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
-    sb_cstr(&e.b, "#ifdef SCHEMAC_DEFAULTS\n");
-    emit_runtime(&e.b, defaults_h, &sp, opts, 0);
-    sb_cstr(&e.b, "#endif\n\n");
-
-    sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n\n", e.screaming);
+    sb_ch(&e.b, '\n');
     emit_runtime(&e.b, shared_c, &sp, opts, n_opt);
     sb_ch(&e.b, '\n');
     emit_runtime(&e.b, runtime_c, &sp, opts, n_opt);
