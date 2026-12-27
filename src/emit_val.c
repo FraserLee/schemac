@@ -352,10 +352,10 @@ static void emit_array(V *v, TypeId id)
 static void emit_tuple(V *v, TypeId id)
 {
     Type *t = ir_at(v->ir, id);
-    // The prefix fixes a floor of its own, and without a tail a ceiling too,
-    // so only the bounds that say more than its length are worth a count.
+    // Without a tail the prefix is a ceiling, and an array may end within it, so
+    // only bounds past its length are worth a count.
     bool  min = t->tup.min_items > t->tup.n;
-    bool  max = t->tup.has_max_items && !t->tup.closed;
+    bool  max = t->tup.has_max_items && !(t->tup.closed && t->tup.max_items >= t->tup.n);
     // What follows the prefix: `items`, or with none, any value at all.
     Sb tb = sb_new(v->a);
     if (t->tup.rest != NO_TYPE) sb_fmt(&tb, "%S(p, end, depth + 1, s)", fn_of(v, t->tup.rest));
@@ -373,6 +373,8 @@ static void emit_tuple(V *v, TypeId id)
     sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);
 
     for (int32_t i = 0; i < t->tup.n; i++) {
+        if (i >= t->tup.min_items && (!t->tup.has_max_items || i <= t->tup.max_items))
+            sb_cstr(v->b, "    if (p < end && *p == ']') return p + 1;\n");
         if (i) {
             sb_cstr(v->b, "    if (p == end || *p != ',') return NULL;\n");
             sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);

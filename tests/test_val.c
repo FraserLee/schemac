@@ -159,9 +159,12 @@ static void expect(const char *type, const char *json, bool want, bool decoded)
 
 // --- the corpus --------------------------------------------------------------
 
-// Documents a schema admits and its decoder cannot take: a decoder commits to
-// one branch, and compares a tag as written.
+// Documents a schema admits and its decoder cannot take: a decoder fills every
+// position of a tuple, commits to one branch, and compares a tag as written.
 static const struct { const char *type, *json; } wider[] = {
+    {"VtPair", "[\"a\"]"},
+    {"VtPair", "[]"},
+    {"VtFixed", "[\"a\"]"},
     {"VtTagged", "{\"kind\":\"te\\u0078t\",\"text\":\"x\"}"},
     {"VtUOne", "{\"a\":1,\"b\":\"s\"}"},
     {"MvPrimitiveSchemaDefinition", "{\"type\":\"string\"}"},

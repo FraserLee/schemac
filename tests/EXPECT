@@ -160,6 +160,11 @@ rt          integer-or-more                   {"n":1.5} -> !SCHEMA
 # and refused a value that satisfied two.
 rt          union-held-whole                  {"a":1,"b":2} -> {"a":1,"b":2}
 rt          union-held-whole                  {} -> !SCHEMA
+# prefixItems asks nothing of the positions an array does not reach. A decoder
+# has a member to fill for each, and refuses the array.
+rt          prefix-held-whole                 {"t":[3]} -> {"t":[3]}
+rt          prefix-held-whole                 {"t":[3,4]} -> !SCHEMA
+rt          prefix-held-whole                 {"c":[1,2]} -> !RANGE
 # unevaluatedProperties and unevaluatedItems follow what the value evaluates:
 # the branch `if` picks, a dependency present, the oneOf branch that holds, a
 # prefix a branch lengthens.

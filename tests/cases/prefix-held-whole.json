@@ -1,0 +1,3 @@
+{"type":"object","properties":{
+  "t":{"type":"array","items":{"type":"integer"},"allOf":[{"prefixItems":[{"minimum":3},{"minimum":5}]}]},
+  "c":{"prefixItems":[{},{}],"items":false,"maxItems":1}}}
