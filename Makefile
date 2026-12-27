@@ -7,9 +7,9 @@ SAN    := -fsanitize=address,undefined -fno-omit-frame-pointer
 CXXWARN := -Wall -Wextra -Wpedantic -Wno-nested-anon-types
 TESTCC   = $(CC) $(STD) -g -O1 $(SAN)
 
-SRC     := $(wildcard src/*.c)
-# Rebuild when #embedded runtime files change.
-RUNTIME := $(wildcard runtime/*.[ch])
+SRC     := $(filter-out src/runtime.c,$(wildcard src/*.c))
+# Embedded in the generator, not compiled into it.
+RUNTIME := src/runtime.h src/runtime.c
 LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
@@ -61,8 +61,8 @@ ucd: | build
 build/test_%: tests/test_%.c $(LIB) | build
 	$(TESTCC) -Isrc -o $@ $< $(LIB)
 
-build/test_runtime: tests/test_runtime.c runtime/schemac.c | build
-	$(TESTCC) -Iruntime -o $@ $^
+build/test_runtime: tests/test_runtime.c src/runtime.c | build
+	$(TESTCC) -Isrc -o $@ $^
 
 MCP      := examples/mcp/2026-07-28/mcp.h
 MCP_2025 := examples/mcp/2025-06-18/mcp20250618.h
@@ -245,8 +245,8 @@ build/meta: tests/meta.c src/js.h
 $(TESTBIN) build/meta build/val_emit: | bootstrap
 
 build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)
-	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Iruntime $<
-	$(TESTCC) -Ibuild -Iruntime -o $@ $< runtime/schemac.c
+	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Isrc $<
+	$(TESTCC) -Ibuild -Isrc -o $@ $< src/runtime.c
 
 # Inspect the object to exclude C runtime and sanitizer symbols.
 build/two_headers: tests/two_headers.c $(MCP) build/ex.h

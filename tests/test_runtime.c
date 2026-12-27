@@ -1,4 +1,4 @@
-#include "schemac.h"
+#include "runtime.h"
 
 #include <limits.h>
 #include <setjmp.h>

@@ -1,12 +1,12 @@
 // Both include orders must share Schemac__Str and Arena.
 #define SCHEMAC_DEFAULTS
 #ifdef RUNTIME_FIRST
-#include "schemac.h"
+#include "runtime.h"
 #include "ex.h"
 #else
 #define EX_IMPLEMENTATION
 #include "ex.h"
-#include "schemac.h"
+#include "runtime.h"
 #endif
 
 #include "check.h"

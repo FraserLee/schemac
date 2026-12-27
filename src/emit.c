@@ -4005,11 +4005,11 @@ static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
 // --- runtime -----------------------------------------------------------------
 
 static const char schemac_h[] = {
-#embed "../runtime/schemac.h"
+#embed "runtime.h"
     , 0
 };
 static const char schemac_c[] = {
-#embed "../runtime/schemac.c"
+#embed "runtime.c"
     , 0
 };
 
