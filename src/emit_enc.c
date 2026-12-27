@@ -105,6 +105,15 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
     sb_fmt(n->b, "%s}\n", ind);
 }
 
+// Reject a count past the end of storage in place.
+static void check_count(N *n, const Type *t, Str m, const char *ind)
+{
+    if (schemac_overfills(t))
+        sb_fmt(n->b, "%sif (%Sn > %l)\n%s    %S_ENC_FAIL(\"a count past its capacity\", "
+                     "%S_ERR_RANGE);\n",
+               ind, m, t->cap, ind, n->mac, n->screaming);
+}
+
 static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t = ir_at(n->ir, id);
@@ -118,8 +127,22 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
                (t->num.repr == NUM_U32 || t->num.repr == NUM_U64) ? "u64" : "i64", v);
         return;
     case T_NUM:   sb_fmt(n->b, "%s%S_enc_f64(e, %S);\n",   ind, n->fn, v); return;
-    case T_STR:   sb_fmt(n->b, "%sschemac__enc_cstr(e, %S);\n", ind, v); return;
-    case T_BYTES: sb_fmt(n->b, "%s%S_enc_bytes(e, %S);\n", ind, n->fn, v); return;
+    case T_STR:
+        if (t->cap)
+            sb_fmt(n->b, "%s%S_enc_inline(e, %S, sizeof %S);\n", ind, n->fn, v, v);
+        else
+            sb_fmt(n->b, "%sschemac__enc_cstr(e, %S);\n", ind, v);
+        return;
+    case T_BYTES:
+        if (t->cap) {
+            check_count(n, t, dot(n, v), ind);
+            sb_fmt(n->b, "%s{\n%s    struct Bytes b = {(unsigned char *)%S.v, %S.n};\n", ind,
+                   ind, v, v);
+            sb_fmt(n->b, "%s    %S_enc_bytes(e, b);\n%s}\n", ind, n->fn, ind);
+            return;
+        }
+        sb_fmt(n->b, "%s%S_enc_bytes(e, %S);\n", ind, n->fn, v);
+        return;
     case T_RAW:   sb_fmt(n->b, "%s%S_enc_raw(e, %S);\n",   ind, n->fn, v); return;
     case T_NULL:  sb_fmt(n->b, "%sschemac__put(e, \"null\", 4);\n", ind); return;
     default:      die("not a leaf");
@@ -143,12 +166,19 @@ static void encode_array(N *n, TypeId id, Str v, const char *ind)
     Str   m    = dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
     Str   i    = loop_index(n);
+    Str   list = schemac_c_array(t) ? v : join(n, "$v", m, (Str){0});
 
+    Sb count = sb_new(n->a);
+    if (t->exact) sb_i64(&count, t->cap);
+    else          sb_fmt(&count, "%Sn", m);
+
+    check_count(n, t, m, ind);
     sb_fmt(n->b, "%sschemac__enc_open(e, '[');\n", ind);
-    sb_fmt(n->b, "%sfor (uint32_t %S = 0; %S < %Sn; %S++) {\n", ind, i, i, m, i);
+    sb_fmt(n->b, "%sfor (uint32_t %S = 0; %S < %S; %S++) {\n", ind, i, i,
+           sb_done(&count, n->a), i);
     sb_fmt(n->b, "%s    schemac__enc_next(e, %S == 0);\n", ind, i);
     n->loops++;
-    encode_value(n, t->arr.elem, join(n, "$v[@]", m, i), deep.p);
+    encode_value(n, t->arr.elem, join(n, "$[@]", list, i), deep.p);
     n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
     sb_fmt(n->b, "%sschemac__enc_close(e, ']');\n", ind);
@@ -160,6 +190,7 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
     Str   m    = dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
+    check_count(n, t, m, ind);
     sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Sn; i++) {\n", ind, m);
     sb_fmt(n->b, "%s    schemac__enc_next(e, i == 0);\n", ind);

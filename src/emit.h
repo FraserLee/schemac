@@ -43,6 +43,8 @@ bool schemac_indirect  (Ir *ir, TypeId id); // a pointer, to close a cycle
 bool schemac_has_fn    (const Type *t);     // a named composite: gets a
                                             // definition and two functions
 void schemac_emit_ref  (Ir *ir, Sb *b, TypeId id, const char *indent);
+bool schemac_c_array   (const Type *t);     // declared T x[N], not as a struct
+bool schemac_overfills (const Type *t);     // its count can exceed its capacity
 
 // Return the nullable-pointer suffix ("", ".p", or ".v") for self-tracking members, or
 // null if a presence bit is required.

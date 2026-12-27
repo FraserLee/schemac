@@ -502,6 +502,7 @@ const char *schemac_absent_at(Ir *ir, TypeId id)
 {
     if (!ir_stores(ir, id)) return nullptr;
     if (schemac_indirect(ir, id)) return ""; // the member is the pointer
+    if (ir_at(ir, id)->cap) return nullptr;  // in place, so never null
     switch (ir_at(ir, id)->kind) {
     case T_STR:   return "";    // so is a string
     case T_BYTES:
@@ -515,12 +516,49 @@ const char *schemac_absent_at(Ir *ir, TypeId id)
 // Emit a member type. Return true if it ends in `*`.
 static bool emit_ref(E *e, TypeId id, const char *indent);
 
+bool schemac_c_array(const Type *t)
+{
+    return t->cap && (t->kind == T_STR || (t->exact && !t->name.n));
+}
+
 // Declare name, itself a declarator such as *v.
 static void emit_decl(E *e, TypeId id, Str name, const char *indent)
 {
+    Type *t = ir_at(e->ir, id);
     if (schemac_indirect(e->ir, id)) name = str_cat(e->a, S("*"), name);
+    if (schemac_c_array(t)) {
+        Sb b = sb_new(e->a);
+        sb_fmt(&b, name.p[0] == '*' ? "(%S)[%l]" : "%S[%l]", name,
+               t->kind == T_STR ? t->cap + 1 : t->cap); // and a NUL
+        name = sb_done(&b, e->a);
+        if (t->kind == T_ARRAY) {
+            emit_decl(e, t->arr.elem, name, indent);
+            return;
+        }
+    }
     bool ptr = emit_ref(e, id, indent);
     sb_fmt(&e->b, "%s%S", ptr ? "" : " ", name);
+}
+
+// The smallest count that holds cap, or a slice's.
+static int32_t count_bits(int64_t cap)
+{
+    return !cap || cap > UINT16_MAX ? 32 : cap > UINT8_MAX ? 16 : 8;
+}
+
+bool schemac_overfills(const Type *t)
+{
+    return t->cap && !t->exact && t->cap != UINT8_MAX && t->cap != UINT16_MAX &&
+           t->cap != UINT32_MAX;
+}
+
+// Name a container's storage: v[N] in place, or *v.
+static Str storage(E *e, const Type *t)
+{
+    if (!t->cap) return S("*v");
+    Sb b = sb_new(e->a);
+    sb_fmt(&b, "v[%l]", t->cap);
+    return sb_done(&b, e->a);
 }
 
 void schemac_emit_ref(Ir *ir, Sb *b, TypeId id, const char *indent)
@@ -550,18 +588,27 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
     case T_NULL:  sb_cstr(&e->b, "char");                     return false;
     case T_INT:
     case T_NUM:   sb_cstr(&e->b, num_ctype(t->num.repr));     return false;
-    case T_STR:   sb_cstr(&e->b, "const char *");             return true;
-    case T_BYTES: sb_cstr(&e->b, "struct Bytes");             return false;
+    case T_STR:
+        sb_cstr(&e->b, t->cap ? "char" : "const char *");
+        return !t->cap;
+    case T_BYTES:
+        if (t->cap)
+            sb_fmt(&e->b, "struct { unsigned char v[%l]; uint%d_t n; }", t->cap,
+                   (int)count_bits(t->cap));
+        else
+            sb_cstr(&e->b, "struct Bytes");
+        return false;
     case T_RAW:   sb_cstr(&e->b, "struct Raw");               return false;
     case T_ARRAY:
         sb_cstr(&e->b, "struct { ");
-        emit_decl(e, t->arr.elem, S("*v"), indent);
-        sb_cstr(&e->b, "; uint32_t n; }");
+        emit_decl(e, t->arr.elem, storage(e, t), indent);
+        sb_fmt(&e->b, "; uint%d_t n; }", (int)count_bits(t->cap));
         return false;
     case T_MAP:
         sb_cstr(&e->b, "struct { struct { const char *k; ");
         emit_decl(e, t->map.val, S("v"), indent);
-        sb_cstr(&e->b, "; } *v; uint32_t n; }");
+        sb_fmt(&e->b, "; } %S; uint%d_t n; }", storage(e, t),
+               (int)count_bits(t->cap));
         return false;
     case T_STRUCT:
         sb_cstr(&e->b, "struct {\n");
@@ -802,13 +849,14 @@ static void emit_slice(E *e, TypeId id)
         }
         sb_cstr(&e->b, "    struct { const char *k; ");
         emit_decl(e, t->map.val, S("v"), "    ");
-        sb_cstr(&e->b, "; } *v;\n");
+        sb_fmt(&e->b, "; } %S;\n", storage(e, t));
     } else {
         sb_cstr(&e->b, "    ");
-        emit_decl(e, t->arr.elem, S("*v"), "    ");
+        emit_decl(e, t->arr.elem, storage(e, t), "    ");
         sb_cstr(&e->b, ";\n");
     }
-    sb_cstr(&e->b, "    uint32_t n;\n};\n\n");
+    if (!t->exact) sb_fmt(&e->b, "    uint%d_t n;\n", (int)count_bits(t->cap));
+    sb_cstr(&e->b, "};\n\n");
 }
 
 static void emit_deps(E *e, TypeId id)
@@ -877,6 +925,7 @@ static void emit_def(E *e, TypeId id)
     case T_NUM:
         sb_fmt(&e->b, "\n// %S is ", t->name);
         emit_ref(e, id, "");
+        if (schemac_c_array(t)) sb_fmt(&e->b, "[%l]", t->cap + 1);
         sb_cstr(&e->b, ".\n");
         emit_doc(e, t->doc, "");
         return;

@@ -185,6 +185,14 @@ void ir_mark_cycles(Ir *ir)
             }
         }
     }
+
+    // An array stored in place holds the structs of its cycle by pointer, so it
+    // needs none itself. Only arrays of arrays have no struct to stop at.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id];
+        if (t->cap && t->in_cycle && ir_at(ir, child_at(ir, id, 0))->kind != T_ARRAY)
+            t->in_cycle = false;
+    }
 }
 
 bool ir_stores(Ir *ir, TypeId id)
@@ -540,7 +548,8 @@ void ir_assign_names(Ir *ir)
         case T_TUPLE:
         case T_ARRAY:
         case T_MAP:
-            ir->types[elem].must_name = true;
+            // An exact array is no struct: its declarator repeats without a name.
+            ir->types[elem].must_name = !ir->types[elem].exact;
             break;
         default:
             break;
@@ -649,6 +658,7 @@ void ir_dump(Ir *ir, Sb *b)
             sb_fmt(b, " = %S", t->aliases[i].name);
         if (t->is_def)  sb_cstr(b, " [def]");
         if (t->in_cycle)sb_cstr(b, " [cyclic]");
+        if (t->cap)     sb_fmt(b, " [inline %s%l]", t->exact ? "" : "<= ", t->cap);
         sb_fmt(b, " uses=%d", t->uses);
         if (t->path.n)  sb_fmt(b, "  %S", t->path);
         sb_ch(b, '\n');

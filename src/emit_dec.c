@@ -84,6 +84,20 @@ static bool narrow(const Type *t)
     return t->kind == T_INT && t->num.repr != NUM_I64 && t->num.repr != NUM_U64;
 }
 
+// Keep the string s, whose text lies in the input, NUL-terminated.
+static void store_text(D *d, const Type *t, Str lv, Str s, const char *ind)
+{
+    if (t->kind == T_BYTES && t->cap)
+        sb_fmt(d->b, "%s%S.n = %S_bytes_into(%S, %S.v, sizeof %S.v);\n", ind, lv,
+               d->fn, s, lv, lv);
+    else if (t->kind == T_BYTES)
+        sb_fmt(d->b, "%s%S = %S_b64(%S);\n", ind, lv, d->fn, s);
+    else if (t->cap)
+        sb_fmt(d->b, "%s%S_str_into(%S, %S, sizeof %S);\n", ind, d->fn, s, lv, lv);
+    else
+        sb_fmt(d->b, "%s%S = %S.p;\n", ind, lv, s);
+}
+
 static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t = ir_at(d->ir, id);
@@ -158,9 +172,11 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         return;
     }
     case T_STR: {
-        // Strings are terminated in place; members store only the pointer.
-        if (t->str.min_len <= 0 && !t->str.has_max_len && !t->str.pattern.n) {
-            sb_fmt(d->b, "%s%S = %S_str(d).p;\n", ind, lv, d->fn);
+        // A capacity counts bytes, so one no larger than the maximum leaves that
+        // nothing to reject.
+        bool max = t->str.has_max_len && !(t->cap && t->cap <= t->str.max_len);
+        if (t->str.min_len <= 0 && !max && !t->str.pattern.n) {
+            store_text(d, t, lv, fmt(d, "$_str(d)", d->fn, (Str){0}), ind);
             return;
         }
         // Byte count bounds code point count.
@@ -169,7 +185,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         if (t->str.min_len > 0)
             sb_fmt(&c, "s.n < %l || %S_cp_count(s.p, s.n, %l) < %l",
                    t->str.min_len, d->fn, t->str.min_len, t->str.min_len);
-        if (t->str.has_max_len)
+        if (max)
             sb_fmt(&c, "%s(s.n > %l && %S_cp_count(s.p, s.n, %l) > %l)",
                    t->str.min_len > 0 ? " || " : "", t->str.max_len, d->fn,
                    t->str.max_len + 1, t->str.max_len);
@@ -184,12 +200,13 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
                          "%s    if (!%S(s.p, s.n)) %S_FAIL(s.p, %S_ERR_PATTERN);\n"
                          "#endif\n",
                    ind, schemac_matcher(d->rx, t->str.pattern), d->mac, d->screaming);
-        sb_fmt(d->b, "%s    %S = s.p;\n%s}\n", ind, lv, ind);
+        store_text(d, t, lv, S("s"), fmt(d, "$    ", str_from(ind), (Str){0}).p);
+        sb_fmt(d->b, "%s}\n", ind);
         return;
     }
     case T_BYTES: {
         if (t->str.min_len <= 0 && !t->str.has_max_len && !t->str.pattern.n) {
-            sb_fmt(d->b, "%s%S = %S_b64(%S_str(d));\n", ind, lv, d->fn, d->fn);
+            store_text(d, t, lv, fmt(d, "$_str(d)", d->fn, (Str){0}), ind);
             return;
         }
         // Apply constraints before decoding base64.
@@ -206,7 +223,8 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s    if (!%S(s.p, s.n)) %S_FAIL(s.p, %S_ERR_PATTERN);\n",
                    ind, schemac_matcher(d->rx, t->str.pattern), d->mac, d->screaming);
         sb_cstr(d->b, "#endif\n");
-        sb_fmt(d->b, "%s    %S = %S_b64(s);\n%s}\n", ind, lv, d->fn, ind);
+        store_text(d, t, lv, S("s"), fmt(d, "$    ", str_from(ind), (Str){0}).p);
+        sb_fmt(d->b, "%s}\n", ind);
         return;
     }
     case T_RAW:
@@ -306,14 +324,52 @@ static Str loop_index(D *d)
     return sb_done(&b, d->a);
 }
 
+// Reject what storage in place cannot hold, even in trusted input: it would be
+// written past the end.
+static void check_capacity(D *d, const Type *t, const char *ind)
+{
+    if (t->cap)
+        sb_fmt(d->b, "%sif (n > %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind, t->cap,
+               d->mac, d->screaming);
+}
+
+// The elements, once their count is known and there is room for them.
+static void decode_elements(D *d, const Type *t, Str v, Str count, const char *ind)
+{
+    Str i    = loop_index(d);
+    Str deep = fmt(d, "$    ", str_from(ind), (Str){0});
+    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
+    sb_fmt(d->b, "%s%S_byte(d, '[');\n", ind, d->fn);
+    sb_fmt(d->b, "%sfor (uint32_t %S = 0; %S < %S; %S++) {\n", ind, i, i, count, i);
+    sb_fmt(d->b, "%s    if (%S) %S_byte(d, ',');\n", ind, i, d->fn);
+    d->loops++;
+    decode_into(d, t->arr.elem, fmt(d, "$[@]", v, i), deep.p, true);
+    d->loops--;
+    sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
+    sb_fmt(d->b, "%s}\n", ind);
+    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
+    sb_fmt(d->b, "%s%S_byte(d, ']');\n", ind, d->fn);
+}
+
 static void decode_array(D *d, TypeId id, Str lv, const char *ind)
 {
-    Type *t    = ir_at(d->ir, id);
-    Str   m    = dot(d, lv);
-    Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
+    Type *t = ir_at(d->ir, id);
+    Str   m = dot(d, lv);
+
+    if (t->exact) {
+        Sb n = sb_new(d->a);
+        sb_i64(&n, t->cap);
+        sb_fmt(d->b, "%sif (%S_count(d) != %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
+               d->fn, t->cap, d->mac, d->screaming);
+        decode_elements(d, t, schemac_c_array(t) ? lv : fmt(d, "$v", m, (Str){0}),
+                        sb_done(&n, d->a), ind);
+        return;
+    }
 
     sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
+    check_capacity(d, t, ind);
     int64_t lo = t->arr.min_items, hi = t->arr.max_items;
+    if (t->cap && hi == t->cap) hi = -1; // checked already
     if (lo > 0 || hi >= 0) {
         sb_fmt(d->b, "#if SCHEMAC_VALIDATE\n%sif (", ind);
         if (lo == hi) {
@@ -332,26 +388,15 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
                ind, d->fn, ind, d->mac, d->screaming);
     sb_fmt(d->b, "%s%Sn = n;\n", ind, m);
     // Allocate even empty arrays to distinguish [] from absence.
-    sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, ", ind, m, d->mac);
-    if (schemac_indirect(d->ir, t->arr.elem)) {
+    if (!t->cap) {
         Type *e = ir_at(d->ir, t->arr.elem);
-        sb_fmt(d->b, "struct %S *", e->name);
-    } else {
-        schemac_emit_ref(d->ir, d->b, t->arr.elem, ind);
+        sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, ", ind, m, d->mac);
+        if (schemac_indirect(d->ir, t->arr.elem)) sb_fmt(d->b, "struct %S *", e->name);
+        else if (schemac_c_array(e)) sb_fmt(d->b, "__typeof__(*%Sv)", m);
+        else schemac_emit_ref(d->ir, d->b, t->arr.elem, ind);
+        sb_cstr(d->b, ", n);\n");
     }
-    sb_cstr(d->b, ", n);\n");
-    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%s%S_byte(d, '[');\n", ind, d->fn);
-    Str i = loop_index(d);
-    sb_fmt(d->b, "%sfor (uint32_t %S = 0; %S < n; %S++) {\n", ind, i, i, i);
-    sb_fmt(d->b, "%s    if (%S) %S_byte(d, ',');\n", ind, i, d->fn);
-    d->loops++;
-    decode_into(d, t->arr.elem, fmt(d, "$v[@]", m, i), deep.p, true);
-    d->loops--;
-    sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%s}\n", ind);
-    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%s%S_byte(d, ']');\n", ind, d->fn);
+    decode_elements(d, t, fmt(d, "$v", m, (Str){0}), S("n"), ind);
 }
 
 // Decode prefixItems positionally and remaining items into the permitted tail.
@@ -422,9 +467,11 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
     Str   at    = fmt(d, sieve ? "$v[@n]" : "$v[i]", m, m);
 
     sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
+    check_capacity(d, t, ind);
     sb_fmt(d->b, "%s%Sn = %s;\n", ind, m, sieve ? "0" : "n");
-    sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, __typeof__(*%Sv), n);\n",
-           ind, m, d->mac, m);
+    if (!t->cap)
+        sb_fmt(d->b, "%s%Sv = %S_NEW(d->perm, __typeof__(*%Sv), n);\n",
+               ind, m, d->mac, m);
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
     sb_fmt(d->b, "%s%S_byte(d, '{');\n", ind, d->fn);
     sb_fmt(d->b, "%sfor (uint32_t i = 0; i < n; i++) {\n", ind);
@@ -1235,8 +1282,10 @@ static void decode_body(D *d, TypeId id, Str lv, const char *ind)
 static bool has_locals(const D *d, const Type *t)
 {
     switch (t->kind) {
-    case T_ENUM: case T_ARRAY: case T_MAP: case T_TUPLE: case T_UNION:
+    case T_ENUM: case T_MAP: case T_TUPLE: case T_UNION:
         return true;
+    case T_ARRAY:
+        return !t->exact;
     case T_STRUCT:
         return t->st.n || d->choosers;
     default:

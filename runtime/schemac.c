@@ -331,6 +331,13 @@ SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d) {
     return s;
 }
 
+//#opt schemac__str_into
+SCHEMAC__API void schemac__str_into(struct Str s, char *out, size_t size) {
+    if (s.n >= size) SCHEMAC__FAIL(s.p, SCHEMAC_ERR_RANGE);
+    memcpy(out, s.p, s.n + 1);
+}
+//#end
+
 //#opt schemac__number_head
 static inline void schemac__number_head(struct Schemac__Dec *d) {
 #if SCHEMAC_VALIDATE
@@ -1091,6 +1098,27 @@ SCHEMAC__API struct Bytes schemac__b64(struct Str s) {
     }
     struct Bytes b = {start, (uint32_t)(w - start)};
     return b;
+}
+//#end
+
+//#opt schemac__bytes_into
+SCHEMAC__API uint32_t schemac__bytes_into(
+    struct Str s, unsigned char *out, size_t size
+) {
+    struct Bytes b = schemac__b64(s);
+    if (b.n > size) SCHEMAC__FAIL((const char *)b.p, SCHEMAC_ERR_RANGE);
+    memcpy(out, b.p, b.n);
+    return b.n;
+}
+//#end
+
+//#opt schemac__enc_inline
+SCHEMAC__API void schemac__enc_inline(
+    struct Schemac__Enc *e, const char *s, size_t size
+) {
+    if (!memchr(s, 0, size))
+        SCHEMAC__ENC_FAIL("an inline string with no NUL", SCHEMAC_ERR_RANGE);
+    schemac__enc_cstr(e, s);
 }
 //#end
 

@@ -65,6 +65,11 @@ static inline void schemac__byte(struct Schemac__Dec *d, char c) {
 
 // In-place unescaping never overtakes the reader.
 SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d);
+//#opt schemac__str_into
+// Copy a decoded string into out, which holds size bytes with the NUL. One too
+// long fails even in trusted input: it would be written past the end.
+SCHEMAC__API void schemac__str_into(struct Str s, char *out, size_t size);
+//#end
 //#opt schemac__i64
 SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d);
 //#end
@@ -85,6 +90,13 @@ SCHEMAC__API void schemac__null(struct Schemac__Dec *d);
 //#opt schemac__b64
 // Decode base64 in place.
 SCHEMAC__API struct Bytes schemac__b64(struct Str s);
+//#end
+//#opt schemac__bytes_into
+// Decode base64 into out, which holds size bytes, and return how many came. Too
+// many fail even in trusted input.
+SCHEMAC__API uint32_t schemac__bytes_into(
+    struct Str s, unsigned char *out, size_t size
+);
 //#end
 //#opt schemac__raw
 SCHEMAC__API struct Raw schemac__raw(struct Schemac__Dec *d);
@@ -197,6 +209,12 @@ static inline int schemac__is_null(struct Schemac__Dec *d) {
 }
 //#end
 
+//#opt schemac__enc_inline
+// Write the string in s, an array of size bytes that must hold its NUL.
+SCHEMAC__API void schemac__enc_inline(
+    struct Schemac__Enc *e, const char *s, size_t size
+);
+//#end
 //#opt schemac__enc_u64
 SCHEMAC__API void schemac__enc_u64(struct Schemac__Enc *e, uint64_t v);
 //#end
