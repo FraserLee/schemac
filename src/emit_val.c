@@ -298,7 +298,7 @@ static void emit_array(V *v, TypeId id)
     sb_cstr(v->b, "    if (depth >= SCHEMAC_MAX_DEPTH) return NULL;\n");
     // Check uniqueness before unescaping.
     if (t->arr.unique)
-        sb_fmt(v->b, "    if (!%S_val_unique(p, end, depth + 1))"
+        sb_fmt(v->b, "    if (!%S_val_unique(p, end, depth, s))"
                      " return NULL;\n", v->fn);
     if (count) sb_cstr(v->b, "    uint32_t n = 0;\n");
     sb_fmt(v->b, "    p = %S_val_ws(p + 1, end);\n", v->fn);
@@ -332,7 +332,7 @@ static void emit_tuple(V *v, TypeId id)
     sb_cstr(v->b, "    if (depth >= SCHEMAC_MAX_DEPTH) return NULL;\n");
     // prefixItems does not excuse uniqueItems.
     if (t->tup.unique)
-        sb_fmt(v->b, "    if (!%S_val_unique(p, end, depth + 1))"
+        sb_fmt(v->b, "    if (!%S_val_unique(p, end, depth, s))"
                      " return NULL;\n", v->fn);
     if (min || max)
         sb_fmt(v->b, "    uint32_t n = %d;\n", (int)t->tup.n);

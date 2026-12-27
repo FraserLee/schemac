@@ -697,6 +697,19 @@ static void test_rejects(void)
     trapped = 0;
 }
 
+// Among enough elements that none are compared pairwise.
+static bool unique_among(const char *a, const char *b)
+{
+    char text[512];
+    int  n = snprintf(text, sizeof text,
+                      "[%s,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,%s]", a, b);
+    struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
+    char        *beg     = scratch.beg;
+    bool         uniq    = schemac__unique(text, text + n, &scratch);
+    CHECK(scratch.beg == beg);
+    return uniq;
+}
+
 static void test_json_eq(void)
 {
     static const char *const same[][2] = {
@@ -723,6 +736,7 @@ static void test_json_eq(void)
         const char *a = same[i][0], *b = same[i][1];
         CHECK(schemac__json_eq(a, (uint32_t)strlen(a), b, (uint32_t)strlen(b)));
         CHECK(schemac__json_eq(b, (uint32_t)strlen(b), a, (uint32_t)strlen(a)));
+        CHECK(!unique_among(a, b));
     }
 
     static const char *const differ[][2] = {
@@ -742,6 +756,7 @@ static void test_json_eq(void)
         const char *a = differ[i][0], *b = differ[i][1];
         CHECK(!schemac__json_eq(a, (uint32_t)strlen(a), b, (uint32_t)strlen(b)));
         CHECK(!schemac__json_eq(b, (uint32_t)strlen(b), a, (uint32_t)strlen(a)));
+        CHECK(unique_among(a, b));
     }
 }
 

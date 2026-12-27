@@ -190,6 +190,9 @@ SCHEMAC__API bool schemac__multiple_of(double v, double m);
 SCHEMAC__API bool schemac__json_eq(const char *a, uint32_t an,
                                    const char *b, uint32_t bn);
 //#end
+//#opt schemac__unique
+SCHEMAC__API bool schemac__unique(const char *p, const char *end, struct Arena *s);
+//#end
 //#opt schemac__unique_items
 SCHEMAC__API bool schemac__unique_items(struct Schemac__Dec *d);
 //#end
@@ -342,6 +345,6 @@ SCHEMAC__API int64_t schemac__val_count(
 //#end
 
 //#opt schemac__val_unique
-SCHEMAC__API bool schemac__val_unique(const char *p, const char *end,
-                                      int depth);
+SCHEMAC__API bool schemac__val_unique(const char *p, const char *end, int depth,
+                                      struct Arena *s);
 //#end

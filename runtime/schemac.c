@@ -1021,40 +1021,172 @@ SCHEMAC__API bool schemac__json_eq(const char *a, uint32_t an,
 }
 //#end
 
+//#opt schemac__unique
+struct Schemac__Slice {
+    const char *p;
+    size_t      n;
+};
+
+// Equal values get equal bytes, and no value is a prefix of another.
+struct Schemac__Canon {
+    const char            *p, *end;
+    char                  *w, *tmp;
+    struct Schemac__Slice *top; // top-level elements, then open objects' members
+};
+
+static void schemac__canon_push(struct Schemac__Canon *c, const char *from)
+{
+    c->top->p   = from;
+    c->top++->n = (size_t)(c->w - from);
+}
+
+static bool schemac__slice_less(struct Schemac__Slice a, struct Schemac__Slice b)
+{
+    return memcmp(a.p, b.p, a.n < b.n ? a.n : b.n) < 0;
+}
+
+// Heapsort: no recursion, no extra memory and no quadratic case.
+static void schemac__sort(struct Schemac__Slice *v, size_t n)
+{
+    for (size_t i = n / 2; n > 1; ) {
+        struct Schemac__Slice x;
+        if (i) {
+            x = v[--i];
+        } else {
+            x    = v[--n];
+            v[n] = v[0];
+        }
+        size_t at = i;
+        for (size_t k; (k = 2 * at + 1) < n; at = k) {
+            if (k + 1 < n && schemac__slice_less(v[k], v[k + 1])) k++;
+            if (!schemac__slice_less(x, v[k])) break;
+            v[at] = v[k];
+        }
+        v[at] = x;
+    }
+}
+
+// The start of the next element or member, or null at the closing bracket.
+static const char *schemac__canon_next(struct Schemac__Canon *c)
+{
+    c->p = schemac__ws_end((char *)c->p, (char *)c->end);
+    if (*c->p == ',') c->p = schemac__ws_end((char *)c->p + 1, (char *)c->end);
+    return *c->p == ']' || *c->p == '}' ? NULL : c->p;
+}
+
+static void schemac__canon(struct Schemac__Canon *c)
+{
+    c->p = schemac__ws_end((char *)c->p, (char *)c->end);
+    char open = *c->p;
+    if (open == '"') {
+        struct Schemac__StrIt s = {};
+        s.p   = c->p + 1;
+        c->p  = schemac__str_end((char *)c->p, (char *)c->end);
+        s.end = c->p - 1;
+        *c->w++ = open;
+        for (int b; (b = schemac__str_next(&s)) >= 0; ) *c->w++ = (char)b;
+        *c->w++ = (char)0xFF; // never in UTF-8
+        return;
+    }
+    if (open != '{' && open != '[') {
+        const char *q = schemac__value_end(c->p, c->end);
+        if (schemac__eq_shape(open) == '0') {
+            struct Schemac__Num x = schemac__num_split(c->p, q);
+            if (x.p == x.end) x.neg = false, x.exp = 0;
+            if (x.neg) *c->w++ = '-';
+            for (; x.p < x.end; x.p++) if (*x.p != '.') *c->w++ = *x.p;
+            if (x.exp) *c->w++ = x.exp < 0 ? 'e' : 'E';
+            for (int64_t e = x.exp < 0 ? -x.exp : x.exp; e; e /= 10)
+                *c->w++ = (char)('0' + e % 10);
+            open = ',';
+        }
+        *c->w++ = open;
+        c->p = q;
+        return;
+    }
+
+    struct Schemac__Slice *first = c->top;
+    *c->w++ = open;
+    char *body = c->w;
+    for (c->p++; schemac__canon_next(c); ) {
+        const char *from = c->w;
+        schemac__canon(c);
+        if (open == '[') continue;
+        c->p = schemac__ws_end((char *)c->p, (char *)c->end) + 1; // the colon
+        schemac__canon(c);
+        schemac__canon_push(c, from);
+    }
+    if (c->top - first > 1) {
+        schemac__sort(first, (size_t)(c->top - first));
+        char *t = c->tmp;
+        for (struct Schemac__Slice *m = first; m < c->top; t += m++->n)
+            memcpy(t, m->p, m->n);
+        memcpy(body, c->tmp, (size_t)(t - c->tmp));
+    }
+    c->top  = first;
+    *c->w++ = *c->p++;
+}
+
+// Compare the elements of the valid array [p, end) as JSON. Long arrays use
+// scratch, released unless it grew.
+SCHEMAC__API bool schemac__unique(const char *p, const char *end, struct Arena *s)
+{
+    struct Schemac__Canon c = {};
+    c.p   = p + 1;
+    c.end = end;
+    size_t size = (size_t)(end - p);
+
+    // Few and short: compare pairwise, without scratch.
+    struct Raw few[16];
+    uint32_t   n = 0;
+    while (size <= 1024 && n < 16) {
+        const char *a = schemac__canon_next(&c);
+        if (!a) return true;
+        c.p = schemac__value_end(a, end);
+        uint32_t an = (uint32_t)(c.p - a);
+        for (uint32_t i = 0; i < n; i++)
+            if (schemac__json_eq(few[i].p, few[i].n, a, an)) return false;
+        few[n].p   = a;
+        few[n++].n = an;
+    }
+
+    size_t cap = 1;
+    bool   obj = false;
+    for (const char *q = p; q < end; ) {
+        if (*q == '"') {
+            q = schemac__str_end((char *)q, (char *)end);
+            continue;
+        }
+        cap += *q == ',' || *q == '{' || *q == '[';
+        obj |= *q++ == '{';
+    }
+
+    // Canonical text is at most twice as long, as in 10 to 1E1 and a terminator.
+    char *beg = s->beg, *lim = s->end;
+    c.p   = p + 1;
+    c.w   = SCHEMAC__NEW(s, char, 2 * size);
+    c.tmp = obj ? SCHEMAC__NEW(s, char, 2 * size) : NULL;
+    struct Schemac__Slice *v = c.top = SCHEMAC__NEW(s, struct Schemac__Slice, cap);
+    while (schemac__canon_next(&c)) {
+        const char *from = c.w;
+        schemac__canon(&c);
+        schemac__canon_push(&c, from);
+    }
+    schemac__sort(v, (size_t)(c.top - v));
+    bool uniq = true;
+    for (v++; uniq && v < c.top; v++)
+        uniq = v[-1].n != v->n || memcmp(v[-1].p, v->p, v->n) != 0;
+    if (s->end == lim) s->beg = beg;
+    return uniq;
+}
+//#end
+
 //#opt schemac__unique_items
 // Check uniqueItems without advancing the cursor.
 SCHEMAC__API bool schemac__unique_items(struct Schemac__Dec *d)
 {
-    schemac__ws(d);
-    uint32_t n = schemac__count(d);
-    if (n < 2) return true;
-
-    // Restore both cursors before each pairwise scan of the remaining elements.
-    struct Schemac__Mark whole = schemac__mark(d);
-    bool uniq = true;
-    d->p++;
-
-    for (uint32_t i = 0; uniq && i + 1 < n; i++) {
-        schemac__ws(d);
-        const char *a = d->p;
-        schemac__skip(d);
-        uint32_t an = (uint32_t)(d->p - a);
-
-        struct Schemac__Mark tail = schemac__mark(d);
-        for (uint32_t j = i + 1; uniq && j < n; j++) {
-            schemac__ws(d);
-            schemac__byte(d, ',');
-            schemac__ws(d);
-            const char *b = d->p;
-            schemac__skip(d);
-            uniq = !schemac__json_eq(a, an, b, (uint32_t)(d->p - b));
-        }
-        schemac__release(d, tail);
-        schemac__ws(d);
-        schemac__byte(d, ',');
-    }
-    schemac__release(d, whole);
-    return uniq;
+    struct Raw r = schemac__extent(d);
+    return *r.p != '[' || schemac__unique(r.p, r.p + r.n, d->scratch);
 }
 //#end
 
@@ -1732,28 +1864,10 @@ SCHEMAC__API int64_t schemac__val_count(
 //#end
 
 //#opt schemac__val_unique
-// Compare array elements pairwise using JSON equality.
-SCHEMAC__API bool schemac__val_unique(const char *p, const char *end,
-                                      int depth) {
-    for (const char *a = schemac__val_ws(p + 1, end); a < end && *a != ']'; ) {
-        // The caller checks syntax separately.
-        const char *ae = schemac__val_end(a, end, depth);
-        if (!ae) return true;
-
-        for (const char *b = schemac__val_ws(ae, end); b < end && *b == ','; ) {
-            b = schemac__val_ws(b + 1, end);
-            const char *be = schemac__val_end(b, end, depth);
-            if (!be) return true;
-            if (schemac__json_eq(a, (uint32_t)(ae - a), b,
-                                 (uint32_t)(be - b)))
-                return false;
-            b = schemac__val_ws(be, end);
-        }
-
-        a = schemac__val_ws(ae, end);
-        if (a == end || *a != ',') break;
-        a = schemac__val_ws(a + 1, end);
-    }
-    return true;
+SCHEMAC__API bool schemac__val_unique(const char *p, const char *end, int depth,
+                                      struct Arena *s) {
+    // The caller rejects malformed input.
+    const char *q = schemac__val_end(p, end, depth);
+    return !q || schemac__unique(p, q, s);
 }
 //#end
