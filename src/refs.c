@@ -86,7 +86,7 @@ Str uri_resolve(Arena *a, Str base, Str ref)
     ptrdiff_t hash = find_char(base, '#');
     Str       b    = hash < 0 ? base : (Str){base.p, hash};
 
-    ptrdiff_t authority_end = b.n;
+    ptrdiff_t authority_end = 0; // a relative base is all path
     ptrdiff_t scheme_end    = find_char(b, ':');
     if (scheme_end >= 0 && b.n > scheme_end + 2 &&
         b.p[scheme_end + 1] == '/' && b.p[scheme_end + 2] == '/') {

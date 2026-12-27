@@ -1,0 +1,1 @@
+{"$id":"doc","type":"object","properties":{"p":{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"]},"q":{"$ref":"#/properties/p"}}}
