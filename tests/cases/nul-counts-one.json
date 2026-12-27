@@ -1,0 +1,6 @@
+{"type":"object","properties":{
+    "s":{"type":"string","minLength":2,"maxLength":3},
+    "e":{"enum":["\u0000","b"]},
+    "c":{"const":"\\u0000"},
+    "not":{"type":"string","not":{"maxLength":1}},
+    "few":{"type":"array","contains":{"type":"string","maxLength":1}}}}

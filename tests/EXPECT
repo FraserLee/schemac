@@ -237,6 +237,13 @@ rt          allof-type-array                  {"o":{"a":1,"b":2},"s":{"q":1},"n"
 rt          allof-type-array                  {"o":{"a":1}} -> !MISSING
 rt          allof-type-array                  {"s":"a"} -> !SCHEMA
 rt          allof-type-array                  {"n":1.5} -> !TYPE
+rt          nul-counts-one                    {"s":"\u0000\u0000\\u0000"} -> !RANGE
+rt          nul-counts-one                    {"s":"\u0000"} -> !RANGE
+rt          nul-counts-one                    {"s":"a\u0000\u0000","not":"\u0000\u0000"} -> {"s":"a\u0000\u0000","not":"\u0000\u0000"}
+rt          nul-counts-one                    {"not":"\u0000"} -> !SCHEMA
+rt          nul-counts-one                    {"e":"\u0000","few":["ab","\u0000"]} -> {"e":"\u0000","few":["ab","\u0000"]}
+rt          nul-counts-one                    {"e":"\\u0000"} -> !SCHEMA
+rt          nul-counts-one                    {"c":"\u0000"} -> !SCHEMA
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
 
 # Union selection and overlapping patterns

@@ -176,10 +176,10 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s{\n%sstruct Str s = %S_str(d);\n", ind, in, d->fn);
         Sb c = sb_new(d->a);
         if (t->str.min_len > 0)
-            sb_fmt(&c, "s.n < %l || %S_cp_count(s.p, s.n, %l) < %l",
+            sb_fmt(&c, "s.n < %l || %S_cp_count(d, s, %l) < %l",
                    t->str.min_len, d->fn, t->str.min_len, t->str.min_len);
         if (max)
-            sb_fmt(&c, "%s(s.n > %l && %S_cp_count(s.p, s.n, %l) > %l)",
+            sb_fmt(&c, "%s(s.n > %l && %S_cp_count(d, s, %l) > %l)",
                    t->str.min_len > 0 ? " || " : "", t->str.max_len, d->fn,
                    t->str.max_len + 1, t->str.max_len);
         if (c.len) check(d, in, sb_done(&c, d->a), S("s.p"), "RANGE");

@@ -55,8 +55,8 @@ struct Schemac__Dec {
     struct Schemac__Open *open;
     uint32_t open_cap;
 
-    // Preserve input while nonzero.
-    uint32_t keep_depth;
+    uint32_t keep_depth; // preserve input while nonzero
+    uint32_t nuls; // \u0000 kept in the last string
 
     // Only decoders with choosers track the enclosing object.
     struct Raw obj;

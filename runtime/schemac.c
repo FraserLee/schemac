@@ -233,13 +233,18 @@ SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d) {
         tmp.p = (char *)memcpy(SCHEMAC__NEW(d->perm, char, n), start, n);
         tmp.end        = tmp.p + n;
         tmp.keep_depth = 0;
-        return schemac__str(&tmp);
+        struct Str s = schemac__str(&tmp);
+        d->nuls = tmp.nuls;
+        return s;
     }
 //#end
     schemac__byte(d, '"');
 
     char *end = d->end;
     char *start = d->p, *w = d->p, *r = d->p;
+//#opt schemac__cp_count
+    d->nuls = 0;
+//#end
     while (1) {
         char *run = r;
         while ((r = schemac__run_end(r, end)) < end) {
@@ -273,6 +278,9 @@ SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d) {
             if (cp == 0) {
                 memmove(w, r - 6, 6);
                 w += 6;
+//#opt schemac__cp_count
+                d->nuls++;
+//#end
                 break;
             }
             if (cp >= 0xD800 && cp <= 0xDBFF) {
@@ -743,12 +751,13 @@ SCHEMAC__API uint32_t schemac__bits(uint64_t v)
 
 //#opt schemac__cp_count
 // Count up to cap code points, which JSON Schema measures length in.
-SCHEMAC__API uint32_t schemac__cp_count(const char *p, uint32_t n, uint32_t cap)
+SCHEMAC__API uint32_t schemac__cp_count(const struct Schemac__Dec *d, struct Str s,
+                                        uint32_t cap)
 {
-    uint32_t k = 0;
-    for (uint32_t i = 0; i < n && k < cap; i++)
-        k += ((unsigned char)p[i] & 0xc0) != 0x80;
-    return k;
+    uint32_t k = 0, extra = 5 * d->nuls; // one code point kept as six
+    for (uint32_t i = 0; i < s.n && k < cap + extra; i++)
+        k += ((unsigned char)s.p[i] & 0xc0) != 0x80;
+    return k - extra;
 }
 //#end
 
@@ -1548,14 +1557,6 @@ SCHEMAC__API int32_t schemac__val_next(struct Schemac__ValStr *s) {
     }
 
     uint32_t cp = schemac__hex4(s->p);
-    // Match the decoder by preserving all six bytes of \u0000.
-    if (cp == 0) {
-        memcpy(s->buf, s->p - 2, 6);
-        s->p += 4;
-        s->n  = 6;
-        s->at = 1;
-        return s->buf[0];
-    }
     s->p += 4;
     if (cp >= 0xD800 && cp <= 0xDBFF) {
         cp = 0x10000 + ((cp - 0xD800) << 10) +
@@ -1584,9 +1585,15 @@ SCHEMAC__API uint32_t schemac__val_cps(const char *p, const char *end,
 SCHEMAC__API bool schemac__val_is(const char *p, const char *end,
                                   const char *lit, uint32_t n) {
     struct Schemac__ValStr s = schemac__val_bytes(p, end);
-    for (uint32_t i = 0; i < n; i++)
-        if (schemac__val_next(&s) != (int32_t)(unsigned char)lit[i])
+    for (uint32_t i = 0; i < n; i++) {
+        int32_t c = schemac__val_next(&s);
+        if (c == 0) { // spelled \u0000 in lit
+            if (n - i < 6 || memcmp(lit + i, "\\u0000", 6) != 0) return false;
+            i += 5;
+        } else if (c != (int32_t)(unsigned char)lit[i]) {
             return false;
+        }
+    }
     return schemac__val_next(&s) < 0;
 }
 //#end
@@ -1693,7 +1700,11 @@ SCHEMAC__API bool schemac__val_match(const char *p, const char *end,
     char                  *buf = SCHEMAC__NEW(scratch, char, body);
     struct Schemac__ValStr s   = schemac__val_bytes(p, end);
     uint32_t               n   = 0;
-    for (int32_t c; (c = schemac__val_next(&s)) >= 0; ) buf[n++] = (char)c;
+    for (int32_t c; (c = schemac__val_next(&s)) >= 0; ) {
+        if (c) { buf[n++] = (char)c; continue; }
+        memcpy(buf + n, "\\u0000", 6);
+        n += 6;
+    }
     bool hit = re(buf, n);
     if (scratch->end == lim) scratch->beg = beg;
     return hit;

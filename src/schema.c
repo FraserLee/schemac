@@ -1971,6 +1971,27 @@ static void lower_enum(L *l, Type *t, const struct JsObject *o)
     }
 }
 
+static void allow(L *l, Type *t, const struct Raw *v, uint32_t n)
+{
+    t->raw.n_allowed = (int32_t)n;
+    t->raw.allowed   = New(l->a, Str, n);
+    for (uint32_t i = 0; i < n; i++) t->raw.allowed[i] = (Str){(char *)v[i].p, v[i].n};
+}
+
+// Both "\u0000" and "\\u0000" decode to one text; compare such literals as JSON.
+static void tell_nuls(L *l, TypeId id, const struct Raw *v, uint32_t n, Str path)
+{
+    const Type *t   = ir_at(l->ir, id);
+    bool        nul = false;
+    for (int32_t i = 0; i < t->en.n; i++)
+        for (ptrdiff_t k = 0; k + 6 <= t->en.values[i].n; k++)
+            nul |= memcmp(t->en.values[i].p + k, "\\u0000", 6) == 0;
+    if (!nul) return;
+    TypeId on = lower_any(l, path);
+    allow(l, ir_at(l->ir, on), v, n);
+    add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
+}
+
 // Fold unevaluatedItems into the tuple tail only if prefixItems is the sole
 // evaluator.
 static bool takes_items(L *l, const struct JsObject *o, Str base)
@@ -2559,6 +2580,7 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
             t->en.names     = New(l->a, Str, 1);
             t->en.values[0] = unquote(l->a, o->const_);
             t->en.names[0]  = enum_member_name(l->a, t->en.values[0]);
+            tell_nuls(l, id, &o->const_, 1, path);
             return false;
         case 't':
         case 'f':
@@ -2569,10 +2591,8 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         case 'n':
         case '{':
         case '[':
-            t->kind          = T_RAW;
-            t->raw.n_allowed = 1;
-            t->raw.allowed   = New(l->a, Str, 1);
-            t->raw.allowed[0] = (Str){(char *)o->const_.p, o->const_.n};
+            t->kind = T_RAW;
+            allow(l, t, &o->const_, 1);
             return false;
         default: {
             bool   is_int;
@@ -2587,6 +2607,7 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
     }
     if (o->enum_.n > 0 && all_strings(o)) {
         lower_enum(l, ir_at(l->ir, id), o);
+        tell_nuls(l, id, o->enum_.v, o->enum_.n, path);
         return false;
     }
     if (all_numbers(o)) {
@@ -2629,6 +2650,7 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
             TypeId   en = lower_any(l, path);
             TypeId   nu = lower_any(l, path_child(l, path, S("null")));
             lower_enum(l, ir_at(l->ir, en), strs);
+            tell_nuls(l, en, strs->enum_.v, strs->enum_.n, path);
             ir_at(l->ir, nu)->kind = T_NULL;
             vs[0] = (Variant){.type = en, .cname = S("string")};
             vs[1] = (Variant){.type = nu, .cname = S("null")};
@@ -2641,12 +2663,9 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
     }
     // A mixed enum has no common C type: keep the bytes and test membership.
     if (o->enum_.n > 0) {
-        Type *t          = ir_at(l->ir, id);
-        t->kind          = T_RAW;
-        t->raw.n_allowed = (int32_t)o->enum_.n;
-        t->raw.allowed   = New(l->a, Str, o->enum_.n);
-        for (uint32_t i = 0; i < o->enum_.n; i++)
-            t->raw.allowed[i] = (Str){(char *)o->enum_.v[i].p, o->enum_.v[i].n};
+        Type *t = ir_at(l->ir, id);
+        t->kind = T_RAW;
+        allow(l, t, o->enum_.v, o->enum_.n);
         return false;
     }
     if (lays_out(l, node, o->anyOf.v, o->anyOf.n, base)) {

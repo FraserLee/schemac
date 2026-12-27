@@ -180,7 +180,8 @@ SCHEMAC__API struct Raw schemac_member(struct Schemac__Dec *d,
 [[noreturn]] SCHEMAC__API void schemac__undecided(void);
 //#end
 //#opt schemac__cp_count
-SCHEMAC__API uint32_t schemac__cp_count(const char *p, uint32_t n, uint32_t cap);
+SCHEMAC__API uint32_t schemac__cp_count(const struct Schemac__Dec *d, struct Str s,
+                                        uint32_t cap);
 //#end
 //#opt schemac__multiple_of
 SCHEMAC__API bool schemac__multiple_of(double v, double m);
@@ -283,7 +284,7 @@ SCHEMAC__API const char *schemac__val_end(const char *p, const char *end,
 //# Read decoded bytes without modifying the string.
 struct Schemac__ValStr {
     const char   *p, *end;
-    unsigned char buf[6]; // one code point or the literal escape \u0000
+    unsigned char buf[4]; // one code point
     uint32_t      n, at;
 };
 
