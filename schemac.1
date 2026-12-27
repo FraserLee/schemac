@@ -43,7 +43,10 @@ bit.
 Nullable fields use
 .Va is_null
 bits.
-A member that admits one value is not stored: decoding checks it, encoding
+A member that can hold only one value, such as a
+.Ic const ,
+.Ic null ,
+or an object of nothing else, is not stored: decoding checks it, encoding
 writes it.
 Zero is reserved for unset enum values and union tags.
 Initialize values built for encoding with
