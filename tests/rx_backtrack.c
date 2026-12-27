@@ -4,7 +4,9 @@
 //
 // It emits one function per stretch of pattern, each tail-calling the rest, so it
 // takes time exponential in the subject on patterns like ^(a+)+b$, and a stack
-// frame per turn of a repeated group: keep its subjects short.
+// frame per turn of a repeated group: keep its subjects short. Its functions count
+// their calls in bt_steps, which the including program declares, and give up past
+// BT_BUDGET of them.
 #include "rx.c"
 
 enum { GROUP_COPIES = 64 }; // repeats of a group are unrolled; bound the code size
@@ -490,7 +492,7 @@ bool rx_emit_backtrack(Arena *a, Sb *b, Str fn_name, Str pat)
     for (Fn *f = g.first; f; f = f->next) {
         sb_fmt(b, "\nstatic bool %S(", f->name);
         gen_params(b, f->nb, true);
-        sb_cstr(b, ")\n{\n");
+        sb_cstr(b, ")\n{\n    if (++bt_steps > BT_BUDGET) return false;\n");
         sb_str(b, sb_done(&f->body, a));
         sb_cstr(b, "}\n");
     }

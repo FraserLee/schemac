@@ -159,8 +159,23 @@ build/rx_diff_gen: tests/rx_diff.c tests/rx_backtrack.c src/rx.c src/base.c | bu
 build/rx_diff.c: build/rx_diff_gen
 	./build/rx_diff_gen $(RX_DIFF) $@
 
+# -O0 for the reason rx_sim is.
 build/rx_diff: build/rx_diff.c
-	$(CC) $(STD) -g -O1 $(SAN) -Itests -o $@ $<
+	$(CC) $(STD) -g -O0 $(SAN) -Itests -o $@ $<
+
+# A longer run, over more seeds and subjects: minutes.
+RX_DIFF_BIG   ?= 400 5000
+RX_DIFF_SEEDS ?= 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+
+.PHONY: rx_diff_big
+rx_diff_big: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
+rx_diff_big: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
+rx_diff_big: build/rx_diff_gen
+	@for s in $(RX_DIFF_SEEDS); do \
+	    ./build/rx_diff_gen $$s $(RX_DIFF_BIG) build/rx_diff_big.c && \
+	    $(CC) $(STD) -g -O1 $(SAN) -Itests -o build/rx_diff_big build/rx_diff_big.c && \
+	    printf 'seed %-4s' $$s && ./build/rx_diff_big $$s || exit 1; \
+	done
 
 # Check nested enum compatibility in C++17 and C++20.
 build/cxx%: tests/cxx.cpp build/mcp.h
