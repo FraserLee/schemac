@@ -86,6 +86,11 @@ struct JsObject_Discriminator {
     };
 };
 
+enum JsObject_SchemacStoreAs : uint8_t {
+    JS_OBJECT_SCHEMAC_STORE_AS_RAW = 1, // "raw"
+    JS_OBJECT_SCHEMAC_STORE_AS_SPAN,    // "span"
+};
+
 struct JsObject {
     const char *_id;
     const char *_schema;
@@ -152,6 +157,9 @@ struct JsObject {
     struct JsObject_Discriminator discriminator;
     bool x_kubernetes_int_or_string; // default false
     bool x_kubernetes_preserve_unknown_fields; // default false
+    bool schemac_inline;                       // default false
+    int64_t schemac_inline_size;
+    enum JsObject_SchemacStoreAs schemac_store_as;
 
     struct { bool type : 1; bool multipleOf : 1; bool maximum : 1;
              bool exclusiveMaximum : 1; bool minimum : 1;
@@ -162,7 +170,9 @@ struct JsObject {
              bool deprecated : 1; bool readOnly : 1; bool writeOnly : 1;
              bool nullable : 1; bool discriminator : 1;
              bool x_kubernetes_int_or_string : 1;
-             bool x_kubernetes_preserve_unknown_fields : 1; } has;
+             bool x_kubernetes_preserve_unknown_fields : 1;
+             bool schemac_inline : 1; bool schemac_inline_size : 1;
+             bool schemac_store_as : 1; } has;
 };
 
 struct JsObject_Defs {
@@ -2265,17 +2275,26 @@ static void schemac__js_dec_Object(
             schemac__js_dec_Object_Definitions(d, out->definitions);
             break;
         case 14:
-            if (memcmp(k.p, "$dynamicAnchor", 14) != 0) goto unknown;
+            if (k.p[0] == '$') {
+                if (memcmp(k.p, "$dynamicAnchor", 14) != 0) goto unknown;
 #if SCHEMAC_VALIDATE
-            SCHEMAC__JS_ONCE(seen, 0, 5, k.p);
+                SCHEMAC__JS_ONCE(seen, 0, 5, k.p);
 #endif
-            {
-                struct Str s = schemac__js_str(d);
+                {
+                    struct Str s = schemac__js_str(d);
 #if SCHEMAC_VALIDATE
-                if (!schemac__js_re_1(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
+                    if (!schemac__js_re_1(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
 #endif
-                out->_dynamicAnchor = s.p;
+                    out->_dynamicAnchor = s.p;
+                }
+                break;
             }
+            if (memcmp(k.p, "schemac-inline", 14) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
+            SCHEMAC__JS_ONCE(seen, 1, 1, k.p);
+#endif
+            out->schemac_inline = schemac__js_bool(d);
+            out->has.schemac_inline = true;
             break;
         case 8:
             if (k.p[1] == 'c') {
@@ -2536,17 +2555,39 @@ static void schemac__js_dec_Object(
                 out->contentMediaType = schemac__js_str(d).p;
                 break;
             }
-            if (memcmp(k.p, "$recursiveAnchor", 16) != 0) goto unknown;
+            if (k.p[0] == '$') {
+                if (memcmp(k.p, "$recursiveAnchor", 16) != 0) goto unknown;
 #if SCHEMAC_VALIDATE
-            SCHEMAC__JS_ONCE(seen, 0, 59, k.p);
+                SCHEMAC__JS_ONCE(seen, 0, 59, k.p);
+#endif
+                {
+                    struct Str s = schemac__js_str(d);
+#if SCHEMAC_VALIDATE
+                    if (!schemac__js_re_1(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
+#endif
+                    out->_recursiveAnchor = s.p;
+                }
+                break;
+            }
+            if (memcmp(k.p, "schemac-store-as", 16) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
+            SCHEMAC__JS_ONCE(seen, 1, 3, k.p);
 #endif
             {
                 struct Str s = schemac__js_str(d);
+                if (s.n == 3
 #if SCHEMAC_VALIDATE
-                if (!schemac__js_re_1(s.p, s.n)) SCHEMAC__JS_FAIL(s.p, JS_ERR_PATTERN);
+                    && memcmp(s.p, "raw", 3) == 0
 #endif
-                out->_recursiveAnchor = s.p;
+                   ) out->schemac_store_as = JS_OBJECT_SCHEMAC_STORE_AS_RAW;
+                else if (s.n == 4
+#if SCHEMAC_VALIDATE
+                    && memcmp(s.p, "span", 4) == 0
+#endif
+                   ) out->schemac_store_as = JS_OBJECT_SCHEMAC_STORE_AS_SPAN;
+                else SCHEMAC__JS_FAIL(s.p, JS_ERR_ENUM);
             }
+            out->has.schemac_store_as = true;
             break;
         case 13:
             if (k.p[0] == 'p') {
@@ -2691,6 +2732,17 @@ static void schemac__js_dec_Object(
 #endif
             out->x_kubernetes_preserve_unknown_fields = schemac__js_bool(d);
             out->has.x_kubernetes_preserve_unknown_fields = true;
+            break;
+        case 19:
+            if (memcmp(k.p, "schemac-inline-size", 19) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
+            SCHEMAC__JS_ONCE(seen, 1, 2, k.p);
+#endif
+            out->schemac_inline_size = schemac__js_i64(d);
+#if SCHEMAC_VALIDATE
+            if (out->schemac_inline_size < 1) SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
+#endif
+            out->has.schemac_inline_size = true;
             break;
         default:
         unknown:
@@ -3407,9 +3459,37 @@ static void schemac__js_enc_Object(
     }
     if (v->has.x_kubernetes_preserve_unknown_fields) {
         schemac__enc_next(e, first);
+        first = 0;
         schemac__put(e, "\"x-kubernetes-preserve-unknown-fields\"", 38);
         schemac__enc_colon(e);
         schemac__put(e, v->x_kubernetes_preserve_unknown_fields ? "true" : "false", v->x_kubernetes_preserve_unknown_fields ? 4 : 5);
+    }
+    if (v->has.schemac_inline) {
+        schemac__enc_next(e, first);
+        first = 0;
+        schemac__put(e, "\"schemac-inline\"", 16);
+        schemac__enc_colon(e);
+        schemac__put(e, v->schemac_inline ? "true" : "false", v->schemac_inline ? 4 : 5);
+    }
+    if (v->has.schemac_inline_size) {
+        schemac__enc_next(e, first);
+        first = 0;
+        schemac__put(e, "\"schemac-inline-size\"", 21);
+        schemac__enc_colon(e);
+        schemac__js_enc_i64(e, v->schemac_inline_size);
+    }
+    if (v->has.schemac_store_as) {
+        schemac__enc_next(e, first);
+        schemac__put(e, "\"schemac-store-as\"", 18);
+        schemac__enc_colon(e);
+        switch (v->schemac_store_as) {
+        case JS_OBJECT_SCHEMAC_STORE_AS_RAW:
+            schemac__put(e, "\"raw\"", 5); break;
+        case JS_OBJECT_SCHEMAC_STORE_AS_SPAN:
+            schemac__put(e, "\"span\"", 6); break;
+        default:
+            SCHEMAC__JS_ENC_FAIL("Object_SchemacStoreAs", JS_ERR_MISSING);
+        }
     }
     schemac__enc_close(e, '}');
 }
