@@ -1,6 +1,5 @@
 {
     "$id": "https://example.com/scalars",
-    "title": "Scalars",
     "description": "Numeric widths come from format, never bounds; format byte becomes base64; a bare schema stays raw bytes.",
     "type": "object",
     "properties": {

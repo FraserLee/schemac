@@ -1,6 +1,5 @@
 {
     "$id": "https://example.com/mutual",
-    "title": "Folder",
     "description": "Two types that reference each other, so neither can be defined first.",
     "type": "object",
     "properties": {

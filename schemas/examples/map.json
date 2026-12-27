@@ -1,6 +1,5 @@
 {
     "$id": "https://example.com/map",
-    "title": "Registry",
     "description": "Typed additionalProperties becomes a key/value map.",
     "type": "object",
     "properties": {

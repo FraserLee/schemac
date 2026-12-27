@@ -1,6 +1,5 @@
 {
     "$id": "https://example.com/override",
-    "title": "Reply",
     "description": "Branches the document cannot tell apart, so the generator asks the caller to choose.",
     "type": "object",
     "properties": {

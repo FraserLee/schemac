@@ -1,6 +1,5 @@
 {
     "$id": "https://example.com/nested",
-    "title": "Order",
     "description": "Arrays of objects: the pre-scan sizes each one exactly.",
     "type": "object",
     "properties": {

@@ -1,6 +1,5 @@
 {
     "$id": "https://example.com/open",
-    "title": "Envelope",
     "description": "additionalProperties: true keeps the undeclared members verbatim.",
     "type": "object",
     "properties": {

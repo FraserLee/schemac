@@ -1,6 +1,5 @@
 {
-    "$id": "https://example.com/enum",
-    "title": "Task",
+    "$id": "https://example.com/task",
     "description": "A string enum becomes a C enum and dispatches on one byte.",
     "type": "object",
     "properties": {

@@ -1,6 +1,5 @@
 {
     "$id": "https://example.com/shape",
-    "title": "Shape",
     "description": "anyOf over distinct shapes becomes a tagged union.",
     "type": "object",
     "properties": {

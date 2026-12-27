@@ -1,6 +1,5 @@
 {
     "$id": "https://example.com/tuple",
-    "title": "Span",
     "description": "prefixItems becomes a positional struct, not an array.",
     "type": "object",
     "properties": {
