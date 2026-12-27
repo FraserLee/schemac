@@ -109,7 +109,6 @@ enum Err {
     MONSTER_ERR_UTF8,
     MONSTER_ERR_TYPE,
     MONSTER_ERR_MISSING, // a required member was absent
-    MONSTER_ERR_UNKNOWN, // an unknown member, where the schema closed the object
     MONSTER_ERR_ENUM,
     MONSTER_ERR_RANGE,
     MONSTER_ERR_AMBIGUOUS, // a union whose branch could not be determined
@@ -1159,32 +1158,29 @@ static void schemac__monster_dec_Vec3(
         switch (k.n) {
         case 1:
             if (k.p[0] == 'x') {
-#if SCHEMAC_VALIDATE
                 if (memcmp(k.p, "x", 1) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
                 SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
 #endif
                 out->x = (float)schemac__monster_f64(d);
                 break;
             }
             if (k.p[0] == 'y') {
-#if SCHEMAC_VALIDATE
                 if (memcmp(k.p, "y", 1) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
                 SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
 #endif
                 out->y = (float)schemac__monster_f64(d);
                 break;
             }
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "z", 1) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 2, k.p);
 #endif
             out->z = (float)schemac__monster_f64(d);
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__MONSTER_FAIL(k.p, MONSTER_ERR_UNKNOWN);
-#endif
             schemac__monster_skip(d);
         }
         schemac__ws(d);
@@ -1219,8 +1215,8 @@ static void schemac__monster_dec_Slime(
         schemac__monster_byte(d, ':');
         switch (k.n) {
         case 4:
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "kind", 4) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
 #endif
 #if SCHEMAC_VALIDATE
@@ -1234,8 +1230,8 @@ static void schemac__monster_dec_Slime(
 #endif
             break;
         case 10:
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "splitsInto", 10) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
 #endif
             {
@@ -1248,10 +1244,7 @@ static void schemac__monster_dec_Slime(
             out->has.splitsInto = true;
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__MONSTER_FAIL(k.p, MONSTER_ERR_UNKNOWN);
-#endif
             schemac__monster_skip(d);
         }
         schemac__ws(d);
@@ -1286,8 +1279,8 @@ static void schemac__monster_dec_Skeleton(
         schemac__monster_byte(d, ':');
         switch (k.n) {
         case 4:
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "kind", 4) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
 #endif
 #if SCHEMAC_VALIDATE
@@ -1301,8 +1294,8 @@ static void schemac__monster_dec_Skeleton(
 #endif
             break;
         case 6:
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "weapon", 6) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
 #endif
             {
@@ -1326,10 +1319,7 @@ static void schemac__monster_dec_Skeleton(
             }
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__MONSTER_FAIL(k.p, MONSTER_ERR_UNKNOWN);
-#endif
             schemac__monster_skip(d);
         }
         schemac__ws(d);
@@ -1381,8 +1371,8 @@ static void schemac__monster_dec_Species(
             schemac__monster_byte(d, ':');
             switch (k.n) {
             case 4:
-#if SCHEMAC_VALIDATE
                 if (memcmp(k.p, "kind", 4) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
                 SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
 #endif
 #if SCHEMAC_VALIDATE
@@ -1396,10 +1386,7 @@ static void schemac__monster_dec_Species(
 #endif
                 break;
             default:
-#if SCHEMAC_VALIDATE
             unknown:
-                SCHEMAC__MONSTER_FAIL(k.p, MONSTER_ERR_UNKNOWN);
-#endif
                 schemac__monster_skip(d);
             }
             schemac__ws(d);
@@ -1449,15 +1436,15 @@ static void schemac__monster_dec_Monster(
         schemac__monster_byte(d, ':');
         switch (k.n) {
         case 4:
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "name", 4) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 0, k.p);
 #endif
             out->name = schemac__monster_str(d).p;
             break;
         case 6:
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "health", 6) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 1, k.p);
 #endif
             {
@@ -1469,8 +1456,8 @@ static void schemac__monster_dec_Monster(
             }
             break;
         case 5:
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "level", 5) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 2, k.p);
 #endif
             {
@@ -1483,16 +1470,16 @@ static void schemac__monster_dec_Monster(
             out->has.level = true;
             break;
         case 8:
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "position", 8) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 3, k.p);
 #endif
             schemac__monster_dec_Vec3(d, &out->position);
             out->has.position = true;
             break;
         case 11:
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "resistances", 11) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 4, k.p);
 #endif
             {
@@ -1514,17 +1501,14 @@ static void schemac__monster_dec_Monster(
             }
             break;
         case 7:
-#if SCHEMAC_VALIDATE
             if (memcmp(k.p, "species", 7) != 0) goto unknown;
+#if SCHEMAC_VALIDATE
             SCHEMAC__MONSTER_ONCE(seen, 0, 5, k.p);
 #endif
             schemac__monster_dec_Species(d, &out->species);
             break;
         default:
-#if SCHEMAC_VALIDATE
         unknown:
-            SCHEMAC__MONSTER_FAIL(k.p, MONSTER_ERR_UNKNOWN);
-#endif
             schemac__monster_skip(d);
         }
         schemac__ws(d);

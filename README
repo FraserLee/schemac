@@ -7,14 +7,12 @@ code requires <stdint.h>, <stddef.h> and <string.h>.
 examples/monster.json (omitting metadata):
 
     {
-        "type": "object",
         "properties": {
             "name": {"type": "string"},
             "health": {"type": "integer", "format": "uint32"},
             "level": {"type": "integer", "format": "uint32"},
             "position": {"$ref": "#/$defs/Vec3"},
             "resistances": {
-                "type": "object",
                 "additionalProperties": {"type": "number", "format": "float"}
             },
             "species": {"oneOf": [
@@ -24,41 +22,32 @@ examples/monster.json (omitting metadata):
             ]}
         },
         "required": ["name", "health", "species"],
-        "additionalProperties": false,
         "$defs": {
             "Vec3": {
-                "type": "object",
                 "properties": {
                     "x": {"type": "number", "format": "float"},
                     "y": {"type": "number", "format": "float"},
                     "z": {"type": "number", "format": "float"}
                 },
-                "required": ["x", "y", "z"],
-                "additionalProperties": false
+                "required": ["x", "y", "z"]
             },
             "Slime": {
-                "type": "object",
                 "properties": {
                     "kind": {"const": "slime"},
                     "splitsInto": {"type": "integer", "format": "uint32"}
                 },
-                "required": ["kind"],
-                "additionalProperties": false
+                "required": ["kind"]
             },
             "Goblin": {
-                "type": "object",
                 "properties": {"kind": {"const": "goblin"}},
-                "required": ["kind"],
-                "additionalProperties": false
+                "required": ["kind"]
             },
             "Skeleton": {
-                "type": "object",
                 "properties": {
                     "kind": {"const": "skeleton"},
                     "weapon": {"enum": ["sword", "bow", "staff"]}
                 },
-                "required": ["kind", "weapon"],
-                "additionalProperties": false
+                "required": ["kind", "weapon"]
             }
         }
     }
@@ -111,8 +100,6 @@ Generated header:
         struct { bool level : 1; bool position : 1; } has;
     };
 
-    // A decoder and an encoder for each named type: Vec3, Slime, Skeleton and
-    // Monster. Goblin stores nothing, so it is only SPECIES_GOBLIN.
     void   decode_Monster(char *buf, size_t n, struct Arena *perm,
                           struct Arena *scratch, struct Monster *out);
     size_t encode_Monster(const struct Monster *v, char *out, size_t cap);
