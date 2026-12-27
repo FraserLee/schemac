@@ -310,6 +310,86 @@
         "a\"b",
         "a*/ int injected; /*b"
       ]
+    },
+    "Pinned": {
+      "description": "Members that admit one value: required ones store nothing, optional ones a presence bit.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "pin"
+        },
+        "code": {
+          "const": -7
+        },
+        "ratio": {
+          "const": 0.5
+        },
+        "one": {
+          "enum": [
+            "only"
+          ]
+        },
+        "none": {
+          "type": "null"
+        },
+        "nested": {
+          "type": "object",
+          "properties": {
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "v"
+          ]
+        },
+        "maybe": {
+          "const": "here"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "code",
+        "ratio",
+        "one",
+        "none",
+        "nested",
+        "name"
+      ]
+    },
+    "Beast": {
+      "description": "A branch with nothing but its tag is its kind alone.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "goblin"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "slime"
+            },
+            "size": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "size"
+          ]
+        }
+      ]
     }
   }
 }

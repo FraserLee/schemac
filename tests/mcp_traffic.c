@@ -564,6 +564,44 @@ static void test_encoder_reports_length_without_writing(void)
     CHECK((unsigned char)small[sizeof small - 1] != 0x7f || need <= sizeof small);
 }
 
+// jsonrpc and method admit one value each: the struct holds neither, the
+// decoder checks both, and the encoder writes both.
+static void test_pinned_members(void)
+{
+    struct McpToolListChangedNotification note = {0};
+    out[mcp_encode_tool_list_changed_notification(&note, out, sizeof out)] = 0;
+    const char *want =
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}";
+    CHECK(strcmp(out, want) == 0);
+
+    LOAD(want);
+    mcp_decode_tool_list_changed_notification(buf, len, &perm, &scratch, &note);
+    CHECK(!note.has.params);
+
+#if SCHEMAC_VALIDATE
+    static const char *const bad[] = {
+        "{\"jsonrpc\":\"1.0\",\"method\":\"notifications/tools/list_changed\"}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changes\"}",
+        "{\"method\":\"notifications/tools/list_changed\"}",
+    };
+    static const enum McpErr err[] = {MCP_ERR_ENUM, MCP_ERR_ENUM, MCP_ERR_MISSING};
+    for (int i = 0; i < 3; i++) {
+        checks++;
+        trapped = 1;
+        if (setjmp(trap) == 0) {
+            LOAD(bad[i]);
+            mcp_decode_tool_list_changed_notification(buf, len, &perm, &scratch,
+                                                      &note);
+            failures++;
+            fprintf(stderr, "\n  accepted %s", bad[i]);
+        } else {
+            CHECK(last_err == err[i]);
+        }
+        trapped = 0;
+    }
+#endif
+}
+
 // Encoding must reject unset values in both validation modes.
 static void test_encode_refuses_an_unset_union(void)
 {
@@ -658,6 +696,8 @@ int main(void)
     test_roundtrip_union_and_array();
     current_test = "test_encoder_reports_length_without_writing";
     test_encoder_reports_length_without_writing();
+    current_test = "test_pinned_members";
+    test_pinned_members();
     current_test = "test_encode_refuses_an_unset_union";
     test_encode_refuses_an_unset_union();
     current_test = "test_encode_refuses_a_union_with_no_branch";

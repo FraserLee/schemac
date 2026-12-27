@@ -343,8 +343,79 @@ static void test_enum_zero_is_unset(void)
     trapped = 0;
 }
 
+// A member that admits one value is checked on the way in and written on the
+// way out, with nothing in the struct but an optional one's presence bit.
+static void test_pinned_members(void)
+{
+    static_assert(sizeof(struct ExPinned) ==
+                  sizeof(struct { const char *p; bool a : 1, b : 1; }));
+    const char *full = "{\"kind\":\"pin\",\"code\":-7,\"ratio\":0.5,"
+                       "\"one\":\"only\",\"none\":null,\"nested\":{\"v\":1},"
+                       "\"maybe\":\"here\",\"name\":\"n\"}";
+    {
+        LOAD(full);
+        struct ExPinned v = {0};
+        ex_decode_pinned(buf, len, &perm, &scratch, &v);
+        CHECK(v.has.maybe);
+        CHECK(strcmp(v.name, "n") == 0);
+    }
+    {
+        struct ExPinned v = {.name = "n", .has.maybe = true};
+        size_t n = ex_encode_pinned(&v, out, sizeof out);
+        out[n] = 0;
+        CHECK(strcmp(out, full) == 0);
+        v.has.maybe = false;
+        n = ex_encode_pinned(&v, out, sizeof out);
+        out[n] = 0;
+        CHECK(strcmp(out, "{\"kind\":\"pin\",\"code\":-7,\"ratio\":0.5,"
+                          "\"one\":\"only\",\"none\":null,\"nested\":{\"v\":1},"
+                          "\"name\":\"n\"}") == 0);
+    }
+
+    static const struct { const char *text; enum ExErr err; } bad[] = {
+        {"{\"kind\":\"pun\",\"code\":-7,\"ratio\":0.5,\"one\":\"only\","
+         "\"none\":null,\"nested\":{\"v\":1},\"name\":\"n\"}", EX_ERR_ENUM},
+        {"{\"kind\":\"pin\",\"code\":-8,\"ratio\":0.5,\"one\":\"only\","
+         "\"none\":null,\"nested\":{\"v\":1},\"name\":\"n\"}", EX_ERR_RANGE},
+        {"{\"kind\":\"pin\",\"code\":-7,\"ratio\":0.5,\"one\":\"only\","
+         "\"none\":null,\"nested\":{\"v\":2},\"name\":\"n\"}", EX_ERR_RANGE},
+        {"{\"kind\":\"pin\",\"code\":-7,\"ratio\":0.5,\"one\":\"only\","
+         "\"none\":null,\"nested\":{\"v\":1},\"maybe\":\"x\",\"name\":\"n\"}",
+         EX_ERR_ENUM},
+        {"{\"code\":-7,\"ratio\":0.5,\"one\":\"only\",\"none\":null,"
+         "\"nested\":{\"v\":1},\"name\":\"n\"}", EX_ERR_MISSING},
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        LOAD(bad[i].text);
+        struct ExPinned v;
+        REJECTS(ex_decode_pinned(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == bad[i].err);
+    }
+}
+
+static void test_tag_only_branch(void)
+{
+    {
+        LOAD("{\"kind\":\"goblin\"}");
+        struct ExBeast v = {0};
+        ex_decode_beast(buf, len, &perm, &scratch, &v);
+        CHECK(v.kind == EX_BEAST_GOBLIN);
+        size_t n = ex_encode_beast(&v, out, sizeof out);
+        out[n] = 0;
+        CHECK(strcmp(out, "{\"kind\":\"goblin\"}") == 0);
+    }
+    {
+        LOAD("{\"kind\":\"slime\",\"size\":3}");
+        struct ExBeast v = {0};
+        ex_decode_beast(buf, len, &perm, &scratch, &v);
+        CHECK(v.kind == EX_BEAST_SLIME && v.slime.size == 3);
+    }
+}
+
 int main(void)
 {
+    test_pinned_members();
+    test_tag_only_branch();
     test_null_everywhere();
     test_hostile_schema_text();
     test_hostile_enum_nul_round_trips();
