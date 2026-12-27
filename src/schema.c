@@ -52,7 +52,6 @@ struct Defaulted {
 typedef struct {
     Ir       *ir;
     Arena    *a; // persists for the run
-    Arena     scratch; // per-object working space, LIFO
     Refs     *refs;
 
     // Cache placeholder TypeIds before lowering to break reference cycles.
@@ -1703,18 +1702,29 @@ static void number_fields(L *l, Field *fields, int32_t n)
 
 // --- object accumulation -----------------------------------------------------
 
-enum { MAX_DECL = 16 };
-typedef Decl Decls[MAX_DECL]; // a property's
+typedef struct {
+    Str     name;
+    Decl   *decl;
+    int32_t ndecl;
+} Prop;
+
+// Make room for one more than n, doubling whenever n is a power of two.
+static void *grow(Arena *a, const void *v, int32_t n, size_t size)
+{
+    void *w = arena_alloc(a, (ptrdiff_t)size, alignof(max_align_t), n ? 2 * n : 1);
+    return n ? memcpy(w, v, (size_t)n * size) : w;
+}
+
+#define GROW(a, v, n) \
+    do if (!((n) & ((n) - 1))) (v) = grow((a), (v), (n), sizeof *(v)); while (0)
 
 // Preserve all declarations in allOf order.
 typedef struct {
-    Decls     *decl;
-    int32_t   *ndecl;
-    Str       *prop_name;
-    int32_t    nprops, cap;
+    Prop      *props;
+    int32_t    nprops;
 
     Str       *required;
-    int32_t    nreq, reqcap;
+    int32_t    nreq;
 
     struct JsSchema  *additional; // last additionalProperties seen
     const struct JsObject *additional_in;
@@ -1723,62 +1733,65 @@ typedef struct {
     bool       has_min_props, has_max_props;
 
     Dep       *deps;
-    int32_t    ndeps, depcap;
+    int32_t    ndeps;
 
     // patternProperties, in schema order; a pattern written twice keeps the
     // last schema, as a property does
     struct JsSchema **pat_schema;
     const char      **pat_at; // the key, so a caret lands on it
     Str              *pat_base;
-    int32_t           npats, patcap;
+    int32_t           npats;
 } Acc;
 
-static void acc_put(Acc *acc, Str name, struct JsSchema *schema, Str base,
+static void acc_put(Arena *a, Acc *acc, Str name, struct JsSchema *schema, Str base,
                     bool conditional)
 {
     int32_t i = 0;
-    while (i < acc->nprops && !str_eq(acc->prop_name[i], name)) i++;
+    while (i < acc->nprops && !str_eq(acc->props[i].name, name)) i++;
     if (i == acc->nprops) {
-        if (acc->nprops == acc->cap) die("object with more than %d properties", acc->cap);
-        acc->prop_name[acc->nprops++] = name;
+        GROW(a, acc->props, acc->nprops);
+        acc->props[acc->nprops++] = (Prop){.name = name};
     }
-    for (int32_t k = 0; k < acc->ndecl[i]; k++) // a $ref reached twice
-        if (acc->decl[i][k].schema == schema && str_eq(acc->decl[i][k].base, base)) {
-            acc->decl[i][k].conditional &= conditional;
+    Prop *p = &acc->props[i];
+    for (int32_t k = 0; k < p->ndecl; k++) // a $ref reached twice
+        if (p->decl[k].schema == schema && str_eq(p->decl[k].base, base)) {
+            p->decl[k].conditional &= conditional;
             return;
         }
-    if (acc->ndecl[i] == MAX_DECL)
-        die("property %.*s declared by more than %d schemas", (int)name.n, name.p,
-            MAX_DECL);
-    acc->decl[i][acc->ndecl[i]++] = (Decl){schema, base, conditional};
+    GROW(a, p->decl, p->ndecl);
+    p->decl[p->ndecl++] = (Decl){schema, base, conditional};
 }
 
 // The last declaration with member keywords wins.
-static struct JsSchema *member_of(const Acc *acc, int32_t i)
+static struct JsSchema *member_of(const Prop *p)
 {
-    const Decl      *d    = acc->decl[i];
-    struct JsSchema *last = d->schema;
-    for (int32_t k = 1; k < acc->ndecl[i]; k++)
-        if (is_marked(keywords(d[k].schema))) last = d[k].schema;
+    struct JsSchema *last = p->decl[0].schema;
+    for (int32_t k = 1; k < p->ndecl; k++)
+        if (is_marked(keywords(p->decl[k].schema))) last = p->decl[k].schema;
     return last;
 }
 
-static void acc_pattern(Acc *acc, const char *at, struct JsSchema *schema, Str base)
+static void acc_pattern(Arena *a, Acc *acc, const char *at, struct JsSchema *schema,
+                        Str base)
 {
     int32_t i = 0;
     while (i < acc->npats && !str_eq(str_of(acc->pat_at[i]), str_of(at))) i++;
-    if (i == acc->patcap) die("object with more than %d patternProperties", acc->patcap);
-    acc->npats    += i == acc->npats;
+    if (i == acc->npats) {
+        GROW(a, acc->pat_at, i);
+        GROW(a, acc->pat_schema, i);
+        GROW(a, acc->pat_base, i);
+        acc->npats++;
+    }
     acc->pat_at[i] = at;
     acc->pat_schema[i] = schema;
     acc->pat_base[i]   = base;
 }
 
-static void acc_require(Acc *acc, Str name)
+static void acc_require(Arena *a, Acc *acc, Str name)
 {
     for (int32_t i = 0; i < acc->nreq; i++)
         if (str_eq(acc->required[i], name)) return;
-    if (acc->nreq == acc->reqcap) die("object with more than %d required keys", acc->reqcap);
+    GROW(a, acc->required, acc->nreq);
     acc->required[acc->nreq++] = name;
 }
 
@@ -1816,12 +1829,13 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
         collect(l, &o->dependentSchemas.v[i].v, acc, depth + 1, base, true);
 
     for (uint32_t i = 0; i < o->properties.n; i++)
-        acc_put(acc, str_of(o->properties.v[i].k),
+        acc_put(l->a, acc, str_of(o->properties.v[i].k),
                 &o->properties.v[i].v, base, conditional);
 
     if (conditional) return;
 
-    for (uint32_t i = 0; i < o->required.n; i++) acc_require(acc, str_of(o->required.v[i]));
+    for (uint32_t i = 0; i < o->required.n; i++)
+        acc_require(l->a, acc, str_of(o->required.v[i]));
 
     if (o->additionalProperties) {
         acc->additional    = o->additionalProperties;
@@ -1838,11 +1852,10 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
         acc->max_props     = o->maxProperties;
     }
     for (uint32_t i = 0; i < o->dependentRequired.n; i++) {
-        if (acc->ndeps == acc->depcap)
-            die("object with more than %d dependentRequired entries", acc->depcap);
         struct JsStringArray names = o->dependentRequired.v[i].v;
         Str *need = New(l->a, Str, names.n ? names.n : 1);
         for (uint32_t j = 0; j < names.n; j++) need[j] = str_of(names.v[j]);
+        GROW(l->a, acc->deps, acc->ndeps);
         acc->deps[acc->ndeps++] = (Dep){
             .on     = str_of(o->dependentRequired.v[i].k),
             .need   = need,
@@ -1851,7 +1864,7 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
     }
 
     for (uint32_t i = 0; i < o->patternProperties.n; i++)
-        acc_pattern(acc, o->patternProperties.v[i].k,
+        acc_pattern(l->a, acc, o->patternProperties.v[i].k,
                     &o->patternProperties.v[i].v, base);
 }
 
@@ -1865,7 +1878,7 @@ static bool is_required(const Acc *acc, Str name)
 static bool declares(const Acc *acc, Str name)
 {
     for (int32_t i = 0; i < acc->nprops; i++)
-        if (str_eq(acc->prop_name[i], name)) return true;
+        if (str_eq(acc->props[i].name, name)) return true;
     return false;
 }
 
@@ -2081,10 +2094,10 @@ static bool vacuous(const struct JsSchema *s)
 static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
                            const Decl **primary)
 {
-    const Decl *use[MAX_DECL];
-    Str         text[MAX_DECL];
-    int32_t     k    = 0;
-    bool        cond = true;
+    const Decl **use  = New(l->a, const Decl *, n);
+    Str         *text = New(l->a, Str, n);
+    int32_t      k    = 0;
+    bool         cond = true;
     for (int32_t i = 0; i < n; i++) cond &= d[i].conditional;
     for (int32_t i = 0; i < n; i++) {
         if (d[i].conditional != cond) continue;
@@ -2136,21 +2149,7 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
 
 static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str base)
 {
-    Arena saved = l->scratch;
-    Acc   acc = {
-        .cap          = 256,
-        .reqcap       = 256,
-        .decl         = New(&l->scratch, Decls,   256),
-        .ndecl        = New(&l->scratch, int32_t, 256),
-        .prop_name    = New(&l->scratch, Str,    256),
-        .required     = New(&l->scratch, Str,    256),
-        .depcap       = 64,
-        .deps         = New(&l->scratch, Dep,    64),
-        .patcap       = 64,
-        .pat_schema   = New(&l->scratch, struct JsSchema *, 64),
-        .pat_at       = New(&l->scratch, const char *, 64),
-        .pat_base     = New(&l->scratch, Str,    64),
-    };
+    Acc acc = {0};
     collect(l, schema, &acc, 0, base, false);
 
     bool open_bag = false, closed = false;
@@ -2199,7 +2198,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     struct JsSchema *ap = acc.additional;
     if (ap && (ap->kind == JS_SCHEMA_BOOLEAN ? !ap->boolean : !no_keywords(ap->object)))
         for (int32_t i = 0; i < acc.nprops; i++) {
-            Str  name   = acc.prop_name[i];
+            Str  name   = acc.props[i].name;
             bool beside = false;
             const struct JsObject *in = acc.additional_in;
             for (uint32_t k = 0; k < in->properties.n; k++)
@@ -2237,13 +2236,11 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             t->raw.kinds        = TOK_OBJ;
             t->raw.as[K_OBJ]    = rules;
         }
-        l->scratch = saved;
         return;
     }
 
     if (acc.nprops == 0 && acc.npats == 0 && extra != NO_TYPE && !names_members(&acc)) {
         set_map(ir_at(l->ir, id), extra, &acc);
-        l->scratch = saved;
         return;
     }
     if (acc.nprops == 0 && acc.npats == 1 && extra == NO_TYPE && !keep_raw &&
@@ -2252,21 +2249,20 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         set_map(t, routes[0].type, &acc);
         t->map.key    = routes[0].pattern;
         t->map.closed = closed;
-        l->scratch    = saved;
         return;
     }
 
     Field *fields = New(l->a, Field, acc.nprops);
     for (int32_t i = 0; i < acc.nprops; i++) {
-        Str         name = acc.prop_name[i];
+        Str         name = acc.props[i].name;
         Str         at   = path_child(l, path_child(l, path, S("properties")), name);
         const Decl *primary;
-        struct JsSchema *member  = member_of(&acc, i);
+        struct JsSchema *member  = member_of(&acc.props[i]);
         Str              given   = str_of(keywords(member)->schemac_identifier);
         bool             discard = keywords(member)->schemac_discard;
 
         l->checking += discard;
-        TypeId type  = lower_member(l, acc.decl[i], acc.ndecl[i], at, &primary);
+        TypeId type  = lower_member(l, acc.props[i].decl, acc.props[i].ndecl, at, &primary);
         l->checking -= discard;
         struct JsSchema       *sub = primary->schema;
         const struct JsObject *so  = keywords(sub);
@@ -2305,10 +2301,9 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             fields[i].apply_default = true;
             fields[i].default_json  = (Str){(char *)v.p, v.n};
 
-            int32_t    n   = acc.ndecl[i];
             Defaulted *def = New(l->a, Defaulted, 1);
-            *def = (Defaulted){l->defaulted, &fields[i], member, New(l->a, Decl, n), n};
-            memcpy(def->decl, acc.decl[i], (size_t)n * sizeof *def->decl);
+            *def = (Defaulted){l->defaulted, &fields[i], member, acc.props[i].decl,
+                               acc.props[i].ndecl};
             l->defaulted = def;
         }
     }
@@ -2339,7 +2334,6 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     set_rules(l, t, &acc);
     // Retain open objects verbatim to preserve undeclared members.
     t->st.keep_raw = keep_raw;
-    l->scratch     = saved;
 }
 
 static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, Str base)
@@ -2859,7 +2853,6 @@ void schema_lower(Ir *ir, struct JsSchema *root, Str base, Refs *refs)
         .a       = a,
         .refs    = refs,
         .cache   = New(a, typeof(*l.cache), CACHE_SLOTS),
-        .scratch = arena_new(1 << 22),
     };
     const struct JsObject *o = keywords(root);
     check_marked(&l);

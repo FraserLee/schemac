@@ -16,7 +16,6 @@
 refuse      empty-oneof                       oneOf: needs at least one subschema
 refuse      empty-anyof                       anyOf: needs at least one subschema
 refuse      empty-allof                       allOf: needs at least one subschema
-refuse      over-256-properties               more than 256 properties
 refuse      number-outside-a-double           outside what a double can hold
 bug:refuse  items-array-form                  items: this dialect does not take an array
 bug:refuse  required-true-draft3              required: this dialect does not take true
@@ -58,6 +57,8 @@ rt          key-with-newline                  {"foo\nbar":1} -> {"foo\nbar":1}
 rt          ref-empty-pointer-segment         {"a":"x"} -> {"a":"x"}
 rt          empty-struct                      {"a":{}} -> {"a":{}}
 rt          empty-struct                      {"a":{"b":1}} -> !UNKNOWN
+rt          over-256-properties               {"p256":1} -> {"p256":1}
+rt          objects-nested-by-ref             {"d1":{"d2":{}}} -> {"d1":{"d2":{}}}
 clean       only-constants
 rt          only-constants                    {"k":"x"} -> {"k":"x"}
 rt          only-constants                    {"k":"y"} -> !ENUM
