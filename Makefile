@@ -223,6 +223,9 @@ build/keys_trusted: tests/keys.c build/keys.h
 build/meta: tests/meta.c src/js.h
 	$(TESTCC) -Isrc -o $@ tests/meta.c
 
+# bootstrap rewrites src/js.h, so under -j what includes it waits.
+$(TESTBIN) build/meta: | bootstrap
+
 # The standalone runtime beside a generated header, included in either order.
 build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)
 	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Iruntime $<
