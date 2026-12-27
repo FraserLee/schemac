@@ -161,36 +161,20 @@ bool same_ident(Str a, Str b)
 
 // --- builder -----------------------------------------------------------------
 
-enum { BLK_CAP = 4080 };
-
-struct Blk {
-    Blk      *next;
-    ptrdiff_t len;
-    char      buf[BLK_CAP];
-};
-
-Sb sb_new(Arena *a)
-{
-    Sb b = {.a = a};
-    b.head = b.tail = New(a, Blk, 1);
-    return b;
-}
+Sb sb_new(Arena *a) { return (Sb){.a = a}; }
 
 void sb_str(Sb *b, Str s)
 {
-    while (s.n > 0) {
-        if (b->tail->len == BLK_CAP) {
-            Blk *blk = New(b->a, Blk, 1);
-            b->tail->next = blk;
-            b->tail = blk;
-        }
-        ptrdiff_t room = BLK_CAP - b->tail->len;
-        ptrdiff_t take = s.n < room ? s.n : room;
-        memcpy(b->tail->buf + b->tail->len, s.p, (size_t)take);
-        b->tail->len += take;
-        b->len += take;
-        s = str_cut(s, take);
+    if (b->len + s.n > b->cap) {
+        ptrdiff_t cap = b->cap ? 2 * b->cap : 64;
+        while (cap < b->len + s.n) cap *= 2;
+        char *p = New(b->a, char, cap);
+        if (b->len) memcpy(p, b->p, (size_t)b->len);
+        b->p   = p;
+        b->cap = cap;
     }
+    if (s.n) memcpy(b->p + b->len, s.p, (size_t)s.n);
+    b->len += s.n;
 }
 
 void sb_cstr(Sb *b, const char *s) { sb_str(b, str_from(s)); }
@@ -265,13 +249,8 @@ void sb_fmt(Sb *b, const char *fmt, ...)
 Str sb_done(Sb *b, Arena *a)
 {
     char *p = New(a, char, b->len + 1);
-    ptrdiff_t at = 0;
-    for (Blk *blk = b->head; blk; blk = blk->next) {
-        memcpy(p + at, blk->buf, (size_t)blk->len);
-        at += blk->len;
-    }
-    p[at] = 0;
-    return (Str){p, at};
+    if (b->len) memcpy(p, b->p, (size_t)b->len);
+    return (Str){p, b->len};
 }
 
 // --- files -------------------------------------------------------------------

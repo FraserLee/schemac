@@ -45,14 +45,12 @@ bool is_c_macro (Str s);
 // Case and underscore differences can collide in generated enum or macro names.
 bool same_ident (Str a, Str b);
 
-// Append-only builder with chained arena blocks.
-
-typedef struct Blk Blk;
+// Append-only builder.
 
 typedef struct {
     Arena     *a;
-    Blk       *head, *tail;
-    ptrdiff_t  len;
+    char      *p;
+    ptrdiff_t  len, cap;
 } Sb;
 
 Sb   sb_new  (Arena *a);
@@ -61,7 +59,7 @@ void sb_cstr (Sb *b, const char *s);
 void sb_ch   (Sb *b, char c);
 void sb_i64  (Sb *b, int64_t v);
 void sb_f64  (Sb *b, double v);
-Str  sb_done (Sb *b, Arena *a); // flatten to one Str
+Str  sb_done (Sb *b, Arena *a); // copies, with a NUL
 
 // Formats: %s char*, %S Str, %d int, %l int64_t, %f double, %c char, %% percent. %Q
 // escapes Str for C string or character literals.
