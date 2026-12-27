@@ -504,31 +504,14 @@ SCHEMAC__API double schemac__f64(struct Schemac__Dec *d) {
         exp += esign * e;
     }
 
-    if (mant == 0) return neg ? -0.0 : 0.0;
-
-    double v;
-    if (exp >= -SCHEMAC__POW10_EXACT_MAX && exp <= SCHEMAC__POW10_EXACT_MAX &&
-        mant <= (UINT64_C(1) << 53)) {
-        v = exp >= 0 ? (double)mant * schemac__pow10_exact[exp]
-                     : (double)mant / schemac__pow10_exact[-exp];
-    } else if (exp > 308 + SCHEMAC__MANTISSA_EXACT_DIGITS) {
-        v = DBL_MAX * 2;
-    } else if (exp < -340 - SCHEMAC__MANTISSA_EXACT_DIGITS) {
-        v = 0.0;
-    } else {
-        // Scale in exact-power steps to limit rounding error.
-        v = (double)mant;
-        int e = exp;
-        while (e > 0) {
-            int step = e > SCHEMAC__POW10_EXACT_MAX ? SCHEMAC__POW10_EXACT_MAX : e;
-            v *= schemac__pow10_exact[step];
-            e -= step;
-        }
-        while (e < 0) {
-            int step = -e > SCHEMAC__POW10_EXACT_MAX ? SCHEMAC__POW10_EXACT_MAX : -e;
-            v /= schemac__pow10_exact[step];
-            e += step;
-        }
+    // Scale in exact-power steps to limit rounding error, stopping at 0 or infinity.
+    double v = (double)mant;
+    while (exp && v > 0 && v <= DBL_MAX) {
+        int step = exp > SCHEMAC__POW10_EXACT_MAX    ? SCHEMAC__POW10_EXACT_MAX
+                   : exp < -SCHEMAC__POW10_EXACT_MAX ? -SCHEMAC__POW10_EXACT_MAX
+                                                     : exp;
+        v = step > 0 ? v * schemac__pow10_exact[step] : v / schemac__pow10_exact[-step];
+        exp -= step;
     }
     return neg ? -v : v;
 }
