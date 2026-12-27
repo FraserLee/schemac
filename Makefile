@@ -91,9 +91,9 @@ check: bootstrap gallery $(TESTBIN) $(GENBIN) $(EXAMPLES)
 	@printf '%-28s' "examples"; ./tests/examples.sh build || exit 1
 	@printf '%-28s' "cases"; $(RUNCASES) || exit 1
 
-# Run tests/cases/EXPECT. Update bug: rows when defects are fixed.
+# Run tests/EXPECT. Update bug: rows when defects are fixed.
 RUNCASES := CC='$(CC)' STD='$(STD)' SAN='$(SAN)' \
-            ./tests/cases.sh build/schemac tests/cases
+            ./tests/cases.sh build/schemac
 
 .PHONY: cases
 cases: build/schemac

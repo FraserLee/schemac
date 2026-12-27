@@ -1,13 +1,13 @@
 #!/bin/bash
-# Run the schema cases defined in tests/cases/EXPECT.
+# Run the schemas in tests/cases against tests/EXPECT.
 set -u
 
-gen=${1:?usage: tests/cases.sh <schemac> <cases-dir>}
-dir=${2:?usage: tests/cases.sh <schemac> <cases-dir>}
-driver=$(dirname "$0")/case_rt.c
+gen=${1:?usage: tests/cases.sh <schemac>}
+tests=$(dirname "$0")
+dir=$tests/cases
 # Fail if the test table cannot be read.
-[ -r "$dir/EXPECT" ] || { echo "tests/cases.sh: cannot read $dir/EXPECT" >&2
-                          exit 1; }
+[ -r "$tests/EXPECT" ] || { echo "tests/cases.sh: cannot read $tests/EXPECT" >&2
+                            exit 1; }
 
 CC=${CC:-cc}
 STD=${STD:--std=c23 -Wall -Wextra -Wpedantic}
@@ -76,7 +76,7 @@ roundtrip() { # <instance> -> $rtout, status in $rtrc
         -DCASE_TYPE="struct $type" \
         -DCASE_DECODE="$dec" \
         -DCASE_ENCODE="${dec/decode/encode}" \
-        -o "$out/rt" "$driver" 2>&1)
+        -o "$out/rt" "$tests/case_rt.c" 2>&1)
     if [ $? -ne 0 ]; then
         bad "the round-trip driver did not build" "$rtout"
         return 1
@@ -176,7 +176,7 @@ while read -r want name detail; do
         bad "EXPECT names no outcome \"$want\""
         ;;
     esac
-done < "$dir/EXPECT"
+done < "$tests/EXPECT"
 
 # Require an EXPECT row for every schema.
 for f in "$dir"/*.json; do

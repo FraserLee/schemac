@@ -1,4 +1,4 @@
-# What each reduced schema in this directory must do. One row per check:
+# What each reduced schema in tests/cases must do. One row per check:
 #
 #     <outcome>  <case>  <evidence>
 #

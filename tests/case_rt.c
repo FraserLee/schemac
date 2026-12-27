@@ -1,4 +1,4 @@
-// Round-trip driver for tests/cases/EXPECT. cases.sh supplies the decoder
+// Round-trip driver for tests/EXPECT. cases.sh supplies the decoder
 // and input, then checks stdout. Rejections print !<ERR>; sanitizer failures
 // are detected from the exit status.
 #define SC_IMPLEMENTATION
