@@ -11,6 +11,7 @@ static inline Str str_of(const char *s) { return s ? str_from(s) : (Str){0}; }
 typedef struct {
     Str              uri;  // absolute, with any fragment
     struct JsSchema *node;
+    Str              base; // for the references in node
 } Target;
 
 typedef struct {

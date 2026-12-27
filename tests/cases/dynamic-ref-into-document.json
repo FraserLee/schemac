@@ -1,0 +1,1 @@
+{"$id":"http://x.test/root.json","type":"object","properties":{"a":{"$ref":"#/$defs/U"}},"$defs":{"U":{"$dynamicRef":"#n","properties":{"q":{"type":"string"}}},"A":{"$id":"http://y.test/a.json","$defs":{"N":{"$dynamicAnchor":"n","type":"object","properties":{"p":{"$ref":"#/$defs/T"}}},"T":{"type":"integer"}}}}}

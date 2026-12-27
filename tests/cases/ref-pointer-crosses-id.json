@@ -1,0 +1,1 @@
+{"$id":"http://x.test/root.json","type":"object","properties":{"a":{"$ref":"#/$defs/A/properties/p"}},"$defs":{"A":{"$id":"http://y.test/a.json","type":"object","properties":{"p":{"$ref":"b.json"}}},"B":{"$id":"http://y.test/b.json","type":"integer"}}}

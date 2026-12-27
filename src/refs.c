@@ -192,12 +192,12 @@ static bool slot_entry(const Slot *s, uint32_t k, struct JsSchema **out)
 // --- indexing ----------------------------------------------------------------
 
 static void record(Target *list, int32_t *n, int32_t cap, Str uri,
-                   struct JsSchema *node)
+                   struct JsSchema *node, Str base)
 {
     for (int32_t i = 0; i < *n; i++)
         if (str_eq(list[i].uri, uri)) return; // first wins
     if (*n == cap) die("more than %d anchors in one schema set", cap);
-    list[(*n)++] = (Target){uri, node};
+    list[(*n)++] = (Target){uri, node, base};
 }
 
 struct Rebase {
@@ -233,19 +233,19 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
 
     if (o->_id) {
         base = refs_base(r, o, base);
-        record(r->ids, &r->n_ids, r->cap_ids, base, node);
+        record(r->ids, &r->n_ids, r->cap_ids, base, node, base);
     }
 
     Str anchor = str_of(o->_anchor);
     if (anchor.n)
         record(r->ids, &r->n_ids, r->cap_ids,
-               str_cat(r->a, str_cat(r->a, base, S("#")), anchor), node);
+               str_cat(r->a, str_cat(r->a, base, S("#")), anchor), node, base);
 
     Str dyn = str_of(o->_dynamicAnchor);
     if (dyn.n) {
         record(r->ids, &r->n_ids, r->cap_ids,
-               str_cat(r->a, str_cat(r->a, base, S("#")), dyn), node);
-        record(r->dynamic, &r->n_dynamic, r->cap_dynamic, dyn, node);
+               str_cat(r->a, str_cat(r->a, base, S("#")), dyn), node, base);
+        record(r->dynamic, &r->n_dynamic, r->cap_dynamic, dyn, node, base);
     }
 
     Slot             s;
@@ -258,7 +258,7 @@ static void index_node(Refs *r, struct JsSchema *node, Str base)
 void refs_index(Refs *r, struct JsSchema *root, Str base)
 {
     // Register the base URI even without an explicit $id.
-    record(r->ids, &r->n_ids, r->cap_ids, base, root);
+    record(r->ids, &r->n_ids, r->cap_ids, base, root, base);
     if (root->kind == JS_SCHEMA_OBJECT) rebase(r, root->object->_id, base);
     index_node(r, root, base);
 }
@@ -298,9 +298,10 @@ static Str did_you_mean(Str want, const Str *names, int32_t n)
 }
 
 // A $ref names a schema, so a pointer that stops anywhere else is an error.
-static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
-                                     Str pointer, Str whole)
+static struct JsSchema *walk_pointer(Refs *r, struct JsSchema *root,
+                                     Str pointer, Str whole, Str *base)
 {
+    Arena *a = r->a;
     Slot cur  = {.at = AT_SCHEMA, .v = root};
     Str  last = {0};
 
@@ -322,13 +323,15 @@ static struct JsSchema *walk_pointer(Arena *a, struct JsSchema *root,
             Slot                   slot  = {0};
             bool                   known = false;
             cur = (Slot){0};
-            if (at->kind == JS_SCHEMA_OBJECT)
+            if (at->kind == JS_SCHEMA_OBJECT) {
+                *base = refs_base(r, at->object, *base);
                 for (int k = 0; schema_slot(at->object, k, &slot); k++) {
                     if (!str_eq(slot.key, tok)) continue;
                     known = true;
                     if (slot.at != AT_NONE) cur = slot;
                     break;
                 }
+            }
             if (cur.at != AT_NONE) break;
 
             // Suggest corrections only for unknown keywords, not absent ones.
@@ -478,7 +481,7 @@ struct JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
         sb_fmt(&b, "$ref %S: no anchor %S", ref, frag);
         ref_die(ref, &b, did_you_mean(frag, cand, n));
     }
-    return walk_pointer(r->a, doc, frag, ref);
+    return walk_pointer(r, doc, frag, ref, base_out);
 }
 
 struct JsSchema *refs_find_dynamic(Refs *r, Str ref, Str *base_out)
@@ -486,7 +489,7 @@ struct JsSchema *refs_find_dynamic(Refs *r, Str ref, Str *base_out)
     Str name = (ref.n && ref.p[0] == '#') ? str_cut(ref, 1) : ref;
     for (int32_t i = 0; i < r->n_dynamic; i++) {
         if (!str_eq(r->dynamic[i].uri, name)) continue;
-        *base_out = (Str){0};
+        *base_out = r->dynamic[i].base;
         return r->dynamic[i].node;
     }
 
