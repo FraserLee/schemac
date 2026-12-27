@@ -2,7 +2,13 @@
 
 #include "diag.h"
 
+#include <assert.h>
 #include <string.h>
+
+static const char dialect[] = {
+#embed "dialect/schemac-dialect.json"
+    , 0
+};
 
 Refs refs_new(Arena *a, int32_t cap)
 {
@@ -226,13 +232,38 @@ Str refs_base(Refs *r, const struct JsObject *o, Str base)
     return rebase(r, o->_id, uri_resolve(r->a, base, hash < 0 ? id : (Str){id.p, hash}));
 }
 
+static int32_t own_keywords(Str *names, int32_t cap)
+{
+    int32_t n = 0;
+    for (const char *p = dialect; (p = strstr(p, "\"schemac-")); p++) {
+        assert(n < cap);
+        names[n++] = (Str){(char *)p + 1, strchr(p + 1, '"') - p - 1};
+    }
+    return n;
+}
+
+[[noreturn]] static void unknown_keyword(const char *key, struct Raw value)
+{
+    Str     names[32];
+    int32_t n    = own_keywords(names, 32);
+    Str     near = diag_nearest(str_from(key), names, n);
+
+    Sb note = diag_msg();
+    if (near.n) sb_fmt(&note, "did you mean %S?", near);
+    Sb m = diag_msg();
+    sb_fmt(&m, "schemac has no keyword %s", key);
+    diag_die(diag_at(value.p), &m, diag_text(&note));
+}
+
 static void index_node(Refs *r, struct JsSchema *node, Str base)
 {
     if (node->kind != JS_SCHEMA_OBJECT) return;
     struct JsObject *o = node->object;
 
-    // An unknown keyword means nothing, so forget it: schemas that differ in one alone
-    // are the same type.
+    // Drop other unknown keywords so they do not affect deduplication.
+    for (uint32_t i = 0; i < o->extra.n; i++)
+        if (strncmp(o->extra.v[i].k, "schemac-", 8) == 0)
+            unknown_keyword(o->extra.v[i].k, o->extra.v[i].v);
     o->extra = (typeof(o->extra)){0};
 
     if (o->_id) {

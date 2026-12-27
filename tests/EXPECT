@@ -192,3 +192,7 @@ rt          duplicate-past-the-first-word     {"p065":1} -> {"p065":1}
 rt          duplicate-past-the-first-word     {"p000":1,"p000":2} -> !DUPLICATE
 rt          duplicate-past-the-first-word     {"p065":1,"p065":2} -> !DUPLICATE
 rt          duplicate-past-the-first-word     {"p001":1,"p065":2} -> {"p001":1,"p065":2}
+
+# Member keywords
+
+refuse      unknown-schemac-keyword           did you mean schemac-inline-size?

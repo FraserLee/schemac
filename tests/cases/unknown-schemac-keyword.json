@@ -1,0 +1,7 @@
+{
+    "type": "object",
+    "properties": {
+        "tag": {"type": "string", "maxLength": 15, "schemac-inline-sise": 16},
+        "note": {"type": "string", "x-internal": true}
+    }
+}

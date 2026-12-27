@@ -26,7 +26,7 @@ all: build/schemac
 build:
 	@mkdir -p build
 
-build/schemac: $(SRC) $(RUNTIME) src/js.h src/ucd.h | build
+build/schemac: $(SRC) $(RUNTIME) src/js.h src/ucd.h src/dialect/schemac-dialect.json | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
 
 # Bootstrap the tracked schema reader from the extended 2020-12 dialect.
