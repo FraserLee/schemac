@@ -88,12 +88,6 @@ static void check(D *d, const char *ind, Str bad, Str at, const char *err)
 
 // --- scalars -----------------------------------------------------------------
 
-// Read through a wider local, since the bounds must be checked before the cast.
-static bool narrow(const Type *t)
-{
-    return t->kind == T_INT && t->num.repr != NUM_I64 && t->num.repr != NUM_U64;
-}
-
 // Keep the string s, whose text lies in the input, NUL-terminated.
 static void store_text(D *d, const Type *t, Str lv, Str s, const char *ind)
 {
@@ -124,47 +118,35 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     case T_NUM: {
         bool        is_u   = t->num.repr == NUM_U32 || t->num.repr == NUM_U64;
         bool        is32   = t->num.repr == NUM_I32;
+        bool        narrow = is32 || t->num.repr == NUM_U32;
         const char *reader = t->kind == T_NUM ? "f64" : is_u ? "u64" : "i64";
-        Str         at     = lv;
-        if (narrow(t)) {
-            sb_fmt(d->b, "%s%s wide = %S_%s(d);\n", ind,
-                   is32 ? "int64_t" : "uint64_t", d->fn, reader);
-            at = S("wide");
-        } else {
-            sb_fmt(d->b, "%s%S = %s%S_%s(d);\n", ind, lv,
-                   t->num.repr == NUM_F32 ? "(float)" : "", d->fn, reader);
-        }
+        // The readers return the member's type, except for float.
+        sb_fmt(d->b, "%s%S = %s%S_%s(d);\n", ind, lv,
+               t->num.repr == NUM_F32 ? "(float)" : "", d->fn,
+               narrow ? is32 ? "i32" : "u32" : reader);
 
-        const char *lo_lim = narrow(t) && is32 ? "INT32_MIN" : nullptr;
-        const char *hi_lim = !narrow(t) ? nullptr : is32 ? "INT32_MAX" : "UINT32_MAX";
-        double      top    = is32 ? INT32_MAX : UINT32_MAX;
+        // A 32-bit reader holds its value to the type's range, so only tighter
+        // bounds are left to check.
+        double top = is32 ? INT32_MAX : UINT32_MAX;
         bool lo = t->num.has_min && !(is_u && t->num.min <= 0) &&
-                  !(lo_lim && t->num.min < INT32_MIN);
-        bool hi = t->num.has_max && !(hi_lim && t->num.max > top);
+                  !(is32 && t->num.min <= INT32_MIN);
+        bool hi = t->num.has_max && !(narrow && t->num.max >= top);
         Sb   c  = sb_new(d->a);
         if (lo && hi && t->num.min == t->num.max) {
-            sb_fmt(&c, "%S != %f", at, t->num.min);
+            sb_fmt(&c, "%S != %f", lv, t->num.min);
         } else {
-            if (lo)          sb_fmt(&c, "%S < %f", at, t->num.min);
-            else if (lo_lim) sb_fmt(&c, "%S < %s", at, lo_lim);
-            if (c.len && (hi || hi_lim)) sb_cstr(&c, " || ");
-            if (hi)          sb_fmt(&c, "%S > %f", at, t->num.max);
-            else if (hi_lim) sb_fmt(&c, "%S > %s", at, hi_lim);
+            if (lo) sb_fmt(&c, "%S < %f", lv, t->num.min);
+            if (hi) sb_fmt(&c, "%s%S > %f", lo ? " || " : "", lv, t->num.max);
         }
-        if (t->num.has_emin)
-            sb_fmt(&c, "%s%S <= %f", c.len ? " || " : "", at, t->num.emin);
-        if (t->num.has_emax)
-            sb_fmt(&c, "%s%S >= %f", c.len ? " || " : "", at, t->num.emax);
+        if (t->num.has_emin && !(is32 && t->num.emin < INT32_MIN))
+            sb_fmt(&c, "%s%S <= %f", c.len ? " || " : "", lv, t->num.emin);
+        if (t->num.has_emax && !(narrow && t->num.emax > top))
+            sb_fmt(&c, "%s%S >= %f", c.len ? " || " : "", lv, t->num.emax);
         if (t->num.has_mult)
             sb_fmt(&c, "%s!%S_multiple_of((double)%S, %f)", c.len ? " || " : "",
-                   d->fn, at, t->num.mult);
+                   d->fn, lv, t->num.mult);
         if (c.len) check(d, ind, sb_done(&c, d->a), S("d->p"), "RANGE");
 
-        if (narrow(t)) {
-            sb_fmt(d->b, "%s%S = (", ind, lv);
-            schemac_emit_ref(d->ir, d->b, id, ind);
-            sb_cstr(d->b, ")wide;\n");
-        }
         if (t->num.n_allowed) {
             c = sb_new(d->a);
             for (int32_t i = 0; i < t->num.n_allowed; i++)
@@ -1246,7 +1228,7 @@ static bool has_locals(const D *d, const Type *t)
     case T_STRUCT:
         return t->st.n || d->choosers;
     default:
-        return narrow(t);
+        return false;
     }
 }
 

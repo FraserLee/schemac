@@ -77,6 +77,12 @@ SCHEMAC__API int64_t schemac__i64(struct Schemac__Dec *d);
 //#opt schemac__u64
 SCHEMAC__API uint64_t schemac__u64(struct Schemac__Dec *d);
 //#end
+//#opt schemac__i32
+SCHEMAC__API int32_t schemac__i32(struct Schemac__Dec *d);
+//#end
+//#opt schemac__u32
+SCHEMAC__API uint32_t schemac__u32(struct Schemac__Dec *d);
+//#end
 //#opt schemac__f64
 // Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
 // Other values may differ by a few ulp due to repeated rounding.

@@ -411,6 +411,23 @@ SCHEMAC__API uint64_t schemac__u64(struct Schemac__Dec *d) {
 }
 //#end
 
+//#opt schemac__i32
+SCHEMAC__API int32_t schemac__i32(struct Schemac__Dec *d) {
+    int64_t v = schemac__i64(d);
+    if (SCHEMAC_VALIDATE && (v < INT32_MIN || v > INT32_MAX))
+        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
+    return (int32_t)v;
+}
+//#end
+
+//#opt schemac__u32
+SCHEMAC__API uint32_t schemac__u32(struct Schemac__Dec *d) {
+    uint64_t v = schemac__u64(d);
+    if (SCHEMAC_VALIDATE && v > UINT32_MAX) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_RANGE);
+    return (uint32_t)v;
+}
+//#end
+
 //#opt schemac__f64
 // Exact powers of ten for single-rounding conversion.
 static const double schemac__pow10_exact[] = {
