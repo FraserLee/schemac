@@ -1447,6 +1447,7 @@ SCHEMAC__API const char *schemac__val_int(const char *p, const char *end,
         if (u > (UINT64_MAX - digit) / 10) return NULL;
         u = u * 10 + digit;
     }
+    if (p < end && (*p == '.' || *p == 'e' || *p == 'E')) return NULL;
     *mag = u;
     return p;
 }

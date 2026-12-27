@@ -292,9 +292,9 @@ SCHEMAC__API const char *schemac__val_num_end(const char *p, const char *end);
 //#end
 
 //#opt schemac__val_int
-// Past the JSON integer at p, or null. A fraction or an exponent ends the
-// token, as it does for the decoder, which then finds them where a separator
-// belongs; the magnitude must fit 64 bits.
+// Past the JSON integer at p, or null: one written with a fraction or an
+// exponent is refused, as the decoder refuses it, and so is a magnitude past
+// 64 bits.
 SCHEMAC__API const char *schemac__val_int(const char *p, const char *end,
                                           bool neg_ok, uint64_t *mag,
                                           bool *neg);
