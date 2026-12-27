@@ -1097,6 +1097,11 @@ SCHEMAC__API struct Bytes schemac__b64(struct Str s) {
     uint32_t       acc   = 0;
     int            bits  = 0;
 
+    // Padding may be left out, but where there is any it completes a group of four.
+    if (s.n && s.n % 4 == 0)
+        for (int i = 0; i < 2 && s.p[s.n - 1] == '='; i++) s.n--;
+    if (SCHEMAC_VALIDATE && s.n % 4 == 1) SCHEMAC__FAIL(s.p, SCHEMAC_ERR_TYPE);
+
     for (const char *r = s.p; r < s.p + s.n; r++) {
         char c = *r;
         int  v;
@@ -1106,7 +1111,7 @@ SCHEMAC__API struct Bytes schemac__b64(struct Str s) {
         else if (c == '+') v = 62;
         else if (c == '/') v = 63;
         else {
-            if (SCHEMAC_VALIDATE && c != '=') SCHEMAC__FAIL(r, SCHEMAC_ERR_TYPE);
+            if (SCHEMAC_VALIDATE) SCHEMAC__FAIL(r, SCHEMAC_ERR_TYPE);
             continue;
         }
         acc = (acc << 6) | (uint32_t)v;
@@ -1589,12 +1594,14 @@ SCHEMAC__API bool schemac__val_is(const char *p, const char *end,
 //#opt schemac__val_b64
 SCHEMAC__API bool schemac__val_b64(const char *p, const char *end) {
     struct Schemac__ValStr s = schemac__val_bytes(p, end);
-    for (int32_t c; (c = schemac__val_next(&s)) >= 0; ) {
+    uint32_t n = 0, pad = 0;
+    for (int32_t c; (c = schemac__val_next(&s)) >= 0; n++) {
         bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-                  (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=';
-        if (!ok) return false;
+                  (c >= '0' && c <= '9') || c == '+' || c == '/';
+        if (c == '=') pad++;
+        else if (!ok || pad) return false;
     }
-    return true;
+    return pad ? pad <= 2 && n % 4 == 0 : n % 4 != 1;
 }
 //#end
 

@@ -1,0 +1,1 @@
+{"$id":"root","type":"object","properties":{"a":{"type":"string","format":"byte"},"r":{"not":{"type":"string","format":"byte"}}}}
