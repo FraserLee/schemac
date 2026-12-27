@@ -1,7 +1,6 @@
 /* A minimal MCP client: discovers a server, lists its tools, calls one.
 
-     cc -std=c23 -Wall -Wextra -Wpedantic -Ibuild \
-         -o build/ex_client examples/mcp/client.c
+     cc -std=c23 -o build/ex_client examples/mcp/client.c
 
    Requests go to stdout, replies come back on stdin, so pair it with
    examples/mcp/server.c over a pipe and a fifo for the way back:
@@ -11,7 +10,7 @@
 
 #define MCP_IMPLEMENTATION
 #define SCHEMAC_DEFAULTS
-#include "mcp.h"
+#include "draft/mcp.h"
 
 #include <assert.h>
 #include <stdio.h>

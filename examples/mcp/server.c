@@ -1,7 +1,6 @@
 /* A minimal MCP server: JSON-RPC 2.0 over stdio, one message per line.
 
-     cc -std=c23 -Wall -Wextra -Wpedantic -Ibuild \
-         -o build/ex_server examples/mcp/server.c
+     cc -std=c23 -o build/ex_server examples/mcp/server.c
 
    Talks to examples/mcp/client.c over a pipe and a fifo for the way back:
 
@@ -10,7 +9,7 @@
 
 #define MCP_IMPLEMENTATION
 #define SCHEMAC_DEFAULTS
-#include "mcp.h"
+#include "draft/mcp.h"
 
 #include <assert.h>
 #include <stdio.h>

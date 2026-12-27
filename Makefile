@@ -49,48 +49,54 @@ build/test_%: tests/test_%.c $(LIB) | build
 build/test_runtime: tests/test_runtime.c runtime/schemac.c | build
 	$(TESTCC) -Iruntime -o $@ $^
 
+# The MCP headers the examples and tests use.
+MCP      := examples/mcp/draft/mcp.h
+MCP_2025 := examples/mcp/2025-06-18/mcp20250618.h
+
 # Define before check expands its prerequisites; run via tests/examples.sh.
 EXAMPLES := build/ex_server build/ex_client
 
-build/ex_%: examples/mcp/%.c build/mcp.h
-	$(CC) $(STD) $(CFLAGS) -Ibuild -o $@ $<
+build/ex_%: examples/mcp/%.c $(MCP)
+	$(CC) $(STD) $(CFLAGS) -o $@ $<
 
-# Generate one header per example schema.
-GALLERY := $(patsubst examples/%.json,build/examples/%.h,\
-                      $(wildcard examples/*.json)) \
-           build/examples/mcp20241105.h build/examples/mcp20260728.h
+# A header beside each example schema, tracked like src/js.h.
+GALLERY := $(patsubst %.json,%.h,$(wildcard examples/*.json)) \
+           examples/mcp/2024-11-05/mcp20241105.h $(MCP_2025) \
+           examples/mcp/2026-07-28/mcp20260728.h $(MCP)
 
 .PHONY: gallery
 gallery: $(GALLERY)
 	@for h in $(GALLERY); do \
 	    p=$$(basename $$h .h | tr 'a-z' 'A-Z'); \
 	    printf '#define %s_IMPLEMENTATION\n#define SCHEMAC_DEFAULTS\n' \
-	        $$p > build/examples/tu.c; \
+	        $$p > build/gallery.c; \
 	    printf '#include "%s"\nint main(void){return 0;}\n' \
-	        $$(basename $$h) >> build/examples/tu.c; \
-	    $(CC) $(STD) $(CFLAGS) -Ibuild/examples \
-	        -o build/examples/tu build/examples/tu.c || exit 1; \
+	        $$h >> build/gallery.c; \
+	    $(CC) $(STD) $(CFLAGS) -I. -o build/gallery build/gallery.c || exit 1; \
 	done
-	@rm -f build/examples/tu build/examples/tu.c
 	@echo "gallery: $(words $(GALLERY)) headers, all compile clean"
 
-# Print generated types. Use H=build/mcp.h for MCP.
-H ?= build/examples/point.h
+examples/%.h: examples/%.json build/schemac
+	./build/schemac -o examples $<
+
+examples/mcp/2024-11-05/mcp20241105.h: examples/mcp/2024-11-05/schema.json build/schemac
+	./build/schemac -p Mcp20241105 -o $(@D) $<
+
+# The draft-07 MCP schema exercises definitions and older vocabulary.
+$(MCP_2025): examples/mcp/2025-06-18/schema.json build/schemac
+	./build/schemac -p Mcp20250618 -o $(@D) $<
+
+examples/mcp/2026-07-28/mcp20260728.h: examples/mcp/2026-07-28/schema.json build/schemac
+	./build/schemac -p Mcp20260728 -o $(@D) $<
+
+$(MCP): examples/mcp/draft/schema.json build/schemac
+	./build/schemac -p Mcp -o $(@D) $<
+
+# Print generated types. Use H=examples/mcp/draft/mcp.h for MCP.
+H ?= examples/point.h
 .PHONY: types
 types: $(H)
 	@awk '/^\/\/ --- types/{p=1} /^\/\/ --- runtime/{p=0} p' $(H)
-
-build/examples/%.h: examples/%.json build/schemac
-	@mkdir -p build/examples
-	./build/schemac -o build/examples $<
-
-build/examples/mcp20241105.h: examples/mcp/2024-11-05/schema.json build/schemac
-	@mkdir -p build/examples
-	./build/schemac -p Mcp20241105 -o build/examples $<
-
-build/examples/mcp20260728.h: examples/mcp/2026-07-28/schema.json build/schemac
-	@mkdir -p build/examples
-	./build/schemac -p Mcp20260728 -o build/examples $<
 
 # Use sanitizer exit code 66 to distinguish memory errors from die() rejection.
 check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
@@ -109,31 +115,24 @@ cases: build/schemac
 	@$(RUNCASES)
 
 # Compile generated headers and decode protocol messages.
-build/mcp.h: build/schemac examples/mcp/draft/schema.json
-	./build/schemac -p Mcp -o build examples/mcp/draft/schema.json
-
-# The draft-07 MCP schema exercises definitions and older vocabulary.
-build/mcp20250618.h: build/schemac examples/mcp/2025-06-18/schema.json
-	./build/schemac -p Mcp20250618 -o build examples/mcp/2025-06-18/schema.json
-
-build/mcp_two_versions: tests/mcp_two_versions.c build/mcp.h build/mcp20250618.h
-	$(TESTCC) -Ibuild -o $@ $<
+build/mcp_two_versions: tests/mcp_two_versions.c $(MCP) $(MCP_2025)
+	$(TESTCC) -I$(dir $(MCP)) -I$(dir $(MCP_2025)) -o $@ $<
 
 # The measured document is included with #embed.
-build/mcp_traffic: tests/mcp_traffic.c tests/mcp_tools_list.json build/mcp.h
-	$(TESTCC) -Ibuild -o $@ tests/mcp_traffic.c
+build/mcp_traffic: tests/mcp_traffic.c tests/mcp_tools_list.json $(MCP)
+	$(TESTCC) -I$(dir $(MCP)) -o $@ tests/mcp_traffic.c
 
 # The same messages decoded by the build that assumes they match the schema.
-build/mcp_trusted: tests/mcp_traffic.c tests/mcp_tools_list.json build/mcp.h
-	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/mcp_traffic.c
+build/mcp_trusted: tests/mcp_traffic.c tests/mcp_tools_list.json $(MCP)
+	$(TESTCC) -DSCHEMAC_VALIDATE=0 -I$(dir $(MCP)) -o $@ tests/mcp_traffic.c
 
 # The Elm layout, which is opt-in.
-build/mcp_layout: tests/layout.c build/mcp.h
-	$(TESTCC) -DSCHEMAC_PRETTY -Ibuild -o $@ tests/layout.c
+build/mcp_layout: tests/layout.c $(MCP)
+	$(TESTCC) -DSCHEMAC_PRETTY -I$(dir $(MCP)) -o $@ tests/layout.c
 
 # Naming an undecidable union's branch while it is read.
-build/mcp_choose: tests/choose.c build/mcp.h
-	$(TESTCC) -Ibuild -o $@ tests/choose.c
+build/mcp_choose: tests/choose.c $(MCP)
+	$(TESTCC) -I$(dir $(MCP)) -o $@ tests/choose.c
 
 # test_rx reaches into rx.c for the simulation, so it includes it.
 build/test_rx: tests/test_rx.c src/rx.c src/rx.h src/base.c | build
@@ -187,8 +186,8 @@ rx_diff_big: build/rx_diff_gen
 	done
 
 # Check nested enum compatibility in C++17 and C++20.
-build/cxx%: tests/cxx.cpp build/mcp.h
-	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -Ibuild -Itests -o $@ $<
+build/cxx%: tests/cxx.cpp $(MCP)
+	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -I$(dir $(MCP)) -Itests -o $@ $<
 
 # Test typed extras, bounds, integer widths and nullable optional members.
 build/ex.h: build/schemac tests/extras.json
@@ -217,8 +216,8 @@ build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)
 
 # Check that only entry points and failure hooks are exported. Read the object:
 # a linked program also carries the C runtime's and the sanitizers' symbols.
-build/two_headers: tests/two_headers.c build/mcp.h build/ex.h
-	$(TESTCC) -Ibuild -c -o $@.o tests/two_headers.c
+build/two_headers: tests/two_headers.c $(MCP) build/ex.h
+	$(TESTCC) -Ibuild -I$(dir $(MCP)) -c -o $@.o tests/two_headers.c
 	$(TESTCC) -o $@ $@.o
 	@nm -g $@.o | awk '$$2 == "T" {print $$3}' \
 		| grep -vE '^_?((mcp|ex)_(decode|encode)_.*|schemac_(mcp|ex)_(enc_)?fail_hook|main)$$' \

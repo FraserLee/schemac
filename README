@@ -252,8 +252,8 @@ schemas contribute optional fields without enforcing their conditions.
 See schemac.1 for details.
 
     make check                  # unit, runtime and generated-code tests
-    make gallery                # compile the example schemas into headers
-    make types H=build/mcp.h     # print public types and entry points
+    make gallery                # regenerate the headers in examples/
+    make types H=<header>       # print its public types and entry points
 
 Performance
 -----------
