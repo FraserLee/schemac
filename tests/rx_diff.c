@@ -38,7 +38,7 @@ static const char *const classes[] = {
     ".", "[ab]", "[^a]", "[a-c]", "[^]", "[\xc3\xa9-\xc3\xaa]", "[^\\W]", "[\\d\\s]",
     "[^#]", "\\d", "\\D", "\\w", "\\W", "\\s", "\\S", "[\\uD83D\\uDE00-\\uD83D\\uDE02]",
     "[^\\s\\S]", "[\\w-]", "[a\\-z]", "[^\\n]", "[\\x00-\\x7f]", "[^\\x00-\\x7f]",
-    "[^ab]", "[a\xc3\xa9]", "[^\xc3\xa9]",
+    "[^ab]", "[a\xc3\xa9]", "[^\xc3\xa9]", "[]",
 };
 static const char *const anchors[] = {"^", "$", "\\b", "\\B"};
 

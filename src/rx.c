@@ -315,7 +315,6 @@ static Node *parse_class(P *ps) // past the '['
         } else set_add(&s, lo, lo);
     }
     if (!closed) return fail(ps, "unterminated character class");
-    if (!x->neg && s.n == 0) return fail(ps, "an empty character class never matches");
 
     set_norm(&s);
     x->ranges  = s.v;
@@ -422,8 +421,7 @@ static Node *parse_atom(P *ps)
     return x;
 }
 
-// Groups are transparent without captures, so splice them in; adjacent literals
-// become one memcmp.
+// Adjacent literals become one.
 static int32_t flatten(Arena *a, Node **kids, int32_t nk)
 {
     int32_t w = 0;
@@ -459,7 +457,7 @@ static Node *parse_cat(P *ps)
             kids[nk++] = r;
             continue;
         }
-        if (x->kind == N_CAT) { // a group standing for its members
+        if (x->kind == N_CAT) { // groups are transparent without captures
             for (int32_t i = 0; i < x->nkids; i++) kids[nk++] = x->kids[i];
             continue;
         }

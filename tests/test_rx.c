@@ -63,7 +63,6 @@ static const struct { const char *pat, *why; } rejects[] = {
     {"[\\d-z]",     "cannot bound a range"},
     {"[",           "unterminated"},
     {"[a",          "unterminated"},
-    {"[]",          "empty character class"},
     {"(a",          "unbalanced ("},
     {"a)",          "unbalanced )"},
     {"\xff",        "not valid UTF-8"},
@@ -103,6 +102,7 @@ static const struct { const char *pat, *subj; int n; bool want; } cases[] = {
     {"^[\\D\\s]$","a",       -1, true},  {"^[\\D\\s]$","7",       -1, false},
     {"^[^\\W]$", "x",        -1, true},  {"^[^\\W]$", "-",        -1, false},
     {"^[^]$",    "\n",       -1, true},  {"^[^]$",    "ab",       -1, false},
+    {"[]",       "",          0, false}, {"a|[]",     "a",        -1, true},
 
     // one code point at a time, and never half of one
     {"^.$",      "\xc3\xa9", -1, true},  {"^..$",     "\xc3\xa9", -1, false},
