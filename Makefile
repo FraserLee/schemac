@@ -17,7 +17,7 @@ GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_two_versions build/cxx17 build/cxx20 \
            build/mcp_choose build/extras build/meta build/two_headers \
            build/with_runtime build/keys build/keys_trusted \
-           build/rx_match build/rx_cxx17 build/rx_cxx20 build/rx_diff
+           build/rx_match build/rx_cxx17 build/rx_cxx20 build/rx_sim build/rx_diff
 
 .PHONY: all check clean bootstrap
 all: build/schemac
@@ -126,13 +126,24 @@ build/mcp_layout: tests/layout.c build/mcp.h
 build/mcp_choose: tests/choose.c build/mcp.h
 	$(TESTCC) -Ibuild -o $@ tests/choose.c
 
+# test_rx reaches into rx.c for the simulation, so it includes it.
+build/test_rx: tests/test_rx.c src/rx.c src/rx.h src/base.c | build
+	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ tests/test_rx.c src/base.c
+
 # Compile the matchers test_rx emits and run them against their subjects, as C
-# and as C++.
+# and as C++, and the same subjects simulated.
 build/rx_cases.c: build/test_rx
 	./build/test_rx --emit $@
 
+build/rx_sim.c: build/test_rx
+	./build/test_rx --emit-sim $@
+
 build/rx_match: build/rx_cases.c
 	$(CC) $(STD) -g -O1 $(SAN) -Itests -o $@ $<
+
+# A simulation per pattern is slow to optimise with sanitizers, so -O0.
+build/rx_sim: build/rx_sim.c
+	$(CC) $(STD) -g -O0 $(SAN) -Itests -o $@ $<
 
 build/rx_cxx%: build/rx_cases.c
 	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -Itests -x c++ -o $@ $<

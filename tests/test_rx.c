@@ -1,8 +1,10 @@
 // Pattern compilation: what the parser accepts, what it refuses, and what the
 // emitted matchers and rx_matches answer. Run with no arguments to check the
 // parser and rx_matches; with --emit FILE to write a C program that compiles the
-// matchers for every match case below and runs them.
-#include "rx.h"
+// matchers for every match case below and runs them, or with --emit-sim FILE to
+// have every one the simulation that stands in for an automaton too large to
+// emit, which is reached through rx.c's internals.
+#include "rx.c"
 
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +24,8 @@ static const char *const accepts[] = {
     // code. Searching, only the earliest `a` of a run of (a|b) matters; the last
     // needs all 1024 states allowed.
     "(a|b){1000}", "^[0-9a-f]{4000}$", "(a|b)*a(a|b){12}", "[ab]*a[ab]{9}$",
+    // Past the automaton's limits, the simulation.
+    "a{100000}", ".*a.{30}", "[ab]*a[ab]{10}$", "(a{1000}){100}",
 };
 
 // The reason is matched as a substring, so these pin down which complaint comes out.
@@ -55,9 +59,8 @@ static const struct { const char *pat, *why; } rejects[] = {
     {"\\b*",        "anchor cannot be quantified"},
     {"a{3,2}",      "out of order"},
     {"a{100001}",   "too large"},
-    {"a{100000}",   "too large once its repetitions are written out"},
-    {".*a.{30}",    "too large to build"},      // each `a` in the window is a thread
-    {"[ab]*a[ab]{10}$", "over 1024 states"},    // each of the last 11 units counts
+    {"(ab){100000}", "too large once its repetitions are written out"},
+    {"((a{2,}){1000}){100}", "too large once its repetitions are written out"},
     {"[z-a]",       "out of order"},
     {"[a-\\d]",     "cannot bound a range"},
     {"[\\d-z]",     "cannot bound a range"},
@@ -196,6 +199,15 @@ static const struct { const char *pat, *subj; int n; bool want; } cases[] = {
     {"^.{3}$",   "\xc3\xa9\xf0\x9f\x98\x80x", -1, true},
     {"^.{3}$",   "\xc3\xa9\xf0\x9f\x98x",      -1, false},
 
+    // too large an automaton, so simulated
+    {"^a{20000}$", "aaaa",   -1, false}, {"a{20000}|b", "ab",     -1, true},
+    {".*a.{30}",  "a0123456789012345678901234567890", -1, true},
+    {".*a.{30}",  "a01234567890123456789012345678",   -1, false},
+    {"[ab]*a[ab]{10}$", "babbbbbbbbbb", -1, true},
+    {"[ab]*a[ab]{10}$", "abbbbbbbbbbb", -1, false},
+    {"\\b(\\w+\\s){20}x", "a b c d e f g h i j k l m n o p q r s t x", -1, true},
+    {"\\b(\\w+\\s){20}x", "a b c d e f g h i j k l m n o p q r s t", -1, false},
+
     // the two patterns the bundled schemas use
     {"^[^#]*#?$",            "",            0, true},
     {"^[^#]*#?$",            "path/to",    -1, true},
@@ -228,6 +240,11 @@ static const struct { const char *pat, *unit; int reps; const char *tail; bool w
     {"^(ab|cd)*$",        "abcd",  1 << 18, "a", false},
     {"^(?:ab)*$",         "ab",    1 << 19, "",  true},
     {"^(?:[^#]|#.)*$",    "#\xc3\xa9", 1 << 18, "", true},
+    {"^a{30000}$",        "a",     30000,   "",  true},
+    {"^a{30000}$",        "a",     29999,   "",  false},
+    {"a{1000}b",          "a",     3000,    "",  false},
+    {"^(a+)+b{1000}$",    "a",     30000,   "",  false},
+    {".*a.{30}",          "ab",    1 << 16, "",  true},
 };
 
 // --- the emitted matchers ----------------------------------------------------
@@ -254,7 +271,14 @@ static void sb_lit(Sb *b, const char *s)
         else sb_fmt(b, "%Q", (Str){(char *)s, 1});
 }
 
-static void emit_program(Arena *a, const char *path)
+static void emit_matcher(Arena *a, Sb *b, const char *name, const char *pat, bool sim)
+{
+    if (sim) gen_sim(a, b, str_from(name), parse_or_die(a, str_from(pat), "test_rx"));
+    else rx_emit(a, b, str_from(name), str_from(pat));
+    sb_ch(b, '\n');
+}
+
+static void emit_program(Arena *a, const char *path, bool sim)
 {
     Sb b = sb_new(a);
     sb_cstr(&b,
@@ -277,16 +301,14 @@ static void emit_program(Arena *a, const char *path)
         if (matcher_for(i) != i) continue;
         char name[16];
         snprintf(name, sizeof name, "rx%d", i);
-        rx_emit(a, &b, str_from(name), str_from(cases[i].pat));
-        sb_ch(&b, '\n');
+        emit_matcher(a, &b, name, cases[i].pat, sim);
     }
 
     int nl = (int)(sizeof longs / sizeof *longs);
     for (int i = 0; i < nl; i++) {
         char name[16];
         snprintf(name, sizeof name, "lr%d", i);
-        rx_emit(a, &b, str_from(name), str_from(longs[i].pat));
-        sb_ch(&b, '\n');
+        emit_matcher(a, &b, name, longs[i].pat, sim);
     }
     sb_cstr(&b,
         "static const struct {\n"
@@ -422,6 +444,20 @@ static void test_emitted_shape(Arena *a)
     Str h = sb_done(&hex, a);
     CHECK(strstr(h.p, "while (++cnt < 4000u)") != NULL);
     CHECK(h.n < 1000);
+
+    // Past the limits the simulation, whose program writes a repetition once and
+    // whose stack is two bits an instruction. It too calls nothing but its decoder.
+    Sb big = sb_new(a);
+    rx_emit(a, &big, S("big"), S("^a{100000}$"));
+    Str g = sb_done(&big, a);
+    CHECK(strstr(g.p, "big__prog") != NULL);
+    CHECK(strstr(g.p, "{-100000, 1, 1},") != NULL);
+    CHECK(strstr(g.p, "uint64_t cur[1563] = {0}, nxt[1563];") != NULL);
+    CHECK(strstr(g.p, "#include") == NULL);
+    CHECK(g.n < 6000);
+    fns = 0;
+    for (const char *q = g.p; (q = strstr(q, "static ")); q++) fns++;
+    CHECK(fns == 4); // the decoder, two tables and the matcher
 }
 
 // rx_matches answers while generating what the emitted matchers answer at run
@@ -449,11 +485,11 @@ int main(int argc, char **argv)
 {
     Arena a = arena_new((size_t)1 << 28);
 
-    if (argc == 3 && strcmp(argv[1], "--emit") == 0) {
-        emit_program(&a, argv[2]);
+    if (argc == 3 && (strcmp(argv[1], "--emit") == 0 || strcmp(argv[1], "--emit-sim") == 0)) {
+        emit_program(&a, argv[2], argv[1][6] == '-');
         return 0;
     }
-    if (argc != 1) die("usage: test_rx [--emit FILE]");
+    if (argc != 1) die("usage: test_rx [--emit FILE | --emit-sim FILE]");
 
     test_accepts(&a);
     test_rejects(&a);

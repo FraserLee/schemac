@@ -1,7 +1,8 @@
 // Pattern matching, compiled to C. A pattern becomes a deterministic automaton,
 // built and minimised here and emitted as straight-line code, one label per state:
 // a match is one pass over the subject, in time linear in its length and constant
-// stack, whatever the pattern.
+// stack, whatever the pattern. One whose automaton is too large to emit runs as a
+// simulation of its NFA, which is also one pass, but slower.
 //
 // Bytes, not characters. Literals compare byte for byte; `.` and character classes
 // consume one whole UTF-8 code point, so no match can split a sequence or run past
@@ -41,12 +42,14 @@ struct Node {
     int32_t   min, max; // N_REP: max < 0 is unbounded
 };
 
+// Past the first three a pattern is matched by simulating its NFA instead.
 enum {
-    REP_LIMIT  = 100000, // {m,n} past this is a typo, not a pattern
-    NEST_LIMIT = 64,     // the generator recurses over groups, so bound them
-    NFA_LIMIT  = 10000,  // instructions, with every repetition written out
+    NFA_LIMIT  = 10000,   // instructions, with every repetition written out
     DFA_WORK   = 1 << 22, // words of automaton states before minimising
-    CODE_LIMIT = 1024,   // stretches of emitted code, a loop or a literal being one
+    CODE_LIMIT = 1024,    // stretches of emitted code, a loop or a literal being one
+    SIM_LIMIT  = 1 << 17, // the simulation's instructions, two bits each of stack
+    REP_LIMIT  = 100000,  // {m,n} past this is a typo, not a pattern
+    NEST_LIMIT = 64,      // the generator recurses over groups, so bound them
 };
 
 typedef struct {
@@ -543,23 +546,27 @@ static int32_t ins(Nfa *f, int op, int when, int32_t out, int32_t out2)
     return f->n++;
 }
 
-static int32_t ins_char(Nfa *f, const Range *r, int32_t n, int32_t out)
+// The label with these ranges, made if new.
+static int32_t label(Arena *a, Lab *lab, int32_t *nlab, const Range *r, int32_t n)
 {
     int32_t l = 0;
-    while (l < f->nlab && !(f->lab[l].n == n &&
-                            memcmp(f->lab[l].r, r, (size_t)n * sizeof *r) == 0))
-        l++;
-    if (l == f->nlab) {
-        Range *own = New(f->a, Range, n);
+    while (l < *nlab && !(lab[l].n == n && !memcmp(lab[l].r, r, (size_t)n * sizeof *r))) l++;
+    if (l == *nlab) {
+        Range *own = New(a, Range, n);
         if (n) memcpy(own, r, (size_t)n * sizeof *r);
-        f->lab[f->nlab++] = (Lab){own, n};
+        lab[(*nlab)++] = (Lab){own, n};
     }
+    return l;
+}
+
+static int32_t ins_char(Nfa *f, const Range *r, int32_t n, int32_t out)
+{
     int32_t i = ins(f, I_CHAR, 0, out, -1);
-    f->ins[i].lab = l;
+    f->ins[i].lab = label(f->a, f->lab, &f->nlab, r, n);
     return i;
 }
 
-static int64_t cap_size(int64_t n) { return n > NFA_LIMIT ? NFA_LIMIT + 1 : n; }
+static int64_t cap_size(int64_t n) { return n > SIM_LIMIT ? SIM_LIMIT + 1 : n; }
 
 // The instructions comp() emits for x, saturating past the limit.
 static int64_t nfa_size(const Node *x)
@@ -583,6 +590,17 @@ static int64_t nfa_size(const Node *x)
     return 1; // a class or an anchor
 }
 
+// The units a class admits, ascending.
+static const Range *class_ranges(Arena *a, const Node *x, int32_t *n)
+{
+    *n = x->nranges;
+    if (!x->neg) return x->ranges;
+    Set s = {New(a, Range, x->nranges + 1), 0, x->nranges + 1};
+    set_add_complement(&s, x->ranges, x->nranges);
+    *n = s.n;
+    return s.v;
+}
+
 // Instructions matching x and then going on to k, built back to front.
 static int32_t comp(Nfa *f, const Node *x, int32_t k)
 {
@@ -599,10 +617,9 @@ static int32_t comp(Nfa *f, const Node *x, int32_t k)
         }
         return k;
     case N_CLASS: {
-        if (!x->neg) return ins_char(f, x->ranges, x->nranges, k);
-        Set s = {New(f->a, Range, x->nranges + 1), 0, x->nranges + 1};
-        set_add_complement(&s, x->ranges, x->nranges);
-        return ins_char(f, s.v, s.n, k);
+        int32_t      n;
+        const Range *r = class_ranges(f->a, x, &n);
+        return ins_char(f, r, n, k);
     }
     case N_BOL:  return ins(f, I_WHEN, W_BOL, k, -1);
     case N_EOL:  return ins(f, I_WHEN, W_EOL, k, -1);
@@ -877,9 +894,9 @@ static Alpha alphabet(Arena *a, const Nfa *f)
 }
 
 // The subset construction. Every state carries the pattern's start along, for the
-// search is unanchored and `^` alone ties a match to offset 0. Returns the
-// automaton's states, sinks first.
-static const char *determinise(Arena *a, Nfa *f, const Alpha *al, Dfa *out)
+// search is unanchored and `^` alone ties a match to offset 0. Its states come
+// sinks first; false when they would outgrow DFA_WORK.
+static bool determinise(Arena *a, Nfa *f, const Alpha *al, Dfa *out)
 {
     int32_t K = al->ncls, w = (f->n + 63) / 64;
     Build   d = {.a = a, .f = f, .w = w, .ncls = K, .n = 2, .cap = 16, .tcap = 32};
@@ -917,14 +934,14 @@ static const char *determinise(Arena *a, Nfa *f, const Alpha *al, Dfa *out)
                     if (has(al, k, c->lab)) nxt[c->out / 64] |= 1ull << (c->out % 64);
                 }
                 t = settle(&d, nxt) ? intern(&d, nxt, word ? F_WORD : 0) : MATCH;
-                if (t < 0) return "the pattern's automaton is too large to build";
+                if (t < 0) return false;
             }
             d.next[(ptrdiff_t)s * K + k] = t;
         }
         d.eof[s] = closure(&d, cur, true, at | X_END | (pw ? X_EDGE : 0));
     }
     *out = (Dfa){.nst = d.n, .ncls = K, .start = start, .next = d.next, .eof = d.eof};
-    return NULL;
+    return true;
 }
 
 // Moore's algorithm: split blocks until the states in each agree on the end of the
@@ -1006,23 +1023,25 @@ static void merge_classes(Arena *a, Dfa *d, const Alpha *al)
     d->next = next;
 }
 
-// The minimal automaton for a parsed pattern, or why there is none.
-static const char *automaton(Arena *a, const Node *root, Dfa *d)
+static Nfa nfa(Arena *a, const Node *root)
 {
     int64_t size = nfa_size(root) + 1;
-    if (size > NFA_LIMIT)
-        return "the pattern is too large once its repetitions are written out";
-    Nfa f = {.a = a, .ins = New(a, Ins, size), .lab = New(a, Lab, size)};
+    Nfa     f    = {.a = a, .ins = New(a, Ins, size), .lab = New(a, Lab, size)};
     f.root = comp(&f, root, ins(&f, I_MATCH, 0, -1, -1));
-    Alpha       al  = alphabet(a, &f);
-    const char *err = determinise(a, &f, &al, d);
-    if (err) return err;
-    minimise(a, d);
-    merge_classes(a, d, &al);
-    return NULL;
+    return f;
 }
 
-// --- matching while generating -----------------------------------------------
+// The minimal automaton for a parsed pattern, unless it outgrows the limits.
+static bool automaton(Arena *a, const Node *root, Dfa *d)
+{
+    if (nfa_size(root) + 1 > NFA_LIMIT) return false;
+    Nfa   f  = nfa(a, root);
+    Alpha al = alphabet(a, &f);
+    if (!determinise(a, &f, &al, d)) return false;
+    minimise(a, d);
+    merge_classes(a, d, &al);
+    return true;
+}
 
 // The unit at p + *i, stepping past it, read as the emitted decoder reads it.
 static uint32_t unit_at(const unsigned char *p, ptrdiff_t n, ptrdiff_t *i)
@@ -1043,31 +1062,11 @@ static uint32_t unit_at(const unsigned char *p, ptrdiff_t n, ptrdiff_t *i)
     return (q[0] & 0xC0) == 0x80 ? U_CONT : U_BAD;
 }
 
-static bool in_class(const Dfa *d, int32_t k, uint32_t c)
+static bool in_ranges(const Range *r, int32_t n, uint32_t c)
 {
-    for (int32_t j = 0; j < d->nr[k]; j++)
-        if (c >= d->r[k][j].lo && c <= d->r[k][j].hi) return true;
+    for (int32_t j = 0; j < n; j++)
+        if (c >= r[j].lo && c <= r[j].hi) return true;
     return false;
-}
-
-bool rx_matches(Arena *a, Str pat, Str text)
-{
-    Arena       scratch = *a; // nothing outlives the answer
-    const char *err     = NULL;
-    Node       *root    = rx_parse(&scratch, pat, &err);
-    Dfa         d;
-    if (!root || (err = automaton(&scratch, root, &d))) die("rx_matches: %s", err);
-
-    const unsigned char *p = (const unsigned char *)text.p;
-    ptrdiff_t            i = 0;
-    for (int32_t s = d.start;;) {
-        if (s <= MATCH) return s == MATCH;
-        if (i == text.n) return d.eof[s];
-        uint32_t c = unit_at(p, text.n, &i);
-        int32_t  k = 0;
-        while (!in_class(&d, k, c)) k++; // the classes cover every unit
-        s = d.next[(ptrdiff_t)s * d.ncls + k];
-    }
 }
 
 // --- code generation ---------------------------------------------------------
@@ -1552,27 +1551,331 @@ static void gen_dfa(Arena *a, Sb *out, Str fn, const Dfa *d)
     sb_cstr(out, "}\n");
 }
 
+// Whether root's automaton fits the limits, built in d if so.
+static bool dfa_fits(Arena *a, const Node *root, Dfa *d)
+{
+    return automaton(a, root, d) && plan(a, d).nord <= CODE_LIMIT;
+}
+
+// --- simulation --------------------------------------------------------------
+
+// A pattern whose automaton is too large runs its NFA instead, every thread at
+// once, as the subset construction would but one subset at a time: time linear in
+// the subject, by a factor the size of the NFA, and on the stack two bits per
+// instruction. The program lays out each piece before what follows it, so a
+// repetition's copies differ in nothing and it is written as one copy, repeated.
+// An instruction's targets are relative to it: R_CHAR and R_WHEN go on to the
+// next instruction, R_SPLIT to two, and only a loop jumps back.
+enum { R_CHAR, R_WHEN, R_SPLIT, R_MATCH };
+
+// R_CHAR: a is the label. R_WHEN: a is the assertion. R_SPLIT: a and b are the
+// targets. A negative op repeats a block of the next a rows, b instructions each
+// time, -op times.
+typedef struct { int32_t op, a, b; } Row;
+
+typedef struct {
+    Arena  *a;
+    Row    *row;
+    Lab    *lab;
+    int32_t nrow, cap, nlab, depth, deep;
+    int64_t k; // instructions so far, every block written out
+} Prog;
+
+// The instructions prog() writes for x, saturating past the limit.
+static int64_t sim_size(const Node *x)
+{
+    int64_t n = 0;
+    switch (x->kind) {
+    case N_LIT: return nfa_size(x);
+    case N_CAT: case N_ALT:
+        for (int32_t i = 0; i < x->nkids; i++) n = cap_size(n + sim_size(x->kids[i]));
+        return cap_size(x->kind == N_ALT ? n + 2 * (x->nkids - 1) : n);
+    case N_REP:
+        n = sim_size(x->sub);
+        if (x->max < 0) return cap_size(x->min ? x->min * n + 1 : n + 2);
+        return cap_size(x->min * n + (x->max - x->min) * (n + 1));
+    }
+    return 1; // a class or an anchor
+}
+
+static int32_t row(Prog *g, int op, int64_t a, int64_t b)
+{
+    if (g->nrow == g->cap) {
+        g->row  = expand(g->a, g->row, g->cap * (ptrdiff_t)sizeof *g->row,
+                         2 * g->cap * (ptrdiff_t)sizeof *g->row);
+        g->cap *= 2;
+    }
+    g->row[g->nrow] = (Row){op, (int32_t)a, (int32_t)b};
+    g->k += op >= 0;
+    return g->nrow++;
+}
+
+static void prog(Prog *g, const Node *x);
+
+// x or nothing: SPLIT to x and past it.
+static void opt(Prog *g, const Node *x)
+{
+    int64_t at = g->k;
+    int32_t s  = row(g, R_SPLIT, 1, 0);
+    prog(g, x);
+    g->row[s].b = (int32_t)(g->k - at);
+}
+
+// n copies of x, or of x? when `maybe`.
+static void block(Prog *g, const Node *x, int32_t n, bool maybe)
+{
+    if (n < 2) {
+        if (n == 1) maybe ? opt(g, x) : prog(g, x);
+        return;
+    }
+    int32_t r  = row(g, -n, 0, 0);
+    int64_t at = g->k;
+    if (++g->depth > g->deep) g->deep = g->depth;
+    maybe ? opt(g, x) : prog(g, x);
+    g->depth--;
+    g->row[r].a = g->nrow - r - 1;
+    g->row[r].b = (int32_t)(g->k - at);
+    g->k += (n - 1) * (g->k - at);
+}
+
+static void prog(Prog *g, const Node *x)
+{
+    switch (x->kind) {
+    case N_LIT:
+        for (ptrdiff_t i = 0; i < x->lit.n;) {
+            uint32_t c = unit_at((const unsigned char *)x->lit.p, x->lit.n, &i);
+            row(g, R_CHAR, label(g->a, g->lab, &g->nlab, &(Range){c, c}, 1), 0);
+        }
+        return;
+    case N_CLASS: {
+        int32_t      n;
+        const Range *r = class_ranges(g->a, x, &n);
+        row(g, R_CHAR, label(g->a, g->lab, &g->nlab, r, n), 0);
+        return;
+    }
+    case N_BOL:  row(g, R_WHEN, W_BOL, 0); return;
+    case N_EOL:  row(g, R_WHEN, W_EOL, 0); return;
+    case N_WORD: row(g, R_WHEN, x->neg ? W_NOEDGE : W_EDGE, 0); return;
+    case N_CAT:
+        for (int32_t i = 0; i < x->nkids; i++) prog(g, x->kids[i]);
+        return;
+    case N_ALT: {
+        // Each alternative but the last is a SPLIT to it or on, and a jump past the
+        // rest, which holds where it is until the end is known.
+        int32_t *jump = New(g->a, int32_t, x->nkids);
+        for (int32_t i = 0; i + 1 < x->nkids; i++) {
+            int64_t at = g->k;
+            int32_t s  = row(g, R_SPLIT, 1, 0);
+            prog(g, x->kids[i]);
+            jump[i]     = row(g, R_SPLIT, g->k, 0);
+            g->row[s].b = (int32_t)(g->k - at);
+        }
+        prog(g, x->kids[x->nkids - 1]);
+        for (int32_t i = 0; i + 1 < x->nkids; i++) {
+            Row *j = &g->row[jump[i]];
+            j->a = j->b = (int32_t)(g->k - j->a);
+        }
+        return;
+    }
+    case N_REP: {
+        // x{m,n} is m copies before n - m of x?; x{m,} m - 1 copies before x+, and
+        // x* is (x+)?.
+        if (x->max >= 0) {
+            block(g, x->sub, x->min, false);
+            block(g, x->sub, x->max - x->min, true);
+            return;
+        }
+        block(g, x->sub, x->min - 1, false);
+        int64_t at = g->k;
+        int32_t s  = x->min ? -1 : row(g, R_SPLIT, 1, 0);
+        int64_t in = g->k;
+        prog(g, x->sub);
+        row(g, R_SPLIT, in - g->k, 1);
+        if (s >= 0) g->row[s].b = (int32_t)(g->k - at);
+        return;
+    }
+    }
+    die("rx: node kind %d has no instructions", x->kind);
+}
+
+static Prog program(Arena *a, const Node *root)
+{
+    Prog g = {.a = a, .cap = 64};
+    g.row  = New(a, Row, g.cap);
+    g.lab  = New(a, Lab, sim_size(root));
+    prog(&g, root);
+    row(&g, R_MATCH, 0, 0);
+    return g;
+}
+
+// The program as tables, and the code that runs it. Each label is its number of
+// ranges and then their bounds; a CHAR names its label by where it starts.
+static void gen_sim(Arena *a, Sb *out, Str fn, const Node *root)
+{
+    Prog     g        = program(a, root);
+    int32_t *off      = New(a, int32_t, g.nlab + 1);
+    bool     anchored = g.row[0].op == R_WHEN && g.row[0].a == W_BOL; // no thread restarts
+    gen_unit(out, fn);
+    sb_fmt(out, "static const uint32_t %S__set[] = {", fn);
+    for (int32_t l = 0; l < g.nlab; l++) {
+        off[l + 1] = off[l] + 1 + 2 * g.lab[l].n;
+        sb_fmt(out, "%s%d", l ? ",\n    " : "\n    ", g.lab[l].n);
+        for (int32_t j = 0; j < g.lab[l].n; j++) {
+            sb_cstr(out, ", ");
+            gen_cp(out, g.lab[l].r[j].lo);
+            sb_cstr(out, ", ");
+            gen_cp(out, g.lab[l].r[j].hi);
+        }
+    }
+    sb_cstr(out, g.nlab ? "\n};\n" : "0};\n");
+    sb_fmt(out, "static const int32_t %S__prog[][3] = {\n", fn);
+    for (int32_t r = 0; r < g.nrow; r++) {
+        Row x = g.row[r];
+        sb_fmt(out, "    {%d, %d, %d},\n", x.op, x.op == R_CHAR ? off[x.a] : x.a, x.b);
+    }
+    sb_cstr(out, "};\n");
+    sb_fmt(out,
+        "[[maybe_unused]] static bool %S([[maybe_unused]] const char *p,"
+        " [[maybe_unused]] uint32_t n)\n"
+        "{\n"
+        "    uint64_t cur[%d] = {0}, nxt[%d];\n"
+        "    uint32_t top[%d], left[%d], i = 0u, c = 0u;\n"
+        "    bool     pw = false;\n"
+        "    for (;;) {\n"
+        "        uint32_t at = i, ctx = i ? 0u : 1u;\n"
+        "        bool     word = false, again = true%s;\n"
+        "        if (i < n) {\n"
+        "            c    = %S__cp(p, n, &i);\n"
+        "            word = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || c == '_' ||\n"
+        "                   (c >= 'a' && c <= 'z');\n"
+        "            ctx |= pw != word ? 4u : 0u;\n"
+        "        } else ctx |= pw ? 6u : 2u;\n"
+        "        if (!at || at == n || c != 0x110001u) cur[0] |= 1u; // a match may begin\n"
+        "        memset(nxt, 0, sizeof nxt);\n"
+        "        while (again) {\n"
+        "            uint32_t sp = 0u, r = 0u, k = 0u;\n"
+        "            for (again = false; r < %du;) {\n"
+        "                const int32_t *x = %S__prog[r++];\n"
+        "                if (x[0] < 0) {\n"
+        "                    top[sp]    = r;\n"
+        "                    left[sp++] = (uint32_t)-x[0];\n"
+        "                } else if (cur[k / 64] >> (k %% 64) & 1u) {\n"
+        "                    uint32_t to = k + 1u;\n"
+        "                    if (x[0] == 0) {\n"
+        "                        for (uint32_t j = (uint32_t)x[1] + 1u, e = j + 2u * %S__set[x[1]];\n"
+        "                             at < n && j < e; j += 2u)\n"
+        "                            if (c >= %S__set[j] && c <= %S__set[j + 1]) {\n"
+        "                                nxt[to / 64] |= 1ull << (to %% 64);%s\n"
+        "                                break;\n"
+        "                            }\n"
+        "                    } else if (x[0] == 1) {\n"
+        "                        if (x[1] >> ctx & 1) cur[to / 64] |= 1ull << (to %% 64);\n"
+        "                    } else if (x[0] == 2) {\n"
+        "                        for (int t = 1; t < 3; t++) {\n"
+        "                            to = k + (uint32_t)x[t];\n"
+        "                            again |= to < k && !(cur[to / 64] >> (to %% 64) & 1u);\n"
+        "                            cur[to / 64] |= 1ull << (to %% 64);\n"
+        "                        }\n"
+        "                    } else return true;\n"
+        "                }\n"
+        "                k += x[0] >= 0;\n"
+        "                // Go round a block again, skipping the copies that hold no thread.\n"
+        "                while (sp) {\n"
+        "                    const int32_t *b = %S__prog[top[sp - 1] - 1];\n"
+        "                    uint32_t       lim = k, j = k;\n"
+        "                    if (r == top[sp - 1] + (uint32_t)b[1]) {\n"
+        "                        if (!--left[sp - 1]) { sp--; continue; }\n"
+        "                        r = top[sp - 1];\n"
+        "                    }\n"
+        "                    if (r != top[sp - 1]) break;\n"
+        "                    for (lim += left[sp - 1] * (uint32_t)b[2]; j < lim; j = (j | 63u) + 1u) {\n"
+        "                        uint64_t bits = cur[j / 64] >> (j %% 64);\n"
+        "                        if (lim - j < 64u - j %% 64) bits &= (1ull << (lim - j)) - 1u;\n"
+        "                        if (bits) break;\n"
+        "                    }\n"
+        "                    if (j >= lim) {\n"
+        "                        k = lim;\n"
+        "                        r += (uint32_t)b[1];\n"
+        "                        left[sp - 1] = 1u;\n"
+        "                        continue;\n"
+        "                    }\n"
+        "                    left[sp - 1] -= (j - k) / (uint32_t)b[2];\n"
+        "                    k += (j - k) / (uint32_t)b[2] * (uint32_t)b[2];\n"
+        "                    break;\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "        if (at == n%s) return false;\n"
+        "        memcpy(cur, nxt, sizeof cur);\n"
+        "        pw = word;\n"
+        "    }\n"
+        "}\n",
+        fn, (int)(g.k + 63) / 64, (int)(g.k + 63) / 64, g.deep + 1, g.deep + 1,
+        anchored ? ", live = false" : "", fn, g.nrow, fn, fn, fn, fn, anchored ? " live = true;" : "",
+        fn, anchored ? " || !live" : "");
+}
+
+// --- interface ---------------------------------------------------------------
+
+static Node *parse_or_die(Arena *a, Str pat, const char *who)
+{
+    const char *err  = NULL;
+    Node       *root = rx_parse(a, pat, &err);
+    if (!root) die("%s: %s", who, err);
+    return root;
+}
+
 const char *rx_check(Arena *a, Str pat)
 {
     const char *err  = NULL;
     Node       *root = rx_parse(a, pat, &err);
     if (!root) return err;
-    Arena scratch = *a; // the automaton is thrown away
-    Dfa   d;
-    if ((err = automaton(&scratch, root, &d))) return err;
-    if (plan(&scratch, &d).nord > CODE_LIMIT)
-        return "the pattern's automaton is too large: over 1024 states, "
-               "counting a loop or a literal as one";
+    if (sim_size(root) + 1 > SIM_LIMIT)
+        return "the pattern is too large once its repetitions are written out";
     return NULL;
 }
 
 void rx_emit(Arena *a, Sb *b, Str fn_name, Str pat)
 {
-    const char *err  = NULL;
-    Node       *root = rx_parse(a, pat, &err);
-    if (!root) die("rx_emit: %s", err);
-    Dfa d;
-    if ((err = automaton(a, root, &d))) die("rx_emit: %s", err);
+    Node *root = parse_or_die(a, pat, "rx_emit");
     sb_fmt(b, "// pattern \"%Q\"\n", pat);
+    Arena scratch = *a; // the trial automaton is thrown away; b must not grow meanwhile
+    Dfa   d;
+    if (!dfa_fits(&scratch, root, &d)) {
+        gen_sim(a, b, fn_name, root);
+        return;
+    }
+    automaton(a, root, &d);
     gen_dfa(a, b, fn_name, &d);
+}
+
+// Simulated over comp()'s instructions, the steps of the subset construction one
+// subset at a time: neither emitted matcher runs these as such.
+bool rx_matches(Arena *a, Str pat, Str text)
+{
+    Arena     scratch = *a; // nothing outlives the answer
+    Nfa       f       = nfa(&scratch, parse_or_die(&scratch, pat, "rx_matches"));
+    int32_t   w       = (f.n + 63) / 64;
+    Build     d       = {.a = &scratch, .f = &f, .w = w, .stack = New(&scratch, int32_t, f.n),
+                         .chars = New(&scratch, int32_t, f.n),
+                         .seen  = New(&scratch, uint32_t, f.n)};
+    uint64_t *cur     = New(&scratch, uint64_t, w), *nxt = New(&scratch, uint64_t, w);
+    bool      pw      = false;
+    for (ptrdiff_t i = 0;;) {
+        int at = i ? 0 : X_START;
+        if (i == text.n) return closure(&d, cur, true, at | X_END | (pw ? X_EDGE : 0));
+        uint32_t c    = unit_at((const unsigned char *)text.p, text.n, &i);
+        bool     word = is_word(c);
+        if (closure(&d, cur, at || c != U_CONT, at | (pw != word ? X_EDGE : 0))) return true;
+        memset(nxt, 0, (size_t)w * 8);
+        for (int32_t j = 0; j < d.nchars; j++) {
+            const Ins *x = &f.ins[d.chars[j]];
+            if (in_ranges(f.lab[x->lab].r, f.lab[x->lab].n, c))
+                nxt[x->out / 64] |= 1ull << (x->out % 64);
+        }
+        uint64_t *t = cur;
+        cur = nxt;
+        nxt = t;
+        pw  = word;
+    }
 }
