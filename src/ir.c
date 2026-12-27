@@ -193,9 +193,12 @@ bool ir_stores(Ir *ir, TypeId id)
     switch (t->kind) {
     case T_NULL: return false;
     case T_ENUM: return t->en.n > 1;
+    case T_BOOL: return !t->boo.has_only;
+    case T_RAW:  return t->raw.n_allowed != 1;
     case T_INT:
     case T_NUM:
-        return !t->num.has_min || !t->num.has_max || t->num.min != t->num.max;
+        return t->num.n_allowed != 1 &&
+               (!t->num.has_min || !t->num.has_max || t->num.min != t->num.max);
     case T_STRUCT:
         // A cycle is held through a pointer, so it stores that much.
         if (t->in_cycle || t->st.n_routes || t->st.extra != NO_TYPE || t->st.keep_raw)

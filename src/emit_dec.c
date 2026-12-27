@@ -1291,6 +1291,7 @@ static bool has_locals(const D *d, const Type *t)
 static void decode_pinned(D *d, TypeId id, const char *ind, bool fresh)
 {
     Type *t = ir_at(d->ir, id);
+    if (t->n_asserts) decode_asserts(d, id, ind);
     if (t->kind == T_NULL) {
         decode_scalar(d, id, (Str){0}, ind);
         return;
@@ -1314,7 +1315,19 @@ static void decode_pinned(D *d, TypeId id, const char *ind, bool fresh)
         bool is_u = t->num.repr == NUM_U32 || t->num.repr == NUM_U64;
         sb_fmt(d->b, "%sif (%S_%s(d) != %f) %S_FAIL(d->p, %S_ERR_RANGE);\n", in,
                d->fn, t->kind == T_NUM ? "f64" : is_u ? "u64" : "i64",
-               t->num.min, d->mac, d->screaming);
+               t->num.n_allowed ? t->num.allowed[0] : t->num.min, d->mac, d->screaming);
+        break;
+    }
+    case T_BOOL:
+        sb_fmt(d->b, "%sif (%S_bool(d) != %s) %S_FAIL(d->p, %S_ERR_ENUM);\n", in, d->fn,
+               t->boo.only ? "true" : "false", d->mac, d->screaming);
+        break;
+    case T_RAW: {
+        Str v = t->raw.allowed[0];
+        sb_fmt(d->b, "%s{\n%s    struct Raw r = %S_raw(d);\n"
+                     "%s    if (!%S_json_eq(r.p, r.n, \"%Q\", %d))"
+                     " %S_FAIL(r.p, %S_ERR_ENUM);\n%s}\n",
+               in, in, d->fn, in, d->fn, v, (int)v.n, d->mac, d->screaming, in);
         break;
     }
     case T_STRUCT:

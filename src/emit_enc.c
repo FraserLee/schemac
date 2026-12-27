@@ -403,7 +403,16 @@ static void encode_pinned(N *n, TypeId id, const char *ind)
         sb_fmt(&lit, "\"%S\"", schemac_json(n->a, t->en.values[0]));
         break;
     case T_INT:
-    case T_NUM:  sb_f64(&lit, t->num.min); break;
+    case T_NUM:  sb_f64(&lit, t->num.n_allowed ? t->num.allowed[0] : t->num.min); break;
+    case T_BOOL: sb_cstr(&lit, t->boo.only ? "true" : "false"); break;
+    case T_RAW: // the literal as the schema wrote it, less its whitespace
+        for (ptrdiff_t i = 0, str = 0; i < t->raw.allowed[0].n; i++) {
+            char c = t->raw.allowed[0].p[i];
+            if (str || (c != ' ' && c != '\t' && c != '\n' && c != '\r')) sb_ch(&lit, c);
+            if (str && c == '\\') sb_ch(&lit, t->raw.allowed[0].p[++i]);
+            else if (c == '"') str = !str;
+        }
+        break;
     default:     die("no pinned encoder for %.*s", (int)t->path.n, t->path.p);
     }
     Str l = sb_done(&lit, n->a);

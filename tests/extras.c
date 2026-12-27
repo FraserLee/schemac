@@ -747,8 +747,7 @@ static void test_numeric_and_boolean_enums(void)
         struct ExPicked v = {0};
         ex_decode_picked(buf, len, &perm, &scratch, &v);
         CHECK(v.grade == 2);
-        CHECK(v.ratio == 1.5);
-        CHECK(v.flag);
+        CHECK(v.ratio == 1.5); // the flag const admits one value, and stores none
     }
     {
         LOAD("{\"grade\":4,\"ratio\":1.5,\"flag\":true}");
@@ -829,17 +828,18 @@ static void test_unique_items(void)
     CHECK(last_err == EX_ERR_DUPLICATE);
 }
 
-// A compound const and a mixed enum have no common C type, so they keep their
-// bytes and compare by JSON equality: spelling, key order and spacing are free.
+// A compound const and a mixed enum have no common C type, so they compare by
+// JSON equality: spelling, key order and spacing are free. The const admits one
+// value, so it stores none, and the encoder writes the literal.
 static void test_compound_const_and_mixed_enum(void)
 {
     {
-        LOAD("{\"shape\":{\"a\":1,\"b\":[2,3]},\"any\":\"a\"}");
+        LOAD("{\"shape\":{ \"b\" : [2,3], \"a\":1},\"any\":\"a\"}");
         struct ExFixed v = {0};
         ex_decode_fixed(buf, len, &perm, &scratch, &v);
-        // The span is the document's own bytes, not the literal's.
-        CHECK(v.shape.n == 17);
-        CHECK(memcmp(v.shape.p, "{\"a\":1,\"b\":[2,3]}", 17) == 0);
+        size_t n = ex_encode_fixed(&v, out, sizeof out);
+        out[n] = 0;
+        CHECK(strcmp(out, "{\"shape\":{\"a\":1,\"b\":[2,3]},\"any\":\"a\"}") == 0);
     }
     { // Members in another order, and 1.0 for 1.
         LOAD("{\"shape\":{\"b\":[2,3],\"a\":1.0},\"any\":1}");
