@@ -185,7 +185,8 @@ SCHEMAC__API uint32_t schemac__cp_count(const struct Schemac__Dec *d, struct Str
                                         uint32_t cap);
 //#end
 //#opt schemac__multiple_of
-SCHEMAC__API bool schemac__multiple_of(double v, double m);
+SCHEMAC__API bool schemac__multiple_of(const char *p, const char *end, uint64_t m,
+                                       int exp);
 //#end
 //#opt schemac__json_eq
 SCHEMAC__API bool schemac__json_eq(const char *a, uint32_t an,
@@ -272,7 +273,7 @@ SCHEMAC__API const char *schemac__val_num_end(const char *p, const char *end);
 
 //#opt schemac__val_int
 SCHEMAC__API const char *schemac__val_int(const char *p, const char *end,
-                                          bool neg_ok, uint64_t *mag,
+                                          bool below, bool above, uint64_t *mag,
                                           bool *neg);
 //#end
 

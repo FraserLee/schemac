@@ -1,0 +1,14 @@
+{"type":"object","properties":{
+  "cent":{"type":"number","multipleOf":0.01},
+  "tiny":{"type":"number","multipleOf":1e-8},
+  "even":{"type":"integer","multipleOf":2},
+  "half":{"type":"integer","multipleOf":2.5},
+  "enum":{"enum":[9007199254740993,2]},
+  "const":{"const":9007199254740993},
+  "min":{"type":"integer","minimum":9007199254740993},
+  "max":{"type":"integer","maximum":9007199254740993},
+  "less":{"type":"integer","maximum":9007199254740992},
+  "frac":{"type":"integer","exclusiveMinimum":1.5,"maximum":3.5},
+  "u":{"type":"integer","format":"uint64","exclusiveMinimum":-1},
+  "top":{"type":"integer","format":"uint64","minimum":18446744073709551615},
+  "far":{"type":"integer","minimum":-1e30,"maximum":1e30}}}

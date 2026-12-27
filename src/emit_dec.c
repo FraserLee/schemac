@@ -93,17 +93,17 @@ static void check(D *d, const char *ind, Str bad, Str at, const char *err)
 // --- scalars -----------------------------------------------------------------
 
 // Each reader checks its type's range, so only tighter bounds need code.
-static const struct { const char *call; double min, max; } num_reader[] = {
+static const struct { const char *call; Wide min, max; } num_reader[] = {
     [NUM_I8]  = {"i8(d)",  INT8_MIN,  INT8_MAX},
     [NUM_I16] = {"i16(d)", INT16_MIN, INT16_MAX},
     [NUM_I32] = {"i32(d)", INT32_MIN, INT32_MAX},
-    [NUM_I64] = {"i64(d)", -INFINITY, INFINITY},
+    [NUM_I64] = {"i64(d)", INT64_MIN, INT64_MAX},
     [NUM_U8]  = {"u8(d)",  0,         UINT8_MAX},
     [NUM_U16] = {"u16(d)", 0,         UINT16_MAX},
     [NUM_U32] = {"u32(d)", 0,         UINT32_MAX},
-    [NUM_U64] = {"u64(d)", 0,         INFINITY},
-    [NUM_F32] = {"real(d, 32)", -INFINITY, INFINITY},
-    [NUM_F64] = {"real(d, 64)", -INFINITY, INFINITY},
+    [NUM_U64] = {"u64(d)", 0,         UINT64_MAX},
+    [NUM_F32] = {"real(d, 32)", 0, 0},
+    [NUM_F64] = {"real(d, 64)", 0, 0},
 };
 
 // Keep the string s, whose text lies in the input, NUL-terminated.
@@ -123,7 +123,44 @@ static void store_text(D *d, const Type *t, Str lv, Str s, const char *ind)
 static bool num_checked(const Type *t)
 {
     return t->num.has_min || t->num.has_max || t->num.has_emin || t->num.has_emax ||
-           t->num.has_mult || t->num.n_allowed;
+           t->num.mult || t->num.n_allowed;
+}
+
+static void or_int(Sb *c, Str v, const char *op, Wide n)
+{
+    sb_fmt(c, "%s%S %s ", c->len ? " || " : "", v, op);
+    schemac_int(c, n);
+}
+
+static void check_int(D *d, const Type *t, Str v, const char *ind)
+{
+    Wide min = num_reader[t->num.repr].min, max = num_reader[t->num.repr].max;
+    Wide lo = t->num.lo, hi = t->num.hi, step = t->num.step;
+    Sb   c  = sb_new(d->a);
+    if (lo > hi || lo > max || hi < min) {
+        sb_cstr(&c, "true");
+    } else if (lo == hi) {
+        or_int(&c, v, "!=", lo);
+    } else {
+        if (lo > min) or_int(&c, v, "<", lo);
+        if (hi < max) or_int(&c, v, ">", hi);
+    }
+    if (step > (min ? INT64_MAX : UINT64_MAX)) {
+        or_int(&c, v, "!=", 0);
+    } else if (step > 1) {
+        or_int(&c, v, "%", step);
+        sb_cstr(&c, " != 0");
+    }
+    if (c.len) check(d, ind, sb_done(&c, d->a), S("d->p"), "RANGE");
+
+    if (!t->num.n_allowed) return;
+    c = sb_new(d->a);
+    for (int32_t i = 0; i < t->num.n_ints; i++) {
+        if (t->num.ints[i] < min || t->num.ints[i] > max) continue;
+        sb_fmt(&c, "%s%S != ", c.len ? " && " : "", v);
+        schemac_int(&c, t->num.ints[i]);
+    }
+    check(d, ind, c.len ? sb_done(&c, d->a) : S("true"), S("d->p"), "ENUM");
 }
 
 static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
@@ -137,31 +174,35 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
                   "ENUM");
         return;
     case T_INT:
+        sb_fmt(d->b, "%s%S = %S_%s;\n", ind, lv, d->fn, num_reader[t->num.repr].call);
+        check_int(d, t, lv, ind);
+        return;
     case T_NUM: {
-        auto r = &num_reader[t->num.repr];
-        // Bounds apply to a float before it is rounded.
+        // Bounds apply to a float before it is rounded, and multipleOf to the text.
         bool wide = t->num.repr == NUM_F32 && num_checked(t);
         Str  out  = lv;
         if (wide) lv = S("real");
+        if (t->num.mult)
+            sb_fmt(d->b, "%sschemac__ws(d);\n%sconst char *text = d->p;\n", ind, ind);
         sb_fmt(d->b, "%s%s%S = %s%S_%s;\n", ind, wide ? "double " : "", lv,
-               t->num.repr == NUM_F32 && !wide ? "(float)" : "", d->fn, r->call);
+               t->num.repr == NUM_F32 && !wide ? "(float)" : "", d->fn,
+               num_reader[t->num.repr].call);
 
-        bool lo = t->num.has_min && t->num.min > r->min;
-        bool hi = t->num.has_max && t->num.max < r->max;
-        Sb   c  = sb_new(d->a);
-        if (lo && hi && t->num.min == t->num.max) {
+        Sb c = sb_new(d->a);
+        if (t->num.has_min && t->num.has_max && t->num.min == t->num.max) {
             sb_fmt(&c, "%S != %f", lv, t->num.min);
         } else {
-            if (lo) sb_fmt(&c, "%S < %f", lv, t->num.min);
-            if (hi) sb_fmt(&c, "%s%S > %f", lo ? " || " : "", lv, t->num.max);
+            if (t->num.has_min) sb_fmt(&c, "%S < %f", lv, t->num.min);
+            if (t->num.has_max)
+                sb_fmt(&c, "%s%S > %f", c.len ? " || " : "", lv, t->num.max);
         }
-        if (t->num.has_emin && t->num.emin >= r->min)
+        if (t->num.has_emin)
             sb_fmt(&c, "%s%S <= %f", c.len ? " || " : "", lv, t->num.emin);
-        if (t->num.has_emax && t->num.emax <= r->max)
+        if (t->num.has_emax)
             sb_fmt(&c, "%s%S >= %f", c.len ? " || " : "", lv, t->num.emax);
-        if (t->num.has_mult)
-            sb_fmt(&c, "%s!%S_multiple_of((double)%S, %f)", c.len ? " || " : "",
-                   d->fn, lv, t->num.mult);
+        if (t->num.mult)
+            sb_fmt(&c, "%s!%S_multiple_of(text, d->p, %l, %d)", c.len ? " || " : "",
+                   d->fn, (int64_t)t->num.mult, (int)t->num.mult_exp);
         if (c.len) check(d, ind, sb_done(&c, d->a), S("d->p"), "RANGE");
 
         if (t->num.n_allowed) {
@@ -1336,7 +1377,7 @@ static bool has_locals(const D *d, const Type *t)
     case T_STRUCT:
         return t->st.n || d->choosers;
     case T_NUM:
-        return t->num.repr == NUM_F32 && num_checked(t);
+        return t->num.mult || (t->num.repr == NUM_F32 && num_checked(t));
     default:
         return false;
     }
@@ -1358,14 +1399,23 @@ static void decode_pinned(D *d, TypeId id, const char *ind)
     const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
     sb_fmt(d->b, "%sif (!SCHEMAC_VALIDATE) {\n%s%S_skip(d);\n%s} else ", ind, in, d->fn, ind);
     switch (t->kind) {
-    case T_INT:
-    case T_NUM: {
+    case T_INT: {
+        Wide v = t->num.n_ints ? t->num.ints[0] : t->num.lo;
+        Sb   c = sb_new(d->a);
+        if (v < INT64_MIN)
+            sb_fmt(&c, "%S_real(d, 64) != %f", d->fn, (double)v);
+        else
+            or_int(&c, fmt(d, v > INT64_MAX ? "$_u64(d)" : "$_i64(d)", d->fn, (Str){0}), "!=", v);
+        sb_fmt(d->b, "if (%S) {\n%s%S_FAIL(d->p, %S_ERR_RANGE);\n", sb_done(&c, d->a), in,
+               d->mac, d->screaming);
+        break;
+    }
+    case T_NUM:
         sb_fmt(d->b, "if (%S_%s != %f) {\n%s%S_FAIL(d->p, %S_ERR_RANGE);\n",
                d->fn, num_reader[t->num.repr].call,
                t->num.n_allowed ? t->num.allowed[0] : t->num.min, in, d->mac,
                d->screaming);
         break;
-    }
     case T_BOOL:
         sb_fmt(d->b, "if (%S_bool(d) != %s) {\n%s%S_FAIL(d->p, %S_ERR_ENUM);\n", d->fn,
                t->boo.only ? "true" : "false", in, d->mac, d->screaming);

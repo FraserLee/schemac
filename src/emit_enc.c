@@ -486,7 +486,7 @@ static void encode_pinned(N *n, TypeId id, const char *ind)
     case T_ENUM:
         sb_fmt(&lit, "\"%S\"", schemac_json(n->a, t->en.values[0]));
         break;
-    case T_INT:
+    case T_INT:  schemac_digits(&lit, t->num.n_ints ? t->num.ints[0] : t->num.lo); break;
     case T_NUM:  sb_f64(&lit, t->num.n_allowed ? t->num.allowed[0] : t->num.min); break;
     case T_BOOL: sb_cstr(&lit, t->boo.only ? "true" : "false"); break;
     case T_RAW: // the literal as the schema wrote it, less its whitespace

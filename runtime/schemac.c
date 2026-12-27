@@ -328,15 +328,17 @@ static inline void schemac__number_head(struct Schemac__Dec *d) {
 //#end
 
 //#opt schemac__whole
-// The magnitude of the integer a number's text stands for, or an error code.
-static int schemac__whole(const char *p, const char *end, uint64_t *mag) {
+// The magnitude of the integer that a number's text, times 10^shift, stands for, modulo
+// mod unless 0. Returns an error code for a fraction, or past 64 bits, saturated.
+static int schemac__whole(const char *p, const char *end, int shift, uint64_t mod,
+                          uint64_t *mag) {
     const char *dot = p, *e;
     while (dot < end && *dot >= '0' && *dot <= '9') dot++;
     for (e = dot; e < end && *e != 'e' && *e != 'E';) e++;
     int64_t exp = 0;
     for (const char *q = e; q < end; q++)
         if (*q >= '0' && *q <= '9' && exp < INT64_C(1) << 40) exp = exp * 10 + (*q - '0');
-    int64_t places = dot - p + (end - e > 1 && e[1] == '-' ? -exp : exp);
+    int64_t places = dot - p + shift + (end - e > 1 && e[1] == '-' ? -exp : exp);
     bool    over   = false;
     *mag = 0;
     for (int zeros = 64; p < e || (places > 0 && zeros--); places--) {
@@ -346,6 +348,7 @@ static int schemac__whole(const char *p, const char *end, uint64_t *mag) {
         if (places <= 0) continue;
         over |= *mag > (UINT64_MAX - digit) / 10;
         *mag  = over ? UINT64_MAX : *mag * 10 + digit;
+        if (mod) *mag %= mod;
     }
     return over ? SCHEMAC_ERR_RANGE : 0;
 }
@@ -364,7 +367,7 @@ static uint64_t schemac__integer(struct Schemac__Dec *d, uint64_t below, uint64_
     for (; p < d->end && *p >= '0' && *p <= '9'; p++) u = u * 10 + (uint64_t)(*p - '0');
     if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
         p   = schemac__num_end(d->p, d->end);
-        err = schemac__whole(d->p, p, &u);
+        err = schemac__whole(d->p, p, 0, 0, &u);
     }
     uint64_t limit = neg ? below : above;
     if (u > limit && err != SCHEMAC_ERR_TYPE) err = SCHEMAC_ERR_RANGE, u = limit;
@@ -765,14 +768,11 @@ SCHEMAC__API uint32_t schemac__cp_count(const struct Schemac__Dec *d, struct Str
 //#end
 
 //#opt schemac__multiple_of
-// Above 2^53 every finite double is integral.
-SCHEMAC__API bool schemac__multiple_of(double v, double m)
+// Whether the number [p, end) is a multiple of m * 10^exp, for m up to UINT64_MAX / 10.
+SCHEMAC__API bool schemac__multiple_of(const char *p, const char *end, uint64_t m, int exp)
 {
-    double q = v / m;
-    if (!(q >= -1.0e308 && q <= 1.0e308)) return false;
-    if (q >= -9007199254740992.0 && q <= 9007199254740992.0)
-        return (double)(int64_t)q == q;
-    return true;
+    uint64_t rest;
+    return !schemac__whole(p + (*p == '-'), end, -exp, m, &rest) && !rest;
 }
 //#end
 
@@ -1594,14 +1594,17 @@ SCHEMAC__API const char *schemac__val_num_end(const char *p, const char *end) {
 //#end
 
 //#opt schemac__val_int
-// Reject fractional values and magnitudes over 64 bits.
+// An integer of any size. One past 64 bits saturates, where below or above admits it.
 SCHEMAC__API const char *schemac__val_int(const char *p, const char *end,
-                                          bool neg_ok, uint64_t *mag,
+                                          bool below, bool above, uint64_t *mag,
                                           bool *neg) {
-    *neg = p < end && *p == '-';
     const char *q = schemac__val_num_end(p, end);
-    if (!q || schemac__whole(p + *neg, q, mag)) return NULL;
-    return *neg && *mag && !neg_ok ? NULL : q;
+    if (!q) return NULL;
+    *neg    = *p == '-';
+    int err = schemac__whole(p + *neg, q, 0, 0, mag);
+    if (err == SCHEMAC_ERR_TYPE || (err && !(*neg ? below : above))) return NULL;
+    *neg &= *mag != 0;
+    return q;
 }
 //#end
 

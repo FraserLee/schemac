@@ -256,7 +256,8 @@ bool ir_stores(Ir *ir, TypeId id)
     case T_INT:
     case T_NUM:
         return t->num.n_allowed != 1 &&
-               (!t->num.has_min || !t->num.has_max || t->num.min != t->num.max);
+               (!t->num.has_min || !t->num.has_max ||
+                (t->kind == T_INT ? t->num.lo != t->num.hi : t->num.min != t->num.max));
     case T_STRUCT:
         if (t->in_cycle || t->st.n_routes || t->st.extra != NO_TYPE || t->st.keep_raw)
             return true;

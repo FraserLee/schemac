@@ -116,9 +116,9 @@ static void emit_bounds(V *v, const Type *t)
         sb_fmt(&c, "%sn <= %f", any++ ? " || " : "", t->num.emin);
     if (t->num.has_emax)
         sb_fmt(&c, "%sn >= %f", any++ ? " || " : "", t->num.emax);
-    if (t->num.has_mult)
-        sb_fmt(&c, "%s!%S_multiple_of((double)n, %f)", any++ ? " || " : "",
-               v->fn, t->num.mult);
+    if (t->num.mult)
+        sb_fmt(&c, "%s!%S_multiple_of(p, q, %l, %d)", any++ ? " || " : "",
+               v->fn, (int64_t)t->num.mult, (int)t->num.mult_exp);
     if (any) sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
 
     if (t->num.n_allowed) {
@@ -132,41 +132,51 @@ static void emit_bounds(V *v, const Type *t)
 static bool needs_value(const Type *t)
 {
     return t->num.has_min || t->num.has_max || t->num.has_emin ||
-           t->num.has_emax || t->num.has_mult || t->num.n_allowed;
+           t->num.has_emax || t->num.n_allowed;
 }
 
-static void emit_value(V *v, TypeId id, Str from)
+// Fail an integer, mag negated where neg, that is op n: '<', '>' or '!'.
+static void cmp_int(V *v, Sb *c, char op, Wide n)
 {
-    sb_cstr(v->b, "    ");
-    schemac_emit_ref(v->ir, v->b, id, "    ");
-    sb_cstr(v->b, " n = (");
-    schemac_emit_ref(v->ir, v->b, id, "    ");
-    sb_fmt(v->b, ")%S;\n", from);
+    if (c->len) sb_cstr(c, op == '!' ? " && " : " || ");
+    if (n > UINT64_MAX || -n > UINT64_MAX) {
+        sb_fmt(c, "%S_val_f64(p, q) %s %f", v->fn, op == '<' ? "<" : ">", (double)n);
+        return;
+    }
+    if (op == '!')      sb_cstr(c, n < 0 ? "(!neg || mag != " : "(neg || mag != ");
+    else if (op == '<') sb_cstr(c, n > 0 ? "(neg || mag < " : "(neg && mag > ");
+    else                sb_cstr(c, n < 0 ? "(!neg || mag < " : "(!neg && mag > ");
+    schemac_int(c, n < 0 ? -n : n);
+    sb_ch(c, ')');
 }
 
+// A format's range is the decoder's, for its type. The schema admits any integer.
 static void emit_int(V *v, TypeId id)
 {
-    Type *t   = ir_at(v->ir, id);
-    bool  sign = !num_is_unsigned(t->num.repr);
+    Type *t  = ir_at(v->ir, id);
+    Wide  lo = t->num.lo, hi = t->num.hi;
 
     sb_cstr(v->b, "    uint64_t mag;\n    bool     neg;\n");
-    sb_fmt(v->b, "    const char *q = %S_val_int(p, end, %s, &mag, &neg);\n",
-           v->fn, sign ? "true" : "false");
+    sb_fmt(v->b, "    const char *q = %S_val_int(p, end, %s, %s, &mag, &neg);\n", v->fn,
+           -lo > UINT64_MAX && !t->num.n_allowed ? "true" : "false",
+           hi > UINT64_MAX && !t->num.n_allowed ? "true" : "false");
     sb_cstr(v->b, "    if (!q) return NULL;\n");
 
-    static const char *const top[] = {
-        [NUM_I64] = "(uint64_t)INT64_MAX + neg", [NUM_I32] = "(uint64_t)INT32_MAX + neg",
-        [NUM_I16] = "(uint64_t)INT16_MAX + neg", [NUM_I8]  = "(uint64_t)INT8_MAX + neg",
-        [NUM_U32] = "UINT32_MAX",                [NUM_U16] = "UINT16_MAX",
-        [NUM_U8]  = "UINT8_MAX",                 [NUM_U64] = nullptr,
-    };
-    if (top[t->num.repr])
-        sb_fmt(v->b, "    if (mag > %s) return NULL;\n", top[t->num.repr]);
+    Sb c = sb_new(v->a);
+    if (lo == hi) {
+        cmp_int(v, &c, '!', lo);
+    } else {
+        if (lo > -WIDE_MAX) cmp_int(v, &c, '<', lo);
+        if (hi < WIDE_MAX)  cmp_int(v, &c, '>', hi);
+    }
+    if (t->num.mult)
+        sb_fmt(&c, "%s!%S_multiple_of(p, q, %l, %d)", c.len ? " || " : "", v->fn,
+               (int64_t)t->num.mult, (int)t->num.mult_exp);
+    if (c.len) sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
 
-    if (needs_value(t))
-        emit_value(v, id, sign ? S("(neg ? (int64_t)(~mag + 1) : (int64_t)mag)")
-                               : S("mag"));
-    emit_bounds(v, t);
+    c = sb_new(v->a);
+    for (int32_t i = 0; i < t->num.n_ints; i++) cmp_int(v, &c, '!', t->num.ints[i]);
+    if (c.len) sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
     sb_cstr(v->b, "    return q;\n");
 }
 

@@ -506,9 +506,55 @@ static Str unquote(Arena *a, struct Raw raw)
     return (Str){out, w};
 }
 
+typedef struct { Wide digits; int64_t exp; } Decimal; // digits * 10^exp
+
+static Decimal decimal(const char *p)
+{
+    Decimal n   = {0};
+    bool    neg = *p == '-';
+    p += neg;
+    for (bool dot = false; *p == '.' || (*p >= '0' && *p <= '9'); p++) {
+        if (*p == '.') {
+            dot = true;
+            continue;
+        }
+        n.exp -= dot;
+        if (n.digits < WIDE_MAX) n.digits = n.digits * 10 + (*p - '0');
+        else                     n.exp++;
+    }
+    if (*p == 'e' || *p == 'E') {
+        long long e = strtoll(p + 1, nullptr, 10);
+        n.exp += e < -(1 << 30) ? -(1 << 30) : e > 1 << 30 ? 1 << 30 : e;
+    }
+    while (n.digits && n.digits % 10 == 0) n.digits /= 10, n.exp++;
+    if (!n.digits) n.exp = 0;
+    if (neg) n.digits = -n.digits;
+    return n;
+}
+
+// The nearest integer no less than n, or no more than n, within WIDE_MAX.
+static Wide round_to(Decimal n, bool up)
+{
+    Wide v   = n.digits;
+    bool cut = false;
+    for (; n.exp > 0 && v && v < WIDE_MAX && v > -WIDE_MAX; n.exp--) v *= 10;
+    for (; n.exp < 0 && v; n.exp++) cut |= v % 10 != 0, v /= 10;
+    if (cut) v += up ? n.digits > 0 : -(n.digits < 0);
+    return v > WIDE_MAX ? WIDE_MAX : v < -WIDE_MAX ? -WIDE_MAX : v;
+}
+
+// Whether a literal is an integer with a 64-bit magnitude.
+static bool whole(struct Raw raw, Wide *v)
+{
+    Decimal n = decimal(raw.p);
+    *v        = round_to(n, true);
+    return *v == round_to(n, false) && -*v <= UINT64_MAX && *v <= UINT64_MAX;
+}
+
 static double const_num(struct Raw raw, bool *is_int)
 {
-    *is_int = true;
+    Wide v;
+    *is_int = whole(raw, &v);
     for (uint32_t i = 0; i < raw.n; i++)
         if (raw.p[i] == '.' || raw.p[i] == 'e' || raw.p[i] == 'E')
             *is_int = false;
@@ -530,23 +576,62 @@ static NumRepr num_repr_of(const struct JsObject *o, bool is_integer)
     return NUM_I64;
 }
 
-static void lower_num_bounds(Type *t, const struct JsObject *o)
+// A bound as written, where v is what its keyword decoded to.
+static Decimal bound(Arena *a, const struct JsObject *o, const char *key, double v)
 {
-    if (o->has.minimum) { t->num.has_min = true; t->num.min = o->minimum; }
-    if (o->has.maximum) { t->num.has_max = true; t->num.max = o->maximum; }
+    for (uint32_t i = 0; i < o->extra.n; i++)
+        if (o->extra.v[i].k[0] == '=' && strcmp(o->extra.v[i].k + 1, key) == 0)
+            return decimal(o->extra.v[i].v.p);
+    Sb b = sb_new(a);
+    sb_f64(&b, v);
+    sb_ch(&b, 0);
+    return decimal(sb_done(&b, a).p);
+}
+
+static void lower_multiple(Arena *a, Type *t, const struct JsObject *o)
+{
+    if (!o->has.multipleOf) return;
+    Decimal m = bound(a, o, "multipleOf", o->multipleOf);
+    if (m.digits > UINT64_MAX / 10)
+        die("multipleOf %g has more significant digits than schemac takes", o->multipleOf);
+    t->num.mult     = (uint64_t)m.digits;
+    t->num.mult_exp = (int32_t)m.exp;
+
+    // The least integer that is a multiple: m, less what 10^-exp cancels.
+    for (int64_t e = m.exp; e < 0 && m.digits % 2 == 0; e++) m.digits /= 2;
+    for (int64_t e = m.exp; e < 0 && m.digits % 5 == 0; e++) m.digits /= 5;
+    if (m.exp < 0) m.exp = 0;
+    t->num.step = round_to(m, true);
+}
+
+static void lower_num_bounds(Arena *a, Type *t, const struct JsObject *o)
+{
+    Wide lo = -WIDE_MAX, hi = WIDE_MAX;
+    if (o->has.minimum) {
+        t->num.has_min = true;
+        t->num.min     = o->minimum;
+        lo             = round_to(bound(a, o, "minimum", o->minimum), true);
+    }
+    if (o->has.maximum) {
+        t->num.has_max = true;
+        t->num.max     = o->maximum;
+        hi             = round_to(bound(a, o, "maximum", o->maximum), false);
+    }
     if (o->has.exclusiveMinimum) {
         t->num.has_emin = true;
         t->num.emin     = o->exclusiveMinimum;
+        Wide above = round_to(bound(a, o, "exclusiveMinimum", o->exclusiveMinimum), false) + 1;
+        if (above > lo) lo = above;
     }
     if (o->has.exclusiveMaximum) {
         t->num.has_emax = true;
         t->num.emax     = o->exclusiveMaximum;
+        Wide below = round_to(bound(a, o, "exclusiveMaximum", o->exclusiveMaximum), true) - 1;
+        if (below < hi) hi = below;
     }
-    if (o->has.multipleOf) {
-        assert(o->multipleOf > 0); // the metaschema's exclusiveMinimum
-        t->num.has_mult = true;
-        t->num.mult     = o->multipleOf;
-    }
+    t->num.lo = lo;
+    t->num.hi = hi;
+    lower_multiple(a, t, o);
 }
 
 static void lower_str_bounds(Type *t, const struct JsObject *o)
@@ -964,6 +1049,7 @@ static TypeId lower_kind(L *l, const struct JsObject *o, enum JsSimpleTypes k,
         v->exclusiveMinimum     = o->exclusiveMinimum;
         v->exclusiveMaximum     = o->exclusiveMaximum;
         v->multipleOf           = o->multipleOf;
+        v->extra                = o->extra;
         v->has.minimum          = o->has.minimum;
         v->has.maximum          = o->has.maximum;
         v->has.exclusiveMinimum = o->has.exclusiveMinimum;
@@ -2467,7 +2553,7 @@ static bool lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, S
             bool is_int = o->type.array.v[i] == JS_SIMPLE_TYPES_INTEGER;
             ir_at(l->ir, bt)->kind     = is_int ? T_INT : T_NUM;
             ir_at(l->ir, bt)->num.repr = num_repr_of(o, is_int);
-            lower_num_bounds(ir_at(l->ir, bt), o);
+            lower_num_bounds(l->a, ir_at(l->ir, bt), o);
             break;
         }
         }
@@ -2585,6 +2671,7 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         ir_at(l->ir, si)->path = path;  ir_at(l->ir, si)->uses = 1;
         ir_at(l->ir, ii)->path = path;  ir_at(l->ir, ii)->uses = 1;
         ir_at(l->ir, ii)->num.repr = NUM_I64;
+        lower_num_bounds(l->a, ir_at(l->ir, ii), &empty);
         vs[0] = (Variant){.type = si, .cname = S("string")};
         vs[1] = (Variant){.type = ii, .cname = S("integer")};
         Type *t        = ir_at(l->ir, id);
@@ -2622,10 +2709,12 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         default: {
             bool   is_int;
             double v       = const_num(o->const_, &is_int);
+            is_int |= whole(o->const_, &t->num.lo) && type_is(o, JS_SIMPLE_TYPES_INTEGER);
             t->kind        = is_int ? T_INT : T_NUM;
             t->num.repr    = num_repr_of(o, is_int);
             t->num.has_min = t->num.has_max = true;
             t->num.min = t->num.max = v;
+            t->num.hi = t->num.lo;
             return false;
         }
         }
@@ -2640,16 +2729,20 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         bool  ints = true;
         t->num.n_allowed = (int32_t)o->enum_.n;
         t->num.allowed   = New(l->a, double, o->enum_.n);
+        t->num.ints      = New(l->a, Wide, o->enum_.n);
         for (uint32_t i = 0; i < o->enum_.n; i++) {
             bool is_int;
             t->num.allowed[i] = const_num(o->enum_.v[i], &is_int);
             ints &= is_int;
+            Wide v;
+            if (whole(o->enum_.v[i], &v)) t->num.ints[t->num.n_ints++] = v;
         }
-        // `number` declared alongside the enum still governs the width.
-        bool is_int = ints && !type_is(o, JS_SIMPLE_TYPES_NUMBER);
+        // A type declared alongside the enum still governs the width.
+        bool is_int = !type_is(o, JS_SIMPLE_TYPES_NUMBER) &&
+                      (type_is(o, JS_SIMPLE_TYPES_INTEGER) ? t->num.n_ints > 0 : ints);
         t->kind     = is_int ? T_INT : T_NUM;
         t->num.repr = num_repr_of(o, is_int);
-        lower_num_bounds(t, o);
+        lower_num_bounds(l->a, t, o);
         return false;
     }
     if (all_bools(o)) {
@@ -2738,7 +2831,7 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         bool is_int = type_is(o, JS_SIMPLE_TYPES_INTEGER);
         t->kind     = is_int ? T_INT : T_NUM;
         t->num.repr = num_repr_of(o, is_int);
-        lower_num_bounds(t, o);
+        lower_num_bounds(l->a, t, o);
         return false;
     }
     if (type_is(o, JS_SIMPLE_TYPES_BOOLEAN)) {

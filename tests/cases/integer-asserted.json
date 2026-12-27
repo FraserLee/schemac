@@ -1,0 +1,10 @@
+{"type":"object","properties":{
+  "int":{"not":{"type":"integer"}},
+  "i8":{"not":{"type":"integer","format":"int8"}},
+  "u64":{"not":{"type":"integer","format":"uint64","exclusiveMinimum":-1}},
+  "max":{"not":{"type":"integer","maximum":18446744073709551615}},
+  "min":{"not":{"type":"integer","minimum":-9007199254740993}},
+  "enum":{"not":{"type":"integer","enum":[9007199254740993,-3]}},
+  "mult":{"not":{"type":"integer","multipleOf":3}},
+  "cent":{"not":{"type":"number","multipleOf":0.01}},
+  "big":{"not":{"type":"integer","maximum":1e20}}}}

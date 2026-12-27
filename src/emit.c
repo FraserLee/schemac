@@ -515,6 +515,27 @@ bool schemac_has_fn(const Type *t)
                          t->kind == T_ARRAY);
 }
 
+void schemac_digits(Sb *b, Wide v)
+{
+    char  tmp[48];
+    char *end = tmp + sizeof tmp, *p = end;
+    bool  neg = v < 0;
+    if (neg) v = -v;
+    do { *--p = (char)('0' + (int)(v % 10)); v /= 10; } while (v);
+    if (neg) *--p = '-';
+    sb_str(b, (Str){p, end - p});
+}
+
+void schemac_int(Sb *b, Wide v)
+{
+    if (v == INT64_MIN) {
+        sb_cstr(b, "INT64_MIN");
+        return;
+    }
+    schemac_digits(b, v);
+    if (v > INT64_MAX) sb_ch(b, 'u');
+}
+
 bool schemac_short(const Type *t) { return t->tup.min_items < t->tup.n; }
 
 // Null pointers mark absent spans; present empty spans have nonnull pointers.

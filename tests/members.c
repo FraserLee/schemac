@@ -226,14 +226,9 @@ static void test_discard(void)
     ENCODES(discards, &v, "{}");
 
 #if SCHEMAC_VALIDATE
-    DECODE(discards, "{\"widths\":{\"i8\":-128,\"i16\":-32768,\"u8\":255}}", &v);
-    DECODE(discards, "{\"widths\":{\"i8\":127,\"i16\":32767,\"u16\":65535}}", &v);
-    REJECTS(DECODE(discards, "{\"widths\":{\"i8\":128}}", &v), MEMBERS_ERR_SCHEMA);
-    REJECTS(DECODE(discards, "{\"widths\":{\"i8\":-129}}", &v), MEMBERS_ERR_SCHEMA);
-    REJECTS(DECODE(discards, "{\"widths\":{\"i16\":32768}}", &v), MEMBERS_ERR_SCHEMA);
-    REJECTS(DECODE(discards, "{\"widths\":{\"u8\":256}}", &v), MEMBERS_ERR_SCHEMA);
-    REJECTS(DECODE(discards, "{\"widths\":{\"u8\":-1}}", &v), MEMBERS_ERR_SCHEMA);
-    REJECTS(DECODE(discards, "{\"widths\":{\"u16\":65536}}", &v), MEMBERS_ERR_SCHEMA);
+    // A format bounds what its type holds, and nothing holds these.
+    DECODE(discards, "{\"widths\":{\"i8\":128,\"i16\":-32769,\"u8\":-1,\"u16\":65536}}", &v);
+    REJECTS(DECODE(discards, "{\"widths\":{\"i8\":1.5}}", &v), MEMBERS_ERR_SCHEMA);
     REJECTS(DECODE(discards, "{\"a_text\":1}", &v), MEMBERS_ERR_SCHEMA);
     REJECTS(DECODE(discards, "{\"a_text\":\"\\ud800\"}", &v), MEMBERS_ERR_UTF8);
     REJECTS(DECODE(discards, "{\"a_number\":10}", &v), MEMBERS_ERR_SCHEMA);

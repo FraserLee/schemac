@@ -5,6 +5,10 @@
 
 typedef uint32_t TypeId;
 
+// An integer that may be past 64 bits either way. One past WIDE_MAX is unbounded.
+typedef signed _BitInt(128) Wide;
+#define WIDE_MAX ((Wide)1 << 100)
+
 enum { NO_TYPE = 0 }; // index 0 is never a real type
 
 typedef enum : uint8_t {
@@ -242,12 +246,20 @@ typedef struct {
         struct { // T_INT, T_NUM
             double   min, max; // inclusive bounds
             double   emin, emax; // exclusive bounds, which may accompany them
-            double   mult; // multipleOf
-            bool     has_min, has_max, has_emin, has_emax, has_mult;
+            bool     has_min, has_max, has_emin, has_emax;
             NumRepr  repr;
             // Numeric enums retain their numeric type.
             double  *allowed;
             int32_t  n_allowed;
+            // Of T_INT, exactly: every bound, and what allowed holds of integers.
+            Wide     lo, hi;
+            Wide    *ints;
+            int32_t  n_ints;
+            // multipleOf is mult * 10^mult_exp, or absent where mult is 0. An integer
+            // is one where it is a multiple of step.
+            uint64_t mult;
+            int32_t  mult_exp;
+            Wide     step;
         } num;
 
         struct { // T_RAW

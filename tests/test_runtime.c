@@ -413,6 +413,23 @@ static void test_encoder_numbers(void)
     CHECK(strcmp(out, "42") == 0);
 }
 
+static void test_multiple_of(void)
+{
+    static const struct { const char *v; uint64_t m; int exp; bool want; } rows[] = {
+        {"19.99", 1, -2, true},   {"0.07", 1, -2, true},    {"0.075", 1, -2, false},
+        {"1e308", 1, -8, true},   {"-7.5", 25, -1, true},   {"7", 25, -1, false},
+        {"0e999", 3, 9, true},    {"100", 1, 3, false},     {"1e3", 1, 3, true},
+        {"1e999999999999", 3, 0, false}, {"3e999999999999", 3, 0, true},
+        {"3e-999999999999", 3, 0, false}, {"9007199254740993", 2, 0, false},
+        {"184467440737095516150", UINT64_MAX / 10, 1, false},
+        {"18446744073709551610", UINT64_MAX / 10, 1, true},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        const char *end = rows[i].v + strlen(rows[i].v);
+        CHECK(schemac__multiple_of(rows[i].v, end, rows[i].m, rows[i].exp) == rows[i].want);
+    }
+}
+
 static void test_encode_floats(void)
 {
     static const struct { float v; const char *want; } rows[] = {
@@ -837,6 +854,7 @@ int main(void)
     test_encoder_reports_length();
     test_encoder_escapes();
     test_encoder_numbers();
+    test_multiple_of();
     test_encode_floats();
     test_encode_refuses_an_infinity();
     test_raw_splices_compacted();
