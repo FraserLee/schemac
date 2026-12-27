@@ -196,11 +196,10 @@ hold only for values of their kind.
 .Pp
 .Ic additionalProperties
 beside
-.Ic allOf
-or
+.Ic allOf ,
 .Ic $ref
-admits the properties those members declare, which the specification
-rejects;
+or a conditional subschema admits the properties those declare, which the
+specification rejects;
 .Nm
 warns.
 .Ic unevaluatedProperties
@@ -214,6 +213,16 @@ or
 is an optional member, typed when those declarations agree and raw
 otherwise.
 A typed member rejects other types even where its branch does not apply.
+.Pp
+.Ic oneOf
+holds as
+.Ic anyOf
+does: a value may satisfy more than one branch.
+Properties declared beside either are checked but not stored.
+.Pp
+A decoder takes an array only if it fills every position of
+.Ic prefixItems .
+An integer has no fraction or exponent: 1.0 is rejected.
 .Pp
 .Ic pattern
 must not use lookaround, backreferences or Unicode property escapes;

@@ -207,6 +207,10 @@ rt          patternprops-false                {"b":{"xc":1}} -> {"b":{"xc":1}}
 rt          patternprops-false                {"b":{"c":1}} -> !SCHEMA
 rt          patternprops-false                {"c":1} -> {}
 bug:rt      recursive-ref-nonobject           {"foo":false} -> !SYNTAX
+# A union stores the branch it picks, so a property declared beside it is
+# checked and lost. oneOf holds as anyOf does: 4 satisfies both branches.
+bug:rt      keywords-beside-union             {"o":{"id":1,"x":"q"}} -> {"o":{"x":"q"}}
+bug:rt      oneof-two-match                   {"n":4} -> {"n":4}
 
 # --- defects from the naming pass, pinned correct rather than as bugs ---------
 # Each of these four was a defect and is fixed, so the rows are here to keep it
