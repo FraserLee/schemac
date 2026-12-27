@@ -104,6 +104,10 @@ bug:rt      dependent-schemas-unknown         {"baz":1} -> {}
 bug:rt      int32-format-vs-maximum           {"n":3000000000} -> !RANGE
 rt          number-round-trip                 {"x":24.9} -> {"x":24.9}
 rt          inline-bag                        {"o":{"a":1,"z":2}} -> {"o":{"a":1,"z":2}}
+# A kept object whose declared members may all be absent opened with a comma
+# when they were.
+rt          kept-optional-members             {"z":1} -> {"z":1}
+rt          kept-optional-members             {"name":"a","z":1} -> {"name":"a","z":1}
 # additionalProperties beside allOf: the spec counts the member's id as
 # additional and rejects it. schemac keeps the closure an author means, and
 # warns.

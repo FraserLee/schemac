@@ -264,7 +264,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         state[i + 1] = t->st.fields[i].required ? LATER
                      : state[i] == FIRST         ? OPEN : state[i];
     }
-    if (extras && state[t->st.n] != LATER) last = t->st.n;
+    if ((extras || t->st.keep_raw) && state[t->st.n] != LATER) last = t->st.n;
     bool tracked = last >= 0;
     if (tracked && t->st.keep_raw) last = t->st.n;
     if (tracked) sb_fmt(n->b, "%sint first = 1;\n", ind);
