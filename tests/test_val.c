@@ -438,10 +438,6 @@ static const struct { const char *type, *json; } corpus[] = {
     {"VtPatterned", "{\"within\":\"oo\\ud83d\\ude00\"}"},
     {"VtPatterned", "{\"within\":\"\\ud83d\\ude00oo\"}"},
     {"VtPatterned", "{\"within\":\"\\ud83d\"}"},
-    // `pattern` beside `format: byte`, which the decoder does not test
-    {"VtPatterned", "{\"coded\":\"ZGk=\"}"},
-    {"VtPatterned", "{\"coded\":\"aGk=\"}"},
-    {"VtPatterned", "{\"coded\":\"aGk?\"}"},
 
     // --- base64, bounded by the length of the encoded text --------------
     {"VtBlobs", "{\"small\":\"aGk=\"}"},
@@ -924,6 +920,14 @@ int main(void)
     escaped_key(1);
     escaped_key(4094);
     escaped_key(12000);
+
+    // `pattern` beside `format: byte` reads the base64 text, the instance the
+    // schema sees, and both reject what it does not match.
+    expect("VtPatterned", "{\"coded\":\"ZGk=\"}", true, true);
+    expect("VtPatterned", "{\"coded\":\"\\u005aGk=\"}", true, true);
+    expect("VtPatterned", "{\"coded\":\"aGk=\"}", false, false);
+    expect("VtPatterned", "{\"coded\":\"aGk?\"}", false, false);
+    expect("VtPatterned", "{\"coded\":\"Z?k=\"}", false, false);
 
     // A corpus that nothing accepts would compare two broken verdicts.
     CHECK(accepted > 60);

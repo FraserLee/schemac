@@ -301,6 +301,35 @@ static void decode_cond(const char *text)
     ex_decode_cond(buf, len, &perm, &scratch, &v);
 }
 
+// `pattern` beside `format: byte` reads the base64 text.
+static void test_byte_pattern(void)
+{
+    {
+        LOAD("{\"b\":\"ZGk=\"}");
+        struct ExCoded v = {0};
+        ex_decode_coded(buf, len, &perm, &scratch, &v);
+        CHECK(v.b.n == 2 && memcmp(v.b.p, "di", 2) == 0);
+    }
+    {
+        LOAD("{\"b\":\"aGk=\"}");
+        struct ExCoded v = {0};
+        REJECTS(ex_decode_coded(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_PATTERN);
+    }
+    {
+        LOAD("{\"b\":\"aGkhaGkhaGk=\"}");
+        struct ExCoded v = {0};
+        REJECTS(ex_decode_coded(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_RANGE);
+    }
+    {
+        LOAD("{\"b\":\"Z?k=\"}");
+        struct ExCoded v = {0};
+        REJECTS(ex_decode_coded(buf, len, &perm, &scratch, &v));
+        CHECK(last_err == EX_ERR_TYPE);
+    }
+}
+
 static void test_conditional_members_are_optional(void)
 {
     // then/else cannot make a struct conditional, so their members join as
@@ -1030,6 +1059,7 @@ int main(void)
     test_null_is_a_branch();
     test_tuple();
     test_pattern_properties();
+    test_byte_pattern();
     test_unique_items();
     test_conditional_members_are_optional();
     test_typed_extras();

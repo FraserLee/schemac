@@ -220,22 +220,17 @@ static void emit_str(V *v, TypeId id)
     sb_fmt(v->b, "    const char *q = %S_val_str_end(p, end);\n", v->fn);
     sb_cstr(v->b, "    if (!q) return NULL;\n");
 
-    if (t->kind == T_BYTES) {
-        // Base64 first, as all the decoder asks of it before decoding it, and
-        // then the bounds, which measure the encoded text: that text is ASCII
-        // once it is base64 at all, so counting its code points counts its
-        // characters. The decoder asks no pattern of it, so neither does this.
-        sb_fmt(&c, "!%S_val_b64(p, q)", v->fn);
-        any++;
-        emit_lens(v, t, &c, &any);
-    } else {
-        emit_lens(v, t, &c, &any);
-        // The matcher reads the unescaped text, so a \\u0041 in the document
-        // is matched as the A it stands for.
-        if (t->str.pattern.n)
-            sb_fmt(&c, "%s!%S_val_match(p, q, %S, s)", any++ ? " || " : "", v->fn,
-                   schemac_matcher(v->rx, t->str.pattern));
-    }
+    // Base64 first, as all the decoder asks of it before decoding it, and then
+    // the bounds and the pattern, which read the encoded text: that text is
+    // ASCII once it is base64 at all, so counting its code points counts its
+    // characters.
+    if (t->kind == T_BYTES) sb_fmt(&c, "%s!%S_val_b64(p, q)", any++ ? " || " : "", v->fn);
+    emit_lens(v, t, &c, &any);
+    // The matcher reads the unescaped text, so a \\u0041 in the document is
+    // matched as the A it stands for.
+    if (t->str.pattern.n)
+        sb_fmt(&c, "%s!%S_val_match(p, q, %S, s)", any++ ? " || " : "", v->fn,
+               schemac_matcher(v->rx, t->str.pattern));
     if (any) sb_fmt(v->b, "    if (%S) return NULL;\n", sb_done(&c, v->a));
     sb_cstr(v->b, "    return q;\n");
 }

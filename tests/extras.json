@@ -113,6 +113,12 @@
       "type": "object",
       "patternProperties": { "^[a-z]+$": { "type": "integer" } }
     },
+    "Coded": {
+      "type": "object",
+      "properties": {
+        "b": { "type": "string", "format": "byte", "pattern": "^Z", "maxLength": 8 }
+      }
+    },
     "Negated": {
       "type": "object",
       "properties": {
