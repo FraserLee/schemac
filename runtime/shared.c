@@ -3,8 +3,6 @@
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
-// Find the first quote or backslash, eight bytes at a time when supported.
-// Validation also stops at control and non-ASCII bytes for further checks.
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
@@ -13,29 +11,24 @@ static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
 }
 
-static inline char *schemac__run_end(char *p, char *end) {
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    while (end - p >= 8) {
-        uint64_t v;
-        memcpy(&v, p, 8);
-
+// Count the bytes before a quote, a backslash, or if asked, a control or non-ASCII
+// byte.
+static inline size_t schemac__run(const char *p, const char *end, bool ctl, bool high) {
+    const char *q = p;
+    for (uint64_t v; end - q >= 8; q += 8) {
+        memcpy(&v, q, 8);
         uint64_t stop = schemac__has_byte(v, '"') | schemac__has_byte(v, '\\');
-#if SCHEMAC_VALIDATE
-        stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
-        stop |= v & SCHEMAC__HIGHS;
-#endif
-        // Borrow may mark extra bytes above the first match.
-        if (stop) return p + (__builtin_ctzll(stop) >> 3);
-        p += 8;
+        if (ctl) stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
+        if (high) stop |= v & SCHEMAC__HIGHS;
+        if (stop && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+            return (size_t)(q - p) + (size_t)(__builtin_ctzll(stop) >> 3);
+        if (stop) break; // the loop below finds the byte
     }
-#endif
-    while (p < end) {
-        unsigned char c = (unsigned char)*p;
-        if (c == '"' || c == '\\') break;
-        if (SCHEMAC_VALIDATE && (c < 0x20 || c >= 0x80)) break;
-        p++;
+    for (; q < end; q++) {
+        unsigned char c = (unsigned char)*q;
+        if (c == '"' || c == '\\' || (ctl && c < 0x20) || (high && c >= 0x80)) break;
     }
-    return p;
+    return (size_t)(q - p);
 }
 
 static char *schemac__utf8_put(char *w, uint32_t cp) {
@@ -115,17 +108,16 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 
 SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s) {
     schemac__putc(e, '"');
-    for (const char *run = s;; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (c >= 0x20 && c != '"' && c != '\\') continue;
+    for (const char *run = s, *end = s + strlen(s);; s++) {
+        s += schemac__run(s, end, true, false);
         // Pass through the six bytes of \u0000 preserved by decoding.
-        if (c == '\\' && strncmp(s, "\\u0000", 6) == 0) {
+        if (strncmp(s, "\\u0000", 6) == 0) {
             s += 5;
             continue;
         }
         schemac__put(e, run, (size_t)(s - run));
-        if (!c) break;
-        schemac__esc(e, c);
+        if (s == end) break;
+        schemac__esc(e, (unsigned char)*s);
         run = s + 1;
     }
     schemac__putc(e, '"');

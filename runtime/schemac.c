@@ -73,7 +73,7 @@ static char *schemac__utf8_end(char *p, char *end) {
 static char *schemac__str_end(char *p, char *end) {
     if (p >= end || *p != '"') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
     p++;
-    while ((p = schemac__run_end(p, end)) < end) {
+    while ((p += schemac__run(p, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) < end) {
         unsigned char c = (unsigned char)*p;
         if (c == '"') return p + 1;
         p = c == '\\' ? schemac__esc_end(p + 1, end)
@@ -247,7 +247,7 @@ SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d) {
 //#end
     while (1) {
         char *run = r;
-        while ((r = schemac__run_end(r, end)) < end) {
+        while ((r += schemac__run(r, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) < end) {
             unsigned char c = (unsigned char)*r;
             if (c == '"' || c == '\\') break;
             r = schemac__utf8_end(r, end);
@@ -1357,8 +1357,8 @@ SCHEMAC__API const char *schemac__raw_ws(const char *p, const char *end) {
 }
 
 static const char *schemac__raw_quote(const char *p, const char *end) {
-    for (p++; p < end && *p != '"'; p++)
-        if (*p == '\\' && p + 1 < end) p++;
+    for (p++; (p += schemac__run(p, end, false, false)) < end && *p != '"'; p++)
+        if (p + 1 < end) p++;
     return p;
 }
 

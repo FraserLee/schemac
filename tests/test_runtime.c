@@ -376,6 +376,27 @@ static void test_base64_may_escape_its_slash(void)
     CHECK(b.n == 1 && b.p[0] == 0xFF);
 }
 
+// A byte that needs an escape, or only looks like one, at every offset in a word.
+static void test_encoder_scans_every_offset(void)
+{
+    static const unsigned char odd[] = {'"', '\\', 1, 0x1f, ' ', '!', '#', '[', 0x7f, 0x80,
+                                        0xa2, 0xdc, 0xff};
+    for (size_t n = 1; n < 20; n++)
+        for (size_t at = 0; at < n; at++)
+            for (size_t i = 0; i < sizeof odd; i++) {
+                char text[20] = {0}, want[32], out[32];
+                memset(text, 'a', n);
+                text[at] = (char)odd[i];
+                int head = (int)at, tail = (int)(n - at - 1);
+                const char *esc = i < 2 ? "\\" : i == 2 ? "\\u0001" : i == 3 ? "\\u001f" : "";
+                int need = snprintf(want, sizeof want, "\"%.*s%s%.*s%s\"", head, text, esc,
+                                    i == 2 || i == 3 ? 0 : 1, text + at, text + n - tail);
+                struct Schemac__Enc e = schemac__enc(out, sizeof out);
+                schemac__enc_cstr(&e, text);
+                CHECK(e.len == (size_t)need && memcmp(out, want, e.len) == 0);
+            }
+}
+
 static void test_encoder_reports_length(void)
 {
     // Report the full length even when the buffer truncates the output.
@@ -851,6 +872,7 @@ int main(void)
     test_numbers();
     test_base64_in_place();
     test_base64_may_escape_its_slash();
+    test_encoder_scans_every_offset();
     test_encoder_reports_length();
     test_encoder_escapes();
     test_encoder_numbers();
