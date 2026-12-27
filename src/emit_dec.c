@@ -370,14 +370,14 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
     if (!rest) sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
     sb_fmt(d->b, "%sif (n < %d) %S_FAIL(d->p, %S_ERR_MISSING);\n", ind,
            (int)t->tup.n, d->mac, d->screaming);
-    if (!rest)
+    if (t->tup.closed)
         sb_fmt(d->b, "%sif (n > %d) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                (int)t->tup.n, d->mac, d->screaming);
     // The prefix fixes a floor of its own; minItems can only raise it.
     if (t->tup.min_items > t->tup.n)
         sb_fmt(d->b, "%sif (n < %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                t->tup.min_items, d->mac, d->screaming);
-    if (t->tup.has_max_items && t->tup.rest != NO_TYPE)
+    if (t->tup.has_max_items && !t->tup.closed)
         sb_fmt(d->b, "%sif (n > %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                t->tup.max_items, d->mac, d->screaming);
     if (t->tup.unique)
@@ -404,6 +404,10 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
         decode_into(d, t->tup.rest, fmt(d, "$rest.v[i]", m, (Str){0}), deep.p, true);
         sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
         sb_fmt(d->b, "%s}\n", ind);
+    } else if (!t->tup.closed) { // with no items, anything may follow
+        sb_fmt(d->b, "%swhile (d->p < d->end && *d->p == ',') {\n", ind);
+        sb_fmt(d->b, "%s    d->p++;\n%s    %S_skip(d);\n%s    schemac__ws(d);\n%s}\n",
+               ind, ind, d->fn, ind, ind);
     }
 
     sb_fmt(d->b, "%s%S_byte(d, ']');\n", ind, d->fn);

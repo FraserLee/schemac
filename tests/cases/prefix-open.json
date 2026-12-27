@@ -1,0 +1,1 @@
+{"type":"object","properties":{"t":{"prefixItems":[{"type":"string"}],"if":{"prefixItems":[{"const":"x"}]},"then":{"maxItems":1}},"c":{"prefixItems":[{"type":"string"}],"items":false}}}

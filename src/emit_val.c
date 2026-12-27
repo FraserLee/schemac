@@ -351,7 +351,12 @@ static void emit_tuple(V *v, TypeId id)
     // The prefix fixes a floor of its own, and without a tail a ceiling too,
     // so only the bounds that say more than its length are worth a count.
     bool  min = t->tup.min_items > t->tup.n;
-    bool  max = t->tup.has_max_items && t->tup.rest != NO_TYPE;
+    bool  max = t->tup.has_max_items && !t->tup.closed;
+    // What follows the prefix: `items`, or with none, any value at all.
+    Sb tb = sb_new(v->a);
+    if (t->tup.rest != NO_TYPE) sb_fmt(&tb, "%S(p, end, depth + 1, s)", fn_of(v, t->tup.rest));
+    else if (!t->tup.closed)    sb_fmt(&tb, "%S_val_end(p, end, depth + 1)", v->fn);
+    Str tail = sb_done(&tb, v->a);
 
     sb_cstr(v->b, "    if (p == end || *p != '[') return NULL;\n");
     sb_cstr(v->b, "    if (depth >= SCHEMAC_MAX_DEPTH) return NULL;\n");
@@ -374,27 +379,14 @@ static void emit_tuple(V *v, TypeId id)
         sb_fmt(v->b, "    p = %S_val_ws(p, end);\n", v->fn);
     }
 
-    if (t->tup.rest != NO_TYPE && t->tup.n) {
+    if (tail.n) {
         // Every further member follows a comma: a fixed position precedes it.
         sb_cstr(v->b, "    while (p < end && *p == ',') {\n");
         sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
-        sb_fmt(v->b, "        p = %S(p, end, depth + 1, s);\n",
-               fn_of(v, t->tup.rest));
+        sb_fmt(v->b, "        p = %S;\n", tail);
         sb_cstr(v->b, "        if (!p) return NULL;\n");
         if (min || max) sb_cstr(v->b, "        n++;\n");
         sb_fmt(v->b, "        p = %S_val_ws(p, end);\n", v->fn);
-        sb_cstr(v->b, "    }\n");
-    } else if (t->tup.rest != NO_TYPE) {
-        sb_cstr(v->b, "    while (p < end && *p != ']') {\n");
-        sb_fmt(v->b, "        p = %S(p, end, depth + 1, s);\n",
-               fn_of(v, t->tup.rest));
-        sb_cstr(v->b, "        if (!p) return NULL;\n");
-        if (min || max) sb_cstr(v->b, "        n++;\n");
-        sb_fmt(v->b, "        p = %S_val_ws(p, end);\n", v->fn);
-        sb_cstr(v->b, "        if (p == end || *p != ',') break;\n");
-        sb_fmt(v->b, "        p = %S_val_ws(p + 1, end);\n", v->fn);
-        sb_cstr(v->b, "        if (p < end && *p == ']') return NULL;"
-                      " // a trailing comma\n");
         sb_cstr(v->b, "    }\n");
     }
     sb_cstr(v->b, "    if (p == end || *p != ']') return NULL;\n");

@@ -1114,15 +1114,16 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o,
 
     // Use items for the tuple tail; false forbids additional positions.
     struct JsSchema *items = o->items;
-    TypeId    rest  = NO_TYPE;
-    if (items && !(items->kind == JS_SCHEMA_BOOLEAN && !items->boolean))
-        rest = lower(l, items, path_child(l, path, S("items")), base);
+    TypeId    rest   = NO_TYPE;
+    bool      closed = items && items->kind == JS_SCHEMA_BOOLEAN && !items->boolean;
+    if (items && !closed) rest = lower(l, items, path_child(l, path, S("items")), base);
 
     Type *t      = ir_at(l->ir, id);
     t->kind      = T_TUPLE;
     t->tup.fields = fields;
     t->tup.n     = (int32_t)prefix->n;
     t->tup.rest  = rest;
+    t->tup.closed = closed;
     t->tup.unique = o->has.uniqueItems && o->uniqueItems;
     t->tup.min_items     = o->has.minItems ? o->minItems : 0;
     t->tup.has_max_items = o->has.maxItems;

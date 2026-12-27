@@ -174,6 +174,7 @@ typedef struct {
             Field   *fields; // one per prefixItems entry, positional
             int32_t  n;
             TypeId   rest; // `items` beyond the prefix, or NO_TYPE
+            bool     closed; // items: false; with no items, the rest is skipped
             bool     unique; // uniqueItems, which prefixItems does not excuse
             // minItems and maxItems bound the whole array, tail included, and
             // so say more than the prefix length alone.

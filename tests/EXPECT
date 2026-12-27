@@ -110,6 +110,13 @@ rt          inline-bag                        {"o":{"a":1,"z":2}} -> {"o":{"a":1
 rt          kept-optional-members             {"z":1} -> {"z":1}
 rt          kept-optional-members             {"name":"a","z":1} -> {"name":"a","z":1}
 rt          kept-optional-members             {"n\u0061me":"a","z":1} -> {"name":"a","z":1}
+# prefixItems alone admits anything after it, as an object admits members it
+# does not declare: the decoder skips them. Only items: false closes it. A
+# prefix held as a condition rejected every longer array.
+rt          prefix-open                       {"t":["x"]} -> {"t":["x"]}
+rt          prefix-open                       {"t":["x",1]} -> !SCHEMA
+rt          prefix-open                       {"t":["y",1,{}]} -> {"t":["y"]}
+rt          prefix-open                       {"c":["a",1]} -> !RANGE
 # additionalProperties beside allOf: the spec counts the member's id as
 # additional and rejects it. schemac keeps the closure an author means, and
 # warns.
