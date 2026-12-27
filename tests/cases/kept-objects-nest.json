@@ -1,0 +1,1 @@
+{"$id":"root","type":"object","properties":{"c":{"type":"array","items":{"$ref":"#"}},"d":{"$ref":"#"}},"additionalProperties":true}

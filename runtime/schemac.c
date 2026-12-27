@@ -1362,8 +1362,8 @@ static const char *schemac__raw_quote(const char *p, const char *end) {
     return p;
 }
 
-// Check structure and strings only. Assume valid scalar tokens.
-static bool schemac__raw_ok(const char *p, const char *end) {
+// Check structure and strings only. Assume valid scalar tokens, and what e has seen.
+static bool schemac__raw_ok(const struct Schemac__Enc *e, const char *p, const char *end) {
     char close[SCHEMAC_MAX_DEPTH];
     int  depth = 0;
     for (;;) {
@@ -1377,7 +1377,9 @@ static bool schemac__raw_ok(const char *p, const char *end) {
             p = schemac__raw_ws(p + 1, end);
         }
         if (p == end) return false;
-        if (*p == '"') {
+        if (p == e->seen) {
+            p = e->seen_end;
+        } else if (*p == '"') {
             p = schemac__raw_quote(p, end);
             if (p == end) return false;
             p++;
@@ -1406,16 +1408,19 @@ static bool schemac__raw_ok(const char *p, const char *end) {
     }
 }
 
-static void schemac__raw_check(struct Raw r) {
-    if (SCHEMAC_VALIDATE && (!r.n || !schemac__raw_ok(r.p, r.p + r.n)))
+static void schemac__raw_check(const struct Schemac__Enc *e, struct Raw r) {
+    if (SCHEMAC_VALIDATE && (!r.n || !schemac__raw_ok(e, r.p, r.p + r.n)))
         SCHEMAC__ENC_FAIL("a raw span", SCHEMAC_ERR_SYNTAX);
 }
 
-// Strip whitespace outside strings to keep each value on one line.
+// Strip whitespace outside strings to keep each value on one line. Omit
+// what other has seen.
 static const char *schemac__raw_copy(
-    struct Schemac__Enc *e, const char *p, const char *end
+    struct Schemac__Enc *e, const char *p, const char *end,
+    const struct Schemac__Enc *other
 ) {
     for (int depth = 0; p < end; p++) {
+        if (other && p == other->seen && (p = other->seen_end) >= end) break;
         char c = *p;
         if (c == '"') {
             const char *q = schemac__raw_quote(p, end);
@@ -1438,8 +1443,8 @@ static const char *schemac__raw_copy(
 SCHEMAC__API void schemac__enc_raw(
     struct Schemac__Enc *e, struct Raw r
 ) {
-    schemac__raw_check(r);
-    schemac__raw_copy(e, r.p, r.p + r.n);
+    schemac__raw_check(e, r);
+    schemac__raw_copy(e, r.p, r.p + r.n, NULL);
 }
 //#end
 
@@ -1460,7 +1465,7 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                                          const char *),
                                           const void *self) {
     if (!r.n) return;
-    schemac__raw_check(r);
+    schemac__raw_check(e, r);
     const char *end = r.p + r.n, *p = schemac__raw_ws(r.p, end);
     if (p == end || *p != '{') return;
 
@@ -1480,7 +1485,7 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
         if (!held) schemac__enc_key(e, key, key_n);
         p = schemac__raw_ws(p, end);
         p = schemac__raw_ws(p + (p < end), end);
-        p = schemac__raw_copy(held ? &sink : e, p, end);
+        p = schemac__raw_copy(held ? &sink : e, p, end, held ? e : NULL);
         p = schemac__raw_ws(p, end);
         if (p == end || *p != ',') return;
         p = schemac__raw_ws(p + 1, end);

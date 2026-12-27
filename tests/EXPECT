@@ -121,6 +121,9 @@ rt          integer-by-value                  {"i8":0.5} -> !TYPE
 rt          integer-by-value                  {"u16":65536} -> !RANGE
 rt          integer-by-value                  {"u16":-0} -> {"u16":0}
 rt          inline-bag                        {"o":{"a":1,"z":2}} -> {"o":{"a":1,"z":2}}
+rt          kept-objects-nest                 {"d":{"d":{"d":{"x":1},"y":2},"z":3},"w":4} -> {"d":{"d":{"d":{"x":1},"y":2},"z":3},"w":4}
+rt          kept-objects-nest                 {"c":[{"x":1},{"d":{"y":[{"d":{}}]},"z":3},{}],"d":{"c":[],"x":"}"},"w":4} -> {"c":[{"x":1},{"d":{"y":[{"d":{}}]},"z":3},{}],"d":{"c":[],"x":"}"},"w":4}
+rt          kept-objects-nest                 {"c":[{"c":[{"p":1}],"q":[]},{"c":[{"p":2},{"p":3}]}],"c2":[{"c":[]}]} -> {"c":[{"c":[{"p":1}],"q":[]},{"c":[{"p":2},{"p":3}]}],"c2":[{"c":[]}]}
 rt          kept-optional-members             {"z":1} -> {"z":1}
 rt          kept-optional-members             {"name":"a","z":1} -> {"name":"a","z":1}
 rt          kept-optional-members             {"n\u0061me":"a","z":1} -> {"name":"a","z":1}

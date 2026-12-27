@@ -100,6 +100,7 @@ struct Schemac__Enc {
     size_t cap, len;
     int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
     bool   bare; // the container just opened holds nothing yet
+    const char *seen, *seen_end; // the longest kept object just written
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
     size_t line, col[SCHEMAC__ENC_NEST];
