@@ -1,13 +1,13 @@
 {
     "$id": "https://example.com/scalars",
     "title": "Scalars",
-    "description": "Integer widths come from bounds; format byte becomes base64; a bare schema stays raw bytes.",
+    "description": "Numeric widths come from format, never bounds; format byte becomes base64; a bare schema stays raw bytes.",
     "type": "object",
     "properties": {
-        "small": {"type": "integer", "minimum": 0, "maximum": 255},
-        "medium": {"type": "integer", "minimum": -32768, "maximum": 32767},
+        "count": {"type": "integer", "format": "uint32"},
+        "offset": {"type": "integer", "format": "int32", "minimum": -32768},
         "wide": {"type": "integer"},
-        "ratio": {"type": "number"},
+        "ratio": {"type": "number", "format": "float"},
         "ok": {"type": "boolean"},
         "blob": {"type": "string", "format": "byte"},
         "any": {}
