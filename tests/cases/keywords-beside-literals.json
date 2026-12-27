@@ -1,0 +1,11 @@
+{"type":"object","properties":{
+  "word":{"type":"string","enum":["ab","cde"],"pattern":"^a"},
+  "name":{"const":"ab","minLength":3},
+  "num":{"const":5,"minimum":7},
+  "whole":{"type":"integer","enum":[1.5,2]},
+  "mix":{"enum":["a",1,2],"minimum":2},
+  "box":{"const":{"b":1},"required":["c"]},
+  "both":{"enum":["a","b"],"const":"b"},
+  "size":{"enum":[1,5],"minimum":3},
+  "api":{"type":"string","nullable":true,"enum":["x",null]}
+}}

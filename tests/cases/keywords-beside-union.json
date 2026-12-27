@@ -1,0 +1,7 @@
+{"type":"object","properties":{
+  "u":{"anyOf":[{"type":"string"},{"type":"integer"}],"minimum":3,"minLength":2},
+  "o":{"required":["id"],"properties":{"id":{"type":"integer"}},"anyOf":[
+    {"properties":{"x":{"type":"string"}},"required":["x"]},
+    {"properties":{"y":{"type":"string"}},"required":["y"]}]},
+  "k":{"x-kubernetes-int-or-string":true,"anyOf":[{"type":"integer"},{"type":"string"}],"pattern":"^[0-9]+%$"}
+}}

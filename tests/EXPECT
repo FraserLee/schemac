@@ -136,6 +136,23 @@ rt          not-over-typeless                 {"a":"x"} -> !SCHEMA
 # `integer` in an allOf member passed for the `number` beside it.
 rt          integer-beside-number             {"n":2} -> {"n":2}
 rt          integer-beside-number             {"n":1.5} -> !SCHEMA
+# A const, an enum or a union took the layout, and what stood beside it was
+# dropped unread, a pattern included.
+rt          keywords-beside-literals          {"word":"ab","mix":2,"both":"b","size":5,"api":null} -> {"word":"ab","mix":2,"both":"b","size":5,"api":null}
+rt          keywords-beside-literals          {"word":"cde"} -> !SCHEMA
+rt          keywords-beside-literals          {"name":"ab"} -> !SCHEMA
+rt          keywords-beside-literals          {"num":5} -> !SCHEMA
+rt          keywords-beside-literals          {"whole":1.5} -> !SCHEMA
+rt          keywords-beside-literals          {"mix":1} -> !SCHEMA
+rt          keywords-beside-literals          {"box":{"b":1}} -> !SCHEMA
+rt          keywords-beside-literals          {"both":"a"} -> !ENUM
+rt          keywords-beside-literals          {"size":1} -> !RANGE
+rt          keywords-beside-union             {"u":4,"k":"5%"} -> {"u":4,"k":"5%"}
+rt          keywords-beside-union             {"u":1} -> !SCHEMA
+rt          keywords-beside-union             {"u":"a"} -> !SCHEMA
+rt          keywords-beside-union             {"k":"x"} -> !SCHEMA
+rt          keywords-beside-union             {"o":{"x":"q"}} -> !SCHEMA
+rt          keywords-beside-union             {"o":{"id":"s","x":"q"}} -> !SCHEMA
 # unevaluatedProperties and unevaluatedItems follow what the value evaluates:
 # the branch `if` picks, a dependency present, the oneOf branch that holds, a
 # prefix a branch lengthens.

@@ -531,6 +531,16 @@ static bool number_keywords(const struct JsObject *o)
            o->has.exclusiveMaximum || o->has.multipleOf;
 }
 
+// An enum of numbers keeps its numeric type and checks membership on decode.
+static bool all_numbers(const struct JsObject *o)
+{
+    for (uint32_t i = 0; i < o->enum_.n; i++) {
+        char c = o->enum_.v[i].p[0];
+        if (c != '-' && (c < '0' || c > '9')) return false;
+    }
+    return o->enum_.n > 0;
+}
+
 // With no `type`, these keywords are taken to describe that kind of value, and
 // the schema to accept no other: written without a `type`, they nearly always
 // mean one. schemac.1 says so under LIMITATIONS.
@@ -873,8 +883,10 @@ static Unevaluated unevaluated(const struct JsSchema *u)
 }
 
 // The kinds a laid-out value can take, as TOK_ bits, or 0 where it varies.
-static unsigned shape_kinds(const Type *t)
+static unsigned shape_kinds(L *l, TypeId id)
 {
+    const Type *t = ir_at(l->ir, id);
+    unsigned    k = 0;
     switch (t->kind) {
     case T_STRUCT: case T_MAP:                return TOK_OBJ;
     case T_ARRAY:  case T_TUPLE:              return TOK_ARR;
@@ -883,8 +895,18 @@ static unsigned shape_kinds(const Type *t)
     case T_NUM:                               return TOK_NUM | TOK_FRAC;
     case T_BOOL:                              return TOK_BOOL;
     case T_NULL:                              return TOK_NULL;
-    default:                                  return 0;
+    case T_RAW:                               return 0;
+    case T_UNION:
+        for (int32_t i = 0; i < t->un.n; i++) {
+            // A branch that is a union may be this one.
+            TypeId v = t->un.variants[i].type;
+            unsigned b = ir_at(l->ir, v)->kind == T_UNION ? 0 : shape_kinds(l, v);
+            if (!b) return 0;
+            k |= b;
+        }
+        return k;
     }
+    return 0;
 }
 
 // Whether a member says nothing but a type the shape already takes, $ref followed.
@@ -899,6 +921,7 @@ static bool only_type(L *l, struct JsSchema *s, Str base, unsigned shape, int de
     if (o->type.kind) {
         unsigned k = o->type.kind == JS_OBJECT_TYPE_ARRAY ? type_kinds(o)
                    : simple_kinds(o->type.simple_types);
+        if (o->nullable) k |= TOK_NULL;
         if (!shape || (shape & k) != shape) return false;
     }
     Str ref = str_of(o->_ref);
@@ -906,6 +929,46 @@ static bool only_type(L *l, struct JsSchema *s, Str base, unsigned shape, int de
     Str              inner;
     struct JsSchema *t = refs_find(l->refs, ref, base, &inner);
     return only_type(l, t, inner.n ? inner : base, shape, depth + 1);
+}
+
+// A const, an enum or a union takes the layout alone, so what else the node
+// says of the value is held against it. lower_members and lower_asserts hold
+// the keywords cleared here.
+static void lower_beside(L *l, TypeId id, const struct JsObject *o, Str path, Str base)
+{
+    struct JsObject *rest = New(l->a, struct JsObject, 1);
+    *rest = *o;
+    if (o->x_kubernetes_int_or_string) {
+        // Kubernetes has anyOf beside it say the same again.
+        rest->x_kubernetes_int_or_string     = false;
+        rest->has.x_kubernetes_int_or_string = false;
+        rest->anyOf                          = nullptr;
+    } else if (o->const_.p) {
+        rest->const_ = (struct Raw){0};
+    } else if (o->enum_.n) {
+        rest->enum_.n = 0;
+        if (all_numbers(o)) // the layout checks their bounds
+            rest->has.minimum = rest->has.maximum = rest->has.multipleOf =
+                rest->has.exclusiveMinimum = rest->has.exclusiveMaximum = false;
+    } else if (o->anyOf) {
+        rest->anyOf = nullptr;
+    } else if (o->oneOf) {
+        rest->oneOf = nullptr;
+    } else {
+        return;
+    }
+
+    rest->_id = rest->_ref = rest->_dynamicRef = nullptr;
+    rest->allOf         = nullptr;
+    rest->not_          = rest->if_ = rest->contains = rest->propertyNames = nullptr;
+    rest->dependentSchemas      = nullptr;
+    rest->unevaluatedProperties = rest->unevaluatedItems = nullptr;
+
+    struct JsSchema *s = New(l->a, struct JsSchema, 1);
+    *s = (struct JsSchema){.kind = JS_SCHEMA_OBJECT, .object = rest};
+    if (only_type(l, s, base, shape_kinds(l, id), 0)) return;
+    TypeId on = lower_checked(l, s, path, base);
+    add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
 }
 
 // allOf, and a $ref beside other keywords, hold every member. An object merge
@@ -925,7 +988,7 @@ static void lower_members(L *l, TypeId id, struct JsSchema *node, Str path,
                                  : refs_find(l->refs, rn, base, &inner);
         Str at = inner.n ? inner : base;
         if (merged && !dyn && mergeable(l, t, at, 0, admits)) continue;
-        if (!dyn && only_type(l, t, at, shape_kinds(ir_at(l->ir, id)), 0)) continue;
+        if (!dyn && only_type(l, t, at, shape_kinds(l, id), 0)) continue;
         TypeId on = lower_checked(l, t, rn, at);
         add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
     }
@@ -933,7 +996,7 @@ static void lower_members(L *l, TypeId id, struct JsSchema *node, Str path,
         for (uint32_t i = 0; i < o->allOf->n; i++) {
             struct JsSchema *m = o->allOf->v[i];
             if (merged && mergeable(l, m, base, 0, admits)) continue;
-            if (only_type(l, m, base, shape_kinds(ir_at(l->ir, id)), 0)) continue;
+            if (only_type(l, m, base, shape_kinds(l, id), 0)) continue;
             Str    at = path_index(l, path_child(l, path, S("allOf")), (int32_t)i);
             TypeId on = lower_checked(l, m, at, base);
             add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
@@ -1225,16 +1288,6 @@ static void set_rules(L *l, Type *t, const Acc *acc)
 
 // --- lowering ----------------------------------------------------------------
 
-// An enum of numbers keeps its numeric type and checks membership on decode.
-static bool all_numbers(const struct JsObject *o)
-{
-    for (uint32_t i = 0; i < o->enum_.n; i++) {
-        char c = o->enum_.v[i].p[0];
-        if (c != '-' && (c < '0' || c > '9')) return false;
-    }
-    return o->enum_.n > 0;
-}
-
 static bool all_bools(const struct JsObject *o)
 {
     for (uint32_t i = 0; i < o->enum_.n; i++) {
@@ -1449,7 +1502,7 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
     }
     *primary = use[top];
 
-    unsigned shape = shape_kinds(ir_at(l->ir, lay));
+    unsigned shape = shape_kinds(l, lay);
     TypeId   f     = NO_TYPE;
     for (int32_t i = 0; i < m; i++) {
         if (i == top || only_type(l, use[i]->schema, use[i]->base, shape, 0)) continue;
@@ -1844,6 +1897,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     l->node       = o;
     l->took_props = l->took_items = false;
     bool merged   = lower_shape(l, id, node, path, base);
+    lower_beside(l, id, o, path, base);
     lower_members(l, id, node, path, base, merged);
     lower_asserts(l, id, o, path, base);
     l->node       = outer;
