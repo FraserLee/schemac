@@ -128,7 +128,7 @@ build/mcp_choose: tests/choose.c build/mcp.h
 
 # test_rx reaches into rx.c for the simulation, so it includes it.
 build/test_rx: tests/test_rx.c src/rx.c src/rx.h src/base.c | build
-	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ tests/test_rx.c src/base.c
+	$(TESTCC) -Isrc -o $@ tests/test_rx.c src/base.c
 
 # Compile the matchers test_rx emits and run them against their subjects, as C
 # and as C++, and the same subjects simulated.
@@ -139,11 +139,11 @@ build/rx_sim.c: build/test_rx
 	./build/test_rx --emit-sim $@
 
 build/rx_match: build/rx_cases.c
-	$(CC) $(STD) -g -O1 $(SAN) -Itests -o $@ $<
+	$(TESTCC) -Itests -o $@ $<
 
 # A simulation per pattern is slow to optimise with sanitizers, so -O0.
 build/rx_sim: build/rx_sim.c
-	$(CC) $(STD) -g -O0 $(SAN) -Itests -o $@ $<
+	$(TESTCC) -O0 -Itests -o $@ $<
 
 build/rx_cxx%: build/rx_cases.c
 	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -Itests -x c++ -o $@ $<
@@ -154,14 +154,14 @@ build/rx_cxx%: build/rx_cases.c
 RX_DIFF ?= 1 400 300
 
 build/rx_diff_gen: tests/rx_diff.c tests/rx_backtrack.c src/rx.c src/base.c | build
-	$(CC) $(STD) -g -O1 $(SAN) -Isrc -o $@ tests/rx_diff.c src/base.c
+	$(TESTCC) -Isrc -o $@ tests/rx_diff.c src/base.c
 
 build/rx_diff.c: build/rx_diff_gen
 	./build/rx_diff_gen $(RX_DIFF) $@
 
 # -O0 for the reason rx_sim is.
 build/rx_diff: build/rx_diff.c
-	$(CC) $(STD) -g -O0 $(SAN) -Itests -o $@ $<
+	$(TESTCC) -O0 -Itests -o $@ $<
 
 # A longer run, over more seeds and subjects: minutes.
 RX_DIFF_BIG   ?= 400 5000
@@ -173,7 +173,7 @@ rx_diff_big: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
 rx_diff_big: build/rx_diff_gen
 	@for s in $(RX_DIFF_SEEDS); do \
 	    ./build/rx_diff_gen $$s $(RX_DIFF_BIG) build/rx_diff_big.c && \
-	    $(CC) $(STD) -g -O1 $(SAN) -Itests -o build/rx_diff_big build/rx_diff_big.c && \
+	    $(TESTCC) -Itests -o build/rx_diff_big build/rx_diff_big.c && \
 	    printf 'seed %-4s' $$s && ./build/rx_diff_big $$s || exit 1; \
 	done
 
