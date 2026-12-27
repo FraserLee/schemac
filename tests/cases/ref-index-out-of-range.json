@@ -1,0 +1,1 @@
+{"type":"object","properties":{"a":{"$ref":"#/$defs/T/prefixItems/4294967296"}},"$defs":{"T":{"type":"array","prefixItems":[{"type":"integer"}]}}}

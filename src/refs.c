@@ -350,10 +350,10 @@ static struct JsSchema *walk_pointer(Refs *r, struct JsSchema *root,
         }
         case AT_ARRAY: {
             const struct JsSchemaArray *arr = cur.v;
-            uint32_t                    idx = 0;
+            uint64_t                    idx = 0;
             for (ptrdiff_t k = 0; k < tok.n; k++) {
                 if (tok.p[k] >= '0' && tok.p[k] <= '9') {
-                    idx = idx * 10 + (uint32_t)(tok.p[k] - '0');
+                    if (idx < arr->n) idx = idx * 10 + (uint64_t)(tok.p[k] - '0');
                     continue;
                 }
                 Sb b = diag_msg();
