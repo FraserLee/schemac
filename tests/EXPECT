@@ -224,6 +224,11 @@ rt          patternprops-const                {"id":1,"xa":"on","ya":"off"} -> {
 rt          patternprops-const                {"xa":"off"} -> !ENUM
 rt          then-without-if                   {"id":1,"a":"x"} -> {"id":1}
 noident     then-without-if                   a
+rt          null-held-to-schema               {"e":null} -> !SYNTAX
+rt          null-held-to-schema               {"n":null} -> !SCHEMA
+rt          null-held-to-schema               {"all":null} -> !SCHEMA
+rt          null-held-to-schema               {"two":null} -> !SCHEMA
+rt          null-held-to-schema               {"two":{"x":1},"e":"a","n":1,"all":"b","ok":null} -> {"two":{"x":1},"e":"a","n":1,"all":"b","ok":null}
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
 
 # Union selection and overlapping patterns

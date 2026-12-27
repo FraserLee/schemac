@@ -409,13 +409,6 @@ static Str type_name(enum JsSimpleTypes t)
     return names[t];
 }
 
-static bool schema_is_nullable(const struct JsSchema *schema)
-{
-    // Keep null union branches separate; no field null bit is needed.
-    const struct JsObject *o = keywords(schema);
-    return o->nullable /* OpenAPI 3.0 */ || type_is(o, JS_SIMPLE_TYPES_NULL);
-}
-
 static uint32_t hex4(const char *p)
 {
     uint32_t v = 0;
@@ -1132,7 +1125,7 @@ static unsigned shape_kinds(L *l, TypeId id)
     case T_NUM:                               return TOK_NUM | TOK_FRAC;
     case T_BOOL:                              return TOK_BOOL;
     case T_NULL:                              return TOK_NULL;
-    case T_RAW:                               return 0;
+    case T_RAW:                               return t->raw.kinds;
     case T_UNION:
         for (int32_t i = 0; i < t->un.n; i++) {
             TypeId v = t->un.variants[i].type;
@@ -1143,6 +1136,14 @@ static unsigned shape_kinds(L *l, TypeId id)
         return k;
     }
     return 0;
+}
+
+// A type with assertions, or an enum without null, must see the null itself.
+static bool takes_null(L *l, const struct JsObject *o, TypeId id)
+{
+    return o->nullable /* OpenAPI 3.0 */ ||
+           (type_is(o, JS_SIMPLE_TYPES_NULL) && !ir_at(l->ir, id)->n_asserts &&
+            shape_kinds(l, id) & TOK_NULL);
 }
 
 static bool only_type(L *l, struct JsSchema *s, Str base, unsigned shape, int depth)
@@ -2273,7 +2274,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             .doc          = doc_of(sub),
             .type         = type,
             .required     = is_required(&acc, name),
-            .nullable     = schema_is_nullable(sub),
+            .nullable     = takes_null(l, so, type),
             .deprecated   = so->deprecated,
             .read_only    = so->readOnly,
             .write_only   = so->writeOnly,

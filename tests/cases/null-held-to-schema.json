@@ -1,0 +1,7 @@
+{"type":"object","properties":{
+    "e":{"type":["string","null"],"enum":["a"]},
+    "n":{"type":["integer","null"],"not":{"const":null}},
+    "all":{"type":["string","null"],"allOf":[{"type":"string"}]},
+    "two":{"type":["object","null"],"properties":{"x":{"type":"integer"}}},
+    "ok":{"type":["string","null"]}},
+ "allOf":[{"properties":{"two":{"not":{"const":null}}}}]}
