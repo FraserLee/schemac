@@ -1,1 +1,0 @@
-{"$id":"o","type":"object","properties":{"a":{"type":"string","format":"byte","schemac-store-as":"span"}}}

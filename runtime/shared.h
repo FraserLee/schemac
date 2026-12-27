@@ -29,6 +29,10 @@
 #  define SCHEMAC_MAX_DEPTH 512
 #endif
 
+// NUL-terminated string in input or perm. Null p means absent.
+// An empty string has nonnull p and zero length.
+struct Str { char *p; uint32_t n; };
+
 struct Schemac__Count {
     uint32_t at;  // offset of the opening bracket
     uint32_t end; // one past the closing bracket

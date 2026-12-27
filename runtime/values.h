@@ -15,12 +15,3 @@ struct Raw { const char *p; uint32_t n; };
 #endif
 
 //#end
-//#opt Str
-#ifndef SCHEMAC__STR
-#define SCHEMAC__STR
-// Decoded text, with p[n] a NUL past its end. Null p means absent; nonnull p
-// with n == 0 means empty.
-struct Str { char *p; uint32_t n; };
-#endif
-
-//#end

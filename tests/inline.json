@@ -110,68 +110,6 @@
             "type": "object", "maxProperties": 2, "schemac-inline": true,
             "additionalProperties": {"$ref": "#/$defs/Tag"}
         },
-        "Point": {
-            "type": "object",
-            "properties": {
-                "x": {"type": "integer"},
-                "label": {"type": "string"}
-            },
-            "required": ["x"],
-            "additionalProperties": false
-        },
-        "Later": {
-            "type": "object",
-            "properties": {"later": {"$ref": "#/$defs/Later"}},
-            "additionalProperties": false,
-            "schemac-store-as": "raw"
-        },
-        "Shape": {
-            "oneOf": [
-                {
-                    "type": "object",
-                    "properties": {
-                        "kind": {"const": "dot"}, "at": {"$ref": "#/$defs/Point"}
-                    },
-                    "required": ["kind", "at"],
-                    "schemac-store-as": "raw"
-                },
-                {
-                    "type": "object",
-                    "properties": {
-                        "kind": {"const": "ring"}, "r": {"type": "integer"}
-                    },
-                    "required": ["kind", "r"]
-                }
-            ]
-        },
-        "Held": {
-            "type": "object",
-            "properties": {
-                "text": {"type": "string", "schemac-store-as": "span"},
-                "maybe": {
-                    "type": ["string", "null"], "schemac-store-as": "span"
-                },
-                "name": {"$ref": "#/$defs/Name", "schemac-store-as": "span"},
-                "plain": {"$ref": "#/$defs/Name"},
-                "body": {"$ref": "#/$defs/Point", "schemac-store-as": "raw"},
-                "point": {"$ref": "#/$defs/Point"},
-                "bodies": {
-                    "type": "array",
-                    "items": {"$ref": "#/$defs/Point", "schemac-store-as": "raw"}
-                },
-                "few": {
-                    "type": "array", "items": {"type": "string"},
-                    "maxItems": 2, "schemac-store-as": "raw"
-                },
-                "later": {"$ref": "#/$defs/Later"},
-                "either": {
-                    "anyOf": [{"type": "string"}, {"type": "string", "maxLength": 3}],
-                    "schemac-store-as": "raw"
-                },
-                "shape": {"$ref": "#/$defs/Shape"}
-            },
-            "additionalProperties": false
-        },
         "Mixed": {
             "type": "object",
             "properties": {
@@ -181,7 +119,7 @@
                 },
                 "text": {
                     "type": "string", "minLength": 2, "maxLength": 3,
-                    "pattern": "^[^x]*$", "schemac-store-as": "span"
+                    "pattern": "^[^x]*$"
                 },
                 "set": {
                     "type": "array", "items": {"type": "integer"},
@@ -195,19 +133,6 @@
                 },
                 "named": {
                     "$ref": "#/$defs/Name", "pattern": "^A", "schemac-inline": true
-                },
-                "picked": {
-                    "type": "object",
-                    "properties": {"k": {"type": "string"}, "n": {"type": "integer"}},
-                    "if": {"properties": {"k": {"const": "a"}}, "required": ["k"]},
-                    "then": {"required": ["n"]},
-                    "schemac-store-as": "raw"
-                },
-                "sealed": {
-                    "allOf": [{"properties": {"k": {"type": "string"}}}],
-                    "anyOf": [{"properties": {"n": true}, "required": ["n"]}, true],
-                    "unevaluatedProperties": false,
-                    "schemac-store-as": "raw"
                 }
             },
             "patternProperties": {
@@ -217,12 +142,12 @@
                     "maxItems": 2, "schemac-inline": true
                 }
             },
-            "additionalProperties": {"type": "string", "schemac-store-as": "span"}
+            "additionalProperties": {"type": "string"}
         },
         "Boxed": {
             "type": "object",
             "properties": {
-                "it": {"$ref": "#/$defs/Mixed", "schemac-store-as": "raw"}
+                "it": {"not": {"not": {"$ref": "#/$defs/Mixed"}}}
             }
         },
         "Sieve": {
@@ -234,8 +159,7 @@
             "type": "object",
             "properties": {
                 "name": {"$ref": "#/$defs/Tag"},
-                "text": {"type": "string", "schemac-store-as": "span"},
-                "body": {"$ref": "#/$defs/Point", "schemac-store-as": "raw"}
+                "text": {"type": "string"}
             },
             "patternProperties": {"^t_": {"$ref": "#/$defs/Tag"}},
             "additionalProperties": true

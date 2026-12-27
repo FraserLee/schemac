@@ -61,9 +61,6 @@ static inline void schemac__byte(struct Schemac__Dec *d, char c) {
 }
 
 SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d);
-//#opt schemac__span
-SCHEMAC__API struct Str schemac__span(struct Schemac__Dec *d);
-//#end
 //#opt schemac__str_into
 SCHEMAC__API void schemac__str_into(struct Str s, char *out, size_t size);
 //#end
@@ -203,9 +200,6 @@ static inline int schemac__is_null(struct Schemac__Dec *d) {
 SCHEMAC__API void schemac__enc_inline(
     struct Schemac__Enc *e, const char *s, size_t size
 );
-//#end
-//#opt schemac__enc_span
-SCHEMAC__API void schemac__enc_span(struct Schemac__Enc *e, struct Str s);
 //#end
 //#opt schemac__enc_u64
 SCHEMAC__API void schemac__enc_u64(struct Schemac__Enc *e, uint64_t v);

@@ -1,7 +1,4 @@
 // Check two generated implementations for symbol collisions.
-// The Makefile also checks exported symbols with nm. A third header comes first,
-// declarations alone: its public struct Str must serve the others' runtimes.
-#include "in.h"
 #define MCP_IMPLEMENTATION
 #define EX_IMPLEMENTATION
 #include "ex.h"

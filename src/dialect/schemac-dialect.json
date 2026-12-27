@@ -51,11 +51,6 @@
             "$comment": "Store it inside its struct with room for this many bytes, items or members. Implies schemac-inline.",
             "type": "integer",
             "minimum": 1
-        },
-        "schemac-store-as": {
-            "$comment": "Store any value as its undecoded JSON, or a string as a pointer and length.",
-            "type": "string",
-            "enum": ["raw", "span"]
         }
     }
 }

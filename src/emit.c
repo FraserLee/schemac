@@ -518,7 +518,7 @@ const char *schemac_absent_at(Ir *ir, TypeId id)
     if (schemac_indirect(ir, id)) return ""; // the member is the pointer
     if (ir_at(ir, id)->cap) return nullptr;  // in place, so never null
     switch (ir_at(ir, id)->kind) {
-    case T_STR:   return ir_at(ir, id)->span ? ".p" : ""; // so is a string
+    case T_STR:   return ""; // so is a string
     case T_BYTES:
     case T_RAW:   return ".p";
     case T_ARRAY:
@@ -603,10 +603,6 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
     case T_INT:
     case T_NUM:   sb_cstr(&e->b, num_ctype(t->num.repr));     return false;
     case T_STR:
-        if (t->span) {
-            sb_cstr(&e->b, "struct Str");
-            return false;
-        }
         sb_cstr(&e->b, t->cap ? "char" : "const char *");
         return !t->cap;
     case T_BYTES:
@@ -1029,9 +1025,8 @@ int32_t schemac_watched(Arena *a, const Type *t, Str **out)
     return n;
 }
 
-bool schemac_raw_checked(Ir *ir, const Type *t)
+bool schemac_raw_checked(const Type *t)
 {
-    if (t->raw.of) return !ir_accepts_any(ir, t->raw.of);
     for (int32_t k = 0; k < N_KINDS; k++)
         if (t->raw.as[k] != NO_TYPE) return true;
     return false;
@@ -1052,7 +1047,7 @@ bool *schemac_validated(Ir *ir, Arena *a)
     bool *want = ir->validate;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         const Type *t = &ir->types[id];
-        if (t->kind == T_RAW && schemac_raw_checked(ir, t)) {
+        if (t->kind == T_RAW && schemac_raw_checked(t)) {
             if (!want) want = New(a, bool, ir->n);
             want[id] = true;
         }

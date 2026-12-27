@@ -300,57 +300,6 @@ SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d) {
     return s;
 }
 
-//#opt schemac__span
-// Find the next \u0000 escape in a string's text, or null.
-static char *schemac__nul_escape(char *p, char *end) {
-    while ((p = (char *)memchr(p, '\\', (size_t)(end - p)))) {
-        if (strncmp(p + 1, "u0000", 5) == 0) return p;
-        p += 2; // past an escaped backslash too
-    }
-    return NULL;
-}
-
-// Decode a string whose length is kept, so that \u0000 can become a NUL.
-// Decode the text between NULs as strings of their own, writing the quotes that
-// delimit them over the escapes, and join the results.
-SCHEMAC__API struct Str schemac__span(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    char *open = d->p, *end = schemac__str_end(open, d->end);
-    char *nul  = schemac__nul_escape(open + 1, end);
-    if (!nul) return schemac__str(d);
-
-    struct Schemac__Dec tmp = *d;
-    d->p = end;
-    if (d->keep_depth) {
-        size_t n    = (size_t)(end - open);
-        char  *copy = SCHEMAC__NEW(d->perm, char, n);
-        memcpy(copy, open, n);
-        nul  = copy + (nul - open);
-        open = copy;
-        end  = copy + n;
-        tmp.end        = end;
-        tmp.keep_depth = 0;
-    }
-
-    char *start = open + 1, *w = start;
-    for (;;) {
-        if (nul) *nul = '"';
-        tmp.p = open;
-        struct Str s = schemac__str(&tmp);
-        memmove(w, s.p, s.n);
-        w   += s.n;
-        *w   = '\0'; // the NUL escaped here, or the terminator
-        if (!nul) break;
-        w++;
-        open  = nul + 5;
-        *open = '"';
-        nul   = schemac__nul_escape(open + 1, end);
-    }
-    struct Str joined = {start, (uint32_t)(w - start)};
-    return joined;
-}
-//#end
-
 //#opt schemac__str_into
 // Copy a decoded string into out, which holds size bytes with the NUL. One too
 // long fails even in trusted input: it would be written past the end.
@@ -1142,23 +1091,6 @@ SCHEMAC__API uint32_t schemac__bytes_into(
     if (b.n > size) SCHEMAC__FAIL((const char *)b.p, SCHEMAC_ERR_RANGE);
     memcpy(out, b.p, b.n);
     return b.n;
-}
-//#end
-
-//#opt schemac__enc_span
-// Write s.n bytes of text, NULs among them.
-SCHEMAC__API void schemac__enc_span(struct Schemac__Enc *e, struct Str s) {
-    schemac__putc(e, '"');
-    const char *run = s.p, *end = s.p + s.n;
-    for (const char *p = run; p < end; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c >= 0x20 && c != '"' && c != '\\') continue;
-        schemac__put(e, run, (size_t)(p - run));
-        schemac__esc(e, c);
-        run = p + 1;
-    }
-    schemac__put(e, run, (size_t)(end - run));
-    schemac__putc(e, '"');
 }
 //#end
 

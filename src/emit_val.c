@@ -89,7 +89,6 @@ static void reach(V *v, TypeId id)
     case T_MAP:   reach(v, t->map.val);  return;
     case T_RAW:
         for (int32_t k = 0; k < N_KINDS; k++) reach(v, t->raw.as[k]);
-        reach(v, t->raw.of);
         return;
     default:      return;
     }
@@ -244,10 +243,6 @@ static void emit_raw(V *v, TypeId id)
 {
     Type *t = ir_at(v->ir, id);
 
-    if (t->raw.of) {
-        sb_fmt(v->b, "    return %S(p, end, depth, s);\n", fn_of(v, t->raw.of));
-        return;
-    }
     if (kinded(t)) {
         assert(!t->raw.n_allowed); // literals lower before kinds are considered
         static const char *const opens[N_KINDS] = {

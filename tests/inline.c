@@ -1,4 +1,4 @@
-// Values stored in place, as spans and raw, validated and trusted. Capacity is
+// Values stored in place, validated and trusted. Capacity is
 // checked in both: past it is past the end of the struct.
 #define IN_IMPLEMENTATION
 #include "in.h"
@@ -13,7 +13,6 @@
 static jmp_buf    trap;
 static int        trapped;
 static enum InErr last_err;
-static const char *last_at;
 
 static void fail(const char *what, enum InErr err)
 {
@@ -25,7 +24,7 @@ static void fail(const char *what, enum InErr err)
 
 void schemac_in_fail_hook(const char *at, enum InErr err)
 {
-    last_at = at;
+    (void)at;
     fail("decoding", err);
     abort();
 }
@@ -62,7 +61,6 @@ static char buf[4096], out[4096];
     } while (0)
 
 typedef struct InEntity entity_t;
-typedef struct InHeld   held_t;
 typedef struct InLabels labels_t;
 typedef struct InTree   tree_t;
 typedef struct InEither either_t;
@@ -234,80 +232,27 @@ static void test_recursion_union_map(void)
     DECODE_REJECTS(either, "\"123456\"", IN_ERR_RANGE);
 }
 
-// --- spans and raw -----------------------------------------------------------
-
-static void test_span(void)
-{
-    static const char text[] =
-        "{\"text\":\"a\\u0000b\\\\u0000\",\"maybe\":null,\"name\":\"\\u0000\","
-        "\"plain\":\"p\\u0000\"}";
-    LOAD(text);
-    struct InHeld v;
-    in_decode_held(buf, len, &perm, &scratch, &v);
-    CHECK(v.text.n == 9 && memcmp(v.text.p, "a\0b\\u0000", 10) == 0);
-    CHECK(!v.maybe.p && v.is_null.maybe);
-    CHECK(v.name.n == 1 && memcmp(v.name.p, "\0", 2) == 0);
-    CHECK(strcmp(v.plain, "p\\u0000") == 0);
-    ENCODES(held, &v, text);
-}
-
-static void test_span_absent_empty(void)
-{
-    LOAD("{\"text\":\"\"}");
-    struct InHeld v;
-    in_decode_held(buf, len, &perm, &scratch, &v);
-    CHECK(v.text.p && v.text.n == 0 && !v.name.p);
-    ENCODES(held, &v, "{\"text\":\"\"}");
-}
-
-// Encoding a raw value drops the space around its tokens, and nothing else.
-#define RAWS "{\"body\":{\"x\": 1, \"label\":\"\\u0041\"},\"point\":{\"x\":2}," \
-             "\"bodies\":[{\"x\":3},{\"x\" : 4}],\"few\":[\"\\n\"],"             \
-             "\"later\":{\"later\":{}},\"either\":\"abc\","                    \
-             "\"shape\":{\"at\":{\"x\":5},\"kind\":\"dot\"}}"
-
-static void test_raw(void)
-{
-    LOAD(RAWS);
-    struct InHeld v;
-    in_decode_held(buf, len, &perm, &scratch, &v);
-    static const char raw[] = "{\"x\": 1, \"label\":\"\\u0041\"}";
-    CHECK(v.body.n == strlen(raw) && memcmp(v.body.p, raw, v.body.n) == 0);
-    CHECK(v.point.x == 2 && v.bodies.n == 2 && v.bodies.v[1].n == 9);
-    CHECK(v.shape.kind == IN_SHAPE_DOT);
-    ENCODES(held, &v, "{\"body\":{\"x\":1,\"label\":\"\\u0041\"},\"point\":{\"x\":2},"
-                      "\"bodies\":[{\"x\":3},{\"x\":4}],\"few\":[\"\\n\"],"
-                      "\"later\":{\"later\":{}},\"either\":\"abc\","
-                      "\"shape\":{\"at\":{\"x\":5},\"kind\":\"dot\"}}");
-
-    // What was kept decodes later, through the type it names.
-    struct InLater later;
-    in_decode_later((char *)v.later.p, v.later.n, &perm, &scratch, &later);
-    CHECK(later.later.n == 2 && memcmp(later.later.p, "{}", 2) == 0);
-}
-
 // Within a preserved object the input stays as it was, whatever is decoded.
 static void test_kept(void)
 {
     static const char text[] =
-        "{\"name\":\"\\u0041\",\"text\":\"\\t\\u0000\",\"body\":{\"x\":1},"
+        "{\"name\":\"\\u0041\",\"text\":\"\\t\","
         "\"t_1\":\"\\u0041\",\"z\":0}";
     LOAD(text);
     struct InKept v;
     in_decode_kept(buf, len, &perm, &scratch, &v);
     CHECK(strcmp(v.name, "A") == 0);
-    CHECK(v.text.n == 2 && memcmp(v.text.p, "\t\0", 3) == 0);
+    CHECK(strcmp(v.text, "\t") == 0);
     CHECK(v.pattern.n == 1 && strcmp(v.pattern.v[0].v, "A") == 0);
     CHECK(memcmp(buf, text, len) == 0);
-    ENCODES(kept, &v, "{\"name\":\"A\",\"text\":\"\\t\\u0000\",\"body\":{\"x\":1},"
+    ENCODES(kept, &v, "{\"name\":\"A\",\"text\":\"\\t\","
                       "\"t_1\":\"A\",\"z\":0}");
 }
 
 // Storage changes where a value goes, not what its schema asks of it.
 #define MIXED "{\"code\":\"h\u00e9\",\"text\":\"a\\\"\\n\",\"set\":[1,3],"        \
-              "\"pair\":[1,2],\"named\":\"Ann\",\"picked\":{\"k\":\"a\",\"n\":1},"  \
-              "\"sealed\":{\"k\":\"b\",\"n\":1},\"s_a\":\"abc\",\"a_\":[4],"      \
-              "\"z\":\"\\u0000\"}"
+              "\"pair\":[1,2],\"named\":\"Ann\",\"s_a\":\"abc\",\"a_\":[4],"      \
+              "\"z\":\"b\"}"
 
 static void test_mixed(void)
 {
@@ -315,13 +260,12 @@ static void test_mixed(void)
     struct InMixed v;
     in_decode_mixed(buf, len, &perm, &scratch, &v);
     CHECK(strcmp(v.code, "h\u00e9") == 0 && sizeof v.code == 5);
-    CHECK(v.text.n == 3 && memcmp(v.text.p, "a\"\n", 4) == 0);
+    CHECK(strcmp(v.text, "a\"\n") == 0);
     CHECK(v.set.n == 2 && v.set.v[1] == 3 && v.pair[1] == 2);
     CHECK(strcmp(v.named, "Ann") == 0 && sizeof v.named == 32);
-    CHECK(v.picked.n == 15 && v.sealed.n == 15);
     CHECK(v.pattern.n == 1 && strcmp(v.pattern.v[0].v, "abc") == 0);
     CHECK(v.pattern_2.v[0].v.n == 1 && v.pattern_2.v[0].v.v[0] == 4);
-    CHECK(v.extra.n == 1 && v.extra.v[0].v.n == 1);
+    CHECK(v.extra.n == 1 && strcmp(v.extra.v[0].v, "b") == 0);
     ENCODES(mixed, &v, MIXED);
     DECODE_REJECTS(mixed, "{\"s_a\":\"abcd\"}", IN_ERR_RANGE);
     DECODE_REJECTS(mixed, "{\"a_\":[1,2,3]}", IN_ERR_RANGE);
@@ -341,39 +285,6 @@ static void test_sieve(void)
 }
 
 #if SCHEMAC_VALIDATE
-// What is kept raw fails where it starts in the input.
-#define RAW_REJECTS(kind, text, value)                                         \
-    do {                                                                       \
-        DECODE_REJECTS(kind, text, IN_ERR_SCHEMA);                             \
-        CHECK(last_at == buf + (strstr(text, value) - (text)));                \
-    } while (0)
-
-static void test_raw_checked(void)
-{
-    RAW_REJECTS(held, "{\"body\":{\"label\":\"l\"}}", "{\"label");
-    RAW_REJECTS(held, "{\"body\": {\"x\":1,\"y\":2}}", "{\"x");
-    RAW_REJECTS(held, "{\"bodies\":[{\"x\":1},{}]}", "{}");
-    RAW_REJECTS(held, "{\"few\":[\"a\",\"b\",\"c\"]}", "[");
-    RAW_REJECTS(held, "{\"later\":{\"later\":{\"no\":1}}}", "{\"later\":{\"no");
-    RAW_REJECTS(held, "{\"shape\":{\"kind\":\"dot\",\"at\":{}}}", "{\"kind");
-    RAW_REJECTS(held, "{\"either\":1}", "1");
-    RAW_REJECTS(kept, "{\"body\":{}}", "{}");
-    DECODE_REJECTS(entity, ENTITY(",\"scores\":[]"), IN_ERR_RANGE);
-}
-
-// A span holds a NUL as the one character it is.
-static void test_span_bounds(void)
-{
-    {
-        LOAD("{\"text\":\"\\u0000\\u0000\\u0000\"}");
-        struct InMixed v;
-        in_decode_mixed(buf, len, &perm, &scratch, &v);
-        CHECK(v.text.n == 3);
-    }
-    DECODE_REJECTS(mixed, "{\"text\":\"\\u0000\"}", IN_ERR_RANGE);
-    DECODE_REJECTS(mixed, "{\"text\":\"ax\"}", IN_ERR_PATTERN);
-}
-
 static bool takes(void (*decode)(size_t len, struct Arena *, struct Arena *),
                   const char *text)
 {
@@ -395,7 +306,7 @@ static void as_boxed(size_t len, struct Arena *perm, struct Arena *scratch)
     in_decode_boxed(buf, len, perm, scratch, &(struct InBoxed){});
 }
 
-// The decoder that fills the storage and the validator of a raw copy agree.
+// The decoder that fills the storage and the validator that checks a raw one agree.
 static void test_agreement(void)
 {
     static const struct { bool ok; const char *text; } t[] = {
@@ -407,6 +318,7 @@ static void test_agreement(void)
         {false, "{\"text\":\"a\"}"},
         {false, "{\"text\":\"abcd\"}"},
         {false, "{\"text\":\"a\\u0078\"}"},
+        {false, "{\"set\":[]}"},
         {false, "{\"set\":[1]}"},
         {false, "{\"set\":[3,3]}"},
         {false, "{\"set\":[1,2,3,4,5]}"},
@@ -414,10 +326,6 @@ static void test_agreement(void)
         {false, "{\"pair\":[1,1]}"},
         {false, "{\"pair\":[1,2,3]}"},
         {false, "{\"named\":\"Bob\"}"},
-        {true,  "{\"picked\":{\"k\":\"b\"}}"},
-        {false, "{\"picked\":{\"k\":\"a\"}}"},
-        {true,  "{\"sealed\":{\"k\":\"b\"}}"},
-        {false, "{\"sealed\":{\"k\":\"b\",\"m\":1}}"},
         {false, "{\"s_a\":\"abcd\"}"},
         {false, "{\"a_\":[1,2,3]}"},
         {false, "{\"z\":1}"},
@@ -430,14 +338,7 @@ static void test_agreement(void)
         CHECK(takes(as_mixed, t[i].text) == t[i].ok);
         CHECK(takes(as_boxed, box) == t[i].ok);
     }
-}
-#else
-static void test_raw_trusted(void)
-{
-    LOAD("{\"body\":{\"y\":[true]}}");
-    struct InHeld v;
-    in_decode_held(buf, len, &perm, &scratch, &v);
-    CHECK(v.body.n == 12);
+    DECODE_REJECTS(entity, ENTITY(",\"scores\":[]"), IN_ERR_RANGE);
 }
 #endif
 
@@ -451,18 +352,11 @@ int main(void)
     test_exact();
     test_encode_overflow();
     test_recursion_union_map();
-    test_span();
-    test_span_absent_empty();
-    test_raw();
     test_kept();
     test_mixed();
     test_sieve();
 #if SCHEMAC_VALIDATE
-    test_raw_checked();
-    test_span_bounds();
     test_agreement();
-#else
-    test_raw_trusted();
 #endif
     return check_report();
 }

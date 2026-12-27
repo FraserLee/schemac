@@ -39,10 +39,6 @@ clean       inline-size-least-base64
 refuse      inline-size-zero                  schemac-inline-size: must be at least 1
 refuse      inline-false-with-size            schemac-inline: false, though
 refuse      inline-in-allof                   schemac-inline: an allOf branch sets no layout
-refuse      store-as-with-inline              schemac-store-as: a value stored inline
-refuse      store-as-span-on-integer          schemac-store-as: only a string
-refuse      store-as-span-on-byte             note: base64 already is one
-refuse      store-as-unknown                  schemac-store-as: not a value this keyword allows
 
 # Compilation
 

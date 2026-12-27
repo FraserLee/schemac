@@ -220,13 +220,6 @@ bool ir_stores(Ir *ir, TypeId id)
     }
 }
 
-TypeId ir_shape(Ir *ir, TypeId id)
-{
-    while (ir_at(ir, id)->kind == T_RAW && ir_at(ir, id)->raw.of)
-        id = ir_at(ir, id)->raw.of;
-    return id;
-}
-
 // --- naming ------------------------------------------------------------------
 
 static const char *kind_name(TypeKind k)
@@ -494,14 +487,14 @@ static void name_variants(Ir *ir)
                 if (v->n_disc == 1) {
                     v->cname = v->disc_values[0];
                 } else {
-                    const Type *bt = ir_at(ir, ir_shape(ir, v->type));
-                    Str         bn = bt->name;
+                    Str bn = ir->types[v->type].name;
                     if (bn.n > ir->prefix.n &&
                         str_eq((Str){bn.p, ir->prefix.n}, ir->prefix))
                         v->cname = str_cut(bn, ir->prefix.n);
                     else if (bn.n)
                         v->cname = bn;
                     else {
+                        const Type *bt = &ir->types[v->type];
                         Str derived = bt->kind == T_STRUCT ? struct_cname(ir, bt)
                                     : bt->kind == T_ENUM   ? bt->en.values[0]
                                                            : (Str){0};
@@ -667,7 +660,6 @@ void ir_dump(Ir *ir, Sb *b)
         if (t->is_def)  sb_cstr(b, " [def]");
         if (t->in_cycle)sb_cstr(b, " [cyclic]");
         if (t->cap)     sb_fmt(b, " [inline %s%l]", t->exact ? "" : "<= ", t->cap);
-        if (t->span)    sb_cstr(b, " [span]");
         sb_fmt(b, " uses=%d", t->uses);
         if (t->path.n)  sb_fmt(b, "  %S", t->path);
         sb_ch(b, '\n');
@@ -759,7 +751,6 @@ bool ir_accepts_any(Ir *ir, TypeId id)
 {
     const Type *t = ir_at(ir, id);
     if (t->kind != T_RAW || t->raw.n_allowed || t->n_asserts) return false;
-    if (t->raw.of) return ir_accepts_any(ir, t->raw.of);
     if (t->raw.kinds && t->raw.kinds != TOK_ANY) return false;
     for (int32_t k = 0; k < N_KINDS; k++)
         if (t->raw.as[k] != NO_TYPE) return false;

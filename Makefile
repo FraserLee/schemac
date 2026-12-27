@@ -218,7 +218,7 @@ build/keys: tests/keys.c build/keys.h
 build/keys_trusted: tests/keys.c build/keys.h
 	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/keys.c
 
-# Values stored in place, as spans and raw, under validation and without it.
+# Values stored in place, under validation and without it.
 build/in.h: build/schemac tests/inline.json
 	./build/schemac -p In -o build tests/inline.json
 
@@ -239,7 +239,7 @@ build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)
 	$(TESTCC) -Ibuild -Iruntime -o $@ $< runtime/schemac.c
 
 # Inspect the object to exclude C runtime and sanitizer symbols.
-build/two_headers: tests/two_headers.c $(MCP) build/ex.h build/in.h
+build/two_headers: tests/two_headers.c $(MCP) build/ex.h
 	$(TESTCC) -Ibuild -I$(dir $(MCP)) -c -o $@.o tests/two_headers.c
 	$(TESTCC) -o $@ $@.o
 	@nm -g $@.o | awk '$$2 == "T" {print $$3}' \
