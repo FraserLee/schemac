@@ -32,6 +32,19 @@ Strings become
 .Vt const char *
 or enums.
 Base64 strings become byte spans.
+Integers become
+.Vt int64_t
+unless
+.Ic format
+names another width, from
+.Li int8
+to
+.Li uint64 .
+Numbers become
+.Vt double ,
+or
+.Vt float
+with that format.
 A schema in
 .Ic additionalProperties
 produces a slice of key/value pairs.
@@ -48,6 +61,46 @@ They occupy no struct storage.
 Zero is reserved for unset enum values and union tags.
 Initialize values built for encoding with
 .Li = {0} .
+.Ss Layout keywords
+These keywords change the C layout, never the JSON.
+In a definition they apply to every use; beside a
+.Ic $ref ,
+to that use only.
+An unknown keyword starting with
+.Ql schemac-
+is an error.
+.Bl -tag -width Ds
+.It Ic schemac-inline : Li true
+Store a string, array or map in the struct instead of behind a pointer.
+Its capacity comes from
+.Ic maxLength , maxItems
+or
+.Ic maxProperties .
+An array of fixed length needs no count.
+.It Ic schemac-inline-size : Ar n
+Store it inline with room for
+.Ar n
+bytes of text, items or entries.
+Longer values fail to decode with
+.Er RANGE .
+.It Ic schemac-indirect : Li true
+Hold a struct by pointer.
+Null means absent.
+.It Ic schemac-identifier : Ar name
+Name the member in C or, in a definition, the type after its prefix.
+.It Ic schemac-apply-default : Li true
+Decode an absent boolean, number, string or enum to its
+.Ic default .
+The member has no
+.Va has
+bit and is always encoded.
+.It Ic schemac-discard : Li true
+Check an optional member without storing or encoding it.
+.El
+.Pp
+Inline capacity counts UTF-8 bytes while
+.Ic maxLength
+counts characters, so text outside ASCII can be valid and still not fit.
 .Sh OPTIONS
 .Bl -tag -width "--dump-ir"
 .It Fl p Ar prefix
