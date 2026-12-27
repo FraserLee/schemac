@@ -3,81 +3,66 @@ schemac -- JSON Schema to C23
 Generate a header containing structs, decoders and encoders. The generated
 code requires <stdint.h>, <stddef.h> and <string.h>.
 
-```sh
-make
-./build/schemac schemas/mcp/draft/schema.json
-```
 
-`schemac -h` lists the options; schemac.1 describes them (`man ./schemac.1`).
+schemas/examples/shape.json (omitting metadata):
 
-
-Schema to types
----------------
-
-schemas/examples/shape.json, omitting metadata:
-
-```json
-{
-    "title": "Shape",
-    "type": "object",
-    "properties": {
-        "name": {"type": "string"},
-        "geometry": {"anyOf": [
-            {"$ref": "#/$defs/Circle"},
-            {"$ref": "#/$defs/Rect"},
-            {"type": "string"}
-        ]}
-    },
-    "required": ["geometry"],
-    "additionalProperties": false,
-    "$defs": {
-        "Circle": {
-            "type": "object",
-            "properties": {"radius": {"type": "number"}},
-            "required": ["radius"],
-            "additionalProperties": false
+    {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "geometry": {"anyOf": [
+                {"$ref": "#/$defs/Circle"},
+                {"$ref": "#/$defs/Rect"},
+                {"type": "string"}
+            ]}
         },
-        "Rect": {
-            "type": "object",
-            "properties": {"w": {"type": "number"}, "h": {"type": "number"}},
-            "required": ["w", "h"],
-            "additionalProperties": false
+        "required": ["geometry"],
+        "additionalProperties": false,
+        "$defs": {
+            "Circle": {
+                "type": "object",
+                "properties": {"radius": {"type": "number"}},
+                "required": ["radius"],
+                "additionalProperties": false
+            },
+            "Rect": {
+                "type": "object",
+                "properties": {"w": {"type": "number"}, "h": {"type": "number"}},
+                "required": ["w", "h"],
+                "additionalProperties": false
+            }
         }
     }
-}
-```
 
-Generated types:
+Generated header:
 
-```c
-struct Circle {
-    double radius;
-};
-
-struct Rect {
-    double w;
-    double h;
-};
-
-struct Geometry {
-    enum GeometryKind : uint8_t {
-        GEOMETRY_CIRCLE = 1,
-        GEOMETRY_RECT,
-        GEOMETRY_STRING,
-    } kind;
-
-    union {
-        struct Circle circle;
-        struct Rect rect;
-        const char *string;
+    struct Circle {
+        double radius;
     };
-};
 
-struct Shape {
-    const char *name;
-    struct Geometry geometry;
-};
-```
+    struct Rect {
+        double w;
+        double h;
+    };
+
+    struct Geometry {
+        enum GeometryKind : uint8_t {
+            GEOMETRY_CIRCLE = 1,
+            GEOMETRY_RECT,
+            GEOMETRY_STRING,
+        } kind;
+
+        union {
+            struct Circle circle;
+            struct Rect rect;
+            const char *string;
+        };
+    };
+
+    struct Shape {
+        const char *name;
+        struct Geometry geometry;
+    };
 
 Usage
 -----
