@@ -94,6 +94,8 @@ static void store_text(D *d, const Type *t, Str lv, Str s, const char *ind)
         sb_fmt(d->b, "%s%S = %S_b64(%S);\n", ind, lv, d->fn, s);
     else if (t->cap)
         sb_fmt(d->b, "%s%S_str_into(%S, %S, sizeof %S);\n", ind, d->fn, s, lv, lv);
+    else if (t->span)
+        sb_fmt(d->b, "%s%S = %S;\n", ind, lv, s);
     else
         sb_fmt(d->b, "%s%S = %S.p;\n", ind, lv, s);
 }
@@ -174,13 +176,14 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     case T_STR: {
         // A capacity counts bytes, so one no larger than the maximum leaves that
         // nothing to reject.
-        bool max = t->str.has_max_len && !(t->cap && t->cap <= t->str.max_len);
+        bool max  = t->str.has_max_len && !(t->cap && t->cap <= t->str.max_len);
+        Str  read = fmt(d, t->span ? "$_span(d)" : "$_str(d)", d->fn, (Str){0});
         if (t->str.min_len <= 0 && !max && !t->str.pattern.n) {
-            store_text(d, t, lv, fmt(d, "$_str(d)", d->fn, (Str){0}), ind);
+            store_text(d, t, lv, read, ind);
             return;
         }
         // Byte count bounds code point count.
-        sb_fmt(d->b, "%s{\n%s    struct Str s = %S_str(d);\n", ind, ind, d->fn);
+        sb_fmt(d->b, "%s{\n%s    struct Str s = %S;\n", ind, ind, read);
         Sb c = sb_new(d->a);
         if (t->str.min_len > 0)
             sb_fmt(&c, "s.n < %l || %S_cp_count(s.p, s.n, %l) < %l",

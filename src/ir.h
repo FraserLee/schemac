@@ -148,6 +148,7 @@ typedef struct {
     // Stored in place, with room for this many bytes, items or members; 0 by pointer.
     int64_t   cap;
     bool      exact; // an array that always holds cap items, so needs no count
+    bool      span; // a string stored with its length, so it can hold NULs
 
     // Alias name and source location for collision diagnostics.
     Alias    *aliases;

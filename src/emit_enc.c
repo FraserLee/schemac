@@ -130,6 +130,8 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
     case T_STR:
         if (t->cap)
             sb_fmt(n->b, "%s%S_enc_inline(e, %S, sizeof %S);\n", ind, n->fn, v, v);
+        else if (t->span)
+            sb_fmt(n->b, "%s%S_enc_span(e, %S);\n", ind, n->fn, v);
         else
             sb_fmt(n->b, "%sschemac__enc_cstr(e, %S);\n", ind, v);
         return;

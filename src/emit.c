@@ -504,7 +504,7 @@ const char *schemac_absent_at(Ir *ir, TypeId id)
     if (schemac_indirect(ir, id)) return ""; // the member is the pointer
     if (ir_at(ir, id)->cap) return nullptr;  // in place, so never null
     switch (ir_at(ir, id)->kind) {
-    case T_STR:   return "";    // so is a string
+    case T_STR:   return ir_at(ir, id)->span ? ".p" : ""; // so is a string
     case T_BYTES:
     case T_RAW:   return ".p";
     case T_ARRAY:
@@ -589,6 +589,10 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
     case T_INT:
     case T_NUM:   sb_cstr(&e->b, num_ctype(t->num.repr));     return false;
     case T_STR:
+        if (t->span) {
+            sb_cstr(&e->b, "struct Str");
+            return false;
+        }
         sb_cstr(&e->b, t->cap ? "char" : "const char *");
         return !t->cap;
     case T_BYTES:
@@ -1189,6 +1193,14 @@ Str emit_header(Ir *ir, Arena *a)
 
     Str protos = sb_done(&e.b, a);
     e.b = outer;
+
+    // A Str among the types must be declared with them. Otherwise it is private, and
+    // the runtime defines it unguarded.
+    bool str = false;
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) str |= ir->types[id].span;
+    for (int32_t i = 0; i < n_opt; i++)
+        if (str_eq(opts[i].sym, S("Str")) || str_eq(opts[i].sym, S("SCHEMAC__STR")))
+            opts[i].want = str;
 
     bool want[MAX_OPT], mid[MAX_OPT], below[MAX_OPT];
     for (int32_t i = 0; i < n_val; i++) {

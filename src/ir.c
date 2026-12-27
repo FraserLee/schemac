@@ -659,6 +659,7 @@ void ir_dump(Ir *ir, Sb *b)
         if (t->is_def)  sb_cstr(b, " [def]");
         if (t->in_cycle)sb_cstr(b, " [cyclic]");
         if (t->cap)     sb_fmt(b, " [inline %s%l]", t->exact ? "" : "<= ", t->cap);
+        if (t->span)    sb_cstr(b, " [span]");
         sb_fmt(b, " uses=%d", t->uses);
         if (t->path.n)  sb_fmt(b, "  %S", t->path);
         sb_ch(b, '\n');

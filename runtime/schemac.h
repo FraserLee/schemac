@@ -65,6 +65,10 @@ static inline void schemac__byte(struct Schemac__Dec *d, char c) {
 
 // In-place unescaping never overtakes the reader.
 SCHEMAC__API struct Str schemac__str(struct Schemac__Dec *d);
+//#opt schemac__span
+// Decode a string whose length is kept, so that \u0000 can become a NUL.
+SCHEMAC__API struct Str schemac__span(struct Schemac__Dec *d);
+//#end
 //#opt schemac__str_into
 // Copy a decoded string into out, which holds size bytes with the NUL. One too
 // long fails even in trusted input: it would be written past the end.
@@ -214,6 +218,10 @@ static inline int schemac__is_null(struct Schemac__Dec *d) {
 SCHEMAC__API void schemac__enc_inline(
     struct Schemac__Enc *e, const char *s, size_t size
 );
+//#end
+//#opt schemac__enc_span
+// Write s.n bytes of text, NULs among them.
+SCHEMAC__API void schemac__enc_span(struct Schemac__Enc *e, struct Str s);
 //#end
 //#opt schemac__enc_u64
 SCHEMAC__API void schemac__enc_u64(struct Schemac__Enc *e, uint64_t v);

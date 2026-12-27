@@ -15,3 +15,12 @@ struct Raw { const char *p; uint32_t n; };
 #endif
 
 //#end
+//#opt Str
+//# Kept only when a type holds one. Any other header leaves it to shared.h.
+#if !defined SCHEMAC__STR && !defined SCHEMAC__SHARED
+#define SCHEMAC__STR
+// Decoded text; may contain NULs. p[n] is one more, and null p means absent.
+struct Str { char *p; uint32_t n; };
+#endif
+
+//#end
