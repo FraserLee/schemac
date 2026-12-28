@@ -1,0 +1,8 @@
+{
+  "properties": {
+    "name": {"type": "string", "maxLength": 31, "schemac-inline": true},
+    "species": {"oneOf": [
+      {"properties": {"kind": {"const": "slime"}}, "required": ["kind"]},
+      {"properties": {"kind": {"const": "skeleton"}, "weapon": {"enum": ["sword", "bow"]}}, "required": ["kind", "weapon"]}]}
+  }
+}

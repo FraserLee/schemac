@@ -44,6 +44,8 @@
     "Open": {"type": "object", "properties": {"a": {"type": "string"}, "tool": {"type": "string", "schemac-discard": true}}, "additionalProperties": true},
     "Bag": {"type": "object", "properties": {"a": {"type": "string"}, "bb": {"type": "integer"}}, "additionalProperties": {"type": "string"}},
     "Chain": {"type": "object", "properties": {"next": {"$ref": "#/$defs/Chain"}}},
+    "Pairs": {"type": "array", "items": {"$ref": "#/$defs/Pairs"}, "maxItems": 2, "schemac-inline": true},
+    "Twigs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/Twigs"}, "maxProperties": 2, "schemac-inline": true},
     "Pointers": {
       "type": "object",
       "properties": {

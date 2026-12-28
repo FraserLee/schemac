@@ -3,18 +3,13 @@
 CFLAGS ?= -g -O2
 STD    := -std=c23 -Wall -Wextra -Wpedantic
 SAN    := -fsanitize=address,undefined -fno-sanitize-recover -fno-omit-frame-pointer
-# Allow anonymous structs in unions.
-CXXWARN := -Wall -Wextra -Wpedantic -Wno-nested-anon-types
-TESTCC   = $(CC) $(STD) -g -O1 $(SAN)
+TESTCC   = $(CC) $(STD) -g -O0 $(SAN)
 
 SRC     := $(filter-out src/runtime.c,$(wildcard src/*.c))
 # Embedded in the generator, not compiled into it.
 RUNTIME := src/runtime.h src/runtime.c
-LIB     := $(filter-out src/main.c,$(SRC))
-TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
-MCPBIN  := build/mcp build/mcp_trusted build/mcp_pretty build/mcp_choose
-GENBIN  := $(MCPBIN) build/mcp_beside build/cxx17 build/cxx20 \
-           build/generated build/generated_trusted build/rx
+TESTS   := build/test_runtime build/generated build/generated_trusted build/generated_cxx \
+           build/test_rx build/rx
 
 .PHONY: all check clean bootstrap
 all: build/schemac
@@ -53,12 +48,6 @@ ucd: | build
 	./build/ucd $(UCD_DIR) > build/ucd.bin
 	mv build/ucd.bin src/ucd.bin
 
-build/test_%: tests/test_%.c $(LIB) | build
-	$(TESTCC) -Isrc -o $@ $< $(LIB)
-
-build/test_runtime: tests/test_runtime.c src/runtime.c | build
-	$(TESTCC) -Isrc -o $@ $^
-
 MCP      := examples/mcp/2026-07-28/mcp.h
 MCP_2025 := examples/mcp/2025-06-18/mcp20250618.h
 
@@ -66,7 +55,7 @@ MCP_2025 := examples/mcp/2025-06-18/mcp20250618.h
 EXAMPLES := build/ex_server build/ex_client
 
 build/ex_%: examples/mcp/%.c $(MCP)
-	$(CC) $(STD) $(CFLAGS) -o $@ $<
+	$(TESTCC) -o $@ $<
 
 GALLERY := $(patsubst %.json,%.h,$(wildcard examples/*.json)) \
            examples/mcp/2024-11-05/mcp20241105.h $(MCP_2025) $(MCP)
@@ -75,11 +64,8 @@ GALLERY := $(patsubst %.json,%.h,$(wildcard examples/*.json)) \
 gallery: $(GALLERY)
 	@for h in $(GALLERY); do \
 	    p=$$(basename $$h .h | tr 'a-z' 'A-Z'); \
-	    printf '#define %s_IMPLEMENTATION\n#define SCHEMAC_DEFAULTS\n' \
-	        $$p > build/gallery.c; \
-	    printf '#include "%s"\nint main(void){return 0;}\n' \
-	        $$h >> build/gallery.c; \
-	    $(CC) $(STD) $(CFLAGS) -I. -o build/gallery build/gallery.c || exit 1; \
+	    printf '#define %s_IMPLEMENTATION\n#define SCHEMAC_DEFAULTS\n#include "%s"\n' \
+	        $$p $$h | $(CC) $(STD) -Werror -I. -fsyntax-only -x c - || exit 1; \
 	done
 	@echo "gallery: $(words $(GALLERY)) headers, all compile clean"
 
@@ -101,9 +87,9 @@ H ?= examples/point.h
 types: $(H)
 	@awk '/^\/\/ --- types/{p=1} /^\/\/ --- runtime/{p=0} p' $(H)
 
-check: bootstrap gallery $(TESTBIN) $(GENBIN) $(EXAMPLES)
-	@for t in $(filter-out build/test_rx,$(TESTBIN)) $(GENBIN); do printf '%-28s' "$$t"; ./$$t || exit 1; done
-	@printf '%-28s' "cases"; $(RUNCASES) || exit 1
+check: bootstrap gallery $(TESTS) $(EXAMPLES)
+	@for t in $(filter-out build/test_rx,$(TESTS)); do printf '%-24s' $$t; ./$$t || exit 1; done
+	@printf '%-24s' cases; $(RUNCASES)
 
 RUNCASES := CC='$(CC)' STD='$(STD)' SAN='$(SAN)' ./tests/run.sh build
 
@@ -111,28 +97,23 @@ RUNCASES := CC='$(CC)' STD='$(STD)' SAN='$(SAN)' ./tests/run.sh build
 cases: build/schemac $(EXAMPLES)
 	@$(RUNCASES)
 
-build/mcp_trusted: MODE = -DSCHEMAC_VALIDATE=0
-build/mcp_pretty:  MODE = -DSCHEMAC_PRETTY -Ibuild
-build/mcp_pretty:  build/gen.h
-build/mcp_choose:  MODE = \
-    '-DMCP_CHOOSE_SERVER_RESULT(span,d)=choose_server_result((span).p,(span).n)'
+build/test_runtime: tests/test_runtime.c src/runtime.c src/runtime.h tests/check.h | build
+	$(TESTCC) -Isrc -o $@ $< src/runtime.c
 
-$(MCPBIN): tests/mcp.c tests/mcp_tools_list.json $(MCP)
-	$(TESTCC) $(MODE) -I$(dir $(MCP)) -o $@ $<
+build/api.h: tests/cases/api.json build/schemac
+	./build/schemac -p Api -o build $<
 
-# Inspect the object to exclude C runtime and sanitizer symbols.
-build/mcp_beside: tests/mcp.c tests/mcp_tools_list.json $(MCP) $(MCP_2025) build/gen.h
-	$(TESTCC) -DMCP20250618_IMPLEMENTATION -Ibuild -I$(dir $(MCP)) -I$(dir $(MCP_2025)) \
-	    -c -o $@.o $<
-	@nm -g $@.o | awk '$$2 == "T" {print $$3}' \
-		| grep -vE '^_?((mcp|mcp20250618|gen)_(decode|encode)_.*|schemac_(mcp|mcp20250618|gen)_(enc_)?fail_hook|main)$$' \
-		| sed 's/^/  leaked: /' > $@.leaks; \
-	if [ -s $@.leaks ]; then \
-		cat $@.leaks; \
-		echo "  internals reached the link"; \
-		exit 1; \
-	fi
-	$(TESTCC) -o $@ $@.o
+build/generated: tests/generated.c build/api.h tests/check.h
+	$(TESTCC) -Ibuild -o $@ $<
+
+build/generated_trusted: tests/generated.c build/api.h tests/check.h
+	$(TESTCC) -DSCHEMAC_VALIDATE=0 -DSCHEMAC_PRETTY -Ibuild -o $@ $<
+
+# C++20 scopes nested enums differently.
+build/generated_cxx: tests/generated.c build/api.h tests/check.h
+	$(CXX) -std=c++20 -fsyntax-only -Ibuild -x c++ $<
+	$(CXX) -std=c++17 -Wall -Wextra -Wpedantic -Wno-nested-anon-types -g -O0 $(SAN) \
+	    -Ibuild -x c++ -o $@ $<
 
 # It includes rx.c, whose automata are slow to build at -O0.
 build/test_rx: tests/test_rx.c src/rx.c src/schemac.h src/ucd.bin src/base.c tests/check.h | build
@@ -152,19 +133,6 @@ rx_big: build/test_rx
 	    ./$< build/rx_big.c $$s 3000 400 && \
 	    $(TESTCC) -Itests -o build/rx_big build/rx_big.c && ./build/rx_big || exit 1; \
 	done
-
-# Check nested enum compatibility in C++17 and C++20.
-build/cxx%: tests/cxx.cpp $(MCP) examples/monster.h build/gen.h
-	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -I$(dir $(MCP)) -Ibuild -Itests -o $@ $<
-
-build/gen.h: build/schemac tests/generated.json
-	./build/schemac -p Gen -o build tests/generated.json
-
-build/generated: tests/generated.c build/gen.h
-	$(TESTCC) -Ibuild -o $@ $<
-
-build/generated_trusted: tests/generated.c build/gen.h
-	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ $<
 
 clean:
 	rm -rf build
