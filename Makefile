@@ -185,6 +185,9 @@ rx_diff_big: build/rx_diff_gen
 build/cxx%: tests/cxx.cpp $(MCP) build/in.h
 	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -I$(dir $(MCP)) -Ibuild -Itests -o $@ $<
 
+# The compiler embeds the runtime.
+build/test_compiler: $(RUNTIME)
+
 # Each stamp covers a header and its validator .inc file.
 build/val/vt.stamp: build/test_compiler tests/val.json
 	@mkdir -p build/val
