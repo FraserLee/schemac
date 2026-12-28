@@ -10237,7 +10237,7 @@ SCHEMAC__MCP20241105_CODEC(ServerResult, server_result)
 
 /* LICENCE
 
-   Copyright (c) 2026 the schemac authors.
+   Copyright (c) 2026 Fraser Ross Lee.
 
    Permission is hereby granted, free of charge, to any person
    obtaining a copy of this software and associated documentation

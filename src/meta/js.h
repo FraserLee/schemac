@@ -3222,7 +3222,7 @@ size_t js_encode_schema(char *out, size_t cap, const struct JsSchema *v) {
 
 /* LICENCE
 
-   Copyright (c) 2026 the schemac authors.
+   Copyright (c) 2026 Fraser Ross Lee.
 
    Permission is hereby granted, free of charge, to any person
    obtaining a copy of this software and associated documentation

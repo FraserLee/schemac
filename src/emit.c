@@ -4871,7 +4871,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b,
         "\n/* LICENCE\n"
         "\n"
-        "   Copyright (c) 2026 the schemac authors.\n"
+        "   Copyright (c) 2026 Fraser Ross Lee.\n"
         "\n"
         "   Permission is hereby granted, free of charge, to any person\n"
         "   obtaining a copy of this software and associated documentation\n"
