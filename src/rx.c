@@ -190,7 +190,7 @@ static void set_add_complement(Set *s, const Range *r, int32_t n)
 
 // --- Unicode properties ------------------------------------------------------
 
-// Written by tools/ucd.c: the Unicode version, the license its data comes under,
+// Written by src/tools/ucd.c: the Unicode version, the license its data comes under,
 // then the properties. Strings end with a NUL.
 static const uint8_t ucd[] = {
 #embed "ucd.bin"

@@ -50,7 +50,7 @@ ucd: | build
 	@mkdir -p $(UCD_DIR)
 	cd $(UCD_DIR) && curl -fsS --remote-name-all https://www.unicode.org/license.txt \
 	    $(UCD:%=https://www.unicode.org/Public/$(UNICODE)/ucd/%.txt)
-	$(CC) $(STD) $(SAN) -o build/ucd tools/ucd.c
+	$(CC) $(STD) $(SAN) -o build/ucd src/tools/ucd.c
 	./build/ucd $(UCD_DIR) > build/ucd.bin
 	mv build/ucd.bin src/ucd.bin
 
