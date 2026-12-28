@@ -12,12 +12,9 @@ SRC     := $(filter-out src/runtime.c,$(wildcard src/*.c))
 RUNTIME := src/runtime.h src/runtime.c
 LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
-GENBIN  := build/mcp build/mcp_trusted build/mcp_layout \
-           build/mcp_two_versions build/cxx17 build/cxx20 \
-           build/mcp_choose build/generated build/generated_trusted build/meta build/two_headers \
-           build/with_runtime \
-           \
-           \
+MCPBIN  := build/mcp build/mcp_trusted build/mcp_pretty build/mcp_choose
+GENBIN  := $(MCPBIN) build/mcp_beside build/cxx17 build/cxx20 \
+           build/generated build/generated_trusted build/with_runtime build/meta \
            build/rx_match build/rx_cxx17 build/rx_cxx20 build/rx_sim build/rx_diff
 
 .PHONY: all check clean bootstrap
@@ -120,20 +117,28 @@ RUNCASES := CC='$(CC)' STD='$(STD)' SAN='$(SAN)' \
 cases: build/schemac
 	@$(RUNCASES)
 
-build/mcp_two_versions: tests/mcp_two_versions.c $(MCP) $(MCP_2025)
-	$(TESTCC) -I$(dir $(MCP)) -I$(dir $(MCP_2025)) -o $@ $<
+build/mcp_trusted: MODE = -DSCHEMAC_VALIDATE=0
+build/mcp_pretty:  MODE = -DSCHEMAC_PRETTY -Ibuild
+build/mcp_pretty:  build/gen.h
+build/mcp_choose:  MODE = \
+    '-DMCP_CHOOSE_SERVER_RESULT(span,d)=choose_server_result((span).p,(span).n)'
 
-build/mcp: tests/mcp.c tests/mcp_tools_list.json $(MCP)
-	$(TESTCC) -I$(dir $(MCP)) -o $@ tests/mcp.c
+$(MCPBIN): tests/mcp.c tests/mcp_tools_list.json $(MCP)
+	$(TESTCC) $(MODE) -I$(dir $(MCP)) -o $@ $<
 
-build/mcp_trusted: tests/mcp.c tests/mcp_tools_list.json $(MCP)
-	$(TESTCC) -DSCHEMAC_VALIDATE=0 -I$(dir $(MCP)) -o $@ tests/mcp.c
-
-build/mcp_layout: tests/layout.c $(MCP) build/gen.h
-	$(TESTCC) -DSCHEMAC_PRETTY -I$(dir $(MCP)) -Ibuild -o $@ tests/layout.c
-
-build/mcp_choose: tests/choose.c $(MCP)
-	$(TESTCC) -I$(dir $(MCP)) -o $@ tests/choose.c
+# Inspect the object to exclude C runtime and sanitizer symbols.
+build/mcp_beside: tests/mcp.c tests/mcp_tools_list.json $(MCP) $(MCP_2025) build/gen.h
+	$(TESTCC) -DMCP20250618_IMPLEMENTATION -Ibuild -I$(dir $(MCP)) -I$(dir $(MCP_2025)) \
+	    -c -o $@.o $<
+	@nm -g $@.o | awk '$$2 == "T" {print $$3}' \
+		| grep -vE '^_?((mcp|mcp20250618|gen)_(decode|encode)_.*|schemac_(mcp|mcp20250618|gen)_(enc_)?fail_hook|main)$$' \
+		| sed 's/^/  leaked: /' > $@.leaks; \
+	if [ -s $@.leaks ]; then \
+		cat $@.leaks; \
+		echo "  internals reached the link"; \
+		exit 1; \
+	fi
+	$(TESTCC) -o $@ $@.o
 
 # test_rx includes rx.c to force simulation.
 build/test_rx: tests/test_rx.c src/rx.c src/schemac.h src/ucd.bin src/base.c | build
@@ -217,19 +222,6 @@ $(TESTBIN) build/meta: | bootstrap
 build/with_runtime: tests/test_runtime.c build/gen.h $(RUNTIME)
 	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Isrc $<
 	$(TESTCC) -DGEN_IMPLEMENTATION -Ibuild -Isrc -o $@ $< src/runtime.c
-
-# Inspect the object to exclude C runtime and sanitizer symbols.
-build/two_headers: tests/two_headers.c $(MCP) build/gen.h
-	$(TESTCC) -Ibuild -I$(dir $(MCP)) -c -o $@.o tests/two_headers.c
-	$(TESTCC) -o $@ $@.o
-	@nm -g $@.o | awk '$$2 == "T" {print $$3}' \
-		| grep -vE '^_?((mcp|gen)_(decode|encode)_.*|schemac_(mcp|gen)_(enc_)?fail_hook|main)$$' \
-		| sed 's/^/  leaked: /' > build/two_headers.leaks; \
-	if [ -s build/two_headers.leaks ]; then \
-		cat build/two_headers.leaks; \
-		echo "  internals reached the link"; \
-		exit 1; \
-	fi
 
 clean:
 	rm -rf build

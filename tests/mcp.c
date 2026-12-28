@@ -1,5 +1,34 @@
+// Built as is, and once with each of:
+//     SCHEMAC_VALIDATE=0
+//     SCHEMAC_PRETTY
+//     MCP_CHOOSE_SERVER_RESULT
+//     MCP20250618_IMPLEMENTATION  beside two more headers
+
+#ifdef MCP_CHOOSE_SERVER_RESULT
+// Declare the callback before the header; define it after the branch constants.
+int choose_server_result(const char *span, unsigned n);
+#endif
+
+#ifdef MCP20250618_IMPLEMENTATION
+// Declarations first: every implementation must accept its struct Schemac__Dec.
+#include "gen.h"
+#endif
+
 #define MCP_IMPLEMENTATION
 #include "mcp.h"
+
+#ifdef MCP20250618_IMPLEMENTATION
+#define GEN_IMPLEMENTATION
+#define SCHEMAC_DEFAULTS
+#include "mcp20250618.h"
+#include "gen.h"
+#endif
+
+#ifdef SCHEMAC_PRETTY
+#define GEN_IMPLEMENTATION
+#define SCHEMAC_DEFAULTS
+#include "gen.h"
+#endif
 
 #include <setjmp.h>
 #include <stdio.h>
@@ -13,7 +42,7 @@ static int     trapped;
 static enum McpErr  last_err;
 static const char  *last_what;
 
-const char *current_test = "?";
+static const char *current_test;
 
 void schemac_mcp_fail_hook(const char *at, enum McpErr err)
 {
@@ -472,12 +501,14 @@ static void test_open_object_survives_a_round_trip(void)
     CHECK(strstr(out, "\"loc\"") != NULL);
     CHECK(strstr(out, "\"required\"") != NULL);
 
+#ifndef SCHEMAC_PRETTY
     // Emit each declared member once, skipping its retained raw entry.
     // The second "type" belongs to a nested object.
     int object_types = 0;
     for (const char *q = out; (q = strstr(q, "\"type\":\"object\"")); q++)
         object_types++;
     CHECK(object_types == 1);
+#endif
 
     struct Arena p2 = arena(data_mem, sizeof data_mem);
     struct Arena s2 = arena(scratch_mem, sizeof scratch_mem);
@@ -544,7 +575,9 @@ static void test_pinned_members(void)
     out[mcp_encode_tool_list_changed_notification(out, sizeof out, &note)] = 0;
     const char *want =
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}";
+#ifndef SCHEMAC_PRETTY
     CHECK(strcmp(out, want) == 0);
+#endif
 
     LOAD(want);
     mcp_decode_tool_list_changed_notification(buf, len, &data, &scratch, &note);
@@ -612,64 +645,166 @@ static void test_encode_refuses_a_union_with_no_branch(void)
     trapped = 0;
 }
 
+#ifdef SCHEMAC_PRETTY
+static void check_layout(size_t need, const char *want)
+{
+    out[need] = 0;
+    CHECK(strcmp(out, want) == 0);
+    if (strcmp(out, want) != 0) fprintf(stderr, "\n--- got ---\n%s\n", out);
+}
+
+// Members align with the opening delimiter; separators lead.
+static void test_pretty(void)
+{
+    struct GenBag bag = {0};
+    check_layout(gen_encode_bag(out, sizeof out, &bag), "{ }");
+    {
+        LOAD("{\"a\":\"x\",\"y\":\"z\",\"bb\":2}");
+        gen_decode_bag(buf, len, &data, &scratch, &bag);
+        check_layout(gen_encode_bag(out, sizeof out, &bag),
+                     "{ \"a\": \"x\"\n, \"bb\": 2\n, \"y\": \"z\"\n}");
+    }
+
+    LOAD("{\"name\":\"t\",\"title\":\"T\",\"inputSchema\":{\"type\":\"object\"}}");
+    struct McpTool tool = {0};
+    mcp_decode_tool(buf, len, &data, &scratch, &tool);
+
+    size_t need = mcp_encode_tool(out, sizeof out, &tool);
+    check_layout(need, "{ \"inputSchema\": { \"type\": \"object\"\n"
+                       "                 }\n"
+                       ", \"name\": \"t\"\n"
+                       ", \"title\": \"T\"\n"
+                       "}");
+    CHECK(mcp_encode_tool(NULL, 0, &tool) == need);
+}
+#endif
+
+#ifdef MCP_CHOOSE_SERVER_RESULT
+// The pending request selects a response's branch.
+static bool pending_was_call_tool;
+
+int choose_server_result(const char *span, unsigned n)
+{
+    (void)span;
+    (void)n;
+    return pending_was_call_tool ? MCP_SERVER_RESULT_CALL_TOOL_RESULT
+                                 : MCP_SERVER_RESULT_RESULT;
+}
+
+static void test_choose(void)
+{
+    // The base branch accepts every ServerResult.
+    const char *msg = "{\"resultType\":\"complete\",\"content\":"
+                      "[{\"type\":\"text\",\"text\":\"hi\"}]}";
+    struct McpServerResult r = {0};
+    {
+        LOAD(msg);
+        pending_was_call_tool = true;
+        mcp_decode_server_result(buf, len, &data, &scratch, &r);
+        CHECK(r.kind == MCP_SERVER_RESULT_CALL_TOOL_RESULT);
+        CHECK(r.call_tool_result.content.n == 1);
+        CHECK(strcmp(r.call_tool_result.content.v[0].text_content.text, "hi") == 0);
+    }
+    {
+        LOAD(msg);
+        pending_was_call_tool = false;
+        mcp_decode_server_result(buf, len, &data, &scratch, &r);
+        CHECK(r.kind == MCP_SERVER_RESULT_RESULT);
+    }
+}
+#endif
+
+#ifdef MCP20250618_IMPLEMENTATION
+// Names a caller may already have.
+static int  hex4(int x)       { return x; }
+static void scan_ws(void)     { }
+static int  skip_string(void) { return 0; }
+typedef struct { int x; } Count;
+typedef struct { int x; } Arena;
+struct Str { int x; };
+
+// The Makefile checks what the object exports.
+static void test_beside_other_headers(void)
+{
+    struct Arena data = heap(), scratch = heap();
+    static char init[] =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":"
+        "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},"
+        "\"clientInfo\":{\"name\":\"probe\",\"version\":\"1.0\"}}}";
+    struct Mcp20250618InitializeRequest req = {0};
+    mcp20250618_decode_initialize_request(init, sizeof init - 1, &data, &scratch, &req);
+    CHECK(strcmp(req.params.protocolVersion, "2025-06-18") == 0);
+    CHECK(strcmp(req.params.clientInfo.name, "probe") == 0);
+
+    struct Arena data2 = heap(), scratch2 = heap();
+    static char text[] = "{\"name\":\"add\",\"inputSchema\":{\"type\":\"object\"}}";
+    struct McpTool tool = {0};
+    mcp_decode_tool(text, sizeof text - 1, &data2, &scratch2, &tool);
+    CHECK(strcmp(tool.name, "add") == 0);
+
+    // An empty array is present, though it is all a heap arena has yet held.
+    struct Arena fresh = heap();
+    char empty[] = "{\"audience\":[]}";
+    struct McpAnnotations ann = {0};
+    mcp_decode_annotations(empty, sizeof empty - 1, &fresh, &scratch2, &ann);
+    CHECK(mcp_encode_annotations(out, sizeof out, &ann) == sizeof empty - 1);
+    heap_free(&fresh);
+
+    Count c = {hex4(1)};
+    Arena a = {0};
+    struct Str s = {0};
+    scan_ws();
+    CHECK(!tool.title && c.x == 1 && a.x == 0 && s.x == 0 && skip_string() == 0);
+
+    heap_free(&data);
+    heap_free(&scratch);
+    heap_free(&data2);
+    heap_free(&scratch2);
+}
+#endif
+
+#define RUN(test) (current_test = #test, test())
+
 int main(void)
 {
-    current_test = "test_initialize_request";
-    test_initialize_request();
-    current_test = "test_notification_has_no_id";
-    test_notification_has_no_id();
-    current_test = "test_error_response";
-    test_error_response();
-    current_test = "test_tool_with_optionals";
-    test_tool_with_optionals();
-    current_test = "test_content_block_tag_last";
-    test_content_block_tag_last();
-    current_test = "test_call_tool_result_with_content";
-    test_call_tool_result_with_content();
-    current_test = "test_escapes_and_unicode";
-    test_escapes_and_unicode();
-    current_test = "test_meta_passes_through_verbatim";
-    test_meta_passes_through_verbatim();
-    current_test = "test_base64_blob";
-    test_base64_blob();
-    current_test = "test_unknown_keys_are_skipped";
-    test_unknown_keys_are_skipped();
-    current_test = "test_unknown_keys_like_declared_ones";
-    test_unknown_keys_like_declared_ones();
+    RUN(test_initialize_request);
+    RUN(test_notification_has_no_id);
+    RUN(test_error_response);
+    RUN(test_tool_with_optionals);
+    RUN(test_content_block_tag_last);
+    RUN(test_call_tool_result_with_content);
+    RUN(test_escapes_and_unicode);
+    RUN(test_meta_passes_through_verbatim);
+    RUN(test_base64_blob);
+    RUN(test_unknown_keys_are_skipped);
+    RUN(test_unknown_keys_like_declared_ones);
 #if SCHEMAC_VALIDATE
-    current_test = "test_near_miss_key_is_unknown";
-    test_near_miss_key_is_unknown();
-    current_test = "test_missing_required_member";
-    test_missing_required_member();
-    current_test = "test_truncated_input_stays_in_bounds";
-    test_truncated_input_stays_in_bounds();
-    current_test = "test_escaped_key";
-    test_escaped_key();
-    current_test = "test_rejects_malformed";
-    test_rejects_malformed();
+    RUN(test_near_miss_key_is_unknown);
+    RUN(test_missing_required_member);
+    RUN(test_truncated_input_stays_in_bounds);
+    RUN(test_escaped_key);
+    RUN(test_rejects_malformed);
 #endif
-    current_test = "test_duplicate_declared_member";
-    test_duplicate_declared_member();
-    current_test = "test_open_object_keeps_its_bytes";
-    test_open_object_keeps_its_bytes();
-    current_test = "test_duplicate_undeclared_member_is_kept";
-    test_duplicate_undeclared_member_is_kept();
-    current_test = "test_peak_memory";
-    test_peak_memory();
-    current_test = "test_roundtrip_tool";
-    test_roundtrip_tool();
-    current_test = "test_open_object_survives_a_round_trip";
-    test_open_object_survives_a_round_trip();
-    current_test = "test_roundtrip_union_and_array";
-    test_roundtrip_union_and_array();
-    current_test = "test_encoder_behaves_like_snprintf";
-    test_encoder_behaves_like_snprintf();
-    current_test = "test_pinned_members";
-    test_pinned_members();
-    current_test = "test_encode_refuses_an_unset_union";
-    test_encode_refuses_an_unset_union();
-    current_test = "test_encode_refuses_a_union_with_no_branch";
-    test_encode_refuses_a_union_with_no_branch();
+    RUN(test_duplicate_declared_member);
+    RUN(test_open_object_keeps_its_bytes);
+    RUN(test_duplicate_undeclared_member_is_kept);
+    RUN(test_peak_memory);
+    RUN(test_roundtrip_tool);
+    RUN(test_open_object_survives_a_round_trip);
+    RUN(test_roundtrip_union_and_array);
+    RUN(test_encoder_behaves_like_snprintf);
+    RUN(test_pinned_members);
+    RUN(test_encode_refuses_an_unset_union);
+    RUN(test_encode_refuses_a_union_with_no_branch);
+#ifdef SCHEMAC_PRETTY
+    RUN(test_pretty);
+#endif
+#ifdef MCP_CHOOSE_SERVER_RESULT
+    RUN(test_choose);
+#endif
+#ifdef MCP20250618_IMPLEMENTATION
+    RUN(test_beside_other_headers);
+#endif
 
     return check_report();
 }
