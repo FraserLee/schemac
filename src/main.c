@@ -90,10 +90,8 @@ int main(int argc, char **argv)
     Refs refs = refs_new(&a, 1 << 12);
 
     Sb cmd = sb_new(&a);
-    for (int i = 0; i < argc; i++) {
-        if (i) sb_ch(&cmd, ' ');
-        sb_cstr(&cmd, argv[i]);
-    }
+    sb_cstr(&cmd, "schemac");
+    for (int i = 1; i < argc; i++) sb_fmt(&cmd, " %s", argv[i]);
     ir.command = sb_done(&cmd, &a);
 
     // Index the root first so its dynamic anchors take precedence.
