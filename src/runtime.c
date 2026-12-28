@@ -241,12 +241,19 @@ static char *schemac__str_end(char *p, char *end) {
 }
 //#end
 
+// Step past the digits at p, and append them to v, which holds 19.
+static inline char *schemac__digits(char *p, char *end, uint64_t *v) {
+    for (; p < end && *p >= '0' && *p <= '9'; p++) *v = *v * 10 + (uint64_t)(*p - '0');
+    return p;
+}
+
 //#opt schemac__num_end
 // Step past a run of digits, which must have at least one.
 static char *schemac__digits_end(char *p, char *end) {
-    if (p >= end || *p < '0' || *p > '9') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-    while (p < end && *p >= '0' && *p <= '9') p++;
-    return p;
+    uint64_t v = 0;
+    char    *q = schemac__digits(p, end, &v);
+    if (q == p) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+    return q;
 }
 
 static char *schemac__num_end(char *p, char *end) {
@@ -467,10 +474,9 @@ static uint64_t schemac__integer(struct Schemac__Dec *d, uint64_t below, uint64_
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
     schemac__number_head(d);
-    char    *p   = d->p;
     uint64_t u   = 0;
     int      err = 0;
-    for (; p < d->end && *p >= '0' && *p <= '9'; p++) u = u * 10 + (uint64_t)(*p - '0');
+    char    *p   = schemac__digits(d->p, d->end, &u);
     if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
         p   = schemac__num_end(d->p, d->end);
         err = schemac__whole(d->p, p, 0, 0, &u);
@@ -542,36 +548,36 @@ static const double schemac__pow10_exact[] = {
 // Other values may differ by a few ulp due to repeated rounding. A number must fit
 // a double, or a float for 32 bits, but is not rounded to one. 0 admits infinities.
 SCHEMAC__API double schemac__real(struct Schemac__Dec *d, int bits) {
-    enum { SCHEMAC__POW10_EXACT_MAX = 22, SCHEMAC__MANTISSA_EXACT_DIGITS = 19 };
+    enum { SCHEMAC__POW10_EXACT_MAX = 22 };
 
     schemac__ws(d);
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
-
-    // Excess mantissa digits shift the exponent.
     schemac__number_head(d);
-    uint64_t mant = 0;
-    int      digits = 0, exp = 0;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-        if (digits < SCHEMAC__MANTISSA_EXACT_DIGITS) {
-            mant = mant * 10 + (uint64_t)(*d->p - '0');
-            if (mant || *d->p != '0') digits++;
-        } else {
-            exp++;
-        }
-        d->p++;
-    }
+    uint64_t mant  = 0;
+    int      exp   = 0;
+    char    *start = d->p;
+    d->p = schemac__digits(start, d->end, &mant);
     if (d->p < d->end && *d->p == '.') {
-        d->p++;
-        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
-            SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
-        while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-            if (digits < SCHEMAC__MANTISSA_EXACT_DIGITS) {
-                mant = mant * 10 + (uint64_t)(*d->p - '0');
-                if (mant || *d->p != '0') digits++;
-                exp--;
+        char *fraction = ++d->p;
+        d->p = schemac__digits(fraction, d->end, &mant);
+        exp  = (int)(fraction - d->p);
+        if (SCHEMAC_VALIDATE && !exp) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
+    }
+    if (d->p - start > 19) { // keep 19 digits, and let the others shift the exponent
+        bool fraction = false;
+        int  digits   = 0;
+        mant = 0;
+        exp  = 0;
+        for (char *p = start; p < d->p; p++) {
+            if (*p == '.') {
+                fraction = true;
+                continue;
             }
-            d->p++;
+            bool full = digits == 19;
+            if (!full) mant = mant * 10 + (uint64_t)(*p - '0');
+            digits += !full && mant;
+            exp    += full - fraction;
         }
     }
     if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
