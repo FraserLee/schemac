@@ -13,10 +13,6 @@ info about the intended C layout.
         "properties": {
             "name": {"type": "string", "maxLength": 31, "schemac-inline": true},
             "health": {"type": "integer", "format": "uint32"},
-            "level": {
-                "type": "integer", "format": "uint8",
-                "default": 1, "schemac-apply-default": true
-            },
             "position": {
                 "type": "array", "items": {"type": "number", "format": "float"},
                 "minItems": 3, "maxItems": 3, "schemac-inline": true
@@ -79,7 +75,6 @@ Output:
     struct Monster {
         char name[32];
         uint32_t health;
-        uint8_t level; // default 1, applied
         float position[3];
         struct { struct { const char *k; float v; } v[4]; uint8_t n; } resistances;
 

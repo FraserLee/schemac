@@ -3,10 +3,6 @@
     "properties": {
         "name": {"type": "string", "maxLength": 31, "schemac-inline": true},
         "health": {"type": "integer", "format": "uint32"},
-        "level": {
-            "type": "integer", "format": "uint8",
-            "default": 1, "schemac-apply-default": true
-        },
         "position": {
             "type": "array", "items": {"type": "number", "format": "float"},
             "minItems": 3, "maxItems": 3, "schemac-inline": true

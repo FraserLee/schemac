@@ -24,10 +24,6 @@
     "properties": {
         "name": {"type": "string", "maxLength": 31, "schemac-inline": true},
         "health": {"type": "integer", "format": "uint32"},
-        "level": {
-            "type": "integer", "format": "uint8",
-            "default": 1, "schemac-apply-default": true
-        },
         "position": {
             "type": "array", "items": {"type": "number", "format": "float"},
             "minItems": 3, "maxItems": 3, "schemac-inline": true
@@ -95,7 +91,6 @@ struct Skeleton {
 struct Monster {
     char name[32];
     uint32_t health;
-    uint8_t level; // default 1, applied
     float position[3];
     struct { struct { const char *k; float v; } v[4]; uint8_t n; } resistances;
 
@@ -844,10 +839,6 @@ static uint64_t schemac__monster_integer(
     return neg ? ~u + 1 : u;
 }
 
-[[maybe_unused]] static uint8_t schemac__monster_u8(struct Schemac__Dec *d) {
-    return (uint8_t)schemac__monster_integer(d, 0, UINT8_MAX);
-}
-
 [[maybe_unused]] static uint32_t schemac__monster_u32(struct Schemac__Dec *d) {
     return (uint32_t)schemac__monster_integer(d, 0, UINT32_MAX);
 }
@@ -1229,7 +1220,6 @@ static void schemac__monster_dec_Monster(
     struct Schemac__Dec *d, struct Monster *out
 ) {
     memset(out, 0, sizeof *out);
-    out->level = 1;
     uint64_t seen = 0;
     for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
         switch (d->len) {
@@ -1243,16 +1233,12 @@ static void schemac__monster_dec_Monster(
                 out->health = schemac__monster_u32(d);
                 break;
             }
-            if (!schemac__monster_is(k, "target", 6, &seen, 7)) goto unknown;
+            if (!schemac__monster_is(k, "target", 6, &seen, 6)) goto unknown;
             out->target = schemac__monster_u32(d);
             out->has.target = true;
             break;
-        case 5:
-            if (!schemac__monster_is(k, "level", 5, &seen, 2)) goto unknown;
-            out->level = schemac__monster_u8(d);
-            break;
         case 8:
-            if (!schemac__monster_is(k, "position", 8, &seen, 3)) goto unknown;
+            if (!schemac__monster_is(k, "position", 8, &seen, 2)) goto unknown;
             for (uint32_t i = 0; i < 3; i++) {
                 if (!schemac__monster_more(d, i, ']'))
                     SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
@@ -1262,7 +1248,7 @@ static void schemac__monster_dec_Monster(
                 SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
             break;
         case 11:
-            if (!schemac__monster_is(k, "resistances", 11, &seen, 4)) goto unknown;
+            if (!schemac__monster_is(k, "resistances", 11, &seen, 3)) goto unknown;
             {
                 uint32_t i = 0;
                 for (; schemac__monster_more(d, i, '}'); i++) {
@@ -1276,11 +1262,11 @@ static void schemac__monster_dec_Monster(
             }
             break;
         case 7:
-            if (!schemac__monster_is(k, "species", 7, &seen, 5)) goto unknown;
+            if (!schemac__monster_is(k, "species", 7, &seen, 4)) goto unknown;
             schemac__monster_dec_Species(d, &out->species);
             break;
         case 13:
-            if (!schemac__monster_is(k, "despawn_timer", 13, &seen, 6)) goto unknown;
+            if (!schemac__monster_is(k, "despawn_timer", 13, &seen, 5)) goto unknown;
             out->despawn_timer = (float)schemac__monster_real(d, 32);
             out->has.despawn_timer = true;
             break;
@@ -1290,7 +1276,7 @@ static void schemac__monster_dec_Monster(
         }
     }
     // name health position resistances species
-    schemac__monster_need(d, seen, 0x3b);
+    schemac__monster_need(d, seen, 0x1f);
 }
 
 static void schemac__monster_enc_Slime(
@@ -1339,8 +1325,6 @@ static void schemac__monster_enc_Monster(
     schemac__monster_enc_inline(e, v->name, sizeof v->name);
     schemac__json(e, ",\"health\":", 10);
     schemac__monster_enc_u64(e, v->health);
-    schemac__json(e, ",\"level\":", 9);
-    schemac__monster_enc_u64(e, v->level);
     schemac__json(e, ",\"position\":[", 13);
     for (uint32_t i = 0; i < 3; i++) {
         schemac__json(e, ",", 1);
