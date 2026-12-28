@@ -18,8 +18,22 @@ typedef struct {
 
 // --- names -------------------------------------------------------------------
 
+// Only schema names take the optional -p prefix. Runtime symbols use the module
+// name.
+typedef struct {
+    Str prefix;    // Mcp, or empty: the schema's types
+    Str tag;       // MCP_, or empty: the schema's enumerators
+    Str module;    // Mcp
+    Str lower;     // mcp: public functions, mcp_member, and the file name
+    Str hook;      // schemac_mcp: caller-defined hooks, schemac_mcp_fail_hook
+    Str screaming; // MCP: public macros, which stay unique either way
+    Str fn;        // schemac__mcp: internal functions, schemac__mcp_byte
+    Str mac;       // SCHEMAC__MCP: internal macros, SCHEMAC__MCP_FAIL
+    Str ty;        // Schemac__Mcp: internal types, Schemac__McpMark
+} Names;
+
 // TextContent -> TEXT_CONTENT; JSONRPCRequest -> JSONRPC_REQUEST.
-static Str schemac_screaming(Arena *a, Str s)
+static Str to_screaming(Arena *a, Str s)
 {
     Sb   b    = sb_new(a);
     bool gap  = false; // an underscore is owed before the next character
@@ -48,14 +62,14 @@ static Str schemac_screaming(Arena *a, Str s)
 // Escape C and C++ keywords in variant member names.
 Str schemac_snake(Arena *a, Str s)
 {
-    Str up = schemac_screaming(a, s);
+    Str up = to_screaming(a, s);
     for (ptrdiff_t i = 0; i < up.n; i++)
         if (up.p[i] >= 'A' && up.p[i] <= 'Z') up.p[i] = (char)(up.p[i] - 'A' + 'a');
     return is_c_keyword(up) ? str_cat(a, up, S("_")) : up;
 }
 
 // its union member
-static Str schemac_branch(Arena *a, const Variant *v)
+static Str branch_name(Arena *a, const Variant *v)
 {
     if (v->named) return v->cname;
     Str low = schemac_snake(a, v->cname);
@@ -79,16 +93,17 @@ Str schemac_pascal(Arena *a, Str s)
     return sb_done(&b, a);
 }
 
-Str schemac_bare(Ir *ir, Str name)
+// without the prefix
+static Str bare_name(Ir *ir, Str name)
 {
     if (name.n > ir->prefix.n && str_eq((Str){name.p, ir->prefix.n}, ir->prefix))
         return str_cut(name, ir->prefix.n);
     return name;
 }
 
-Names schemac_names(Ir *ir, Arena *a)
+static Names module_names(Ir *ir, Arena *a)
 {
-    Str screaming = schemac_screaming(a, ir->module);
+    Str screaming = to_screaming(a, ir->module);
     Str lower     = schemac_snake(a, ir->module);
     return (Names){
         .prefix    = ir->prefix,
@@ -110,9 +125,9 @@ static Str entry_name(Ir *ir, Arena *a, const char *verb, Str what)
 }
 
 // Entry points: mcp_decode_tool with a prefix, decode_Tool without one.
-Str schemac_entry(Ir *ir, Arena *a, const char *verb, Str name)
+static Str codec_name(Ir *ir, Arena *a, const char *verb, Str name)
 {
-    Str bare = schemac_bare(ir, name);
+    Str bare = bare_name(ir, name);
     return entry_name(ir, a, verb, ir->prefix.n ? schemac_snake(a, bare) : bare);
 }
 
@@ -125,7 +140,7 @@ static void spell_out(Sb *b, unsigned char c)
 }
 
 // Escape comment terminators, line breaks, and trailing backslashes.
-static void schemac_comment(Sb *b, Str text)
+static void emit_comment(Sb *b, Str text)
 {
     char prev = 0;
     for (ptrdiff_t i = 0; i < text.n; i++) {
@@ -146,7 +161,7 @@ static void schemac_comment(Sb *b, Str text)
 }
 
 // JSON-escape before %Q applies C escaping. Compare decoded bytes directly.
-static Str schemac_json(Arena *a, Str text)
+static Str to_json(Arena *a, Str text)
 {
     static const char hex[] = "0123456789abcdef";
     Sb b = sb_new(a);
@@ -188,7 +203,7 @@ static void emit_doc(E *e, Str doc, const char *indent)
         Str line = {doc.p + start, i - start};
         while (line.n && line.p[line.n - 1] == ' ') line.n--;
         sb_fmt(&e->b, line.n ? "%s// " : "%s//", indent);
-        schemac_comment(&e->b, line);
+        emit_comment(&e->b, line);
         sb_ch(&e->b, '\n');
         if (!end && doc.p[i] == '\r' && i + 1 < doc.n && doc.p[i + 1] == '\n') i++;
         start = i + 1;
@@ -218,14 +233,14 @@ static void emit_def(E *e, TypeId id);
 static void emit_dep(E *e, const Type *from, TypeId id, bool pointed_to);
 
 // Named composites get definitions and codecs; other types are inline.
-bool schemac_has_fn(const Type *t)
+static bool has_fn(const Type *t)
 {
     return t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
                          t->kind == T_TUPLE || t->kind == T_MAP ||
                          t->kind == T_ARRAY);
 }
 
-static void schemac_digits(Sb *b, Wide v)
+static void emit_digits(Sb *b, Wide v)
 {
     char  tmp[48];
     char *end = tmp + sizeof tmp, *p = end;
@@ -237,24 +252,24 @@ static void schemac_digits(Sb *b, Wide v)
 }
 
 // a C literal, of 64 bits at most
-static void schemac_int(Sb *b, Wide v)
+static void emit_int(Sb *b, Wide v)
 {
     if (v == INT64_MIN) {
         sb_cstr(b, "INT64_MIN");
         return;
     }
-    schemac_digits(b, v);
+    emit_digits(b, v);
     if (v > INT64_MAX) sb_ch(b, 'u');
 }
 
 // a tuple that counts its positions
-static bool schemac_short(const Type *t) { return t->tup.min_items < t->tup.n; }
+static bool is_short(const Type *t) { return t->tup.min_items < t->tup.n; }
 
 // Return the nullable-pointer suffix ("", ".p", or ".v") for self-tracking members, or
 // null if a presence bit is required.
 // Null pointers mark absent spans; present empty spans have nonnull pointers.
 // Inline structs, and members with no storage, need presence bits.
-static const char *schemac_absent_at(Ir *ir, const Field *f)
+static const char *absent_at(Ir *ir, const Field *f)
 {
     const Type *t = ir_at(ir, f->type);
     if (!ir_stores(ir, f->type)) return nullptr;
@@ -270,16 +285,16 @@ static const char *schemac_absent_at(Ir *ir, const Field *f)
     }
 }
 
-static bool schemac_wants_has(Ir *ir, const Field *f)
+static bool wants_has(Ir *ir, const Field *f)
 {
-    return !f->required && !f->apply_default && !f->discard && !schemac_absent_at(ir, f);
+    return !f->required && !f->apply_default && !f->discard && !absent_at(ir, f);
 }
 
 // Emit a member type. Return true if it ends in `*`.
 static bool emit_ref(E *e, TypeId id, const char *indent);
 
 // declared T x[N], not as a struct
-static bool schemac_c_array(const Type *t)
+static bool is_c_array(const Type *t)
 {
     return t->cap && (t->kind == T_STR || (t->exact && !t->name.n));
 }
@@ -290,7 +305,7 @@ static void emit_member(E *e, TypeId id, bool boxed, Str name, const char *inden
 static void emit_decl(E *e, TypeId id, Str name, const char *indent)
 {
     Type *t = ir_at(e->ir, id);
-    if (schemac_c_array(t)) {
+    if (is_c_array(t)) {
         Sb b = sb_new(e->a);
         sb_fmt(&b, name.p[0] == '*' ? "(%S)[%l]" : "%S[%l]", name,
                t->kind == T_STR ? t->cap + 1 : t->cap); // and a NUL
@@ -316,7 +331,7 @@ static int32_t count_bits(int64_t cap)
 }
 
 // its count can exceed its capacity
-static bool schemac_overfills(const Type *t)
+static bool overfills(const Type *t)
 {
     return t->cap && !t->exact && t->cap != UINT8_MAX && t->cap != UINT16_MAX &&
            t->cap != UINT32_MAX;
@@ -331,17 +346,10 @@ static Str storage(E *e, const Type *t)
     return sb_done(&b, e->a);
 }
 
-static void schemac_emit_ref(Ir *ir, Sb *b, TypeId id, const char *indent)
+static void emit_ctype(Ir *ir, Sb *b, TypeId id, const char *indent)
 {
     E e = {.ir = ir, .a = b->a, .b = *b};
     emit_ref(&e, id, indent ? indent : "");
-    *b = e.b;
-}
-
-void schemac_emit_decl(Ir *ir, Sb *b, TypeId id, Str name, const char *indent)
-{
-    E e = {.ir = ir, .a = b->a, .b = *b};
-    emit_decl(&e, id, name, indent);
     *b = e.b;
 }
 
@@ -436,14 +444,14 @@ static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
     bool any = false;
     for (int32_t i = 0; i < t->st.n; i++)
         any |= nulls ? wants_null(&t->st.fields[i])
-                     : schemac_wants_has(e->ir, &t->st.fields[i]);
+                     : wants_has(e->ir, &t->st.fields[i]);
     if (!any) return;
 
     sb_cstr(&e->b, "\n    struct {");
     ptrdiff_t col = 12;
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
-        if (!(nulls ? wants_null(f) : schemac_wants_has(e->ir, f))) continue;
+        if (!(nulls ? wants_null(f) : wants_has(e->ir, f))) continue;
         if (col + 11 + f->cname.n > 78) { sb_cstr(&e->b, "\n            "); col = 12; }
         sb_fmt(&e->b, " bool %S : 1;", f->cname);
         col += 11 + f->cname.n;
@@ -483,7 +491,7 @@ static void emit_struct(E *e, TypeId id)
         if (f->write_only)       sb_cstr(&e->b, " // writeOnly");
         if (f->default_json.n) {
             sb_cstr(&e->b, " // default ");
-            schemac_comment(&e->b, f->default_json);
+            emit_comment(&e->b, f->default_json);
             if (f->apply_default) sb_cstr(&e->b, ", applied");
         }
         sb_ch(&e->b, '\n');
@@ -491,7 +499,7 @@ static void emit_struct(E *e, TypeId id)
     if (any && (t->st.n_routes || t->st.extra != NO_TYPE)) sb_ch(&e->b, '\n');
     for (int32_t i = 0; i < t->st.n_routes; i++) {
         sb_cstr(&e->b, "    // ");
-        schemac_comment(&e->b, t->st.routes[i].pattern);
+        emit_comment(&e->b, t->st.routes[i].pattern);
         sb_ch(&e->b, '\n');
         emit_bag(e, t->st.routes[i].entry, t->st.routes[i].type,
                  t->st.routes[i].cname);
@@ -519,7 +527,7 @@ static void emit_banner(E *e, const char *name)
 static void emit_union(E *e, TypeId id)
 {
     Type *t  = ir_at(e->ir, id);
-    Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
+    Str   up = to_screaming(e->a, bare_name(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
     emit_aliases(e, t);
@@ -529,7 +537,7 @@ static void emit_union(E *e, TypeId id)
            t->un.n + 1 <= 256 ? 8 : t->un.n + 1 <= 65536 ? 16 : 32);
     for (int32_t i = 0; i < t->un.n; i++)
         sb_fmt(&e->b, "        %S%S_%S%s,\n", e->tag, up,
-               schemac_screaming(e->a, t->un.variants[i].cname),
+               to_screaming(e->a, t->un.variants[i].cname),
                i ? "" : " = 1");
     sb_cstr(&e->b, "    } kind;\n");
     bool any = false;
@@ -539,7 +547,7 @@ static void emit_union(E *e, TypeId id)
         if (!any) sb_cstr(&e->b, "\n    union {\n");
         any = true;
         sb_cstr(&e->b, "        ");
-        emit_member(e, v->type, v->boxed, schemac_branch(e->a, v), "        ");
+        emit_member(e, v->type, v->boxed, branch_name(e->a, v), "        ");
         sb_cstr(&e->b, ";\n");
     }
     sb_cstr(&e->b, any ? "    };\n};\n\n" : "};\n\n");
@@ -574,10 +582,10 @@ static void emit_cxx_tags(E *e)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!declares(t, T_UNION)) continue;
-        Str up = schemac_screaming(e->a, schemac_bare(ir, t->name));
+        Str up = to_screaming(e->a, bare_name(ir, t->name));
         sb_fmt(&e->b, "static constexpr %S::%SKind\n", t->name, t->name);
         for (int32_t i = 0; i < t->un.n; i++) {
-            Str v = schemac_screaming(e->a, t->un.variants[i].cname);
+            Str v = to_screaming(e->a, t->un.variants[i].cname);
             sb_fmt(&e->b, "    %S%S_%S = %S::%S%S_%S%s\n",
                    e->tag, up, v, t->name, e->tag, up, v,
                    i + 1 < t->un.n ? "," : ";");
@@ -622,14 +630,14 @@ static void settle_enumerators(E *e)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!declares(t, T_ENUM) && !declares(t, T_UNION)) continue;
-        Str up = str_cat(e->a, e->tag, schemac_screaming(e->a, schemac_bare(ir, t->name)));
+        Str up = str_cat(e->a, e->tag, to_screaming(e->a, bare_name(ir, t->name)));
         for (int32_t i = 0; i < (t->kind == T_ENUM ? t->en.n : t->un.n); i++) {
             Str *name = t->kind == T_ENUM ? &t->en.names[i] : &t->un.variants[i].cname;
             Str  bare = *name;
             for (int32_t suffix = 2;; suffix++) {
                 Sb b = sb_new(e->a);
                 sb_fmt(&b, "%S_%S", up,
-                       t->kind == T_ENUM ? *name : schemac_screaming(e->a, *name));
+                       t->kind == T_ENUM ? *name : to_screaming(e->a, *name));
                 Str spelled = sb_done(&b, e->a);
                 // With no prefix, a type may spell EXIT_SUCCESS.
                 bool macro = suffix == 2 && is_c_macro(spelled);
@@ -653,7 +661,7 @@ static void settle_enumerators(E *e)
 static void emit_enum(E *e, TypeId id)
 {
     Type *t  = ir_at(e->ir, id);
-    Str   up = schemac_screaming(e->a, schemac_bare(e->ir, t->name));
+    Str   up = to_screaming(e->a, bare_name(e->ir, t->name));
 
     emit_doc(e, t->doc, "");
     emit_aliases(e, t);
@@ -663,7 +671,7 @@ static void emit_enum(E *e, TypeId id)
     for (int32_t i = 0; i < t->en.n; i++) {
         sb_fmt(&e->b, "    %S%S_%S%s, // \"", e->tag, up, t->en.names[i],
                i ? "" : " = 1");
-        schemac_comment(&e->b, t->en.values[i]);
+        emit_comment(&e->b, t->en.values[i]);
         sb_cstr(&e->b, "\"\n");
     }
     sb_cstr(&e->b, "};\n\n");
@@ -691,7 +699,7 @@ static void emit_tuple(E *e, TypeId id)
         emit_decl(e, t->tup.rest, S("*v"), "    ");
         sb_cstr(&e->b, "; uint32_t n; } rest;\n");
     }
-    if (schemac_short(t))
+    if (is_short(t))
         sb_fmt(&e->b, "\n    uint%d_t n; // leading positions present\n",
                (int)count_bits(t->tup.n));
     if (!ir_stores(e->ir, id)) sb_cstr(&e->b, NOTHING);
@@ -708,7 +716,7 @@ static void emit_slice(E *e, TypeId id)
     if (t->kind == T_MAP) {
         if (t->map.key.n) {
             sb_cstr(&e->b, "// ");
-            schemac_comment(&e->b, t->map.key);
+            emit_comment(&e->b, t->map.key);
             sb_cstr(&e->b, "\n    ");
         }
         emit_pairs(e, t->entry, t->map.val, t->boxed, storage(e, t), "    ");
@@ -794,7 +802,7 @@ static void emit_def(E *e, TypeId id)
     case T_NUM:
         sb_fmt(&e->b, "\n// %S is ", t->name);
         emit_ref(e, id, "");
-        if (schemac_c_array(t)) sb_fmt(&e->b, "[%l]", t->cap + 1);
+        if (is_c_array(t)) sb_fmt(&e->b, "[%l]", t->cap + 1);
         sb_cstr(&e->b, ".\n");
         emit_doc(e, t->doc, "");
         return;
@@ -833,7 +841,7 @@ static void add_pattern(Patterns *ps, Arena *a, Str fn, Str pattern)
     ps->at[ps->n++] = (Rx){pattern, sb_done(&nb, a)};
 }
 
-static Patterns schemac_patterns(Ir *ir, Arena *a)
+static Patterns collect_patterns(Ir *ir, Arena *a)
 {
     int32_t most = 0; // a pattern per type, route and evaluator
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
@@ -842,7 +850,7 @@ static Patterns schemac_patterns(Ir *ir, Arena *a)
         for (int32_t i = 0; i < t->n_asserts; i++) most += t->asserts[i].n_evals;
     }
     Patterns ps = {.at = New(a, Rx, most)};
-    Str      fn = schemac_names(ir, a).fn;
+    Str      fn = module_names(ir, a).fn;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if ((t->kind == T_STR || t->kind == T_BYTES) && t->str.pattern.n)
@@ -860,7 +868,7 @@ static Patterns schemac_patterns(Ir *ir, Arena *a)
     return ps;
 }
 
-static int32_t schemac_field_index(const Type *t, Str name)
+static int32_t field_index(const Type *t, Str name)
 {
     for (int32_t i = 0; i < t->st.n; i++)
         if (str_eq(t->st.fields[i].json, name)) return i;
@@ -870,7 +878,7 @@ static int32_t schemac_field_index(const Type *t, Str name)
 // Track undeclared keys referenced by constraints.
 static void watch(Str *names, int32_t *n, const Type *t, Str name)
 {
-    if (schemac_field_index(t, name) >= 0) return;
+    if (field_index(t, name) >= 0) return;
     for (int32_t k = 0; k < *n; k++)
         if (str_eq(names[k], name)) return;
     if (*n == 64) die("more than 64 member names that no property declares");
@@ -879,7 +887,7 @@ static void watch(Str *names, int32_t *n, const Type *t, Str name)
 
 // Watch up to 64 undeclared keys referenced by constraints. Mask bit k
 // corresponds to names[k].
-static int32_t schemac_watched(Arena *a, const Type *t, Str **out)
+static int32_t watched(Arena *a, const Type *t, Str **out)
 {
     Str    *names = New(a, Str, 64);
     int32_t n     = 0;
@@ -893,7 +901,7 @@ static int32_t schemac_watched(Arena *a, const Type *t, Str **out)
     return n;
 }
 
-static bool schemac_raw_checked(const Type *t)
+static bool raw_checked(const Type *t)
 {
     for (int32_t k = 0; k < N_KINDS; k++)
         if (t->raw.as[k] != NO_TYPE) return true;
@@ -901,7 +909,7 @@ static bool schemac_raw_checked(const Type *t)
 }
 
 // Does this pattern constrain values stored in other fields or bags?
-static bool schemac_held(Ir *ir, Arena *a, const Type *t, int32_t route)
+static bool route_held(Ir *ir, Arena *a, const Type *t, int32_t route)
 {
     const Route *r = &t->st.routes[route];
     if (ir_accepts_any(ir, r->type)) return false;
@@ -911,7 +919,7 @@ static bool schemac_held(Ir *ir, Arena *a, const Type *t, int32_t route)
     return false;
 }
 
-static Str schemac_matcher(Patterns ps, Str pattern)
+static Str matcher_of(Patterns ps, Str pattern)
 {
     int32_t i = 0;
     while (i < ps.n && !str_eq(ps.at[i].pattern, pattern)) i++;
@@ -942,7 +950,8 @@ typedef struct {
     Str   fn;
 } Known;
 
-struct Checks {
+// Predicates on the value at a decoder's cursor, collected as decoders ask for them.
+typedef struct {
     Ir      *ir;
     Arena   *a;
     Sb       b;
@@ -951,7 +960,7 @@ struct Checks {
     Known   *of; // by TypeId
     TypeId  *loops;
     int32_t  n_loops;
-};
+} Checks;
 
 enum { WRAP = 92, LONG = 72 }; // where to break lines, and an expression to name
 
@@ -1042,7 +1051,7 @@ static Str hex(Checks *c, uint64_t v)
 static Str name_of(Checks *c, const char *what, TypeId id)
 {
     Str name = ir_at(c->ir, id)->name;
-    return name.n ? str_fmt(c->a, "%S_%s_%S", c->nm.fn, what, schemac_bare(c->ir, name))
+    return name.n ? str_fmt(c->a, "%S_%s_%S", c->nm.fn, what, bare_name(c->ir, name))
                   : str_fmt(c->a, "%S_%s%d", c->nm.fn, what, (int)id);
 }
 
@@ -1117,7 +1126,7 @@ static Test fits_int(Checks *c, const Type *t)
     Test any = no();
     for (int32_t i = 0; i < t->num.n_ints; i++) {
         Sb b = sb_new(c->a);
-        schemac_digits(&b, t->num.ints[i]);
+        emit_digits(&b, t->num.ints[i]);
         any = either(c, any, equals(c, sb_done(&b, c->a)));
     }
     return lo == -WIDE_MAX && hi == WIDE_MAX ? any : both(c, all, any);
@@ -1156,7 +1165,7 @@ static Test fits_string(Checks *c, const Type *t)
         all = both(c, all, TEST(c, COMPARE, "%S_peek_len(d) <= %l", c->nm.fn, t->str.max_len));
     if (!t->str.pattern.n) return all;
     return both(c, all, TEST(c, ATOM, "%S_matches(d, %S)", c->nm.fn,
-                             schemac_matcher(c->rx, t->str.pattern)));
+                             matcher_of(c->rx, t->str.pattern)));
 }
 
 static Test fits_enum(Checks *c, const Type *t, Sb *body)
@@ -1261,7 +1270,7 @@ static Test fits_tuple(Checks *c, const Type *t, Sb *body)
 
 static Test matches_key(Checks *c, Str pattern, const char *len)
 {
-    return TEST(c, ATOM, "%S(k, %s)", schemac_matcher(c->rx, pattern), len);
+    return TEST(c, ATOM, "%S(k, %s)", matcher_of(c->rx, pattern), len);
 }
 
 static Test fits_map(Checks *c, const Type *t, Sb *body)
@@ -1359,7 +1368,7 @@ static Test fits_struct(Checks *c, const Type *t, Sb *body)
     Sb   in    = sb_new(c->a);
     bool chain = false;
     for (int32_t i = 0; i < k.n; i++)
-        if (schemac_field_index(t, k.names[i]) < 0)
+        if (field_index(t, k.names[i]) < 0)
             sb_fmt(&in, "        if (%S) %S |= %S;\n", same(c, "k", k.names[i]).s,
                    seen(c, &k, i / 64), hex(c, UINT64_C(1) << i % 64));
     for (int32_t i = 0; i < t->st.n; i++) {
@@ -1583,7 +1592,7 @@ static Str checks_fn(Checks *c, TypeId id)
 static Checks *checks_new(Ir *ir, Arena *a, Patterns rx)
 {
     Checks *c = New(a, Checks, 1);
-    *c = (Checks){.ir = ir, .a = a, .b = sb_new(a), .rx = rx, .nm = schemac_names(ir, a),
+    *c = (Checks){.ir = ir, .a = a, .b = sb_new(a), .rx = rx, .nm = module_names(ir, a),
                   .of = New(a, Known, ir->n), .loops = New(a, TypeId, ir->n)};
     return c;
 }
@@ -1668,7 +1677,7 @@ static void decode_member(D *d, TypeId id, bool boxed, Str lv, const char *ind,
 // --- decoding: helpers -------------------------------------------------------
 
 // The pointer p of a "(*p)" lvalue, or an empty Str for any other lvalue.
-static Str schemac_deref(Str lv)
+static Str deref(Str lv)
 {
     if (lv.n < 4 || lv.p[0] != '(' || lv.p[1] != '*') return (Str){0};
     int32_t depth = 0;
@@ -1680,7 +1689,7 @@ static Str schemac_deref(Str lv)
 }
 
 // Copy f with x for each $ and y for each @.
-static Str schemac_fill(Arena *a, const char *f, Str x, Str y)
+static Str fill(Arena *a, const char *f, Str x, Str y)
 {
     Sb b = sb_new(a);
     for (const char *p = f; *p; p++) {
@@ -1692,14 +1701,14 @@ static Str schemac_fill(Arena *a, const char *f, Str x, Str y)
 }
 
 // What to write before a member of lv: p-> for a "(*p)" lvalue, or lv.
-static Str schemac_dot(Arena *a, Str lv)
+static Str member_of(Arena *a, Str lv)
 {
-    Str p = schemac_deref(lv);
-    return p.n ? schemac_fill(a, "$->", p, (Str){0}) : schemac_fill(a, "$.", lv, (Str){0});
+    Str p = deref(lv);
+    return p.n ? fill(a, "$->", p, (Str){0}) : fill(a, "$.", lv, (Str){0});
 }
 
 // The index of a new loop, inside those already open.
-static Str schemac_loop_index(Arena *a, int32_t loops)
+static Str index_name(Arena *a, int32_t loops)
 {
     if (!loops) return S("i");
     Sb b = sb_new(a);
@@ -1707,9 +1716,9 @@ static Str schemac_loop_index(Arena *a, int32_t loops)
     return sb_done(&b, a);
 }
 
-static Str fmt(D *d, const char *f, Str x, Str y) { return schemac_fill(d->a, f, x, y); }
-static Str dot(D *d, Str lv)                      { return schemac_dot(d->a, lv); }
-static Str loop_index(D *d)                       { return schemac_loop_index(d->a, d->loops); }
+static Str fmt(D *d, const char *f, Str x, Str y) { return fill(d->a, f, x, y); }
+static Str dot(D *d, Str lv)                      { return member_of(d->a, lv); }
+static Str loop_index(D *d)                       { return index_name(d->a, d->loops); }
 
 // Format masks as hexadecimal, whose literals take an unsigned type as needed.
 static Str hex64(D *d, uint64_t v)
@@ -1727,12 +1736,12 @@ static Str hex64(D *d, uint64_t v)
 static Str dec_fn(D *d, TypeId id)
 {
     Type *t = ir_at(d->ir, id);
-    return fmt(d, "$_dec_@", d->fn, schemac_bare(d->ir, t->fn));
+    return fmt(d, "$_dec_@", d->fn, bare_name(d->ir, t->fn));
 }
 
 static Str addr(D *d, Str lv)
 {
-    Str p = schemac_deref(lv);
+    Str p = deref(lv);
     return p.n ? p : fmt(d, "&$", lv, (Str){0});
 }
 
@@ -1771,7 +1780,7 @@ static bool num_checked(const Type *t)
 static void or_int(Sb *c, Str v, const char *op, Wide n)
 {
     sb_fmt(c, "%s%S %s ", c->len ? " || " : "", v, op);
-    schemac_int(c, n);
+    emit_int(c, n);
 }
 
 static void check_int(D *d, const Type *t, Str v, const char *ind)
@@ -1800,7 +1809,7 @@ static void check_int(D *d, const Type *t, Str v, const char *ind)
     for (int32_t i = 0; i < t->num.n_ints; i++) {
         if (t->num.ints[i] < min || t->num.ints[i] > max) continue;
         sb_fmt(&c, "%s%S != ", c.len ? " && " : "", v);
-        schemac_int(&c, t->num.ints[i]);
+        emit_int(&c, t->num.ints[i]);
     }
     check(d, ind, c.len ? sb_done(&c, d->a) : S("true"), S("d->p"), "ENUM");
 }
@@ -1888,7 +1897,7 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
                    t->str.max_len + 1, t->str.max_len);
         if (c.len) check(d, in, sb_done(&c, d->a), S("s"), "RANGE");
         if (t->str.pattern.n)
-            check(d, in, fmt(d, "!$(s, d->len)", schemac_matcher(d->rx, t->str.pattern),
+            check(d, in, fmt(d, "!$(s, d->len)", matcher_of(d->rx, t->str.pattern),
                              (Str){0}), S("s"), "PATTERN");
         store_text(d, t, lv, S("s"), in);
         sb_fmt(d->b, "%s}\n", ind);
@@ -1908,14 +1917,14 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(&c, "%sd->len > %l", c.len ? " || " : "", t->str.max_len);
         if (c.len) check(d, in, sb_done(&c, d->a), S("s"), "RANGE");
         if (t->str.pattern.n)
-            check(d, in, fmt(d, "!$(s, d->len)", schemac_matcher(d->rx, t->str.pattern),
+            check(d, in, fmt(d, "!$(s, d->len)", matcher_of(d->rx, t->str.pattern),
                              (Str){0}), S("s"), "PATTERN");
         store_text(d, t, lv, S("s"), in);
         sb_fmt(d->b, "%s}\n", ind);
         return;
     }
     case T_RAW:
-        if (schemac_raw_checked(t)) hold(d, (Str){0}, checks_raw_unfit(d->checks, id), ind);
+        if (raw_checked(t)) hold(d, (Str){0}, checks_raw_unfit(d->checks, id), ind);
         sb_fmt(d->b, "%s%S = %S_raw(d);\n", ind, lv, d->fn);
         if (t->raw.n_allowed) {
             Sb c = sb_new(d->a);
@@ -1969,7 +1978,7 @@ static void spells(D *d, const char *s, const Str *vs, int32_t n, int32_t byte,
 static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t  = ir_at(d->ir, id);
-    Str   up = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
+    Str   up = to_screaming(d->a, bare_name(d->ir, t->name));
 
     sb_fmt(d->b, "%schar *s = %S_str(d);\n", ind, d->fn);
 
@@ -2106,7 +2115,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
     Str   m    = dot(d, lv), i = loop_index(d);
-    Str   v    = schemac_c_array(t) ? lv : fmt(d, "$v", m, (Str){0});
+    Str   v    = is_c_array(t) ? lv : fmt(d, "$v", m, (Str){0});
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
     bool  many = counted(d, t);
 
@@ -2120,8 +2129,8 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     if (!t->cap) {
         Type *e = ir_at(d->ir, t->arr.elem);
         sb_fmt(d->b, "%s%S = %S_NEW(d->data, ", ind, v, d->mac);
-        if (schemac_c_array(e)) sb_fmt(d->b, "__typeof__(*%S)", v);
-        else schemac_emit_ref(d->ir, d->b, t->arr.elem, ind);
+        if (is_c_array(e)) sb_fmt(d->b, "__typeof__(*%S)", v);
+        else emit_ctype(d->ir, d->b, t->arr.elem, ind);
         sb_cstr(d->b, many ? ", n);\n" : ", 0);\n");
     }
     if (t->exact) {
@@ -2152,10 +2161,10 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
     Str   m    = dot(d, lv);
-    Str   p    = schemac_deref(lv), i = loop_index(d);
+    Str   p    = deref(lv), i = loop_index(d);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
-    bool    rest = t->tup.rest != NO_TYPE, brief = schemac_short(t), many = counted(d, t);
+    bool    rest = t->tup.rest != NO_TYPE, brief = is_short(t), many = counted(d, t);
     int32_t must = t->tup.min_items < t->tup.n ? (int32_t)t->tup.min_items : t->tup.n;
     int64_t lo   = t->tup.min_items > t->tup.n ? t->tup.min_items : 0;
     int64_t hi   = t->tup.has_max_items ? t->tup.max_items : -1;
@@ -2249,7 +2258,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
         make_room(d, t, v, to, deep.p);
         sb_fmt(d->b, "%s    %S.k = %S_str(d);\n", ind, at, d->fn);
     } else {
-        Str re = schemac_matcher(d->rx, t->map.key);
+        Str re = matcher_of(d->rx, t->map.key);
         sb_fmt(d->b, "%s    char *k = %S_str(d);\n", ind, d->fn);
         if (sieve) {
             sb_fmt(d->b, "%s    if (!%S(k, d->len)) {\n", ind, re);
@@ -2295,9 +2304,9 @@ static void decode_held(D *d, const Type *t, int32_t from, Str name, const char 
 {
     for (int32_t j = from; j < t->st.n_routes; j++) {
         Route *r = &t->st.routes[j];
-        if (!schemac_held(d->ir, d->a, t, j)) continue;
+        if (!route_held(d->ir, d->a, t, j)) continue;
         if (name.p && !rx_matches(d->a, r->pattern, name)) continue;
-        hold(d, name.p ? (Str){0} : schemac_matcher(d->rx, r->pattern),
+        hold(d, name.p ? (Str){0} : matcher_of(d->rx, r->pattern),
              checks_unfit(d->checks, r->type), ind);
     }
 }
@@ -2339,7 +2348,7 @@ static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
         decode_member(d, f->type, f->boxed, target, in, fresh);
     }
 
-    if (schemac_wants_has(d->ir, f))
+    if (wants_has(d->ir, f))
         sb_fmt(d->b, "%s%Shas.%S = true;\n", in, m, f->cname);
     sb_fmt(d->b, "%sbreak;\n", in);
 }
@@ -2418,7 +2427,7 @@ static void apply_default(D *d, const Field *f, Str m, const char *ind)
         int32_t i = 0;
         while (!str_eq(t->en.values[i], s)) i++;
         sb_fmt(d->b, "%S%S_%S", d->tag,
-               schemac_screaming(d->a, schemac_bare(d->ir, t->name)), t->en.names[i]);
+               to_screaming(d->a, bare_name(d->ir, t->name)), t->en.names[i]);
         break;
     }
     case T_INT:
@@ -2449,7 +2458,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
     Type   *t     = ir_at(d->ir, id);
     Str     m     = dot(d, lv);
-    Str     p     = schemac_deref(lv);
+    Str     p     = deref(lv);
     int32_t label   = d->label++;
     Str     unknown = S("unknown");
     if (label) {
@@ -2481,7 +2490,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, seen_words > 1 ? "%suint64_t seen[%d] = {0};\n"
                                     : "%suint64_t seen = 0;\n", ind, seen_words);
     Str    *dep_names   = NULL;
-    int32_t n_dep_names = schemac_watched(d->a, t, &dep_names);
+    int32_t n_dep_names = watched(d->a, t, &dep_names);
     if (n_dep_names) sb_fmt(d->b, "%suint64_t dep_seen = 0;\n", ind);
     if (t->st.has_min_props || t->st.has_max_props)
         sb_fmt(d->b, "%suint32_t n_props = 0;\n", ind);
@@ -2533,7 +2542,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         for (int32_t i = 0; i < t->st.n_routes; i++) {
             Route *r = &t->st.routes[i];
             sb_fmt(d->b, "%s%sif (%S(k, d->len)) {\n", body, i ? "} else " : "",
-                   schemac_matcher(d->rx, r->pattern));
+                   matcher_of(d->rx, r->pattern));
             decode_held(d, t, i + 1, (Str){0}, tail);
             bag_put(d, r->type, m, r->cname, tail, true);
         }
@@ -2563,7 +2572,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         for (int32_t i = 0; i < t->st.n; i++) {
             if (!t->st.fields[i].required) continue;
             sb_ch(d->b, ' ');
-            schemac_comment(d->b, t->st.fields[i].json);
+            emit_comment(d->b, t->st.fields[i].json);
         }
         sb_ch(d->b, '\n');
         for (int32_t w = 0; w < seen_words; w++) {
@@ -2589,7 +2598,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         uint64_t *want = New(d->a, uint64_t, seen_words ? seen_words : 1);
         uint64_t  want_extra = 0;
         for (int32_t j = 0; j < dep->n_need; j++) {
-            int32_t at = schemac_field_index(t, dep->need[j]);
+            int32_t at = field_index(t, dep->need[j]);
             if (at >= 0) {
                 want[at / 64] |= UINT64_C(1) << (at % 64);
                 continue;
@@ -2599,7 +2608,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                     want_extra |= UINT64_C(1) << k;
         }
 
-        int32_t on = schemac_field_index(t, dep->on);
+        int32_t on = field_index(t, dep->on);
         Sb      b  = sb_new(d->a);
         if (on >= 0) {
             sb_fmt(&b, "%S & %S", seen_word(d->a, t, on / 64), hex64(d, UINT64_C(1) << (on % 64)));
@@ -2612,11 +2621,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         Str on_bit = sb_done(&b, d->a);
 
         sb_fmt(d->b, "%s// ", ind);
-        schemac_comment(d->b, dep->on);
+        emit_comment(d->b, dep->on);
         sb_cstr(d->b, " needs");
         for (int32_t j = 0; j < dep->n_need; j++) {
             sb_ch(d->b, ' ');
-            schemac_comment(d->b, dep->need[j]);
+            emit_comment(d->b, dep->need[j]);
         }
         sb_ch(d->b, '\n');
         sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE && %S) {\n", ind, on_bit);
@@ -2644,7 +2653,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             for (int32_t k = 0; k < n_dep_names; k++)
                 if (str_eq(dep_names[k], t->st.need[i])) need |= UINT64_C(1) << k;
             sb_ch(d->b, ' ');
-            schemac_comment(d->b, t->st.need[i]);
+            emit_comment(d->b, t->st.need[i]);
         }
         sb_ch(d->b, '\n');
         check(d, ind, fmt(d, "(dep_seen & $) != $", hex64(d, need), (Str){0}), S("d->p"),
@@ -2709,14 +2718,14 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind,
 {
     Type    *t  = ir_at(d->ir, id);
     Variant *v  = &t->un.variants[i];
-    Str      up = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
+    Str      up = to_screaming(d->a, bare_name(d->ir, t->name));
     Str      m  = dot(d, lv);
 
     decode_rivals(d, t, i, ind);
     sb_fmt(d->b, "%s%Skind = %S%S_%S;\n", ind, m, d->tag, up,
-           schemac_screaming(d->a, v->cname));
+           to_screaming(d->a, v->cname));
     decode_member(d, v->type, v->boxed,
-                  fmt(d, "$@", m, schemac_branch(d->a, v)), ind, fresh);
+                  fmt(d, "$@", m, branch_name(d->a, v)), ind, fresh);
 }
 
 // The branch the opening token alone settles, or -1 when objects need evidence.
@@ -2822,7 +2831,7 @@ static void decode_ranked(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
-    Str   up   = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
+    Str   up   = to_screaming(d->a, bare_name(d->ir, t->name));
     Str   hook = fmt(d, "$_CHOOSE_@", d->screaming, up);
 
     // Of those that declare equally much of a value, the first goes first.
@@ -2881,7 +2890,7 @@ static void decode_ranked(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%sswitch (pick) {\n", ind);
     for (int32_t i = 0; i < t->un.n; i++) {
         sb_fmt(d->b, "%scase %S%S_%S:\n", ind, d->tag, up,
-               schemac_screaming(d->a, t->un.variants[i].cname));
+               to_screaming(d->a, t->un.variants[i].cname));
         decode_branch(d, id, i, lv, deep.p, false);
         sb_fmt(d->b, "%s    break;\n", ind);
     }
@@ -3069,7 +3078,7 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind, bool fresh)
         return;
     }
 
-    if (schemac_has_fn(t)) {
+    if (has_fn(t)) {
         sb_fmt(d->b, "%s%S(d, %S);\n", ind, dec_fn(d, id), addr(d, lv));
         return;
     }
@@ -3116,7 +3125,7 @@ static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w);
 
 static void order_edge(Ir *ir, TypeId from, TypeId to, Walk *w)
 {
-    if (!schemac_has_fn(ir_at(ir, to)) || !ir_stores(ir, to)) {
+    if (!has_fn(ir_at(ir, to)) || !ir_stores(ir, to)) {
         order_kids(ir, from, to, w);
         return;
     }
@@ -3164,7 +3173,7 @@ static void order_visit(Ir *ir, TypeId id, Walk *w)
     w->o.ids[w->o.n++] = id;
 }
 
-static CodecOrder schemac_codec_order(Ir *ir, Arena *a)
+static CodecOrder codec_order(Ir *ir, Arena *a)
 {
     Walk w = {
         .o  = {.ids = New(a, TypeId, ir->n), .proto = New(a, bool, ir->n)},
@@ -3172,7 +3181,7 @@ static CodecOrder schemac_codec_order(Ir *ir, Arena *a)
     };
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->is_def && schemac_has_fn(t) && w.st[id] == UNSEEN)
+        if (t->is_def && has_fn(t) && w.st[id] == UNSEEN)
             order_visit(ir, id, &w);
     }
     return w.o;
@@ -3251,7 +3260,7 @@ static void emit_hook_test(D *d)
         const Type *t = &d->ir->types[id];
         if (t->kind != T_UNION || t->un.disc != DISC_RANK) continue;
         sb_fmt(d->b, "%sdefined(%S_CHOOSE_%S)", sep, d->screaming,
-               schemac_screaming(d->a, schemac_bare(d->ir, t->name)));
+               to_screaming(d->a, bare_name(d->ir, t->name)));
         sep = " || \\\n    ";
     }
     sb_fmt(d->b, "\n#  define %S_HOOK 1 // keep the input of objects it can read\n"
@@ -3260,7 +3269,7 @@ static void emit_hook_test(D *d)
 
 static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
 {
-    Names nm = schemac_names(ir, a);
+    Names nm = module_names(ir, a);
     D     d  = {
         .ir = ir, .a = a, .b = b, .rx = rx, .checks = checks, .tag = nm.tag,
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
@@ -3283,7 +3292,7 @@ static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
         d.bags  |= t->kind == T_STRUCT && (t->st.n_routes || t->st.extra != NO_TYPE);
         if (t->kind == T_STRUCT) {
             Str    *names = NULL;
-            int32_t n     = schemac_watched(a, t, &names);
+            int32_t n     = watched(a, t, &names);
             name = longest(name, names, n);
             for (int32_t i = 0; i < t->st.n; i++) name = longest(name, &t->st.fields[i].json, 1);
         } else if (t->kind == T_UNION) {
@@ -3297,7 +3306,7 @@ static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
 
     if (hook) emit_hook_test(&d);
 
-    CodecOrder o = schemac_codec_order(ir, a);
+    CodecOrder o = codec_order(ir, a);
     for (int32_t i = 0; i < o.n; i++) {
         TypeId id = o.ids[i];
         Type  *t  = &ir->types[id];
@@ -3340,9 +3349,9 @@ typedef struct {
 
 static void encode_value(N *n, TypeId id, Str v, const char *ind);
 
-static Str join(N *n, const char *f, Str x, Str y) { return schemac_fill(n->a, f, x, y); }
-static Str enc_dot(N *n, Str v)                        { return schemac_dot(n->a, v); }
-static Str enc_loop_index(N *n)                        { return schemac_loop_index(n->a, n->loops); }
+static Str join(N *n, const char *f, Str x, Str y) { return fill(n->a, f, x, y); }
+static Str enc_dot(N *n, Str v)                        { return member_of(n->a, v); }
+static Str enc_loop_index(N *n)                        { return index_name(n->a, n->loops); }
 
 static Str member(N *n, Str m, Str cname, bool boxed)
 {
@@ -3353,7 +3362,7 @@ static Str member(N *n, Str m, Str cname, bool boxed)
 static void check_boxed(N *n, const Type *t, Str m, Str cname, const char *ind)
 {
     sb_fmt(n->b, "%sif (!%S%S) %S_ENC_FAIL(\"%Q.%Q\", %S_ERR_MISSING);\n", ind, m, cname,
-           n->mac, schemac_bare(n->ir, t->name), cname, n->screaming);
+           n->mac, bare_name(n->ir, t->name), cname, n->screaming);
 }
 
 // Write compact JSON text, in one statement with any just before it. A lone comma
@@ -3377,7 +3386,7 @@ static void write_json(N *n, const char *ind, Str text)
 
 static Str enc_fn(N *n, TypeId id)
 {
-    return join(n, "$_enc_@", n->fn, schemac_bare(n->ir, ir_at(n->ir, id)->fn));
+    return join(n, "$_enc_@", n->fn, bare_name(n->ir, ir_at(n->ir, id)->fn));
 }
 
 // --- encoding: leaves --------------------------------------------------------
@@ -3385,17 +3394,17 @@ static Str enc_fn(N *n, TypeId id)
 static void encode_enum(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t  = ir_at(n->ir, id);
-    Str   up = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
+    Str   up = to_screaming(n->a, bare_name(n->ir, t->name));
 
     // Reject unset or invalid enum values to avoid emitting a key without a value.
     Sb d = sb_new(n->a);
     sb_fmt(&d, "%S_ENC_FAIL(\"%Q\", %S_ERR_MISSING);", n->mac,
-           schemac_bare(n->ir, t->name), n->screaming);
+           bare_name(n->ir, t->name), n->screaming);
     Str fail = sb_done(&d, n->a);
 
     // A constant has one spelling to write.
     if (t->en.n == 1) {
-        Str json = schemac_json(n->a, t->en.values[0]);
+        Str json = to_json(n->a, t->en.values[0]);
         sb_fmt(n->b, "%sif (%S != %S%S_%S)\n%s    %S\n", ind, v, n->tag, up,
                t->en.names[0], ind, fail);
         write_json(n, ind, join(n, "\"$\"", json, (Str){0}));
@@ -3405,7 +3414,7 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
     Str      *body  = New(n->a, Str, t->en.n ? t->en.n : 1);
     ptrdiff_t label = 0, widest = 0;
     for (int32_t i = 0; i < t->en.n; i++) {
-        Str json = schemac_json(n->a, t->en.values[i]);
+        Str json = to_json(n->a, t->en.values[i]);
         Sb  b    = sb_new(n->a);
         sb_fmt(&b, "schemac__put(e, \"\\\"%Q\\\"\", %d); break;", json,
                (int)json.n + 2);
@@ -3449,7 +3458,7 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
 // Reject a count past the end of storage in place.
 static void check_count(N *n, const Type *t, Str m, const char *ind)
 {
-    if (schemac_overfills(t))
+    if (overfills(t))
         sb_fmt(n->b, "%sif (%Sn > %l)\n%s    %S_ENC_FAIL(\"a count past its capacity\", "
                      "%S_ERR_RANGE);\n",
                ind, m, t->cap, ind, n->mac, n->screaming);
@@ -3500,7 +3509,7 @@ static void encode_array(N *n, TypeId id, Str v, const char *ind)
     Str   m    = enc_dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
     Str   i    = enc_loop_index(n);
-    Str   list = schemac_c_array(t) ? v : join(n, "$v", m, (Str){0});
+    Str   list = is_c_array(t) ? v : join(n, "$v", m, (Str){0});
 
     Sb count = sb_new(n->a);
     if (t->exact) sb_i64(&count, t->cap);
@@ -3546,7 +3555,7 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     Str   m    = enc_dot(n, v);
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
-    if (schemac_short(t)) {
+    if (is_short(t)) {
         int64_t lo = t->tup.min_items, hi = t->tup.n;
         if (t->tup.has_max_items && t->tup.max_items < hi) hi = t->tup.max_items;
         sb_fmt(n->b, "%sif (", ind);
@@ -3555,7 +3564,7 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
         if (t->tup.rest != NO_TYPE)
             sb_fmt(n->b, " || (%Sn < %d && %Srest.n)", m, (int)t->tup.n, m);
         sb_fmt(n->b, ")\n%s    %S_ENC_FAIL(\"%Q\", %S_ERR_RANGE);\n", ind,
-               n->mac, schemac_bare(n->ir, t->name), n->screaming);
+               n->mac, bare_name(n->ir, t->name), n->screaming);
     }
     write_json(n, ind, S("["));
     for (int32_t i = 0; i < t->tup.n; i++) {
@@ -3621,7 +3630,7 @@ static void emit_routed(N *n, TypeId id)
     sb_cstr(n->b, "    if (!memchr(k + 1, '\\\\', n))\n        return ");
     for (int32_t i = 0; i < t->st.n_routes; i++)
         sb_fmt(n->b, "%s%S(k + 1, n)", i ? " ||\n               " : "",
-               schemac_matcher(n->rx, t->st.routes[i].pattern));
+               matcher_of(n->rx, t->st.routes[i].pattern));
     sb_cstr(n->b, ";\n");
     sb_fmt(n->b, "    const struct %S *v = (const struct %S *)self;\n", t->name,
            t->name);
@@ -3646,7 +3655,7 @@ enum { FEW = 3 };
 
 static int member_writer(Ir *ir, const Field *f)
 {
-    if (f->discard || f->nullable || f->boxed || !schemac_absent_at(ir, f)) return -1;
+    if (f->discard || f->nullable || f->boxed || !absent_at(ir, f)) return -1;
     switch (ir_at(ir, f->type)->kind) {
     case T_STR: return is_always_written(f);
     case T_RAW: return 2 + is_always_written(f);
@@ -3673,12 +3682,12 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         bool        always = is_always_written(f);
         Str         inner = always ? str_from(ind)
                                         : join(n, "$    ", str_from(ind), (Str){0});
-        const char *at    = schemac_absent_at(n->ir, f);
-        Str         key   = join(n, ",\"$\":", schemac_json(n->a, f->json), (Str){0});
+        const char *at    = absent_at(n->ir, f);
+        Str         key   = join(n, ",\"$\":", to_json(n->a, f->json), (Str){0});
         Str         value = member(n, m, f->cname, f->boxed);
         // Unnamed inline structs report the key alone.
         Str         what  = str_fmt(n->a, t->name.n ? "%Q.%Q" : "%Q%Q",
-                                    schemac_bare(n->ir, t->name), f->json);
+                                    bare_name(n->ir, t->name), f->json);
 
         int w = member_writer(n->ir, f);
         if (w >= 0 && n->uses[w] > FEW) {
@@ -3747,7 +3756,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%s%S_enc_raw_except(e, %Sraw, declared, declared_n, %d, %S, %S);\n",
                ind, n->fn, m, (int)n_kept,
                t->st.n_routes ? routed_fn(n, id) : S("0"),
-               t->st.n_routes ? schemac_deref(v) : S("0"));
+               t->st.n_routes ? deref(v) : S("0"));
     }
     if (nests)
         sb_fmt(n->b, "%sif (%Sraw.n > seen_end - seen) {\n"
@@ -3763,15 +3772,15 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t    = ir_at(n->ir, id);
     Str   m    = enc_dot(n, v);
-    Str   up   = schemac_screaming(n->a, schemac_bare(n->ir, t->name));
+    Str   up   = to_screaming(n->a, bare_name(n->ir, t->name));
     Str   deep = join(n, "$    ", str_from(ind), (Str){0});
 
     sb_fmt(n->b, "%sswitch (%Skind) {\n", ind, m);
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *var = &t->un.variants[i];
         sb_fmt(n->b, "%scase %S%S_%S:\n", ind, n->tag, up,
-               schemac_screaming(n->a, var->cname));
-        Str branch = schemac_branch(n->a, var);
+               to_screaming(n->a, var->cname));
+        Str branch = branch_name(n->a, var);
         if (var->boxed) check_boxed(n, t, m, branch, deep.p);
         encode_value(n, var->type, member(n, m, branch, var->boxed), deep.p);
         sb_fmt(n->b, "%s    break;\n", ind);
@@ -3779,7 +3788,7 @@ static void encode_union(N *n, TypeId id, Str v, const char *ind)
     // Name the union type in diagnostics: shared types have no unique root path.
     sb_fmt(n->b, "%sdefault:\n", ind);
     sb_fmt(n->b, "%s    %S_ENC_FAIL(\"%Q\", %S_ERR_MISSING);\n",
-           ind, n->mac, schemac_bare(n->ir, t->name), n->screaming);
+           ind, n->mac, bare_name(n->ir, t->name), n->screaming);
     sb_fmt(n->b, "%s}\n", ind);
 }
 
@@ -3812,9 +3821,9 @@ static void encode_pinned(N *n, TypeId id, const char *ind)
         return;
     case T_NULL: sb_cstr(&lit, "null"); break;
     case T_ENUM:
-        sb_fmt(&lit, "\"%S\"", schemac_json(n->a, t->en.values[0]));
+        sb_fmt(&lit, "\"%S\"", to_json(n->a, t->en.values[0]));
         break;
-    case T_INT:  schemac_digits(&lit, t->num.n_ints ? t->num.ints[0] : t->num.lo); break;
+    case T_INT:  emit_digits(&lit, t->num.n_ints ? t->num.ints[0] : t->num.lo); break;
     case T_NUM:  sb_f64(&lit, t->num.n_allowed ? t->num.allowed[0] : t->num.min); break;
     case T_BOOL: sb_cstr(&lit, t->boo.only ? "true" : "false"); break;
     case T_RAW: // the literal as the schema wrote it, less its whitespace, on one line
@@ -3840,8 +3849,8 @@ static void encode_value(N *n, TypeId id, Str v, const char *ind)
         return;
     }
 
-    if (schemac_has_fn(t)) {
-        Str p = schemac_deref(v);
+    if (has_fn(t)) {
+        Str p = deref(v);
         sb_fmt(n->b, "%s%S(e, %S);\n", ind, enc_fn(n, id),
                p.n ? p : join(n, "&$", v, (Str){0}));
         return;
@@ -3851,7 +3860,7 @@ static void encode_value(N *n, TypeId id, Str v, const char *ind)
 
 static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
 {
-    Names nm = schemac_names(ir, a);
+    Names nm = module_names(ir, a);
     N     n  = {
         .ir = ir, .a = a, .b = b, .rx = rx, .tag = nm.tag,
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
@@ -3865,7 +3874,7 @@ static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
         }
     }
 
-    CodecOrder o = schemac_codec_order(ir, a);
+    CodecOrder o = codec_order(ir, a);
     for (int32_t i = 0; i < o.n; i++)
         if (o.proto[o.ids[i]])
             sb_fmt(b, "static void %S(struct Schemac__Enc *e, "
@@ -3887,7 +3896,7 @@ static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
         if (nests)
             sb_fmt(b, "    if (++e->nest > SCHEMAC_MAX_DEPTH)\n"
                       "        %S_ENC_FAIL(\"%Q\", %S_ERR_DEPTH);\n",
-                   n.mac, schemac_bare(ir, t->name), n.screaming);
+                   n.mac, bare_name(ir, t->name), n.screaming);
         encode_body(&n, id, S("(*v)"), "    ");
         if (nests) sb_cstr(b, "    e->nest--;\n");
         sb_cstr(b, "}\n\n");
@@ -3934,13 +3943,13 @@ static void define_pair(Sb *b, Names nm, Str decode, Str encode, Str type, Str c
 
 static bool is_entry(const Type *t)
 {
-    return t->is_def && schemac_has_fn(t);
+    return t->is_def && has_fn(t);
 }
 
 // One macro defines the functions of every type, if there are several.
 static void emit_entries(Ir *ir, Arena *a, Sb *b, Arenas use, ptrdiff_t peek)
 {
-    Names   nm    = schemac_names(ir, a);
+    Names   nm    = module_names(ir, a);
     int32_t pairs = 0;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) pairs += is_entry(&ir->types[id]);
 
@@ -3961,10 +3970,10 @@ static void emit_entries(Ir *ir, Arena *a, Sb *b, Arenas use, ptrdiff_t peek)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         const Type *t = &ir->types[id];
         if (!is_entry(t)) continue;
-        Str bare = schemac_bare(ir, t->name);
+        Str bare = bare_name(ir, t->name);
         if (pairs == 1)
-            define_pair(b, nm, schemac_entry(ir, a, "decode", t->name),
-                        schemac_entry(ir, a, "encode", t->name), t->name, bare, use, peek,
+            define_pair(b, nm, codec_name(ir, a, "decode", t->name),
+                        codec_name(ir, a, "encode", t->name), t->name, bare, use, peek,
                         false);
         else if (ir->prefix.n)
             sb_fmt(b, "%S_CODEC(%S, %S)\n", nm.mac, bare, schemac_snake(a, bare));
@@ -4618,7 +4627,7 @@ Str emit_header(Ir *ir, Arena *a)
     const char *defaults_c = runtime_part(a, schemac_c, "defaults");
     const char *defaults_enc_c = runtime_part(a, schemac_c, "defaults_enc");
 
-    Spell sp = {.nm = schemac_names(ir, a)};
+    Spell sp = {.nm = module_names(ir, a)};
     add_shared(&sp, values_h);
     add_shared(&sp, arena_h);
     add_shared(&sp, shared_h);
@@ -4640,7 +4649,7 @@ Str emit_header(Ir *ir, Arena *a)
 
     // Emit codecs first to determine runtime dependencies.
     Sb       gen = sb_new(a);
-    Patterns rx  = schemac_patterns(ir, a);
+    Patterns rx  = collect_patterns(ir, a);
     RxTable *tables = NULL;
     for (int32_t i = 0; i < rx.n; i++) {
         rx_emit(a, &gen, &tables, rx.at[i].fn, rx.at[i].pattern);
@@ -4692,7 +4701,7 @@ Str emit_header(Ir *ir, Arena *a)
     bool arenas    = use.data || use.scratch;
 
     Sb cmd = sb_new(a);
-    schemac_comment(&cmd, ir->command);
+    emit_comment(&cmd, ir->command);
     Str command = sb_done(&cmd, a);
 
     sb_fmt(&e.b,
@@ -4743,7 +4752,7 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!is_entry(t)) continue;
-        decode_proto(&e.b, schemac_entry(ir, a, "decode", t->name), t->name, use, false);
+        decode_proto(&e.b, codec_name(ir, a, "decode", t->name), t->name, use, false);
         sb_cstr(&e.b, ";\n");
     }
 
@@ -4751,7 +4760,7 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!is_entry(t)) continue;
-        encode_proto(&e.b, schemac_entry(ir, a, "encode", t->name), t->name);
+        encode_proto(&e.b, codec_name(ir, a, "encode", t->name), t->name);
         sb_cstr(&e.b, ";\n");
     }
 

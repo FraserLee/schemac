@@ -532,32 +532,7 @@ void schema_lower (Ir *ir, struct JsSchema *root, Str base, Refs *refs);
 // Emit declarations and implementation guarded by <MODULE>_IMPLEMENTATION.
 Str emit_header (Ir *ir, Arena *a);
 
-// Only schema names take the optional -p prefix. Runtime symbols use the module
-// name.
-typedef struct {
-    Str prefix;    // Mcp, or empty: the schema's types
-    Str tag;       // MCP_, or empty: the schema's enumerators
-    Str module;    // Mcp
-    Str lower;     // mcp: public functions, mcp_member, and the file name
-    Str hook;      // schemac_mcp: caller-defined hooks, schemac_mcp_fail_hook
-    Str screaming; // MCP: public macros, which stay unique either way
-    Str fn;        // schemac__mcp: internal functions, schemac__mcp_byte
-    Str mac;       // SCHEMAC__MCP: internal macros, SCHEMAC__MCP_FAIL
-    Str ty;        // Schemac__Mcp: internal types, Schemac__McpMark
-} Names;
-
-Names schemac_names (Ir *ir, Arena *a);
-
-// A definition's public entry point: <verb> is "decode" or "encode".
-Str schemac_entry (Ir *ir, Arena *a, const char *verb, Str name);
-
-Str  schemac_snake     (Arena *a, Str s);   // TextContent -> text_content
-Str  schemac_pascal    (Arena *a, Str s);   // text_content -> TextContent
-Str  schemac_bare      (Ir *ir, Str name);  // strips the prefix
-bool schemac_has_fn    (const Type *t);     // a named composite: gets a
-                                            // definition and two functions
-
-// Predicates on the value at a decoder's cursor, collected as decoders ask for them.
-typedef struct Checks Checks;
+Str  schemac_snake  (Arena *a, Str s);   // TextContent -> text_content
+Str  schemac_pascal (Arena *a, Str s);   // text_content -> TextContent
 
 #endif
