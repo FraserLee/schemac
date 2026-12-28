@@ -759,7 +759,7 @@ typedef struct {
 
     // Track the current node and which constraints its layout enforces.
     const struct JsObject *node;
-    bool                   took_props, took_items;
+    bool                   took_props, took_items, took_own;
     Stored   *stored; // newest first
     Pointed  *pointed;
     Defaulted *defaulted;
@@ -2023,14 +2023,7 @@ static bool adds(L *l, struct JsSchema *own, Str own_base, struct JsSchema *s, S
            (o->else_ && adds(l, own, own_base, o->else_, base, depth + 1));
 }
 
-// Whether an anyOf or oneOf gives node its layout, or only checks its properties.
-static bool lays_out(L *l, struct JsSchema *node, struct JsSchema *alts, uint32_t n, Str base)
-{
-    if (!alts || !node->object->properties.v) return alts;
-    for (uint32_t i = 0; i < n; i++)
-        if (adds(l, node, base, &alts[i], base, 0)) return true;
-    return false;
-}
+static bool lays_out(L *l, struct JsSchema *node, struct JsSchema *alts, uint32_t n, Str base);
 
 // Validate constraints outside the const, enum or union layout separately.
 static void lower_beside(L *l, TypeId id, struct JsSchema *node, Str path, Str base)
@@ -2153,7 +2146,11 @@ static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
         if (!ir_any_string(l->ir, on))
             add_assert(l, id, (Assert){.kind = A_NAMES, .on = on});
     }
+}
 
+static void lower_unevaluated(L *l, TypeId id, const struct JsObject *o, Str path,
+                              Str base)
+{
     for (int items = 0; items < 2; items++) {
         struct JsSchema *u    = items ? o->unevaluatedItems : o->unevaluatedProperties;
         bool             took = items ? l->took_items : l->took_props;
@@ -2726,6 +2723,160 @@ static void set_rules(L *l, Type *t, const Acc *acc)
     }
 }
 
+// --- unions beside members ----------------------------------------------------
+
+static bool is_closed(const Acc *acc)
+{
+    for (int32_t i = 0; i < acc->nadditional; i++)
+        if (unevaluated(acc->additional[i].schema) == U_CLOSED) return true;
+    return false;
+}
+
+// Whether a struct of what a collected stores all that b declares.
+static bool covers(const Acc *a, const Acc *b)
+{
+    for (int32_t i = 0; i < b->nprops; i++)
+        if (!declares(a, b->props[i].name)) return false;
+    for (int32_t i = 0, k; i < b->npats; i++) {
+        for (k = 0; k < a->npats; k++)
+            if (str_eq(str_of(a->pat_at[k]), str_of(b->pat_at[i]))) break;
+        if (k == a->npats) return false;
+    }
+    return !b->nadditional || is_closed(b) || (a->nadditional && !is_closed(a));
+}
+
+// Add the branches of the unions s holds to found.
+static void find_branches(L *l, struct JsSchema *s, Str base, Acc *found, int depth)
+{
+    if (s->kind != JS_SCHEMA_OBJECT || depth > 64) return;
+    const struct JsObject *o = s->object;
+    base = refs_base(l->refs, o, base);
+    for (int dyn = 0; dyn < 2; dyn++) {
+        Str inner, ref = str_of(dyn ? o->_dynamicRef : o->_ref);
+        if (!ref.n) continue;
+        s = dyn ? refs_find_dynamic(l->refs, ref, &inner)
+                : refs_find(l->refs, ref, base, &inner);
+        find_branches(l, s, inner.n ? inner : base, found, depth + 1);
+    }
+    for (uint32_t i = 0; i < o->allOf.n; i++)
+        find_branches(l, &o->allOf.v[i], base, found, depth + 1);
+    if (o->if_ && o->then)  find_branches(l, o->then,  base, found, depth + 1);
+    if (o->if_ && o->else_) find_branches(l, o->else_, base, found, depth + 1);
+    for (uint32_t i = 0; i < o->dependentSchemas.n; i++)
+        find_branches(l, &o->dependentSchemas.v[i].v, base, found, depth + 1);
+    for (uint32_t i = 0; i < o->anyOf.n + o->oneOf.n; i++)
+        acc_put(l->a, found, S(""), i < o->anyOf.n ? &o->anyOf.v[i]
+                                                   : &o->oneOf.v[i - o->anyOf.n], base, false);
+}
+
+// Collect s, then the branches of every union in it, each on its own.
+static Acc *collect_each(L *l, struct JsSchema *s, Str base, int32_t *n)
+{
+    Acc *each = nullptr, found = {0};
+    acc_put(l->a, &found, S(""), s, base, false);
+    for (*n = 0; *n < found.props->ndecl; ++*n) {
+        Decl d = found.props->decl[*n];
+        find_branches(l, d.schema, d.base, &found, 0);
+        GROW(l->a, each, *n);
+        each[*n] = (Acc){0};
+        collect(l, d.schema, &each[*n], 0, d.base, false);
+    }
+    return each;
+}
+
+// What o asks beside alts, one of its unions, if a branch laid out alone would lose a
+// member of it, or null. Collects it in mine.
+static struct JsSchema *left_out(L *l, const struct JsObject *o, struct JsSchema *alts,
+                                 uint32_t n, Str base, Acc *mine)
+{
+    struct JsSchema *own = object_schema(l->a, o);
+    struct JsObject *k   = own->object;
+    if (alts == o->anyOf.v) CLEAR(k->anyOf);
+    else                    CLEAR(k->oneOf);
+    CLEAR(k->_defs);
+    CLEAR(k->definitions);
+    k->_id = nullptr;
+    k->unevaluatedProperties = k->unevaluatedItems = nullptr;
+    set_storage(k, &empty);
+    unmark(k);
+
+    *mine = (Acc){0};
+    collect(l, own, mine, 0, base, false);
+    if (!mine->nprops && !mine->npats) return nullptr;
+    for (uint32_t i = 0; i < n; i++) {
+        int32_t m;
+        Acc    *in = collect_each(l, &alts[i], base, &m);
+        for (int32_t k = 0; k < m; k++)
+            if ((in[k].nprops || in[k].npats) && !is_closed(&in[k]) && !covers(&in[k], mine))
+                return own;
+    }
+    return nullptr;
+}
+
+// Whether an anyOf or oneOf gives node its layout, or only checks its properties.
+static bool lays_out(L *l, struct JsSchema *node, struct JsSchema *alts, uint32_t n, Str base)
+{
+    Acc mine;
+    if (!alts) return false;
+    // A closed object gains nothing from its branches.
+    if (left_out(l, node->object, alts, n, base, &mine) && is_closed(&mine)) return false;
+    if (!node->object->properties.v) return true;
+    for (uint32_t i = 0; i < n; i++)
+        if (adds(l, node, base, &alts[i], base, 0)) return true;
+    return false;
+}
+
+// What a reference calls its schema.
+static Str ref_name(Str ref)
+{
+    for (ptrdiff_t at = ref.n; at > 0; at--)
+        if (ref.p[at - 1] == '/') return (Str){ref.p + at, ref.n - at};
+    return ref;
+}
+
+// Name a branch by its reference, its tag, or a member it requires that mine lacks.
+static Str branch_cname(L *l, const struct JsObject *o, const Acc *theirs, const Acc *mine)
+{
+    if (o->_ref) return ref_name(str_of(o->_ref));
+    for (int32_t i = 0; i < theirs->nprops; i++) {
+        struct Raw c = keywords(theirs->props[i].decl->schema)->const_;
+        if (c.p && *c.p == '"') return unquote(l->a, c);
+    }
+    for (int32_t i = 0; i < theirs->nreq; i++)
+        if (!declares(mine, theirs->required[i])) return theirs->required[i];
+    return (Str){0};
+}
+
+// Both own and alt, a branch of o.
+static struct JsSchema *with_own(L *l, const struct JsObject *o, const struct JsSchema *own,
+                                 const struct JsSchema *alt)
+{
+    struct JsSchema *both = object_schema(l->a, &empty), *all = New(l->a, struct JsSchema, 2);
+    const struct JsSchema *up = o->unevaluatedProperties;
+    all[0] = *own;
+    all[1] = alt->kind == JS_SCHEMA_OBJECT ? *object_schema(l->a, alt->object) : *alt;
+    if (alt->kind == JS_SCHEMA_OBJECT) unmark(all[1].object);
+    both->object->allOf.v     = all;
+    both->object->allOf.n     = 2;
+    both->object->description = keywords(alt)->description;
+    both->object->x_kubernetes_preserve_unknown_fields =
+        o->x_kubernetes_preserve_unknown_fields || (up && unevaluated(up) != U_CLOSED);
+    return both;
+}
+
+// Keep an object whole where a union in s declares members its struct lacks.
+static void keep_hidden(L *l, TypeId id, struct JsSchema *s, Str base)
+{
+    Type *t = ir_at(l->ir, id);
+    if (t->kind == T_UNION)
+        for (int32_t i = 0; i < t->un.n; i++) keep_hidden(l, t->un.variants[i].type, s, base);
+    if (t->kind != T_STRUCT || t->st.closed) return;
+
+    int32_t n;
+    Acc    *in = collect_each(l, s, base, &n);
+    for (int32_t i = 1; i < n; i++) t->st.keep_raw |= !covers(&in[0], &in[i]);
+}
+
 // --- lowering ----------------------------------------------------------------
 
 static bool all_bools(const struct JsObject *o)
@@ -3186,6 +3337,9 @@ static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, 
         for (int32_t v = 0; v < t->un.n; v++) named |= str_eq(t->un.variants[v].schema, to);
         TypeId want = NO_TYPE;
         if (!named) want = *cache_slot(l, refs_find(l->refs, to, base, &mbase));
+        bool found = named;
+        for (int32_t v = 0; v < t->un.n; v++) found |= t->un.variants[v].type == want;
+        if (!found) to = ref_name(to), named = true; // its branch holds more than it
         if (!named && want == NO_TYPE) continue;
         for (int32_t v = 0; v < t->un.n; v++) {
             Variant *var = &t->un.variants[v];
@@ -3199,27 +3353,39 @@ static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, 
     }
 }
 
-// What a reference calls its schema.
-static Str ref_name(Str ref)
-{
-    for (ptrdiff_t at = ref.n; at > 0; at--)
-        if (ref.p[at - 1] == '/') return (Str){ref.p + at, ref.n - at};
-    return ref;
-}
-
-static void lower_union(L *l, TypeId id, struct JsSchema *alts, uint32_t n_alts,
-                        Str path, Str base)
+// Lay out alts, a union in o. Where a branch alone would lose members that o asks for
+// beside them, each branch with room for those holds them too.
+static void lower_union(L *l, TypeId id, const struct JsObject *o, struct JsSchema *alts,
+                        uint32_t n_alts, Str path, Str base)
 {
     int32_t  n  = (int32_t)n_alts;
     Variant *vs = New(l->a, Variant, n);
+    Acc      mine;
+    struct JsSchema *own = left_out(l, o, alts, n_alts, base, &mine);
+    bool             all = own;
     for (int32_t i = 0; i < n; i++) {
-        TypeId bt = lower(l, &alts[i], path_index(l, path_child(l, path, S("anyOf")), i), base);
-        Str    given = str_of(keywords(&alts[i])->schemac_identifier);
-        vs[i] = (Variant){.cname = given, .named = given.n, .type = bt,
-                          .schema = ref_name(str_of(keywords(&alts[i])->_ref)),
+        struct JsSchema       *s     = &alts[i];
+        const struct JsObject *k     = keywords(s);
+        Str                    given = str_of(k->schemac_identifier), cname = given;
+        Str at = path_index(l, path_child(l, path, S("anyOf")), i);
+        Acc theirs = {0};
+        if (own) collect(l, s, &theirs, 0, base, false);
+        if (own && !is_closed(&theirs) && !has_storage(k) &&
+            member_kinds(l, s, base, 0) & TOK_OBJ) {
+            if (!given.n) cname = branch_cname(l, k, &theirs, &mine);
+            if (cname.n) at = path_child(l, path, cname);
+            s = with_own(l, o, own, s);
+        } else {
+            all = false;
+        }
+        TypeId bt = lower(l, s, at, base);
+        if (s != &alts[i]) ir_at(l->ir, bt)->must_name |= k->schemac_indirect;
+        vs[i] = (Variant){.cname = cname, .named = given.n, .type = bt,
+                          .schema = ref_name(str_of(k->_ref)),
                           .boxed = is_indirect(l, &alts[i], bt),
                           .doc = doc_of(&alts[i])};
     }
+    l->took_own = all;
     Type *t = ir_at(l->ir, id);
     t->kind        = T_UNION;
     t->un.variants = vs;
@@ -3363,13 +3529,18 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
     }
 
     const struct JsObject *outer = l->node;
-    bool                   props = l->took_props, items = l->took_items;
+    bool                   props = l->took_props, items = l->took_items, own = l->took_own;
     l->node       = o;
-    l->took_props = l->took_items = false;
+    l->took_props = l->took_items = l->took_own = false;
     bool merged   = lower_shape(l, id, node, path, base);
-    lower_beside(l, id, node, path, base);
-    lower_members(l, id, node, path, base, merged);
-    lower_asserts(l, id, o, path, base);
+    if (merged) keep_hidden(l, id, node, base);
+    if (!l->took_own) {
+        lower_beside(l, id, node, path, base);
+        lower_members(l, id, node, path, base, merged);
+        lower_asserts(l, id, o, path, base);
+    }
+    lower_unevaluated(l, id, o, path, base);
+    l->took_own   = own;
     l->node       = outer;
     l->took_props = props;
     l->took_items = items;
@@ -3504,12 +3675,12 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         return false;
     }
     if (lays_out(l, node, o->anyOf.v, o->anyOf.n, base)) {
-        lower_union(l, id, o->anyOf.v, o->anyOf.n, path, base);
+        lower_union(l, id, o, o->anyOf.v, o->anyOf.n, path, base);
         apply_discriminator(l, id, o, base);
         return false;
     }
     if (lays_out(l, node, o->oneOf.v, o->oneOf.n, base)) {
-        lower_union(l, id, o->oneOf.v, o->oneOf.n, path, base);
+        lower_union(l, id, o, o->oneOf.v, o->oneOf.n, path, base);
         ir_at(l->ir, id)->un.one = true;
         apply_discriminator(l, id, o, base);
         return false;

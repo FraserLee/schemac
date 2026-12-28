@@ -1,0 +1,14 @@
+{"type":"object","properties":{
+  "own":{"properties":{"id":{"type":"integer"},"note":{"type":"string"}},"required":["id"],"unevaluatedProperties":false,
+    "oneOf":[{"properties":{"a":{"type":"string"}},"required":["a"]},{"properties":{"b":{"type":"integer"}},"required":["b"]}]},
+  "base":{"allOf":[{"$ref":"#/$defs/Base"}],"oneOf":[{"$ref":"#/$defs/Cat"},{"schemac-indirect":true,"$ref":"#/$defs/Dog"}],
+    "discriminator":{"propertyName":"pet","mapping":{"c":"#/$defs/Cat","d":"#/$defs/Dog"}}},
+  "deep":{"$ref":"#/$defs/Base","anyOf":[{"$ref":"#/$defs/Pet"},{"properties":{"z":{"type":"integer"}},"required":["z"]}]},
+  "whole":{"allOf":[{"$ref":"#/$defs/Base"},{"$ref":"#/$defs/Pet"}]},
+  "shut":{"properties":{"id":{"type":"integer"}},"additionalProperties":false,
+    "anyOf":[{"properties":{"a":{"type":"string"}},"required":["a"]},{"required":["id"]}]}},
+ "$defs":{
+  "Base":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]},
+  "Cat":{"type":"object","properties":{"pet":{"type":"string"},"lives":{"type":"integer"}},"required":["pet","lives"]},
+  "Dog":{"type":"object","properties":{"pet":{"type":"string"},"bark":{"type":"string"}},"required":["pet","bark"]},
+  "Pet":{"oneOf":[{"$ref":"#/$defs/Cat"},{"$ref":"#/$defs/Dog"}]}}}
