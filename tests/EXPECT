@@ -1,13 +1,11 @@
-# <outcome> <case> [evidence]  (see cases.sh)
+# <outcome> <case> [evidence]  (see run.sh)
 #
 # refuse    Generator fails with the given diagnostic substring.
-# nocc      Header fails to compile with the given diagnostic substring.
-# warn      Header compiles with the given warning substring.
-# clean     Header compiles without diagnostics.
+# clean     Header compiles without diagnostics, as every one must.
 # nodec     Header compiles without a public decoder.
-# ident     Identifier appears in the type declarations.
+# ident     Identifier appears in the type declarations. SC_ stands for the prefix.
 # noident   Identifier is absent from the type declarations.
-# rt        Input -> encoded output, !ERR on rejection or !ub on sanitizer failure.
+# rt        Input -> encoded output, or !ERR on rejection.
 #
 # bug: marks a known defect. Update the expected result when fixing it.
 

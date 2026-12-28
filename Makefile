@@ -107,14 +107,12 @@ check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
 check: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
 check: bootstrap gallery $(TESTBIN) $(GENBIN) $(EXAMPLES)
 	@for t in $(TESTBIN) $(GENBIN); do printf '%-28s' "$$t"; ./$$t || exit 1; done
-	@printf '%-28s' "examples"; ./tests/examples.sh build || exit 1
 	@printf '%-28s' "cases"; $(RUNCASES) || exit 1
 
-RUNCASES := CC='$(CC)' STD='$(STD)' SAN='$(SAN)' \
-            ./tests/cases.sh build/schemac
+RUNCASES := CC='$(CC)' STD='$(STD)' SAN='$(SAN)' ./tests/run.sh build
 
 .PHONY: cases
-cases: build/schemac
+cases: build/schemac $(EXAMPLES)
 	@$(RUNCASES)
 
 build/mcp_trusted: MODE = -DSCHEMAC_VALIDATE=0
