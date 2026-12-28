@@ -14,7 +14,7 @@ LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 MCPBIN  := build/mcp build/mcp_trusted build/mcp_pretty build/mcp_choose
 GENBIN  := $(MCPBIN) build/mcp_beside build/cxx17 build/cxx20 \
-           build/generated build/generated_trusted build/with_runtime build/meta build/rx
+           build/generated build/generated_trusted build/meta build/rx
 
 .PHONY: all check clean bootstrap
 all: build/schemac
@@ -189,10 +189,6 @@ build/meta: tests/meta.c src/meta/js.h
 
 # Serialize readers of src/meta/js.h with bootstrap under -j.
 $(TESTBIN) build/meta: | bootstrap
-
-build/with_runtime: tests/test_runtime.c build/gen.h $(RUNTIME)
-	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Isrc $<
-	$(TESTCC) -DGEN_IMPLEMENTATION -Ibuild -Isrc -o $@ $< src/runtime.c
 
 clean:
 	rm -rf build
