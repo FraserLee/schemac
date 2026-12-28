@@ -11,7 +11,7 @@
 //
 //     SCHEMAC_VALIDATE 0|1  validate decoded input; 0 under NDEBUG, else 1
 //     SCHEMAC_PRETTY        multiline encoded output
-//     SCHEMAC_DEFAULTS      heap arenas and aborting failure hooks
+//     SCHEMAC_DEFAULTS      aborting failure hooks
 //
 // Without SCHEMAC_DEFAULTS, define:
 //
@@ -122,24 +122,6 @@ using RequestKind = Request::RequestKind;
 // --- decode and encode -------------------------------------------------------
 #include <stddef.h>
 
-#ifndef SCHEMAC__ARENA
-#define SCHEMAC__ARENA
-struct Arena {
-    char *beg, *end;
-    // On success, set beg and end to a new block and return 1.
-    // Return 0 on failure. Keep previous allocations valid.
-    int  (*grow)(struct Arena *a, size_t need);
-    void  *grow_ctx;
-};
-
-static inline struct Arena arena(void *mem, size_t n) {
-    struct Arena a = {};
-    a.beg = (char *)mem;
-    a.end = a.beg + n;
-    return a;
-}
-#endif
-
 enum Err {
     TAGGED_ERR_SYNTAX = 1,
     TAGGED_ERR_DEPTH,
@@ -150,7 +132,6 @@ enum Err {
     TAGGED_ERR_ENUM,
     TAGGED_ERR_RANGE,
     TAGGED_ERR_AMBIGUOUS, // cannot select a union branch
-    TAGGED_ERR_SPACE,     // arena exhausted
     TAGGED_ERR_DUPLICATE, // duplicate member or uniqueItems violation
 };
 
@@ -158,26 +139,10 @@ enum Err {
 extern "C" {
 #endif
 
-void decode_Initialize(char *buf,
-                       size_t n,
-                       struct Arena *data,
-                       struct Arena *scratch,
-                       struct Initialize *out);
-void decode_CallTool(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct CallTool *out);
-void decode_Cancel(char *buf,
-                   size_t n,
-                   struct Arena *data,
-                   struct Arena *scratch,
-                   struct Cancel *out);
-void decode_Tagged(char *buf,
-                   size_t n,
-                   struct Arena *data,
-                   struct Arena *scratch,
-                   struct Tagged *out);
+void decode_Initialize(char *buf, size_t n, struct Initialize *out);
+void decode_CallTool(char *buf, size_t n, struct CallTool *out);
+void decode_Cancel(char *buf, size_t n, struct Cancel *out);
+void decode_Tagged(char *buf, size_t n, struct Tagged *out);
 
 size_t encode_Initialize(char *out, size_t cap, const struct Initialize *v);
 size_t encode_CallTool(char *out, size_t cap, const struct CallTool *v);
@@ -194,56 +159,9 @@ size_t encode_Tagged(char *out, size_t cap, const struct Tagged *v);
 
 #endif // SCHEMAC_TAGGED_H
 
-#ifdef SCHEMAC_DEFAULTS
-#include <stdlib.h>
-
-#ifndef SCHEMAC__HEAP
-#define SCHEMAC__HEAP
-
-// Decoded pointers must stay valid, so growth links blocks through grow_ctx.
-struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
-
-static inline int schemac__heap_grow(struct Arena *a, size_t need) {
-    struct Schemac__Block *last = (struct Schemac__Block *)a->grow_ctx;
-    size_t size = last ? last->size * 2 : (size_t)1 << 17;
-    while (size < need + sizeof(struct Schemac__Block)) size *= 2;
-
-    struct Schemac__Block *b = (struct Schemac__Block *)malloc(size);
-    if (!b) return 0;
-    b->prev     = last;
-    b->size     = size;
-    a->grow_ctx = b;
-    a->beg      = (char *)(b + 1);
-    a->end      = (char *)b + size;
-    return 1;
-}
-
-static inline struct Arena heap(void) {
-    struct Arena a = {};
-    a.grow = schemac__heap_grow;
-    return a;
-}
-
-static inline void heap_free(struct Arena *a) {
-    struct Schemac__Block *b = (struct Schemac__Block *)a->grow_ctx;
-    while (b) {
-        struct Schemac__Block *prev = b->prev;
-        free(b);
-        b = prev;
-    }
-    *a = heap();
-}
-#endif
-#endif
-
 #ifdef TAGGED_IMPLEMENTATION
 
 // --- runtime -----------------------------------------------------------------
-#ifndef SCHEMAC__RAW
-#define SCHEMAC__RAW
-// Raw JSON borrows the input buffer.
-struct Raw { const char *p; uint32_t n; };
-#endif
 
 #include <string.h>
 
@@ -268,28 +186,21 @@ struct Schemac__Count {
     uint32_t n;
 };
 
-struct Schemac__Open {
-    uint32_t slot;     // count table index
-    uint32_t len : 31; // members read
-    uint32_t obj : 1;  // 1 for object, 0 for array
-};
-
 struct Schemac__Dec {
     char *p, *end;
-    char *base; // counts are offsets from here
-    struct Arena *data, *scratch;
+    char *base;                   // counts are offsets from here
+    struct Arena *data, *scratch; // null where the header has no use for one
 
-    struct Schemac__Count *counts;
-    uint32_t count_n, count_cap, count_at;
-    struct Schemac__Open *open;
-    uint32_t open_cap, verdict_cap;
+    struct Schemac__Count *counts; // the containers scanned, in order
+    uint32_t count_n, count_cap, count_at, verdict_cap;
     uint8_t *verdicts; // by container, then recursive type: 0 unknown, 1 no, 2 yes
 
+    uint32_t depth;      // recursive values open
     uint32_t keep_depth; // preserve input while nonzero
     uint32_t len, nuls;  // of the last string or key: bytes, and \u0000 kept
 
-    // Only decoders with choosers track the enclosing object.
-    struct Raw obj;
+    char *peek;      // room to unescape a name, without an arena
+    const char *obj; // the enclosing object, for choosers
 };
 
 // buf is modified during decoding and must outlive all decoded values.
@@ -373,37 +284,17 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__TAGGED_FAIL(at, err) schemac_tagged_fail_hook((at), (err))
 #define SCHEMAC__TAGGED_ENC_FAIL(what, err) schemac_tagged_enc_fail_hook((what), (err))
 
-static inline void *schemac__tagged_alloc(
-    struct Arena *a, size_t size, size_t align, size_t n
+// Require the key k to be name, and set its bit in seen. Validation rejects
+// duplicates; without it, k is not compared and the last value wins. Unless told
+// to inline this, gcc calls it.
+[[gnu::always_inline]] static inline void schemac__tagged_must_be(
+    const char *k, const char *name, size_t n, uint64_t *seen, int bit
 ) {
-    size_t want = size * n;
-    if (n && want / n != size) SCHEMAC__TAGGED_FAIL(a->beg, TAGGED_ERR_SPACE);
-
-    size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
-        if (!a->grow || !a->grow(a, want + align))
-            SCHEMAC__TAGGED_FAIL(a->beg, TAGGED_ERR_SPACE);
-        pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
-        if (want + pad > (size_t)(a->end - a->beg))
-            SCHEMAC__TAGGED_FAIL(a->beg, TAGGED_ERR_SPACE);
-    }
-    char *p = a->beg + pad;
-    a->beg += pad + want;
-    return p;
+    if (!schemac__spells(k, name, n)) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
+    if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
+        SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_DUPLICATE);
+    *seen |= UINT64_C(1) << bit;
 }
-
-#define SCHEMAC__TAGGED_NEW(a, T, n) \
-    ((T *)schemac__tagged_alloc((a), sizeof(T), alignof(T), (n)))
-
-// Validation rejects duplicate declared members.
-// Without validation, the last declared value wins. Map entries and unknown
-// members of open objects retain duplicates.
-
-#define SCHEMAC__TAGGED_ONCE(seen, w, b, at) do { \
-        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
-            SCHEMAC__TAGGED_FAIL((at), TAGGED_ERR_DUPLICATE); \
-        (seen)[(w)] |= UINT64_C(1) << (b); \
-    } while (0)
 
 static inline void schemac__tagged_byte(struct Schemac__Dec *d, char c) {
     if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
@@ -427,6 +318,9 @@ static inline void schemac__tagged_release(
     d->p = m.p;
     d->count_at = m.count_at;
 }
+
+// No longer text spells a name looked for.
+#define SCHEMAC__TAGGED_SPARE(n) ((n) <= 140 ? d->peek : NULL)
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
@@ -670,76 +564,44 @@ static char *schemac__tagged_lit_end(
     return p + n;
 }
 
-// Only the last allocation can grow in place. Reload table pointers
-// from d after growth.
-static void *schemac__tagged_grow_table(
-    struct Arena *a, void *old, uint32_t *cap, size_t size, size_t align
-) {
-    uint32_t n    = *cap ? *cap * 2 : 16;
-    size_t   have = (size_t)*cap * size;
-
-    if (have && (char *)old + have == a->beg
-        && have <= (size_t)(a->end - a->beg)) {
-        a->beg += have;
-        *cap = n;
-        return old;
-    }
-
-    void *p = schemac__tagged_alloc(a, size, align, n);
-    if (have) memcpy(p, old, have);
-    *cap = n;
-    return p;
-}
-
-#define SCHEMAC__TAGGED_GROW_TABLE(d, T, v, cap) \
-    ((T *)schemac__tagged_grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
-
-// Record bounds and counts for all nested containers without moving the cursor.
-static void schemac__tagged_scan(struct Schemac__Dec *d) {
-    char *p = d->p, *end = d->end;
-    int   depth = 0;
+// Measure the container at the cursor, and leave the cursor there.
+static struct Schemac__Count schemac__tagged_scan(struct Schemac__Dec *d) {
+    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p, *end = d->end;
+    uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
+    bool                  bare  = false; // the container just opened holds nothing yet
+    struct Schemac__Count root  = {};
+    if (p >= end || (*p != '{' && *p != '[')) SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
+    root.at = (uint32_t)(p - d->base);
     do {
         p = schemac__ws_end(p, end);
-        if (depth > 0) {
-            struct Schemac__Open *top = &d->open[depth - 1];
-            if (p < end && *p == (top->obj ? '}' : ']')) {
+        if (depth) {
+            if (p < end && *p == close[depth - 1]) {
                 p++;
-                d->counts[top->slot].end = (uint32_t)(p - d->base);
-                d->counts[top->slot].n   = top->len;
                 depth--;
+                bare = false;
                 continue;
             }
-            if (top->len > 0) {
+            if (!bare) {
                 if (p >= end || *p != ',') SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            if (top->obj) {
+            if (close[depth - 1] == '}') {
                 p = schemac__ws_end(schemac__tagged_str_end(p, end), end);
                 if (p >= end || *p != ':') SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            top->len++;
+            root.n += depth == 1;
+            if (p >= end) SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
         }
-        if (p >= end) SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_SYNTAX);
 
+        bare = false;
         switch (*p) {
         case '{':
-        case '[': {
-            if (depth >= SCHEMAC_MAX_DEPTH) SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_DEPTH);
-            if (d->count_n == d->count_cap)
-                d->counts = SCHEMAC__TAGGED_GROW_TABLE(
-                    d, struct Schemac__Count, d->counts, d->count_cap);
-            if ((uint32_t)depth == d->open_cap)
-                d->open = SCHEMAC__TAGGED_GROW_TABLE(
-                    d, struct Schemac__Open, d->open, d->open_cap);
-            d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            struct Schemac__Open open = {};
-            open.slot = d->count_n++;
-            open.obj  = *p == '{';
-            d->open[depth++] = open;
-            p++;
+        case '[':
+            if (depth >= max) SCHEMAC__TAGGED_FAIL(p, TAGGED_ERR_DEPTH);
+            close[depth++] = (char)(*p++ + 2); // [ and ], as { and }, are 2 apart
+            bare = true;
             break;
-        }
         case '"': p = schemac__tagged_str_end(p, end);             break;
         case 't': p = schemac__tagged_lit_end(p, end, "true", 4);  break;
         case 'f': p = schemac__tagged_lit_end(p, end, "false", 5); break;
@@ -747,25 +609,13 @@ static void schemac__tagged_scan(struct Schemac__Dec *d) {
         default:  p = schemac__tagged_num_end(p, end);             break;
         }
     } while (depth);
+    root.end = (uint32_t)(p - d->base);
+    return root;
 }
 
-static struct Schemac__Count *schemac__tagged_container(
-    struct Schemac__Dec *d
-) {
-    uint32_t want = (uint32_t)(d->p - d->base);
-    while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
-    if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
-        return &d->counts[d->count_at];
-
-    uint32_t slot = d->count_at = d->count_n;
-    schemac__tagged_scan(d);
-    if (slot == d->count_n) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX); // a scalar
-    return &d->counts[slot];
-}
-
-[[maybe_unused]] static uint32_t schemac__tagged_count(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    return schemac__tagged_container(d)->n;
+static struct Schemac__Count schemac__tagged_container(struct Schemac__Dec *d) {
+    struct Schemac__Count c = schemac__tagged_scan(d);
+    return c;
 }
 
 // Reject trailing data when validation is enabled.
@@ -904,14 +754,13 @@ static uint64_t schemac__tagged_integer(
     return (int64_t)schemac__tagged_integer(d, (uint64_t)INT64_MAX + 1, INT64_MAX);
 }
 
-// Advance the count cursor along with the input.
 [[maybe_unused]] static void schemac__tagged_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p >= d->end) SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_SYNTAX);
 
     switch (*d->p) {
     case '{':
-    case '[': d->p = d->base + schemac__tagged_container(d)->end; return;
+    case '[': d->p = d->base + schemac__tagged_container(d).end;        return;
     case '"': d->p = schemac__tagged_str_end(d->p, d->end);             return;
     case 't': d->p = schemac__tagged_lit_end(d->p, d->end, "true", 4);  return;
     case 'f': d->p = schemac__tagged_lit_end(d->p, d->end, "false", 5); return;
@@ -925,7 +774,8 @@ static uint64_t schemac__tagged_integer(
     struct Schemac__Dec *d, const char *s, uint32_t n
 ) {
     if (!SCHEMAC_VALIDATE) {
-        schemac__tagged_skip(d);
+        schemac__ws(d);
+        d->p = schemac__tagged_str_end(d->p, d->end);
         return;
     }
     const char *got = schemac__tagged_str(d);
@@ -941,8 +791,10 @@ static inline char *schemac__tagged_text(
     d->len = n - 2;
     if (!memchr(p, '\\', n)) return p + 1;
 
+    char *copy = SCHEMAC__TAGGED_SPARE(n);
+    if (!copy) return p + 1;
     struct Schemac__Dec tmp = *d;
-    tmp.p   = (char *)memcpy(SCHEMAC__TAGGED_NEW(d->scratch, char, n), p, n);
+    tmp.p   = (char *)memcpy(copy, p, n);
     tmp.end = tmp.p + n;
     p       = schemac__tagged_str(&tmp);
     d->len  = tmp.len;
@@ -993,7 +845,6 @@ static inline char *schemac__tagged_text(
     if (d->p >= d->end || *d->p != '{') return tag;
 
     struct Schemac__TaggedMark m = schemac__tagged_mark(d);
-    schemac__tagged_count(d); // so that skipping scans nothing again
     for (const char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
         schemac__ws(d);
         if (d->len == key_n && memcmp(k, key, key_n) == 0 &&
@@ -1043,27 +894,24 @@ static void schemac__tagged_dec_Initialize(
     struct Schemac__Dec *d, struct Initialize *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
         switch (d->len) {
         case 6:
-            if (!schemac__spells(k, "method", 6)) goto unknown;
-            SCHEMAC__TAGGED_ONCE(seen, 0, 0, k);
+            schemac__tagged_must_be(k, "method", 6, &seen, 0);
             schemac__tagged_const(d, "initialize", 10);
             break;
         case 7:
-            if (!schemac__spells(k, "version", 7)) goto unknown;
-            SCHEMAC__TAGGED_ONCE(seen, 0, 1, k);
+            schemac__tagged_must_be(k, "version", 7, &seen, 1);
             out->version = schemac__tagged_str(d);
             break;
         default:
-        unknown:
             if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
     }
     // method version
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
 }
 
@@ -1071,27 +919,24 @@ static void schemac__tagged_dec_CallTool(
     struct Schemac__Dec *d, struct CallTool *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
         switch (d->len) {
         case 6:
-            if (!schemac__spells(k, "method", 6)) goto unknown;
-            SCHEMAC__TAGGED_ONCE(seen, 0, 0, k);
+            schemac__tagged_must_be(k, "method", 6, &seen, 0);
             schemac__tagged_const(d, "tools/call", 10);
             break;
         case 4:
-            if (!schemac__spells(k, "name", 4)) goto unknown;
-            SCHEMAC__TAGGED_ONCE(seen, 0, 1, k);
+            schemac__tagged_must_be(k, "name", 4, &seen, 1);
             out->name = schemac__tagged_str(d);
             break;
         default:
-        unknown:
             if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
     }
     // method name
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
 }
 
@@ -1099,28 +944,25 @@ static void schemac__tagged_dec_Cancel(
     struct Schemac__Dec *d, struct Cancel *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
         switch (d->len) {
         case 6:
             if (k[0] == 'm') {
-                if (!schemac__spells(k, "method", 6)) goto unknown;
-                SCHEMAC__TAGGED_ONCE(seen, 0, 0, k);
+                schemac__tagged_must_be(k, "method", 6, &seen, 0);
                 schemac__tagged_const(d, "notifications/cancelled", 23);
                 break;
             }
-            if (!schemac__spells(k, "reason", 6)) goto unknown;
-            SCHEMAC__TAGGED_ONCE(seen, 0, 1, k);
+            schemac__tagged_must_be(k, "reason", 6, &seen, 1);
             out->reason = schemac__tagged_str(d);
             break;
         default:
-        unknown:
             if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
 }
 
@@ -1151,69 +993,26 @@ static void schemac__tagged_dec_Tagged(
     struct Schemac__Dec *d, struct Tagged *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (!schemac__spells(k, "id", 2)) goto unknown;
-            SCHEMAC__TAGGED_ONCE(seen, 0, 0, k);
+            schemac__tagged_must_be(k, "id", 2, &seen, 0);
             out->id = schemac__tagged_i64(d);
             out->has.id = true;
             break;
         case 7:
-            if (!schemac__spells(k, "request", 7)) goto unknown;
-            SCHEMAC__TAGGED_ONCE(seen, 0, 1, k);
+            schemac__tagged_must_be(k, "request", 7, &seen, 1);
             schemac__tagged_dec_Request(d, &out->request);
             break;
         default:
-        unknown:
             if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
     }
     // request
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x2) != 0x2)
+    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
         SCHEMAC__TAGGED_FAIL(d->p, TAGGED_ERR_MISSING);
-}
-
-void decode_Initialize(char *buf,
-                       size_t n,
-                       struct Arena *data,
-                       struct Arena *scratch,
-                       struct Initialize *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__tagged_dec_Initialize(&d, out);
-    schemac__tagged_dec_finish(&d);
-}
-
-void decode_CallTool(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct CallTool *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__tagged_dec_CallTool(&d, out);
-    schemac__tagged_dec_finish(&d);
-}
-
-void decode_Cancel(char *buf,
-                   size_t n,
-                   struct Arena *data,
-                   struct Arena *scratch,
-                   struct Cancel *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__tagged_dec_Cancel(&d, out);
-    schemac__tagged_dec_finish(&d);
-}
-
-void decode_Tagged(char *buf,
-                   size_t n,
-                   struct Arena *data,
-                   struct Arena *scratch,
-                   struct Tagged *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__tagged_dec_Tagged(&d, out);
-    schemac__tagged_dec_finish(&d);
 }
 
 static void schemac__tagged_enc_Initialize(
@@ -1280,29 +1079,25 @@ static void schemac__tagged_enc_Tagged(
     schemac__json(e, "}", 1);
 }
 
-size_t encode_Initialize(char *out, size_t cap, const struct Initialize *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__tagged_enc_Initialize(&e, v);
-    return schemac__enc_end(&e);
-}
+#define SCHEMAC__TAGGED_CODEC(T) \
+    void decode_##T(char *buf, size_t n, struct T *out) { \
+        struct Schemac__Dec d = schemac__dec(buf, n, NULL, NULL); \
+        char peek[140]; \
+        d.peek = peek; \
+        schemac__tagged_dec_##T(&d, out); \
+        schemac__tagged_dec_finish(&d); \
+    } \
+ \
+    size_t encode_##T(char *out, size_t cap, const struct T *v) { \
+        struct Schemac__Enc e = schemac__enc(out, cap); \
+        schemac__tagged_enc_##T(&e, v); \
+        return schemac__enc_end(&e); \
+    }
 
-size_t encode_CallTool(char *out, size_t cap, const struct CallTool *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__tagged_enc_CallTool(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t encode_Cancel(char *out, size_t cap, const struct Cancel *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__tagged_enc_Cancel(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t encode_Tagged(char *out, size_t cap, const struct Tagged *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__tagged_enc_Tagged(&e, v);
-    return schemac__enc_end(&e);
-}
+SCHEMAC__TAGGED_CODEC(Initialize)
+SCHEMAC__TAGGED_CODEC(CallTool)
+SCHEMAC__TAGGED_CODEC(Cancel)
+SCHEMAC__TAGGED_CODEC(Tagged)
 
 #endif // TAGGED_IMPLEMENTATION
 

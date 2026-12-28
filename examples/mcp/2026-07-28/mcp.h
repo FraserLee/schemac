@@ -8592,28 +8592,21 @@ struct Schemac__Count {
     uint32_t n;
 };
 
-struct Schemac__Open {
-    uint32_t slot;     // count table index
-    uint32_t len : 31; // members read
-    uint32_t obj : 1;  // 1 for object, 0 for array
-};
-
 struct Schemac__Dec {
     char *p, *end;
-    char *base; // counts are offsets from here
-    struct Arena *data, *scratch;
+    char *base;                   // counts are offsets from here
+    struct Arena *data, *scratch; // null where the header has no use for one
 
-    struct Schemac__Count *counts;
-    uint32_t count_n, count_cap, count_at;
-    struct Schemac__Open *open;
-    uint32_t open_cap, verdict_cap;
+    struct Schemac__Count *counts; // the containers scanned, in order
+    uint32_t count_n, count_cap, count_at, verdict_cap;
     uint8_t *verdicts; // by container, then recursive type: 0 unknown, 1 no, 2 yes
 
+    uint32_t depth;      // recursive values open
     uint32_t keep_depth; // preserve input while nonzero
     uint32_t len, nuls;  // of the last string or key: bytes, and \u0000 kept
 
-    // Only decoders with choosers track the enclosing object.
-    struct Raw obj;
+    char *peek;      // room to unescape a name, without an arena
+    const char *obj; // the enclosing object, for choosers
 };
 
 // buf is modified during decoding and must outlive all decoded values.
@@ -8719,20 +8712,46 @@ static inline void *schemac__mcp_alloc(
 #define SCHEMAC__MCP_NEW(a, T, n) \
     ((T *)schemac__mcp_alloc((a), sizeof(T), alignof(T), (n)))
 
-// Validation rejects duplicate declared members.
-// Without validation, the last declared value wins. Map entries and unknown
-// members of open objects retain duplicates.
-
-#define SCHEMAC__MCP_ONCE(seen, w, b, at) do { \
-        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
-            SCHEMAC__MCP_FAIL((at), MCP_ERR_DUPLICATE); \
-        (seen)[(w)] |= UINT64_C(1) << (b); \
-    } while (0)
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__mcp_is(
+    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+) {
+    if (memcmp(k, name, n) != 0) return false;
+    if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
+        SCHEMAC__MCP_FAIL(k, MCP_ERR_DUPLICATE);
+    *seen |= UINT64_C(1) << bit;
+    return true;
+}
 
 static inline void schemac__mcp_byte(struct Schemac__Dec *d, char c) {
     if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
     d->p++;
+}
+
+// Step to element or member i and return true, or past the closing bracket and
+// return false.
+static inline bool schemac__mcp_more(
+    struct Schemac__Dec *d, uint32_t i, char close
+) {
+    schemac__ws(d);
+    if (!i) {
+        schemac__mcp_byte(d, (char)(close - 2)); // [ and ], as { and }, are 2 apart
+        schemac__ws(d);
+    }
+    if (d->p >= d->end) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+    if (*d->p == close) {
+        d->p++;
+        return false;
+    }
+    if (!i) return true;
+    schemac__mcp_byte(d, ',');
+    schemac__ws(d);
+    if (SCHEMAC_VALIDATE && d->p < d->end && *d->p == close)
+        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+    return true;
 }
 
 // Saved parse and count cursors for rereading a value.
@@ -8768,6 +8787,8 @@ static inline struct Schemac__McpValStr schemac__mcp_val_bytes(
     struct Schemac__McpValStr s = {p + 1, end, {0}, 0, 0};
     return s;
 }
+
+#define SCHEMAC__MCP_SPARE(n) SCHEMAC__MCP_NEW(d->scratch, char, (n))
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
@@ -9012,76 +9033,70 @@ static char *schemac__mcp_lit_end(
     return p + n;
 }
 
-// Only the last allocation can grow in place. Reload table pointers
-// from d after growth.
-static void *schemac__mcp_grow_table(
-    struct Arena *a, void *old, uint32_t *cap, size_t size, size_t align
-) {
-    uint32_t n    = *cap ? *cap * 2 : 16;
-    size_t   have = (size_t)*cap * size;
+// Only the last allocation can grow in place.
+static void schemac__mcp_grow_counts(struct Schemac__Dec *d) {
+    struct Arena *a    = d->scratch;
+    uint32_t      n    = d->count_cap ? d->count_cap * 2 : 16;
+    size_t        have = d->count_cap * sizeof *d->counts;
 
-    if (have && (char *)old + have == a->beg
-        && have <= (size_t)(a->end - a->beg)) {
+    if (have && (char *)d->counts + have == a->beg && have <= (size_t)(a->end - a->beg)) {
         a->beg += have;
-        *cap = n;
-        return old;
+    } else {
+        struct Schemac__Count *v = SCHEMAC__MCP_NEW(a, struct Schemac__Count, n);
+        if (have) memcpy(v, d->counts, have);
+        d->counts = v;
     }
-
-    void *p = schemac__mcp_alloc(a, size, align, n);
-    if (have) memcpy(p, old, have);
-    *cap = n;
-    return p;
+    d->count_cap = n;
 }
 
-#define SCHEMAC__MCP_GROW_TABLE(d, T, v, cap) \
-    ((T *)schemac__mcp_grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
-
-// Record bounds and counts for all nested containers without moving the cursor.
-static void schemac__mcp_scan(struct Schemac__Dec *d) {
-    char *p = d->p, *end = d->end;
-    int   depth = 0;
+// Measure the container at the cursor, and leave the cursor there.
+static struct Schemac__Count schemac__mcp_scan(struct Schemac__Dec *d) {
+    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p, *end = d->end;
+    uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
+    bool                  bare  = false; // the container just opened holds nothing yet
+    struct Schemac__Count root  = {};
+    uint32_t top = 0; // the innermost open one, whose end is the next one out
+    if (p >= end || (*p != '{' && *p != '[')) SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
+    root.at = (uint32_t)(p - d->base);
     do {
         p = schemac__ws_end(p, end);
-        if (depth > 0) {
-            struct Schemac__Open *top = &d->open[depth - 1];
-            if (p < end && *p == (top->obj ? '}' : ']')) {
+        if (depth) {
+            if (p < end && *p == close[depth - 1]) {
                 p++;
-                d->counts[top->slot].end = (uint32_t)(p - d->base);
-                d->counts[top->slot].n   = top->len;
                 depth--;
+                bare = false;
+                uint32_t out = d->counts[top].end;
+                d->counts[top].end = (uint32_t)(p - d->base);
+                top = out;
                 continue;
             }
-            if (top->len > 0) {
+            if (!bare) {
                 if (p >= end || *p != ',') SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            if (top->obj) {
+            if (close[depth - 1] == '}') {
                 p = schemac__ws_end(schemac__mcp_str_end(p, end), end);
                 if (p >= end || *p != ':') SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            top->len++;
+            root.n += depth == 1;
+            d->counts[top].n++;
+            if (p >= end) SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
         }
-        if (p >= end) SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
 
+        bare = false;
         switch (*p) {
         case '{':
-        case '[': {
-            if (depth >= SCHEMAC_MAX_DEPTH) SCHEMAC__MCP_FAIL(p, MCP_ERR_DEPTH);
-            if (d->count_n == d->count_cap)
-                d->counts = SCHEMAC__MCP_GROW_TABLE(
-                    d, struct Schemac__Count, d->counts, d->count_cap);
-            if ((uint32_t)depth == d->open_cap)
-                d->open = SCHEMAC__MCP_GROW_TABLE(
-                    d, struct Schemac__Open, d->open, d->open_cap);
-            d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            struct Schemac__Open open = {};
-            open.slot = d->count_n++;
-            open.obj  = *p == '{';
-            d->open[depth++] = open;
-            p++;
+        case '[':
+            if (depth >= max) SCHEMAC__MCP_FAIL(p, MCP_ERR_DEPTH);
+            if (d->count_n == d->count_cap) schemac__mcp_grow_counts(d);
+            d->counts[d->count_n].at  = (uint32_t)(p - d->base);
+            d->counts[d->count_n].end = top;
+            d->counts[d->count_n].n   = 0;
+            top = d->count_n++;
+            close[depth++] = (char)(*p++ + 2); // [ and ], as { and }, are 2 apart
+            bare = true;
             break;
-        }
         case '"': p = schemac__mcp_str_end(p, end);             break;
         case 't': p = schemac__mcp_lit_end(p, end, "true", 4);  break;
         case 'f': p = schemac__mcp_lit_end(p, end, "false", 5); break;
@@ -9089,23 +9104,24 @@ static void schemac__mcp_scan(struct Schemac__Dec *d) {
         default:  p = schemac__mcp_num_end(p, end);             break;
         }
     } while (depth);
+    root.end = (uint32_t)(p - d->base);
+    return root;
 }
 
-static struct Schemac__Count *schemac__mcp_container(struct Schemac__Dec *d) {
+static struct Schemac__Count schemac__mcp_container(struct Schemac__Dec *d) {
     uint32_t want = (uint32_t)(d->p - d->base);
     while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
     if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
-        return &d->counts[d->count_at];
-
+        return d->counts[d->count_at];
     uint32_t slot = d->count_at = d->count_n;
-    schemac__mcp_scan(d);
-    if (slot == d->count_n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX); // a scalar
-    return &d->counts[slot];
+    struct Schemac__Count c = schemac__mcp_scan(d);
+    c = d->counts[slot]; // so that the scan's own count can be optimised out
+    return c;
 }
 
 [[maybe_unused]] static uint32_t schemac__mcp_count(struct Schemac__Dec *d) {
     schemac__ws(d);
-    return schemac__mcp_container(d)->n;
+    return schemac__mcp_container(d).n;
 }
 
 // Reject trailing data when validation is enabled.
@@ -9341,14 +9357,13 @@ static const double schemac__mcp_pow10_exact[] = {
     return 0;
 }
 
-// Advance the count cursor along with the input.
 [[maybe_unused]] static void schemac__mcp_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p >= d->end) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
 
     switch (*d->p) {
     case '{':
-    case '[': d->p = d->base + schemac__mcp_container(d)->end; return;
+    case '[': d->p = d->base + schemac__mcp_container(d).end;        return;
     case '"': d->p = schemac__mcp_str_end(d->p, d->end);             return;
     case 't': d->p = schemac__mcp_lit_end(d->p, d->end, "true", 4);  return;
     case 'f': d->p = schemac__mcp_lit_end(d->p, d->end, "false", 5); return;
@@ -9362,7 +9377,8 @@ static const double schemac__mcp_pow10_exact[] = {
     struct Schemac__Dec *d, const char *s, uint32_t n
 ) {
     if (!SCHEMAC_VALIDATE) {
-        schemac__mcp_skip(d);
+        schemac__ws(d);
+        d->p = schemac__mcp_str_end(d->p, d->end);
         return;
     }
     const char *got = schemac__mcp_str(d);
@@ -9378,8 +9394,10 @@ static inline char *schemac__mcp_text(
     d->len = n - 2;
     if (!memchr(p, '\\', n)) return p + 1;
 
+    char *copy = SCHEMAC__MCP_SPARE(n);
+    if (!copy) return p + 1;
     struct Schemac__Dec tmp = *d;
-    tmp.p   = (char *)memcpy(SCHEMAC__MCP_NEW(d->scratch, char, n), p, n);
+    tmp.p   = (char *)memcpy(copy, p, n);
     tmp.end = tmp.p + n;
     p       = schemac__mcp_str(&tmp);
     d->len  = tmp.len;
@@ -9415,6 +9433,24 @@ static inline char *schemac__mcp_text(
     }
     schemac__mcp_byte(d, '}');
     return NULL;
+}
+
+// Skip a value and what the scan recorded inside it, galloping, for a cursor that rewinds.
+[[maybe_unused]] static void schemac__mcp_pass(struct Schemac__Dec *d) {
+    schemac__mcp_skip(d);
+    uint32_t to = (uint32_t)(d->p - d->base), at = d->count_at;
+    for (uint32_t step = 1; step;)
+        if (at + step < d->count_n && d->counts[at + step].at < to) at += step, step *= 2;
+        else step /= 2;
+    d->count_at = at;
+}
+
+// Decode the string at the cursor, with its length in d->len, or return null for any
+// other value.
+[[maybe_unused]] static const char *schemac__mcp_peek_str(
+    struct Schemac__Dec *d
+) {
+    return *d->p == '"' ? schemac__mcp_text(d, d->p, schemac__mcp_str_end(d->p, d->end)) : NULL;
 }
 
 // Read an object's string tag without modifying input or advancing the cursor.
@@ -9467,14 +9503,6 @@ static inline char *schemac__mcp_text(
     return seen;
 }
 
-// Include both brackets and leave the cursor in place.
-[[maybe_unused]] static struct Raw schemac__mcp_extent(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    struct Schemac__Count *c = schemac__mcp_container(d);
-    struct Raw r = {d->base + c->at, c->end - c->at};
-    return r;
-}
-
 // Chooser lookups must leave the active decoder's scan tables untouched.
 static const char *schemac__mcp_span_value(const char *p, const char *end) {
     p = schemac__ws_end((char *)p, (char *)end);
@@ -9511,12 +9539,9 @@ static const char *schemac__mcp_span_value(const char *p, const char *end) {
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
     struct Raw found = {};
-    if (!d->obj.n) return found;
+    if (!d->obj) return found;
 
-    const char *p = d->obj.p, *end = d->obj.p + d->obj.n;
-    p = schemac__ws_end((char *)p, (char *)end);
-    if (p >= end || *p != '{') return found;
-    p++;
+    const char *p = d->obj + 1, *end = d->end;
 
     while (p < end) {
         p = schemac__ws_end((char *)p, (char *)end);
@@ -9618,6 +9643,28 @@ static const char *schemac__mcp_span_value(const char *p, const char *end) {
     }
     struct Bytes b = {start, (uint32_t)(w - start)};
     return b;
+}
+
+[[maybe_unused]] static void schemac__mcp_enc_bool(
+    struct Schemac__Enc *e, bool v
+) {
+    schemac__put(e, v ? "true" : "false", v ? 4 : 5);
+}
+
+// key is the member's comma, name and colon, n bytes long.
+[[maybe_unused]] static void schemac__mcp_enc_opt_str(
+    struct Schemac__Enc *e, const char *key, size_t n, const char *s
+) {
+    if (!s) return;
+    schemac__json(e, key, n);
+    schemac__enc_cstr(e, s);
+}
+
+[[maybe_unused]] static void schemac__mcp_enc_req_str(
+    struct Schemac__Enc *e, const char *what, const char *s
+) {
+    if (!s) SCHEMAC__MCP_ENC_FAIL(what, MCP_ERR_MISSING);
+    schemac__enc_cstr(e, s);
 }
 
 [[maybe_unused]] static void schemac__mcp_enc_u64(
@@ -9806,6 +9853,94 @@ static const char *schemac__mcp_raw_copy(struct Schemac__Enc *e,
     schemac__mcp_raw_copy(e, r.p, r.p + r.n, NULL);
 }
 
+[[maybe_unused]] static void schemac__mcp_vet(struct Schemac__Dec *d) {
+    schemac__ws(d);
+    struct Schemac__McpMark m = schemac__mcp_mark(d);
+    schemac__mcp_skip(d);
+    schemac__mcp_release(d, m);
+}
+
+// Whether the string just read is lit.
+[[maybe_unused]] static bool schemac__mcp_same(
+    struct Schemac__Dec *d, const char *s, const char *lit, uint32_t n
+) {
+    return s && d->len == n && memcmp(s, lit, n) == 0;
+}
+
+// Whether the value at the cursor is an integer from -below to above, or below any
+// where past & 1, or above any where past & 2.
+[[maybe_unused]] static bool schemac__mcp_is_whole(
+    struct Schemac__Dec *d, uint64_t below, uint64_t above, int past
+) {
+    bool        neg = *d->p == '-';
+    const char *p   = d->p + neg;
+    uint64_t    mag;
+    if (*p < '0' || *p > '9') return false;
+    int err = schemac__mcp_whole(p, schemac__mcp_num_end(d->p, d->end), 0, 0, &mag);
+    if (past & (neg ? 1 : 2)) return err != MCP_ERR_TYPE;
+    return !err && mag <= (neg ? below : above);
+}
+
+[[maybe_unused]] static struct Raw schemac__mcp_peek_raw(
+    struct Schemac__Dec *d
+) {
+    struct Schemac__McpMark m = schemac__mcp_mark(d);
+    struct Raw           r = schemac__mcp_raw(d);
+    schemac__mcp_release(d, m);
+    return r;
+}
+
+// Move from element i - 1 to element i of the array at the cursor, or from member to key.
+[[maybe_unused]] static bool schemac__mcp_next_item(
+    struct Schemac__Dec *d, uint32_t i
+) {
+    if (i) schemac__mcp_pass(d);
+    else   d->p++;
+    schemac__ws(d);
+    if (*d->p == ',') d->p++;
+    schemac__ws(d);
+    return *d->p != ']' && *d->p != '}';
+}
+
+[[maybe_unused]] static bool schemac__mcp_items_are(
+    struct Schemac__Dec *d, bool (*is)(struct Schemac__Dec *)
+) {
+    struct Schemac__McpMark m  = schemac__mcp_mark(d);
+    bool                 ok = true;
+    for (uint32_t i = 0; ok && schemac__mcp_next_item(d, i); i++) ok = is(d);
+    schemac__mcp_release(d, m);
+    return ok;
+}
+
+struct Schemac__McpBranch {
+    int      kind;
+    uint64_t need, deny, decl; // what the value must have, must not have, and may have
+    bool (*is)(struct Schemac__Dec *); // set where a lower branch might take what it refuses
+};
+
+// Of the branches the value may be, pick the one that declares most of what it has. If its
+// check fails, go on with the next.
+[[maybe_unused]] static int schemac__mcp_choose(
+    struct Schemac__Dec *d,
+    const struct Schemac__McpBranch *of,
+    int n,
+    uint64_t have
+) {
+    int left = 0;
+    for (int i = 0; i < n; i++) left += (have & (of[i].need | of[i].deny)) == of[i].need;
+    bool any = left, vetted = false;
+    for (uint32_t score = schemac__mcp_bits(have);; score--)
+        for (int i = 0; i < n; i++) {
+            if (any && (have & (of[i].need | of[i].deny)) != of[i].need) continue;
+            if (schemac__mcp_bits(have & of[i].decl) != score) continue;
+            if (left < 2 || !of[i].is) return of[i].kind;
+            if (!vetted) schemac__mcp_vet(d);
+            vetted = true;
+            if (of[i].is(d)) return of[i].kind;
+            left--;
+        }
+}
+
 // The next decoded byte, or -1 at the closing quote.
 [[maybe_unused]] static int32_t schemac__mcp_val_next(
     struct Schemac__McpValStr *s
@@ -9856,6 +9991,14 @@ static const char *schemac__mcp_raw_copy(struct Schemac__Enc *e,
         }
     }
     return schemac__mcp_val_next(&s) < 0;
+}
+
+[[maybe_unused]] static void schemac__mcp_enc_opt_raw(
+    struct Schemac__Enc *e, const char *key, size_t n, struct Raw r
+) {
+    if (!r.p) return;
+    schemac__json(e, key, n);
+    schemac__mcp_enc_raw(e, r);
 }
 
 // Merge remaining members after encoding declared fields and bags.
@@ -9918,6 +10061,186 @@ void schemac_mcp_enc_fail_hook(const char *what, enum McpErr err) {
 }
 #endif
 
+static bool schemac__mcp_fits20(struct Schemac__Dec *d) {
+    return *d->p == '"';
+}
+
+static bool schemac__mcp_fits180(struct Schemac__Dec *d) {
+    uint64_t seen = 0;
+    if (*d->p != '{') return false;
+    struct Schemac__McpMark at = schemac__mcp_mark(d);
+    bool ok = true;
+    for (const char *k = schemac__mcp_first_key(d); ok && k; k = schemac__mcp_next_key(d)) {
+        schemac__ws(d);
+        if (schemac__mcp_same(d, k, "enum", 4)) seen |= 0x1, ok = *d->p == '['
+                && schemac__mcp_items_are(d, schemac__mcp_fits20);
+        else if (schemac__mcp_same(d, k, "type", 4)) seen |= 0x2, ok = schemac__mcp_same(d, schemac__mcp_peek_str(d), "string", 6);
+        schemac__mcp_pass(d);
+    }
+    schemac__mcp_release(d, at);
+    return ok && (seen & 0x3) == 0x3;
+}
+
+static bool schemac__mcp_fits_UntitledMultiSelectEnumSchema(
+    struct Schemac__Dec *d
+) {
+    uint64_t seen = 0;
+    if (*d->p != '{') return false;
+    struct Schemac__McpMark at = schemac__mcp_mark(d);
+    bool ok = true;
+    for (const char *k = schemac__mcp_first_key(d); ok && k; k = schemac__mcp_next_key(d)) {
+        schemac__ws(d);
+        if (schemac__mcp_same(d, k, "default", 7)) ok = *d->p == '['
+                && schemac__mcp_items_are(d, schemac__mcp_fits20);
+        else if (schemac__mcp_same(d, k, "description", 11)) ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "items", 5)) seen |= 0x1, ok = schemac__mcp_fits180(d);
+        else if (schemac__mcp_same(d, k, "maxItems", 8)) ok = schemac__mcp_is_whole(d, 0x0, 0x0, 3);
+        else if (schemac__mcp_same(d, k, "minItems", 8)) ok = schemac__mcp_is_whole(d, 0x0, 0x0, 3);
+        else if (schemac__mcp_same(d, k, "title", 5)) ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "type", 4)) seen |= 0x2, ok = schemac__mcp_same(d, schemac__mcp_peek_str(d), "array", 5);
+        schemac__mcp_pass(d);
+    }
+    schemac__mcp_release(d, at);
+    return ok && (seen & 0x3) == 0x3;
+}
+
+static bool schemac__mcp_fits_TitledMultiSelectEnumSchema_ItemsAnyOf_Item(
+    struct Schemac__Dec *d
+) {
+    uint64_t seen = 0;
+    if (*d->p != '{') return false;
+    struct Schemac__McpMark at = schemac__mcp_mark(d);
+    bool ok = true;
+    for (const char *k = schemac__mcp_first_key(d); ok && k; k = schemac__mcp_next_key(d)) {
+        schemac__ws(d);
+        if (schemac__mcp_same(d, k, "const", 5)) seen |= 0x1, ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "title", 5)) seen |= 0x2, ok = *d->p == '"';
+        schemac__mcp_pass(d);
+    }
+    schemac__mcp_release(d, at);
+    return ok && (seen & 0x3) == 0x3;
+}
+
+static bool schemac__mcp_fits186(struct Schemac__Dec *d) {
+    return *d->p == '['
+        && schemac__mcp_items_are(d, schemac__mcp_fits_TitledMultiSelectEnumSchema_ItemsAnyOf_Item);
+}
+
+static bool schemac__mcp_fits185(struct Schemac__Dec *d) {
+    uint64_t seen = 0;
+    if (*d->p != '{') return false;
+    struct Schemac__McpMark at = schemac__mcp_mark(d);
+    bool ok = true;
+    for (const char *k = schemac__mcp_first_key(d); ok && k; k = schemac__mcp_next_key(d)) {
+        schemac__ws(d);
+        if (schemac__mcp_same(d, k, "anyOf", 5)) seen |= 0x1, ok = schemac__mcp_fits186(d);
+        schemac__mcp_pass(d);
+    }
+    schemac__mcp_release(d, at);
+    return ok && (seen & 0x1) == 0x1;
+}
+
+static bool schemac__mcp_fits_TitledMultiSelectEnumSchema(
+    struct Schemac__Dec *d
+) {
+    uint64_t seen = 0;
+    if (*d->p != '{') return false;
+    struct Schemac__McpMark at = schemac__mcp_mark(d);
+    bool ok = true;
+    for (const char *k = schemac__mcp_first_key(d); ok && k; k = schemac__mcp_next_key(d)) {
+        schemac__ws(d);
+        if (schemac__mcp_same(d, k, "default", 7)) ok = *d->p == '['
+                && schemac__mcp_items_are(d, schemac__mcp_fits20);
+        else if (schemac__mcp_same(d, k, "description", 11)) ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "items", 5)) seen |= 0x1, ok = schemac__mcp_fits185(d);
+        else if (schemac__mcp_same(d, k, "maxItems", 8)) ok = schemac__mcp_is_whole(d, 0x0, 0x0, 3);
+        else if (schemac__mcp_same(d, k, "minItems", 8)) ok = schemac__mcp_is_whole(d, 0x0, 0x0, 3);
+        else if (schemac__mcp_same(d, k, "title", 5)) ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "type", 4)) seen |= 0x2, ok = schemac__mcp_same(d, schemac__mcp_peek_str(d), "array", 5);
+        schemac__mcp_pass(d);
+    }
+    schemac__mcp_release(d, at);
+    return ok && (seen & 0x3) == 0x3;
+}
+
+static bool schemac__mcp_fits_Icon_Theme(struct Schemac__Dec *d) {
+    return schemac__mcp_same(d, schemac__mcp_peek_str(d), "dark", 4)
+        || schemac__mcp_same(d, schemac__mcp_peek_str(d), "light", 5);
+}
+
+static bool schemac__mcp_fits_Icon(struct Schemac__Dec *d) {
+    uint64_t seen = 0;
+    if (*d->p != '{') return false;
+    struct Schemac__McpMark at = schemac__mcp_mark(d);
+    bool ok = true;
+    for (const char *k = schemac__mcp_first_key(d); ok && k; k = schemac__mcp_next_key(d)) {
+        schemac__ws(d);
+        if (schemac__mcp_same(d, k, "mimeType", 8)) ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "sizes", 5)) ok = *d->p == '['
+                && schemac__mcp_items_are(d, schemac__mcp_fits20);
+        else if (schemac__mcp_same(d, k, "src", 3)) seen |= 0x1, ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "theme", 5)) ok = schemac__mcp_fits_Icon_Theme(d);
+        schemac__mcp_pass(d);
+    }
+    schemac__mcp_release(d, at);
+    return ok && (seen & 0x1) == 0x1;
+}
+
+static bool schemac__mcp_fits_Implementation(struct Schemac__Dec *d) {
+    uint64_t seen = 0;
+    if (*d->p != '{') return false;
+    struct Schemac__McpMark at = schemac__mcp_mark(d);
+    bool ok = true;
+    for (const char *k = schemac__mcp_first_key(d); ok && k; k = schemac__mcp_next_key(d)) {
+        schemac__ws(d);
+        if (schemac__mcp_same(d, k, "description", 11)) ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "icons", 5)) ok = *d->p == '['
+                && schemac__mcp_items_are(d, schemac__mcp_fits_Icon);
+        else if (schemac__mcp_same(d, k, "name", 4)) seen |= 0x1, ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "title", 5)) ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "version", 7)) seen |= 0x2, ok = *d->p == '"';
+        else if (schemac__mcp_same(d, k, "websiteUrl", 10)) ok = *d->p == '"';
+        schemac__mcp_pass(d);
+    }
+    schemac__mcp_release(d, at);
+    return ok && (seen & 0x3) == 0x3;
+}
+
+static bool schemac__mcp_fits_SubscriptionsListenResultMetaObject(
+    struct Schemac__Dec *d
+) {
+    uint64_t seen = 0;
+    if (*d->p != '{') return false;
+    struct Schemac__McpMark at = schemac__mcp_mark(d);
+    bool ok = true;
+    for (const char *k = schemac__mcp_first_key(d); ok && k; k = schemac__mcp_next_key(d)) {
+        schemac__ws(d);
+        if (schemac__mcp_same(d, k, "io.modelcontextprotocol/serverInfo", 34)) ok = schemac__mcp_fits_Implementation(d);
+        else if (schemac__mcp_same(d, k, "io.modelcontextprotocol/subscriptionId", 38)) seen |= 0x1, ok = *d->p == '"'
+                || schemac__mcp_is_whole(d, 0x0, 0x0, 3);
+        schemac__mcp_pass(d);
+    }
+    schemac__mcp_release(d, at);
+    return ok && (seen & 0x1) == 0x1;
+}
+
+static bool schemac__mcp_fits_SubscriptionsListenResult(
+    struct Schemac__Dec *d
+) {
+    uint64_t seen = 0;
+    if (*d->p != '{') return false;
+    struct Schemac__McpMark at = schemac__mcp_mark(d);
+    bool ok = true;
+    for (const char *k = schemac__mcp_first_key(d); ok && k; k = schemac__mcp_next_key(d)) {
+        schemac__ws(d);
+        if (schemac__mcp_same(d, k, "_meta", 5)) seen |= 0x1, ok = schemac__mcp_fits_SubscriptionsListenResultMetaObject(d);
+        else if (schemac__mcp_same(d, k, "resultType", 10)) seen |= 0x2, ok = *d->p == '"';
+        schemac__mcp_pass(d);
+    }
+    schemac__mcp_release(d, at);
+    return ok && (seen & 0x3) == 0x3;
+}
+
 static void schemac__mcp_dec_JSONValue(
     struct Schemac__Dec *d, struct McpJSONValue *out
 );
@@ -9929,19 +10252,17 @@ static void schemac__mcp_dec_Annotations(
     struct Schemac__Dec *d, struct McpAnnotations *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 8:
             if (k[0] == 'a') {
-                if (memcmp(k, "audience", 8) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "audience", 8, &seen, 0)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->audience.n = n;
                 out->audience.v = SCHEMAC__MCP_NEW(d->data, enum McpRole, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     char *s = schemac__mcp_str(d);
                     if (d->len == 9 && schemac__spells(s, "assistant", 9))
                         out->audience.v[i] = MCP_ROLE_ASSISTANT;
@@ -9949,22 +10270,18 @@ static void schemac__mcp_dec_Annotations(
                         out->audience.v[i] = MCP_ROLE_USER;
                     else
                         SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->audience.n = i;
                 break;
             }
-            if (memcmp(k, "priority", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "priority", 8, &seen, 2)) goto unknown;
             out->priority = schemac__mcp_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->priority < 0 || out->priority > 1))
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             out->has.priority = true;
             break;
         case 12:
-            if (memcmp(k, "lastModified", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "lastModified", 12, &seen, 1)) goto unknown;
             out->lastModified = schemac__mcp_str(d);
             break;
         default:
@@ -9978,36 +10295,31 @@ static void schemac__mcp_dec_AudioContent(
     struct Schemac__Dec *d, struct McpAudioContent *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
             break;
         case 11:
-            if (memcmp(k, "annotations", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "annotations", 11, &seen, 1)) goto unknown;
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
             break;
         case 4:
             if (k[0] == 'd') {
-                if (memcmp(k, "data", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "data", 4, &seen, 2)) goto unknown;
                 out->data = schemac__mcp_b64(d, schemac__mcp_str(d));
                 break;
             }
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 4)) goto unknown;
             schemac__mcp_const(d, "audio", 5);
             break;
         case 8:
-            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "mimeType", 8, &seen, 3)) goto unknown;
             out->mimeType = schemac__mcp_str(d);
             break;
         default:
@@ -10016,7 +10328,7 @@ static void schemac__mcp_dec_AudioContent(
         }
     }
     // data mimeType type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1c) != 0x1c)
+    if (SCHEMAC_VALIDATE && (seen & 0x1c) != 0x1c)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10024,17 +10336,15 @@ static void schemac__mcp_dec_BaseMetadata(
     struct Schemac__Dec *d, struct McpBaseMetadata *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
-            if (memcmp(k, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "name", 4, &seen, 0)) goto unknown;
             out->name = schemac__mcp_str(d);
             break;
         case 5:
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 1)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         default:
@@ -10043,7 +10353,7 @@ static void schemac__mcp_dec_BaseMetadata(
         }
     }
     // name
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10051,29 +10361,25 @@ static void schemac__mcp_dec_BlobResourceContents(
     struct Schemac__Dec *d, struct McpBlobResourceContents *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
             break;
         case 4:
-            if (memcmp(k, "blob", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "blob", 4, &seen, 1)) goto unknown;
             out->blob = schemac__mcp_b64(d, schemac__mcp_str(d));
             break;
         case 8:
-            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "mimeType", 8, &seen, 2)) goto unknown;
             out->mimeType = schemac__mcp_str(d);
             break;
         case 3:
-            if (memcmp(k, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "uri", 3, &seen, 3)) goto unknown;
             out->uri = schemac__mcp_str(d);
             break;
         default:
@@ -10082,7 +10388,7 @@ static void schemac__mcp_dec_BlobResourceContents(
         }
     }
     // blob uri
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xa) != 0xa)
+    if (SCHEMAC_VALIDATE && (seen & 0xa) != 0xa)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10090,28 +10396,24 @@ static void schemac__mcp_dec_BooleanSchema(
     struct Schemac__Dec *d, struct McpBooleanSchema *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "default", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "default", 7, &seen, 0)) goto unknown;
             out->default_ = schemac__mcp_bool(d);
             out->has.default_ = true;
             break;
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 1)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 5:
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 2)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 3)) goto unknown;
             schemac__mcp_const(d, "boolean", 7);
             break;
         default:
@@ -10120,39 +10422,33 @@ static void schemac__mcp_dec_BooleanSchema(
         }
     }
     // type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x8) != 0x8)
+    if (SCHEMAC_VALIDATE && (seen & 0x8) != 0x8)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
 static void schemac__mcp_dec_Icon(struct Schemac__Dec *d, struct McpIcon *out) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 8:
-            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "mimeType", 8, &seen, 0)) goto unknown;
             out->mimeType = schemac__mcp_str(d);
             break;
         case 5:
             if (k[0] == 's') {
-                if (memcmp(k, "sizes", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "sizes", 5, &seen, 1)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->sizes.n = n;
                 out->sizes.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->sizes.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->sizes.n = i;
                 break;
             }
-            if (memcmp(k, "theme", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "theme", 5, &seen, 3)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 4 && schemac__spells(s, "dark", 4))
@@ -10165,8 +10461,7 @@ static void schemac__mcp_dec_Icon(struct Schemac__Dec *d, struct McpIcon *out) {
             out->has.theme = true;
             break;
         case 3:
-            if (memcmp(k, "src", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "src", 3, &seen, 2)) goto unknown;
             out->src = schemac__mcp_str(d);
             break;
         default:
@@ -10175,7 +10470,7 @@ static void schemac__mcp_dec_Icon(struct Schemac__Dec *d, struct McpIcon *out) {
         }
     }
     // src
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x4) != 0x4)
+    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10183,48 +10478,39 @@ static void schemac__mcp_dec_Implementation(
     struct Schemac__Dec *d, struct McpImplementation *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 0)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 5:
             if (k[0] == 'i') {
-                if (memcmp(k, "icons", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "icons", 5, &seen, 1)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->icons.n = n;
                 out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Icon(d, &out->icons.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->icons.n = i;
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 3)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "name", 4, &seen, 2)) goto unknown;
             out->name = schemac__mcp_str(d);
             break;
         case 7:
-            if (memcmp(k, "version", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "version", 7, &seen, 4)) goto unknown;
             out->version = schemac__mcp_str(d);
             break;
         case 10:
-            if (memcmp(k, "websiteUrl", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "websiteUrl", 10, &seen, 5)) goto unknown;
             out->websiteUrl = schemac__mcp_str(d);
             break;
         default:
@@ -10233,7 +10519,7 @@ static void schemac__mcp_dec_Implementation(
         }
     }
     // name version
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x14) != 0x14)
+    if (SCHEMAC_VALIDATE && (seen & 0x14) != 0x14)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10241,12 +10527,11 @@ static void schemac__mcp_dec_ResultMetaObject(
     struct Schemac__Dec *d, struct McpResultMetaObject *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 34:
-            if (memcmp(k, "io.modelcontextprotocol/serverInfo", 34) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "io.modelcontextprotocol/serverInfo", 34, &seen, 0)) goto unknown;
             schemac__mcp_dec_Implementation(d, &out->io_modelcontextprotocol_serverInfo);
             out->has.io_modelcontextprotocol_serverInfo = true;
             break;
@@ -10261,27 +10546,24 @@ static void schemac__mcp_dec_CacheableResult(
     struct Schemac__Dec *d, struct McpCacheableResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
                 out->has._meta = true;
                 break;
             }
-            if (memcmp(k, "ttlMs", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "ttlMs", 5, &seen, 3)) goto unknown;
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             break;
         case 10:
             if (k[0] == 'c') {
-                if (memcmp(k, "cacheScope", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "cacheScope", 10, &seen, 1)) goto unknown;
                 char *s = schemac__mcp_str(d);
                 if (d->len == 7 && schemac__spells(s, "private", 7))
                     out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
@@ -10291,8 +10573,7 @@ static void schemac__mcp_dec_CacheableResult(
                     SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
                 break;
             }
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 2)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         default:
@@ -10301,7 +10582,7 @@ static void schemac__mcp_dec_CacheableResult(
         }
     }
     // cacheScope resultType ttlMs
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xe) != 0xe)
+    if (SCHEMAC_VALIDATE && (seen & 0xe) != 0xe)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10327,16 +10608,13 @@ static void schemac__mcp_dec_JSONArray(
     struct Schemac__Dec *d, struct McpJSONArray *out
 ) {
     uint32_t n = schemac__mcp_count(d);
-    out->n = n;
     out->v = SCHEMAC__MCP_NEW(d->data, struct McpJSONValue, n);
-    schemac__mcp_byte(d, '[');
-    for (uint32_t i = 0; i < n; i++) {
-        if (i) schemac__mcp_byte(d, ',');
+    uint32_t i = 0;
+    for (; schemac__mcp_more(d, i, ']'); i++) {
+        if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
         schemac__mcp_dec_JSONValue(d, &out->v[i]);
-        schemac__ws(d);
     }
-    schemac__ws(d);
-    schemac__mcp_byte(d, ']');
+    out->n = i;
 }
 
 static void schemac__mcp_dec_JSONValue_Alt(
@@ -10385,36 +10663,31 @@ static void schemac__mcp_dec_JSONObject(
     struct Schemac__Dec *d, struct McpJSONObject *out
 ) {
     uint32_t n = schemac__mcp_count(d);
-    out->n = n;
     out->v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->v), n);
-    schemac__mcp_byte(d, '{');
-    for (uint32_t i = 0; i < n; i++) {
-        if (i) schemac__mcp_byte(d, ',');
+    uint32_t i = 0;
+    for (; schemac__mcp_more(d, i, '}'); i++) {
+        if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
         out->v[i].k = schemac__mcp_str(d);
         schemac__ws(d);
         schemac__mcp_byte(d, ':');
         schemac__mcp_dec_JSONValue(d, &out->v[i].v);
-        schemac__ws(d);
     }
-    schemac__ws(d);
-    schemac__mcp_byte(d, '}');
+    out->n = i;
 }
 
 static void schemac__mcp_dec_ClientCapabilities_Elicitation(
     struct Schemac__Dec *d, struct McpClientCapabilities_Elicitation *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
-            if (memcmp(k, "form", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "form", 4, &seen, 0)) goto unknown;
             schemac__mcp_dec_JSONObject(d, &out->form);
             break;
         case 3:
-            if (memcmp(k, "url", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "url", 3, &seen, 1)) goto unknown;
             schemac__mcp_dec_JSONObject(d, &out->url);
             break;
         default:
@@ -10428,17 +10701,15 @@ static void schemac__mcp_dec_ClientCapabilities_Sampling(
     struct Schemac__Dec *d, struct McpClientCapabilities_Sampling *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "context", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "context", 7, &seen, 0)) goto unknown;
             schemac__mcp_dec_JSONObject(d, &out->context);
             break;
         case 5:
-            if (memcmp(k, "tools", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "tools", 5, &seen, 1)) goto unknown;
             schemac__mcp_dec_JSONObject(d, &out->tools);
             break;
         default:
@@ -10452,65 +10723,54 @@ static void schemac__mcp_dec_ClientCapabilities(
     struct Schemac__Dec *d, struct McpClientCapabilities *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 11:
-            if (memcmp(k, "elicitation", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "elicitation", 11, &seen, 0)) goto unknown;
             schemac__mcp_dec_ClientCapabilities_Elicitation(d, &out->elicitation);
             out->has.elicitation = true;
             break;
         case 12:
-            if (memcmp(k, "experimental", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "experimental", 12, &seen, 1)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->experimental.n = n;
                 out->experimental.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->experimental.v), n);
-                schemac__mcp_byte(d, '{');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, '}'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->experimental.v[i].k = schemac__mcp_str(d);
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
                     schemac__mcp_dec_JSONObject(d, &out->experimental.v[i].v);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, '}');
+                out->experimental.n = i;
             }
             break;
         case 10:
-            if (memcmp(k, "extensions", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "extensions", 10, &seen, 2)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->extensions.n = n;
                 out->extensions.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->extensions.v), n);
-                schemac__mcp_byte(d, '{');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, '}'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->extensions.v[i].k = schemac__mcp_str(d);
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
                     schemac__mcp_dec_JSONObject(d, &out->extensions.v[i].v);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, '}');
+                out->extensions.n = i;
             }
             break;
         case 5:
-            if (memcmp(k, "roots", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "roots", 5, &seen, 3)) goto unknown;
             out->roots = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->roots.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->roots.p, MCP_ERR_TYPE);
             break;
         case 8:
-            if (memcmp(k, "sampling", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "sampling", 8, &seen, 4)) goto unknown;
             schemac__mcp_dec_ClientCapabilities_Sampling(d, &out->sampling);
             out->has.sampling = true;
             break;
@@ -10543,23 +10803,20 @@ static void schemac__mcp_dec_RequestMetaObject(
     struct Schemac__Dec *d, struct McpRequestMetaObject *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 42:
-            if (memcmp(k, "io.modelcontextprotocol/clientCapabilities", 42) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "io.modelcontextprotocol/clientCapabilities", 42, &seen, 0)) goto unknown;
             schemac__mcp_dec_ClientCapabilities(d, &out->io_modelcontextprotocol_clientCapabilities);
             break;
         case 34:
-            if (memcmp(k, "io.modelcontextprotocol/clientInfo", 34) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "io.modelcontextprotocol/clientInfo", 34, &seen, 1)) goto unknown;
             schemac__mcp_dec_Implementation(d, &out->io_modelcontextprotocol_clientInfo);
             out->has.io_modelcontextprotocol_clientInfo = true;
             break;
         case 32:
-            if (memcmp(k, "io.modelcontextprotocol/logLevel", 32) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "io.modelcontextprotocol/logLevel", 32, &seen, 2)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 5 && s[0] == 'a' && schemac__spells(s, "alert", 5))
@@ -10584,13 +10841,11 @@ static void schemac__mcp_dec_RequestMetaObject(
             out->has.io_modelcontextprotocol_logLevel = true;
             break;
         case 39:
-            if (memcmp(k, "io.modelcontextprotocol/protocolVersion", 39) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "io.modelcontextprotocol/protocolVersion", 39, &seen, 3)) goto unknown;
             out->io_modelcontextprotocol_protocolVersion = schemac__mcp_str(d);
             break;
         case 13:
-            if (memcmp(k, "progressToken", 13) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "progressToken", 13, &seen, 4)) goto unknown;
             schemac__mcp_dec_ProgressToken(d, &out->progressToken);
             out->has.progressToken = true;
             break;
@@ -10600,7 +10855,7 @@ static void schemac__mcp_dec_RequestMetaObject(
         }
     }
     // io.modelcontextprotocol/clientCapabilities io.modelcontextprotocol/protocolVersion
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x9) != 0x9)
+    if (SCHEMAC_VALIDATE && (seen & 0x9) != 0x9)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10608,31 +10863,27 @@ static void schemac__mcp_dec_TextContent(
     struct Schemac__Dec *d, struct McpTextContent *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
             break;
         case 11:
-            if (memcmp(k, "annotations", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "annotations", 11, &seen, 1)) goto unknown;
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
             break;
         case 4:
             if (k[1] == 'e') {
-                if (memcmp(k, "text", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "text", 4, &seen, 2)) goto unknown;
                 out->text = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 3)) goto unknown;
             schemac__mcp_const(d, "text", 4);
             break;
         default:
@@ -10641,7 +10892,7 @@ static void schemac__mcp_dec_TextContent(
         }
     }
     // text type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xc) != 0xc)
+    if (SCHEMAC_VALIDATE && (seen & 0xc) != 0xc)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10649,36 +10900,31 @@ static void schemac__mcp_dec_ImageContent(
     struct Schemac__Dec *d, struct McpImageContent *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
             break;
         case 11:
-            if (memcmp(k, "annotations", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "annotations", 11, &seen, 1)) goto unknown;
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
             break;
         case 4:
             if (k[0] == 'd') {
-                if (memcmp(k, "data", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "data", 4, &seen, 2)) goto unknown;
                 out->data = schemac__mcp_b64(d, schemac__mcp_str(d));
                 break;
             }
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 4)) goto unknown;
             schemac__mcp_const(d, "image", 5);
             break;
         case 8:
-            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "mimeType", 8, &seen, 3)) goto unknown;
             out->mimeType = schemac__mcp_str(d);
             break;
         default:
@@ -10687,7 +10933,7 @@ static void schemac__mcp_dec_ImageContent(
         }
     }
     // data mimeType type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1c) != 0x1c)
+    if (SCHEMAC_VALIDATE && (seen & 0x1c) != 0x1c)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10695,38 +10941,33 @@ static void schemac__mcp_dec_ToolUseContent(
     struct Schemac__Dec *d, struct McpToolUseContent *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 out->_meta = schemac__mcp_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
                 break;
             }
-            if (memcmp(k, "input", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "input", 5, &seen, 2)) goto unknown;
             out->input = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->input.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->input.p, MCP_ERR_TYPE);
             break;
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 1)) goto unknown;
             out->id = schemac__mcp_str(d);
             break;
         case 4:
             if (k[0] == 'n') {
-                if (memcmp(k, "name", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+                if (!schemac__mcp_is(k, "name", 4, &seen, 3)) goto unknown;
                 out->name = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 4)) goto unknown;
             schemac__mcp_const(d, "tool_use", 8);
             break;
         default:
@@ -10735,7 +10976,7 @@ static void schemac__mcp_dec_ToolUseContent(
         }
     }
     // id input name type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1e) != 0x1e)
+    if (SCHEMAC_VALIDATE && (seen & 0x1e) != 0x1e)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10743,76 +10984,63 @@ static void schemac__mcp_dec_ResourceLink(
     struct Schemac__Dec *d, struct McpResourceLink *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 out->_meta = schemac__mcp_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
                 break;
             }
             if (k[0] == 'i') {
-                if (memcmp(k, "icons", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+                if (!schemac__mcp_is(k, "icons", 5, &seen, 3)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->icons.n = n;
                 out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Icon(d, &out->icons.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->icons.n = i;
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 7, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 7)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 11:
             if (k[0] == 'a') {
-                if (memcmp(k, "annotations", 11) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "annotations", 11, &seen, 1)) goto unknown;
                 schemac__mcp_dec_Annotations(d, &out->annotations);
                 out->has.annotations = true;
                 break;
             }
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 2)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 8:
-            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "mimeType", 8, &seen, 4)) goto unknown;
             out->mimeType = schemac__mcp_str(d);
             break;
         case 4:
             if (k[0] == 'n') {
-                if (memcmp(k, "name", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+                if (!schemac__mcp_is(k, "name", 4, &seen, 5)) goto unknown;
                 out->name = schemac__mcp_str(d);
                 break;
             }
             if (k[0] == 's') {
-                if (memcmp(k, "size", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 6, k);
+                if (!schemac__mcp_is(k, "size", 4, &seen, 6)) goto unknown;
                 out->size = schemac__mcp_i64(d);
                 out->has.size = true;
                 break;
             }
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 8, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 8)) goto unknown;
             schemac__mcp_const(d, "resource_link", 13);
             break;
         case 3:
-            if (memcmp(k, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 9, k);
+            if (!schemac__mcp_is(k, "uri", 3, &seen, 9)) goto unknown;
             out->uri = schemac__mcp_str(d);
             break;
         default:
@@ -10821,7 +11049,7 @@ static void schemac__mcp_dec_ResourceLink(
         }
     }
     // name type uri
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x320) != 0x320)
+    if (SCHEMAC_VALIDATE && (seen & 0x320) != 0x320)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10829,29 +11057,25 @@ static void schemac__mcp_dec_TextResourceContents(
     struct Schemac__Dec *d, struct McpTextResourceContents *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
             break;
         case 8:
-            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "mimeType", 8, &seen, 1)) goto unknown;
             out->mimeType = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "text", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "text", 4, &seen, 2)) goto unknown;
             out->text = schemac__mcp_str(d);
             break;
         case 3:
-            if (memcmp(k, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "uri", 3, &seen, 3)) goto unknown;
             out->uri = schemac__mcp_str(d);
             break;
         default:
@@ -10860,7 +11084,7 @@ static void schemac__mcp_dec_TextResourceContents(
         }
     }
     // text uri
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xc) != 0xc)
+    if (SCHEMAC_VALIDATE && (seen & 0xc) != 0xc)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10871,12 +11095,12 @@ static void schemac__mcp_dec_EmbeddedResource_Resource(
     static const char *const keys[] = {"_meta", "mimeType", "text", "uri", "blob"};
     static const uint32_t lens[] = {5, 8, 4, 3, 4};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 5);
-    if ((have & 0x1c) == 0xc) {
+    if ((have & 0xc) == 0xc) {
         out->kind = MCP_EMBEDDED_RESOURCE_RESOURCE_TEXT_RESOURCE_CONTENTS;
         schemac__mcp_dec_TextResourceContents(d, &out->text_resource_contents);
         return;
     }
-    if ((have & 0x1c) == 0x18) {
+    if ((have & 0x18) == 0x18) {
         out->kind = MCP_EMBEDDED_RESOURCE_RESOURCE_BLOB_RESOURCE_CONTENTS;
         schemac__mcp_dec_BlobResourceContents(d, &out->blob_resource_contents);
         return;
@@ -10888,30 +11112,26 @@ static void schemac__mcp_dec_EmbeddedResource(
     struct Schemac__Dec *d, struct McpEmbeddedResource *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
             break;
         case 11:
-            if (memcmp(k, "annotations", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "annotations", 11, &seen, 1)) goto unknown;
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
             break;
         case 8:
-            if (memcmp(k, "resource", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "resource", 8, &seen, 2)) goto unknown;
             schemac__mcp_dec_EmbeddedResource_Resource(d, &out->resource);
             break;
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 3)) goto unknown;
             schemac__mcp_const(d, "resource", 8);
             break;
         default:
@@ -10920,7 +11140,7 @@ static void schemac__mcp_dec_EmbeddedResource(
         }
     }
     // resource type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xc) != 0xc)
+    if (SCHEMAC_VALIDATE && (seen & 0xc) != 0xc)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -10961,51 +11181,42 @@ static void schemac__mcp_dec_ToolResultContent(
     struct Schemac__Dec *d, struct McpToolResultContent *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
             break;
         case 7:
             if (k[0] == 'c') {
-                if (memcmp(k, "content", 7) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "content", 7, &seen, 1)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->content.n = n;
                 out->content.v = SCHEMAC__MCP_NEW(d->data, struct McpContentBlock, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_ContentBlock(d, &out->content.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->content.n = i;
                 break;
             }
-            if (memcmp(k, "isError", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "isError", 7, &seen, 2)) goto unknown;
             out->isError = schemac__mcp_bool(d);
             out->has.isError = true;
             break;
         case 17:
-            if (memcmp(k, "structuredContent", 17) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "structuredContent", 17, &seen, 3)) goto unknown;
             out->structuredContent = schemac__mcp_raw(d);
             break;
         case 9:
-            if (memcmp(k, "toolUseId", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "toolUseId", 9, &seen, 4)) goto unknown;
             out->toolUseId = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 5)) goto unknown;
             schemac__mcp_const(d, "tool_result", 11);
             break;
         default:
@@ -11014,7 +11225,7 @@ static void schemac__mcp_dec_ToolResultContent(
         }
     }
     // content toolUseId type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x32) != 0x32)
+    if (SCHEMAC_VALIDATE && (seen & 0x32) != 0x32)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11060,16 +11271,13 @@ static void schemac__mcp_dec_Content(
         out->kind = MCP_CONTENT_ARRAY;
         {
             uint32_t n = schemac__mcp_count(d);
-            out->array.n = n;
             out->array.v = SCHEMAC__MCP_NEW(d->data, struct McpSamplingMessageContentBlock, n);
-            schemac__mcp_byte(d, '[');
-            for (uint32_t i = 0; i < n; i++) {
-                if (i) schemac__mcp_byte(d, ',');
+            uint32_t i = 0;
+            for (; schemac__mcp_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                 schemac__mcp_dec_SamplingMessageContentBlock(d, &out->array.v[i]);
-                schemac__ws(d);
             }
-            schemac__ws(d);
-            schemac__mcp_byte(d, ']');
+            out->array.n = i;
         }
         break;
     default: {
@@ -11108,30 +11316,26 @@ static void schemac__mcp_dec_CreateMessageResult(
     struct Schemac__Dec *d, struct McpCreateMessageResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 out->_meta = schemac__mcp_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
                 break;
             }
-            if (memcmp(k, "model", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "model", 5, &seen, 2)) goto unknown;
             out->model = schemac__mcp_str(d);
             break;
         case 7:
-            if (memcmp(k, "content", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "content", 7, &seen, 1)) goto unknown;
             schemac__mcp_dec_Content(d, &out->content);
             break;
         case 4:
-            if (memcmp(k, "role", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "role", 4, &seen, 3)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 9 && schemac__spells(s, "assistant", 9))
@@ -11143,8 +11347,7 @@ static void schemac__mcp_dec_CreateMessageResult(
             }
             break;
         case 10:
-            if (memcmp(k, "stopReason", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "stopReason", 10, &seen, 4)) goto unknown;
             out->stopReason = schemac__mcp_str(d);
             break;
         default:
@@ -11153,30 +11356,27 @@ static void schemac__mcp_dec_CreateMessageResult(
         }
     }
     // content model role
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xe) != 0xe)
+    if (SCHEMAC_VALIDATE && (seen & 0xe) != 0xe)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
 static void schemac__mcp_dec_Root(struct Schemac__Dec *d, struct McpRoot *out) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
             break;
         case 4:
-            if (memcmp(k, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "name", 4, &seen, 1)) goto unknown;
             out->name = schemac__mcp_str(d);
             break;
         case 3:
-            if (memcmp(k, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "uri", 3, &seen, 2)) goto unknown;
             out->uri = schemac__mcp_str(d);
             break;
         default:
@@ -11185,7 +11385,7 @@ static void schemac__mcp_dec_Root(struct Schemac__Dec *d, struct McpRoot *out) {
         }
     }
     // uri
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x4) != 0x4)
+    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11193,24 +11393,20 @@ static void schemac__mcp_dec_ListRootsResult(
     struct Schemac__Dec *d, struct McpListRootsResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "roots", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "roots", 5, &seen, 0)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->roots.n = n;
                 out->roots.v = SCHEMAC__MCP_NEW(d->data, struct McpRoot, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Root(d, &out->roots.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->roots.n = i;
             }
             break;
         default:
@@ -11219,7 +11415,7 @@ static void schemac__mcp_dec_ListRootsResult(
         }
     }
     // roots
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11232,16 +11428,13 @@ static void schemac__mcp_dec_ElicitResult_Content(
         out->kind = MCP_ELICIT_RESULT_CONTENT_ARRAY;
         {
             uint32_t n = schemac__mcp_count(d);
-            out->array.n = n;
             out->array.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            schemac__mcp_byte(d, '[');
-            for (uint32_t i = 0; i < n; i++) {
-                if (i) schemac__mcp_byte(d, ',');
+            uint32_t i = 0;
+            for (; schemac__mcp_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                 out->array.v[i] = schemac__mcp_str(d);
-                schemac__ws(d);
             }
-            schemac__ws(d);
-            schemac__mcp_byte(d, ']');
+            out->array.n = i;
         }
         break;
     case '"': case '-': case '0': case '1': case '2': case '3': case '4':
@@ -11257,12 +11450,11 @@ static void schemac__mcp_dec_ElicitResult(
     struct Schemac__Dec *d, struct McpElicitResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 6:
-            if (memcmp(k, "action", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "action", 6, &seen, 0)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 6 && s[0] == 'a' && schemac__spells(s, "accept", 6))
@@ -11276,23 +11468,19 @@ static void schemac__mcp_dec_ElicitResult(
             }
             break;
         case 7:
-            if (memcmp(k, "content", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "content", 7, &seen, 1)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->content.n = n;
                 out->content.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->content.v), n);
-                schemac__mcp_byte(d, '{');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, '}'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->content.v[i].k = schemac__mcp_str(d);
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
                     schemac__mcp_dec_ElicitResult_Content(d, &out->content.v[i].v);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, '}');
+                out->content.n = i;
             }
             break;
         default:
@@ -11301,7 +11489,7 @@ static void schemac__mcp_dec_ElicitResult(
         }
     }
     // action
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11312,17 +11500,17 @@ static void schemac__mcp_dec_InputResponse(
     static const char *const keys[] = {"_meta", "content", "model", "role", "stopReason", "roots", "action"};
     static const uint32_t lens[] = {5, 7, 5, 4, 10, 5, 6};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 7);
-    if ((have & 0x6e) == 0xe) {
+    if ((have & 0xe) == 0xe) {
         out->kind = MCP_INPUT_RESPONSE_CREATE_MESSAGE_RESULT;
         schemac__mcp_dec_CreateMessageResult(d, &out->create_message_result);
         return;
     }
-    if ((have & 0x7f) == 0x20) {
+    if ((have & 0x20) == 0x20) {
         out->kind = MCP_INPUT_RESPONSE_LIST_ROOTS_RESULT;
         schemac__mcp_dec_ListRootsResult(d, &out->list_roots_result);
         return;
     }
-    if ((have & 0x7d) == 0x40) {
+    if ((have & 0x40) == 0x40) {
         out->kind = MCP_INPUT_RESPONSE_ELICIT_RESULT;
         schemac__mcp_dec_ElicitResult(d, &out->elicit_result);
         return;
@@ -11334,53 +11522,45 @@ static void schemac__mcp_dec_InputResponses(
     struct Schemac__Dec *d, struct McpInputResponses *out
 ) {
     uint32_t n = schemac__mcp_count(d);
-    out->n = n;
     out->v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->v), n);
-    schemac__mcp_byte(d, '{');
-    for (uint32_t i = 0; i < n; i++) {
-        if (i) schemac__mcp_byte(d, ',');
+    uint32_t i = 0;
+    for (; schemac__mcp_more(d, i, '}'); i++) {
+        if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
         out->v[i].k = schemac__mcp_str(d);
         schemac__ws(d);
         schemac__mcp_byte(d, ':');
         schemac__mcp_dec_InputResponse(d, &out->v[i].v);
-        schemac__ws(d);
     }
-    schemac__ws(d);
-    schemac__mcp_byte(d, '}');
+    out->n = i;
 }
 
 static void schemac__mcp_dec_CallToolRequestParams(
     struct Schemac__Dec *d, struct McpCallToolRequestParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
             break;
         case 9:
-            if (memcmp(k, "arguments", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "arguments", 9, &seen, 1)) goto unknown;
             out->arguments = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->arguments.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->arguments.p, MCP_ERR_TYPE);
             break;
         case 14:
-            if (memcmp(k, "inputResponses", 14) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "inputResponses", 14, &seen, 2)) goto unknown;
             schemac__mcp_dec_InputResponses(d, &out->inputResponses);
             break;
         case 4:
-            if (memcmp(k, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "name", 4, &seen, 3)) goto unknown;
             out->name = schemac__mcp_str(d);
             break;
         case 12:
-            if (memcmp(k, "requestState", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "requestState", 12, &seen, 4)) goto unknown;
             out->requestState = schemac__mcp_str(d);
             break;
         default:
@@ -11389,7 +11569,7 @@ static void schemac__mcp_dec_CallToolRequestParams(
         }
     }
     // _meta name
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x9) != 0x9)
+    if (SCHEMAC_VALIDATE && (seen & 0x9) != 0x9)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11397,28 +11577,24 @@ static void schemac__mcp_dec_CallToolRequest(
     struct Schemac__Dec *d, struct McpCallToolRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 schemac__mcp_const(d, "tools/call", 10);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_CallToolRequestParams(d, &out->params);
             break;
         default:
@@ -11427,7 +11603,7 @@ static void schemac__mcp_dec_CallToolRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11435,45 +11611,37 @@ static void schemac__mcp_dec_CallToolResult(
     struct Schemac__Dec *d, struct McpCallToolResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
             break;
         case 7:
             if (k[0] == 'c') {
-                if (memcmp(k, "content", 7) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "content", 7, &seen, 1)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->content.n = n;
                 out->content.v = SCHEMAC__MCP_NEW(d->data, struct McpContentBlock, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_ContentBlock(d, &out->content.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->content.n = i;
                 break;
             }
-            if (memcmp(k, "isError", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "isError", 7, &seen, 2)) goto unknown;
             out->isError = schemac__mcp_bool(d);
             out->has.isError = true;
             break;
         case 10:
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 3)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         case 17:
-            if (memcmp(k, "structuredContent", 17) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "structuredContent", 17, &seen, 4)) goto unknown;
             out->structuredContent = schemac__mcp_raw(d);
             break;
         default:
@@ -11482,7 +11650,7 @@ static void schemac__mcp_dec_CallToolResult(
         }
     }
     // content resultType
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xa) != 0xa)
+    if (SCHEMAC_VALIDATE && (seen & 0xa) != 0xa)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11490,24 +11658,21 @@ static void schemac__mcp_dec_SamplingMessage(
     struct Schemac__Dec *d, struct McpSamplingMessage *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
             break;
         case 7:
-            if (memcmp(k, "content", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "content", 7, &seen, 1)) goto unknown;
             schemac__mcp_dec_Content(d, &out->content);
             break;
         case 4:
-            if (memcmp(k, "role", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "role", 4, &seen, 2)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 9 && schemac__spells(s, "assistant", 9))
@@ -11524,7 +11689,7 @@ static void schemac__mcp_dec_SamplingMessage(
         }
     }
     // content role
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x6) != 0x6)
+    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11532,12 +11697,11 @@ static void schemac__mcp_dec_ModelHint(
     struct Schemac__Dec *d, struct McpModelHint *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
-            if (memcmp(k, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "name", 4, &seen, 0)) goto unknown;
             out->name = schemac__mcp_str(d);
             break;
         default:
@@ -11551,45 +11715,38 @@ static void schemac__mcp_dec_ModelPreferences(
     struct Schemac__Dec *d, struct McpModelPreferences *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 12:
-            if (memcmp(k, "costPriority", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "costPriority", 12, &seen, 0)) goto unknown;
             out->costPriority = schemac__mcp_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->costPriority < 0 || out->costPriority > 1))
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             out->has.costPriority = true;
             break;
         case 5:
-            if (memcmp(k, "hints", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "hints", 5, &seen, 1)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->hints.n = n;
                 out->hints.v = SCHEMAC__MCP_NEW(d->data, struct McpModelHint, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_ModelHint(d, &out->hints.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->hints.n = i;
             }
             break;
         case 20:
-            if (memcmp(k, "intelligencePriority", 20) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "intelligencePriority", 20, &seen, 2)) goto unknown;
             out->intelligencePriority = schemac__mcp_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->intelligencePriority < 0 || out->intelligencePriority > 1))
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             out->has.intelligencePriority = true;
             break;
         case 13:
-            if (memcmp(k, "speedPriority", 13) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "speedPriority", 13, &seen, 3)) goto unknown;
             out->speedPriority = schemac__mcp_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->speedPriority < 0 || out->speedPriority > 1))
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
@@ -11606,12 +11763,11 @@ static void schemac__mcp_dec_ToolChoice(
     struct Schemac__Dec *d, struct McpToolChoice *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
-            if (memcmp(k, "mode", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "mode", 4, &seen, 0)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 4 && s[0] == 'a' && schemac__spells(s, "auto", 4))
@@ -11636,36 +11792,31 @@ static void schemac__mcp_dec_ToolAnnotations(
     struct Schemac__Dec *d, struct McpToolAnnotations *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 15:
-            if (memcmp(k, "destructiveHint", 15) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "destructiveHint", 15, &seen, 0)) goto unknown;
             out->destructiveHint = schemac__mcp_bool(d);
             out->has.destructiveHint = true;
             break;
         case 14:
-            if (memcmp(k, "idempotentHint", 14) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "idempotentHint", 14, &seen, 1)) goto unknown;
             out->idempotentHint = schemac__mcp_bool(d);
             out->has.idempotentHint = true;
             break;
         case 13:
-            if (memcmp(k, "openWorldHint", 13) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "openWorldHint", 13, &seen, 2)) goto unknown;
             out->openWorldHint = schemac__mcp_bool(d);
             out->has.openWorldHint = true;
             break;
         case 12:
-            if (memcmp(k, "readOnlyHint", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "readOnlyHint", 12, &seen, 3)) goto unknown;
             out->readOnlyHint = schemac__mcp_bool(d);
             out->has.readOnlyHint = true;
             break;
         case 5:
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 4)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         default:
@@ -11680,17 +11831,15 @@ static void schemac__mcp_dec_Tool_InputSchema(
 ) {
     memset(out, 0, sizeof *out);
     out->raw = schemac__mcp_keep(d);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "$schema", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "$schema", 7, &seen, 0)) goto unknown;
             out->_schema = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "object", 6);
             break;
         default:
@@ -11699,7 +11848,7 @@ static void schemac__mcp_dec_Tool_InputSchema(
         }
     }
     // type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x2) != 0x2)
+    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
     schemac__mcp_keep_end(d);
 }
@@ -11709,12 +11858,11 @@ static void schemac__mcp_dec_Tool_OutputSchema(
 ) {
     memset(out, 0, sizeof *out);
     out->raw = schemac__mcp_keep(d);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "$schema", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "$schema", 7, &seen, 0)) goto unknown;
             out->_schema = schemac__mcp_str(d);
             break;
         default:
@@ -11727,64 +11875,53 @@ static void schemac__mcp_dec_Tool_OutputSchema(
 
 static void schemac__mcp_dec_Tool(struct Schemac__Dec *d, struct McpTool *out) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 out->_meta = schemac__mcp_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
                 break;
             }
             if (k[0] == 'i') {
-                if (memcmp(k, "icons", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+                if (!schemac__mcp_is(k, "icons", 5, &seen, 3)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->icons.n = n;
                 out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Icon(d, &out->icons.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->icons.n = i;
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 7, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 7)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 11:
             if (k[0] == 'a') {
-                if (memcmp(k, "annotations", 11) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "annotations", 11, &seen, 1)) goto unknown;
                 schemac__mcp_dec_ToolAnnotations(d, &out->annotations);
                 out->has.annotations = true;
                 break;
             }
             if (k[0] == 'd') {
-                if (memcmp(k, "description", 11) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "description", 11, &seen, 2)) goto unknown;
                 out->description = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "inputSchema", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "inputSchema", 11, &seen, 4)) goto unknown;
             schemac__mcp_dec_Tool_InputSchema(d, &out->inputSchema);
             break;
         case 4:
-            if (memcmp(k, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "name", 4, &seen, 5)) goto unknown;
             out->name = schemac__mcp_str(d);
             break;
         case 12:
-            if (memcmp(k, "outputSchema", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 6, k);
+            if (!schemac__mcp_is(k, "outputSchema", 12, &seen, 6)) goto unknown;
             schemac__mcp_dec_Tool_OutputSchema(d, &out->outputSchema);
             out->has.outputSchema = true;
             break;
@@ -11794,7 +11931,7 @@ static void schemac__mcp_dec_Tool(struct Schemac__Dec *d, struct McpTool *out) {
         }
     }
     // inputSchema name
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x30) != 0x30)
+    if (SCHEMAC_VALIDATE && (seen & 0x30) != 0x30)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11802,12 +11939,11 @@ static void schemac__mcp_dec_CreateMessageRequestParams(
     struct Schemac__Dec *d, struct McpCreateMessageRequestParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 14:
-            if (memcmp(k, "includeContext", 14) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "includeContext", 14, &seen, 0)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 10 && s[0] == 'a' && schemac__spells(s, "allServers", 10))
@@ -11822,86 +11958,68 @@ static void schemac__mcp_dec_CreateMessageRequestParams(
             out->has.includeContext = true;
             break;
         case 9:
-            if (memcmp(k, "maxTokens", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "maxTokens", 9, &seen, 1)) goto unknown;
             out->maxTokens = schemac__mcp_i64(d);
             break;
         case 8:
             if (k[2] == 's') {
-                if (memcmp(k, "messages", 8) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "messages", 8, &seen, 2)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->messages.n = n;
                 out->messages.v = SCHEMAC__MCP_NEW(d->data, struct McpSamplingMessage, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_SamplingMessage(d, &out->messages.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->messages.n = i;
                 break;
             }
-            if (memcmp(k, "metadata", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "metadata", 8, &seen, 3)) goto unknown;
             schemac__mcp_dec_JSONObject(d, &out->metadata);
             break;
         case 16:
-            if (memcmp(k, "modelPreferences", 16) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "modelPreferences", 16, &seen, 4)) goto unknown;
             schemac__mcp_dec_ModelPreferences(d, &out->modelPreferences);
             out->has.modelPreferences = true;
             break;
         case 13:
-            if (memcmp(k, "stopSequences", 13) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "stopSequences", 13, &seen, 5)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->stopSequences.n = n;
                 out->stopSequences.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->stopSequences.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->stopSequences.n = i;
             }
             break;
         case 12:
-            if (memcmp(k, "systemPrompt", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 6, k);
+            if (!schemac__mcp_is(k, "systemPrompt", 12, &seen, 6)) goto unknown;
             out->systemPrompt = schemac__mcp_str(d);
             break;
         case 11:
-            if (memcmp(k, "temperature", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 7, k);
+            if (!schemac__mcp_is(k, "temperature", 11, &seen, 7)) goto unknown;
             out->temperature = schemac__mcp_real(d, 64);
             out->has.temperature = true;
             break;
         case 10:
-            if (memcmp(k, "toolChoice", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 8, k);
+            if (!schemac__mcp_is(k, "toolChoice", 10, &seen, 8)) goto unknown;
             schemac__mcp_dec_ToolChoice(d, &out->toolChoice);
             out->has.toolChoice = true;
             break;
         case 5:
-            if (memcmp(k, "tools", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 9, k);
+            if (!schemac__mcp_is(k, "tools", 5, &seen, 9)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->tools.n = n;
                 out->tools.v = SCHEMAC__MCP_NEW(d->data, struct McpTool, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Tool(d, &out->tools.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->tools.n = i;
             }
             break;
         default:
@@ -11910,7 +12028,7 @@ static void schemac__mcp_dec_CreateMessageRequestParams(
         }
     }
     // maxTokens messages
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x6) != 0x6)
+    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11918,18 +12036,16 @@ static void schemac__mcp_dec_CreateMessageRequest(
     struct Schemac__Dec *d, struct McpCreateMessageRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 0)) goto unknown;
                 schemac__mcp_const(d, "sampling/createMessage", 22);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 1)) goto unknown;
             schemac__mcp_dec_CreateMessageRequestParams(d, &out->params);
             break;
         default:
@@ -11938,7 +12054,7 @@ static void schemac__mcp_dec_CreateMessageRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11946,12 +12062,11 @@ static void schemac__mcp_dec_ListRootsRequest_Params(
     struct Schemac__Dec *d, struct McpListRootsRequest_Params *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
@@ -11967,18 +12082,16 @@ static void schemac__mcp_dec_ListRootsRequest(
     struct Schemac__Dec *d, struct McpListRootsRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 0)) goto unknown;
                 schemac__mcp_const(d, "roots/list", 10);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 1)) goto unknown;
             schemac__mcp_dec_ListRootsRequest_Params(d, &out->params);
             out->has.params = true;
             break;
@@ -11988,7 +12101,7 @@ static void schemac__mcp_dec_ListRootsRequest(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -11996,22 +12109,19 @@ static void schemac__mcp_dec_StringSchema(
     struct Schemac__Dec *d, struct McpStringSchema *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "default", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "default", 7, &seen, 0)) goto unknown;
             out->default_ = schemac__mcp_str(d);
             break;
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 1)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 6:
-            if (memcmp(k, "format", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "format", 6, &seen, 2)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 4 && schemac__spells(s, "date", 4))
@@ -12029,25 +12139,21 @@ static void schemac__mcp_dec_StringSchema(
             break;
         case 9:
             if (k[1] == 'a') {
-                if (memcmp(k, "maxLength", 9) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+                if (!schemac__mcp_is(k, "maxLength", 9, &seen, 3)) goto unknown;
                 out->maxLength = schemac__mcp_i64(d);
                 out->has.maxLength = true;
                 break;
             }
-            if (memcmp(k, "minLength", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "minLength", 9, &seen, 4)) goto unknown;
             out->minLength = schemac__mcp_i64(d);
             out->has.minLength = true;
             break;
         case 5:
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 5)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 6, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 6)) goto unknown;
             schemac__mcp_const(d, "string", 6);
             break;
         default:
@@ -12056,7 +12162,7 @@ static void schemac__mcp_dec_StringSchema(
         }
     }
     // type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x40) != 0x40)
+    if (SCHEMAC_VALIDATE && (seen & 0x40) != 0x40)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12064,42 +12170,36 @@ static void schemac__mcp_dec_NumberSchema(
     struct Schemac__Dec *d, struct McpNumberSchema *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
             if (k[1] == 'e') {
-                if (memcmp(k, "default", 7) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "default", 7, &seen, 0)) goto unknown;
                 out->default_ = schemac__mcp_real(d, 64);
                 out->has.default_ = true;
                 break;
             }
             if (k[1] == 'a') {
-                if (memcmp(k, "maximum", 7) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "maximum", 7, &seen, 2)) goto unknown;
                 out->maximum = schemac__mcp_real(d, 64);
                 out->has.maximum = true;
                 break;
             }
-            if (memcmp(k, "minimum", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "minimum", 7, &seen, 3)) goto unknown;
             out->minimum = schemac__mcp_real(d, 64);
             out->has.minimum = true;
             break;
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 1)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 5:
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 4)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 5)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 7 && schemac__spells(s, "integer", 7))
@@ -12116,7 +12216,7 @@ static void schemac__mcp_dec_NumberSchema(
         }
     }
     // type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x20) != 0x20)
+    if (SCHEMAC_VALIDATE && (seen & 0x20) != 0x20)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12124,43 +12224,35 @@ static void schemac__mcp_dec_UntitledSingleSelectEnumSchema(
     struct Schemac__Dec *d, struct McpUntitledSingleSelectEnumSchema *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "default", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "default", 7, &seen, 0)) goto unknown;
             out->default_ = schemac__mcp_str(d);
             break;
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 1)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 4:
             if (k[0] == 'e') {
-                if (memcmp(k, "enum", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "enum", 4, &seen, 2)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->enum_.n = n;
                 out->enum_.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->enum_.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->enum_.n = i;
                 break;
             }
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 4)) goto unknown;
             schemac__mcp_const(d, "string", 6);
             break;
         case 5:
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 3)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         default:
@@ -12169,7 +12261,7 @@ static void schemac__mcp_dec_UntitledSingleSelectEnumSchema(
         }
     }
     // enum type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x14) != 0x14)
+    if (SCHEMAC_VALIDATE && (seen & 0x14) != 0x14)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12178,18 +12270,16 @@ static void schemac__mcp_dec_TitledSingleSelectEnumSchema_OneOf_Item(
     struct McpTitledSingleSelectEnumSchema_OneOf_Item *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == 'c') {
-                if (memcmp(k, "const", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "const", 5, &seen, 0)) goto unknown;
                 out->const_ = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 1)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         default:
@@ -12198,7 +12288,7 @@ static void schemac__mcp_dec_TitledSingleSelectEnumSchema_OneOf_Item(
         }
     }
     // const title
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12206,43 +12296,35 @@ static void schemac__mcp_dec_TitledSingleSelectEnumSchema(
     struct Schemac__Dec *d, struct McpTitledSingleSelectEnumSchema *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "default", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "default", 7, &seen, 0)) goto unknown;
             out->default_ = schemac__mcp_str(d);
             break;
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 1)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 5:
             if (k[0] == 'o') {
-                if (memcmp(k, "oneOf", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "oneOf", 5, &seen, 2)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->oneOf.n = n;
                 out->oneOf.v = SCHEMAC__MCP_NEW(d->data, struct McpTitledSingleSelectEnumSchema_OneOf_Item, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_TitledSingleSelectEnumSchema_OneOf_Item(d, &out->oneOf.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->oneOf.n = i;
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 3)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 4)) goto unknown;
             schemac__mcp_const(d, "string", 6);
             break;
         default:
@@ -12251,7 +12333,7 @@ static void schemac__mcp_dec_TitledSingleSelectEnumSchema(
         }
     }
     // oneOf type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x14) != 0x14)
+    if (SCHEMAC_VALIDATE && (seen & 0x14) != 0x14)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12259,58 +12341,47 @@ static void schemac__mcp_dec_UntitledMultiSelectEnumSchema(
     struct Schemac__Dec *d, struct McpUntitledMultiSelectEnumSchema *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "default", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "default", 7, &seen, 0)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->default_.n = n;
                 out->default_.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->default_.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->default_.n = i;
             }
             break;
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 1)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 5:
             if (k[0] == 'i') {
-                if (memcmp(k, "items", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "items", 5, &seen, 2)) goto unknown;
                 memset(&out->items, 0, sizeof out->items);
-                uint64_t seen[1] = {0};
+                uint64_t seen = 0;
                 for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
                     switch (d->len) {
                     case 4:
                         if (k[0] == 'e') {
-                            if (memcmp(k, "enum", 4) != 0) goto unknown_1;
-                            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                            if (!schemac__mcp_is(k, "enum", 4, &seen, 0)) goto unknown_1;
                             uint32_t n = schemac__mcp_count(d);
-                            out->items.enum_.n = n;
                             out->items.enum_.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                            schemac__mcp_byte(d, '[');
-                            for (uint32_t i = 0; i < n; i++) {
-                                if (i) schemac__mcp_byte(d, ',');
+                            uint32_t i = 0;
+                            for (; schemac__mcp_more(d, i, ']'); i++) {
+                                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                                 out->items.enum_.v[i] = schemac__mcp_str(d);
-                                schemac__ws(d);
                             }
-                            schemac__ws(d);
-                            schemac__mcp_byte(d, ']');
+                            out->items.enum_.n = i;
                             break;
                         }
-                        if (memcmp(k, "type", 4) != 0) goto unknown_1;
-                        SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                        if (!schemac__mcp_is(k, "type", 4, &seen, 1)) goto unknown_1;
                         schemac__mcp_const(d, "string", 6);
                         break;
                     default:
@@ -12319,30 +12390,26 @@ static void schemac__mcp_dec_UntitledMultiSelectEnumSchema(
                     }
                 }
                 // enum type
-                if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+                if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
                     SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 5)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 8:
             if (k[1] == 'a') {
-                if (memcmp(k, "maxItems", 8) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+                if (!schemac__mcp_is(k, "maxItems", 8, &seen, 3)) goto unknown;
                 out->maxItems = schemac__mcp_i64(d);
                 out->has.maxItems = true;
                 break;
             }
-            if (memcmp(k, "minItems", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "minItems", 8, &seen, 4)) goto unknown;
             out->minItems = schemac__mcp_i64(d);
             out->has.minItems = true;
             break;
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 6, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 6)) goto unknown;
             schemac__mcp_const(d, "array", 5);
             break;
         default:
@@ -12351,7 +12418,7 @@ static void schemac__mcp_dec_UntitledMultiSelectEnumSchema(
         }
     }
     // items type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x44) != 0x44)
+    if (SCHEMAC_VALIDATE && (seen & 0x44) != 0x44)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12360,18 +12427,16 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema_ItemsAnyOf_Item(
     struct McpTitledMultiSelectEnumSchema_ItemsAnyOf_Item *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == 'c') {
-                if (memcmp(k, "const", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "const", 5, &seen, 0)) goto unknown;
                 out->const_ = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 1)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         default:
@@ -12380,7 +12445,7 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema_ItemsAnyOf_Item(
         }
     }
     // const title
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12388,54 +12453,44 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema(
     struct Schemac__Dec *d, struct McpTitledMultiSelectEnumSchema *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "default", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "default", 7, &seen, 0)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->default_.n = n;
                 out->default_.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->default_.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->default_.n = i;
             }
             break;
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 1)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 5:
             if (k[0] == 'i') {
-                if (memcmp(k, "items", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "items", 5, &seen, 2)) goto unknown;
                 memset(&out->items, 0, sizeof out->items);
-                uint64_t seen[1] = {0};
+                uint64_t seen = 0;
                 for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
                     switch (d->len) {
                     case 5:
-                        if (memcmp(k, "anyOf", 5) != 0) goto unknown_1;
-                        SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                        if (!schemac__mcp_is(k, "anyOf", 5, &seen, 0)) goto unknown_1;
                         {
                             uint32_t n = schemac__mcp_count(d);
-                            out->items.anyOf.n = n;
                             out->items.anyOf.v = SCHEMAC__MCP_NEW(d->data, struct McpTitledMultiSelectEnumSchema_ItemsAnyOf_Item, n);
-                            schemac__mcp_byte(d, '[');
-                            for (uint32_t i = 0; i < n; i++) {
-                                if (i) schemac__mcp_byte(d, ',');
+                            uint32_t i = 0;
+                            for (; schemac__mcp_more(d, i, ']'); i++) {
+                                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                                 schemac__mcp_dec_TitledMultiSelectEnumSchema_ItemsAnyOf_Item(d, &out->items.anyOf.v[i]);
-                                schemac__ws(d);
                             }
-                            schemac__ws(d);
-                            schemac__mcp_byte(d, ']');
+                            out->items.anyOf.n = i;
                         }
                         break;
                     default:
@@ -12444,30 +12499,26 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema(
                     }
                 }
                 // anyOf
-                if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+                if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
                     SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 5)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 8:
             if (k[1] == 'a') {
-                if (memcmp(k, "maxItems", 8) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+                if (!schemac__mcp_is(k, "maxItems", 8, &seen, 3)) goto unknown;
                 out->maxItems = schemac__mcp_i64(d);
                 out->has.maxItems = true;
                 break;
             }
-            if (memcmp(k, "minItems", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "minItems", 8, &seen, 4)) goto unknown;
             out->minItems = schemac__mcp_i64(d);
             out->has.minItems = true;
             break;
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 6, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 6)) goto unknown;
             schemac__mcp_const(d, "array", 5);
             break;
         default:
@@ -12476,7 +12527,7 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema(
         }
     }
     // items type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x44) != 0x44)
+    if (SCHEMAC_VALIDATE && (seen & 0x44) != 0x44)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12484,60 +12535,48 @@ static void schemac__mcp_dec_LegacyTitledEnumSchema(
     struct Schemac__Dec *d, struct McpLegacyTitledEnumSchema *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "default", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "default", 7, &seen, 0)) goto unknown;
             out->default_ = schemac__mcp_str(d);
             break;
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 1)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 4:
             if (k[0] == 'e') {
-                if (memcmp(k, "enum", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "enum", 4, &seen, 2)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->enum_.n = n;
                 out->enum_.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->enum_.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->enum_.n = i;
                 break;
             }
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 5)) goto unknown;
             schemac__mcp_const(d, "string", 6);
             break;
         case 9:
-            if (memcmp(k, "enumNames", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "enumNames", 9, &seen, 3)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->enumNames.n = n;
                 out->enumNames.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->enumNames.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->enumNames.n = i;
             }
             break;
         case 5:
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 4)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         default:
@@ -12546,107 +12585,73 @@ static void schemac__mcp_dec_LegacyTitledEnumSchema(
         }
     }
     // enum type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x24) != 0x24)
+    if (SCHEMAC_VALIDATE && (seen & 0x24) != 0x24)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
 static void schemac__mcp_dec_PrimitiveSchemaDefinition(
     struct Schemac__Dec *d, struct McpPrimitiveSchemaDefinition *out
 ) {
+    static const struct Schemac__McpBranch of[] = {
+        {4, 0x8240, 0x0, 0x263, NULL}, {5, 0x8440, 0x0, 0x463, NULL},
+        {6, 0x40840, 0x0, 0x3863, schemac__mcp_fits_UntitledMultiSelectEnumSchema},
+        {7, 0x40840, 0x0, 0x3863, schemac__mcp_fits_TitledMultiSelectEnumSchema},
+        {8, 0x8240, 0x0, 0x4263, NULL}, {1, 0x8040, 0x0, 0x7f, NULL},
+        {2, 0x10040, 0x0, 0x1e3, NULL}, {3, 0x20040, 0x0, 0x63, NULL},
+    };
 #ifdef MCP_CHOOSE_PRIMITIVE_SCHEMA_DEFINITION
     // MCP_CHOOSE_PRIMITIVE_SCHEMA_DEFINITION(span, d) selects a branch from the raw value.
     // mcp_member(d, "k", 1) reads sibling k.
-    struct Schemac__McpMark here = schemac__mcp_mark(d);
-    struct Raw span = schemac__mcp_raw(d);
-    (void)span;
-    schemac__mcp_release(d, here);
-    switch (MCP_CHOOSE_PRIMITIVE_SCHEMA_DEFINITION(span, d)) {
-    case MCP_PRIMITIVE_SCHEMA_DEFINITION_STRING_SCHEMA:
-        out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_STRING_SCHEMA;
-        schemac__mcp_dec_StringSchema(d, &out->string_schema);
-        return;
-    case MCP_PRIMITIVE_SCHEMA_DEFINITION_NUMBER_SCHEMA:
-        out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_NUMBER_SCHEMA;
-        schemac__mcp_dec_NumberSchema(d, &out->number_schema);
-        return;
-    case MCP_PRIMITIVE_SCHEMA_DEFINITION_BOOLEAN_SCHEMA:
-        out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_BOOLEAN_SCHEMA;
-        schemac__mcp_dec_BooleanSchema(d, &out->boolean_schema);
-        return;
-    case MCP_PRIMITIVE_SCHEMA_DEFINITION_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA:
-        out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA;
-        schemac__mcp_dec_UntitledSingleSelectEnumSchema(d, &out->untitled_single_select_enum_schema);
-        return;
-    case MCP_PRIMITIVE_SCHEMA_DEFINITION_TITLED_SINGLE_SELECT_ENUM_SCHEMA:
-        out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_TITLED_SINGLE_SELECT_ENUM_SCHEMA;
-        schemac__mcp_dec_TitledSingleSelectEnumSchema(d, &out->titled_single_select_enum_schema);
-        return;
-    case MCP_PRIMITIVE_SCHEMA_DEFINITION_UNTITLED_MULTI_SELECT_ENUM_SCHEMA:
-        out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_UNTITLED_MULTI_SELECT_ENUM_SCHEMA;
-        schemac__mcp_dec_UntitledMultiSelectEnumSchema(d, &out->untitled_multi_select_enum_schema);
-        return;
-    case MCP_PRIMITIVE_SCHEMA_DEFINITION_TITLED_MULTI_SELECT_ENUM_SCHEMA:
-        out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_TITLED_MULTI_SELECT_ENUM_SCHEMA;
-        schemac__mcp_dec_TitledMultiSelectEnumSchema(d, &out->titled_multi_select_enum_schema);
-        return;
-    case MCP_PRIMITIVE_SCHEMA_DEFINITION_LEGACY_TITLED_ENUM_SCHEMA:
-        out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_LEGACY_TITLED_ENUM_SCHEMA;
-        schemac__mcp_dec_LegacyTitledEnumSchema(d, &out->legacy_titled_enum_schema);
-        return;
-    }
-    SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
+    struct Raw span = schemac__mcp_peek_raw(d);
+    (void)span; (void)of;
+    int pick = MCP_CHOOSE_PRIMITIVE_SCHEMA_DEFINITION(span, d);
 #else
-    schemac__ws(d);
     static const char *const keys[] = {"default", "description", "format", "maxLength", "minLength", "title", "type", "maximum", "minimum", "enum", "oneOf", "items", "maxItems", "minItems", "enumNames"};
     static const uint32_t lens[] = {7, 11, 6, 9, 9, 5, 4, 7, 7, 4, 5, 5, 8, 8, 9};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 15);
-    static const uint64_t need[] = {UINT64_C(64), UINT64_C(64), UINT64_C(64), UINT64_C(576), UINT64_C(1088), UINT64_C(2112), UINT64_C(2112), UINT64_C(576)};
-    static const uint64_t decl[] = {UINT64_C(127), UINT64_C(483), UINT64_C(99), UINT64_C(611), UINT64_C(1123), UINT64_C(14435), UINT64_C(14435), UINT64_C(16995)};
-    uint32_t best = 8, score = 0, ties = 0;
-    for (uint32_t i = 0; i < 8; i++) {
-        if ((need[i] & ~have) != 0) continue;
-        uint32_t s = schemac__mcp_bits(have & decl[i]);
-        if (best == 8 || s > score) {
-            best = i, score = s, ties = 0;
-        } else if (s == score) ties++;
-    }
-    if (ties) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
-    switch (best) {
-    case 0:
+    const char *tag = schemac__mcp_peek_tag(d, "type", 4);
+    if (tag && (d->len == 6 && memcmp(tag, "string", 6) == 0)) have |= 0x8000;
+    if (tag && ((d->len == 7 && memcmp(tag, "integer", 7) == 0) ||
+        (d->len == 6 && memcmp(tag, "number", 6) == 0))) have |= 0x10000;
+    if (tag && (d->len == 7 && memcmp(tag, "boolean", 7) == 0)) have |= 0x20000;
+    if (tag && (d->len == 5 && memcmp(tag, "array", 5) == 0)) have |= 0x40000;
+    int pick = schemac__mcp_choose(d, of, 8, have);
+#endif
+    switch (pick) {
+    case MCP_PRIMITIVE_SCHEMA_DEFINITION_STRING_SCHEMA:
         out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_STRING_SCHEMA;
         schemac__mcp_dec_StringSchema(d, &out->string_schema);
         break;
-    case 1:
+    case MCP_PRIMITIVE_SCHEMA_DEFINITION_NUMBER_SCHEMA:
         out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_NUMBER_SCHEMA;
         schemac__mcp_dec_NumberSchema(d, &out->number_schema);
         break;
-    case 2:
+    case MCP_PRIMITIVE_SCHEMA_DEFINITION_BOOLEAN_SCHEMA:
         out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_BOOLEAN_SCHEMA;
         schemac__mcp_dec_BooleanSchema(d, &out->boolean_schema);
         break;
-    case 3:
+    case MCP_PRIMITIVE_SCHEMA_DEFINITION_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA:
         out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_UntitledSingleSelectEnumSchema(d, &out->untitled_single_select_enum_schema);
         break;
-    case 4:
+    case MCP_PRIMITIVE_SCHEMA_DEFINITION_TITLED_SINGLE_SELECT_ENUM_SCHEMA:
         out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_TITLED_SINGLE_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_TitledSingleSelectEnumSchema(d, &out->titled_single_select_enum_schema);
         break;
-    case 5:
+    case MCP_PRIMITIVE_SCHEMA_DEFINITION_UNTITLED_MULTI_SELECT_ENUM_SCHEMA:
         out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_UNTITLED_MULTI_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_UntitledMultiSelectEnumSchema(d, &out->untitled_multi_select_enum_schema);
         break;
-    case 6:
+    case MCP_PRIMITIVE_SCHEMA_DEFINITION_TITLED_MULTI_SELECT_ENUM_SCHEMA:
         out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_TITLED_MULTI_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_TitledMultiSelectEnumSchema(d, &out->titled_multi_select_enum_schema);
         break;
-    case 7:
+    case MCP_PRIMITIVE_SCHEMA_DEFINITION_LEGACY_TITLED_ENUM_SCHEMA:
         out->kind = MCP_PRIMITIVE_SCHEMA_DEFINITION_LEGACY_TITLED_ENUM_SCHEMA;
         schemac__mcp_dec_LegacyTitledEnumSchema(d, &out->legacy_titled_enum_schema);
         break;
     default: SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
     }
-#endif
 }
 
 static void schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(
@@ -12654,56 +12659,47 @@ static void schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(
     struct McpElicitRequestFormParams_RequestedSchema *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
-    struct Raw outer = d->obj;
-    d->obj = schemac__mcp_extent(d);
+    uint64_t seen = 0;
+    const char *outer = d->obj;
+    schemac__ws(d);
+    d->obj = d->p;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "$schema", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "$schema", 7, &seen, 0)) goto unknown;
             out->_schema = schemac__mcp_str(d);
             break;
         case 10:
-            if (memcmp(k, "properties", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "properties", 10, &seen, 1)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->properties.n = n;
                 out->properties.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->properties.v), n);
-                schemac__mcp_byte(d, '{');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, '}'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->properties.v[i].k = schemac__mcp_str(d);
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
                     schemac__mcp_dec_PrimitiveSchemaDefinition(d, &out->properties.v[i].v);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, '}');
+                out->properties.n = i;
             }
             break;
         case 8:
-            if (memcmp(k, "required", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "required", 8, &seen, 2)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->required.n = n;
                 out->required.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->required.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->required.n = i;
             }
             break;
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 3)) goto unknown;
             schemac__mcp_const(d, "object", 6);
             break;
         default:
@@ -12712,7 +12708,7 @@ static void schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(
         }
     }
     // properties type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xa) != 0xa)
+    if (SCHEMAC_VALIDATE && (seen & 0xa) != 0xa)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
     d->obj = outer;
 }
@@ -12721,23 +12717,20 @@ static void schemac__mcp_dec_ElicitRequestFormParams(
     struct Schemac__Dec *d, struct McpElicitRequestFormParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "message", 7, &seen, 0)) goto unknown;
             out->message = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "mode", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "mode", 4, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "form", 4);
             out->has.mode = true;
             break;
         case 15:
-            if (memcmp(k, "requestedSchema", 15) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "requestedSchema", 15, &seen, 2)) goto unknown;
             schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(d, &out->requestedSchema);
             break;
         default:
@@ -12746,7 +12739,7 @@ static void schemac__mcp_dec_ElicitRequestFormParams(
         }
     }
     // message requestedSchema
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12754,22 +12747,19 @@ static void schemac__mcp_dec_ElicitRequestURLParams(
     struct Schemac__Dec *d, struct McpElicitRequestURLParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "message", 7, &seen, 0)) goto unknown;
             out->message = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "mode", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "mode", 4, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "url", 3);
             break;
         case 3:
-            if (memcmp(k, "url", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "url", 3, &seen, 2)) goto unknown;
             out->url = schemac__mcp_str(d);
             break;
         default:
@@ -12778,7 +12768,7 @@ static void schemac__mcp_dec_ElicitRequestURLParams(
         }
     }
     // message mode url
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12789,12 +12779,12 @@ static void schemac__mcp_dec_ElicitRequestParams(
     static const char *const keys[] = {"message", "mode", "requestedSchema", "url"};
     static const uint32_t lens[] = {7, 4, 15, 3};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 4);
-    if ((have & 0xd) == 0x5) {
+    if ((have & 0x5) == 0x5) {
         out->kind = MCP_ELICIT_REQUEST_PARAMS_ELICIT_REQUEST_FORM_PARAMS;
         schemac__mcp_dec_ElicitRequestFormParams(d, &out->elicit_request_form_params);
         return;
     }
-    if ((have & 0xf) == 0xb) {
+    if ((have & 0xb) == 0xb) {
         out->kind = MCP_ELICIT_REQUEST_PARAMS_ELICIT_REQUEST_URL_PARAMS;
         schemac__mcp_dec_ElicitRequestURLParams(d, &out->elicit_request_url_params);
         return;
@@ -12806,18 +12796,16 @@ static void schemac__mcp_dec_ElicitRequest(
     struct Schemac__Dec *d, struct McpElicitRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 0)) goto unknown;
                 schemac__mcp_const(d, "elicitation/create", 18);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 1)) goto unknown;
             schemac__mcp_dec_ElicitRequestParams(d, &out->params);
             break;
         default:
@@ -12826,7 +12814,7 @@ static void schemac__mcp_dec_ElicitRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12857,47 +12845,40 @@ static void schemac__mcp_dec_InputRequests(
     struct Schemac__Dec *d, struct McpInputRequests *out
 ) {
     uint32_t n = schemac__mcp_count(d);
-    out->n = n;
     out->v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->v), n);
-    schemac__mcp_byte(d, '{');
-    for (uint32_t i = 0; i < n; i++) {
-        if (i) schemac__mcp_byte(d, ',');
+    uint32_t i = 0;
+    for (; schemac__mcp_more(d, i, '}'); i++) {
+        if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
         out->v[i].k = schemac__mcp_str(d);
         schemac__ws(d);
         schemac__mcp_byte(d, ':');
         schemac__mcp_dec_InputRequest(d, &out->v[i].v);
-        schemac__ws(d);
     }
-    schemac__ws(d);
-    schemac__mcp_byte(d, '}');
+    out->n = i;
 }
 
 static void schemac__mcp_dec_InputRequiredResult(
     struct Schemac__Dec *d, struct McpInputRequiredResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
             break;
         case 13:
-            if (memcmp(k, "inputRequests", 13) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "inputRequests", 13, &seen, 1)) goto unknown;
             schemac__mcp_dec_InputRequests(d, &out->inputRequests);
             break;
         case 12:
-            if (memcmp(k, "requestState", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "requestState", 12, &seen, 2)) goto unknown;
             out->requestState = schemac__mcp_str(d);
             break;
         case 10:
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 3)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         default:
@@ -12906,7 +12887,7 @@ static void schemac__mcp_dec_InputRequiredResult(
         }
     }
     // resultType
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x8) != 0x8)
+    if (SCHEMAC_VALIDATE && (seen & 0x8) != 0x8)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12917,14 +12898,14 @@ static void schemac__mcp_dec_CallToolResultResponse_Result(
     static const char *const keys[] = {"_meta", "inputRequests", "requestState", "resultType", "content", "isError", "structuredContent"};
     static const uint32_t lens[] = {5, 13, 12, 10, 7, 7, 17};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 7);
-    if ((have & 0x78) == 0x8) {
-        out->kind = MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT;
-        schemac__mcp_dec_InputRequiredResult(d, &out->input_required_result);
-        return;
-    }
-    if ((have & 0x1e) == 0x18) {
+    if ((have & 0x18) == 0x18) {
         out->kind = MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT;
         schemac__mcp_dec_CallToolResult(d, &out->call_tool_result);
+        return;
+    }
+    if ((have & 0x8) == 0x8) {
+        out->kind = MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT;
+        schemac__mcp_dec_InputRequiredResult(d, &out->input_required_result);
         return;
     }
     SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
@@ -12934,22 +12915,19 @@ static void schemac__mcp_dec_CallToolResultResponse(
     struct Schemac__Dec *d, struct McpCallToolResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_CallToolResultResponse_Result(d, &out->result);
             break;
         default:
@@ -12958,7 +12936,7 @@ static void schemac__mcp_dec_CallToolResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -12966,12 +12944,11 @@ static void schemac__mcp_dec_NotificationMetaObject(
     struct Schemac__Dec *d, struct McpNotificationMetaObject *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 38:
-            if (memcmp(k, "io.modelcontextprotocol/subscriptionId", 38) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "io.modelcontextprotocol/subscriptionId", 38, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->io_modelcontextprotocol_subscriptionId);
             out->has.io_modelcontextprotocol_subscriptionId = true;
             break;
@@ -12986,23 +12963,20 @@ static void schemac__mcp_dec_CancelledNotificationParams(
     struct Schemac__Dec *d, struct McpCancelledNotificationParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_NotificationMetaObject(d, &out->_meta);
             out->has._meta = true;
             break;
         case 6:
-            if (memcmp(k, "reason", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "reason", 6, &seen, 1)) goto unknown;
             out->reason = schemac__mcp_str(d);
             break;
         case 9:
-            if (memcmp(k, "requestId", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "requestId", 9, &seen, 2)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->requestId);
             break;
         default:
@@ -13011,7 +12985,7 @@ static void schemac__mcp_dec_CancelledNotificationParams(
         }
     }
     // requestId
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x4) != 0x4)
+    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13019,23 +12993,20 @@ static void schemac__mcp_dec_CancelledNotification(
     struct Schemac__Dec *d, struct McpCancelledNotification *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 0)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 1)) goto unknown;
                 schemac__mcp_const(d, "notifications/cancelled", 23);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_CancelledNotificationParams(d, &out->params);
             break;
         default:
@@ -13044,7 +13015,7 @@ static void schemac__mcp_dec_CancelledNotification(
         }
     }
     // jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13052,12 +13023,11 @@ static void schemac__mcp_dec_RequestParams(
     struct Schemac__Dec *d, struct McpRequestParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
             break;
         default:
@@ -13066,7 +13036,7 @@ static void schemac__mcp_dec_RequestParams(
         }
     }
     // _meta
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13074,28 +13044,24 @@ static void schemac__mcp_dec_DiscoverRequest(
     struct Schemac__Dec *d, struct McpDiscoverRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 schemac__mcp_const(d, "server/discover", 15);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_RequestParams(d, &out->params);
             break;
         default:
@@ -13104,7 +13070,7 @@ static void schemac__mcp_dec_DiscoverRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13112,17 +13078,15 @@ static void schemac__mcp_dec_PaginatedRequestParams(
     struct Schemac__Dec *d, struct McpPaginatedRequestParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
             break;
         case 6:
-            if (memcmp(k, "cursor", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "cursor", 6, &seen, 1)) goto unknown;
             out->cursor = schemac__mcp_str(d);
             break;
         default:
@@ -13131,7 +13095,7 @@ static void schemac__mcp_dec_PaginatedRequestParams(
         }
     }
     // _meta
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13139,28 +13103,24 @@ static void schemac__mcp_dec_ListResourcesRequest(
     struct Schemac__Dec *d, struct McpListResourcesRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 schemac__mcp_const(d, "resources/list", 14);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_PaginatedRequestParams(d, &out->params);
             break;
         default:
@@ -13169,7 +13129,7 @@ static void schemac__mcp_dec_ListResourcesRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13177,28 +13137,24 @@ static void schemac__mcp_dec_ListResourceTemplatesRequest(
     struct Schemac__Dec *d, struct McpListResourceTemplatesRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 schemac__mcp_const(d, "resources/templates/list", 24);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_PaginatedRequestParams(d, &out->params);
             break;
         default:
@@ -13207,7 +13163,7 @@ static void schemac__mcp_dec_ListResourceTemplatesRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13215,27 +13171,23 @@ static void schemac__mcp_dec_ReadResourceRequestParams(
     struct Schemac__Dec *d, struct McpReadResourceRequestParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
             break;
         case 14:
-            if (memcmp(k, "inputResponses", 14) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "inputResponses", 14, &seen, 1)) goto unknown;
             schemac__mcp_dec_InputResponses(d, &out->inputResponses);
             break;
         case 12:
-            if (memcmp(k, "requestState", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "requestState", 12, &seen, 2)) goto unknown;
             out->requestState = schemac__mcp_str(d);
             break;
         case 3:
-            if (memcmp(k, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "uri", 3, &seen, 3)) goto unknown;
             out->uri = schemac__mcp_str(d);
             break;
         default:
@@ -13244,7 +13196,7 @@ static void schemac__mcp_dec_ReadResourceRequestParams(
         }
     }
     // _meta uri
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x9) != 0x9)
+    if (SCHEMAC_VALIDATE && (seen & 0x9) != 0x9)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13252,28 +13204,24 @@ static void schemac__mcp_dec_ReadResourceRequest(
     struct Schemac__Dec *d, struct McpReadResourceRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 schemac__mcp_const(d, "resources/read", 14);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_ReadResourceRequestParams(d, &out->params);
             break;
         default:
@@ -13282,7 +13230,7 @@ static void schemac__mcp_dec_ReadResourceRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13290,41 +13238,34 @@ static void schemac__mcp_dec_SubscriptionFilter(
     struct Schemac__Dec *d, struct McpSubscriptionFilter *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 18:
-            if (memcmp(k, "promptsListChanged", 18) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "promptsListChanged", 18, &seen, 0)) goto unknown;
             out->promptsListChanged = schemac__mcp_bool(d);
             out->has.promptsListChanged = true;
             break;
         case 21:
-            if (memcmp(k, "resourceSubscriptions", 21) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "resourceSubscriptions", 21, &seen, 1)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->resourceSubscriptions.n = n;
                 out->resourceSubscriptions.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->resourceSubscriptions.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->resourceSubscriptions.n = i;
             }
             break;
         case 20:
-            if (memcmp(k, "resourcesListChanged", 20) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "resourcesListChanged", 20, &seen, 2)) goto unknown;
             out->resourcesListChanged = schemac__mcp_bool(d);
             out->has.resourcesListChanged = true;
             break;
         case 16:
-            if (memcmp(k, "toolsListChanged", 16) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "toolsListChanged", 16, &seen, 3)) goto unknown;
             out->toolsListChanged = schemac__mcp_bool(d);
             out->has.toolsListChanged = true;
             break;
@@ -13339,17 +13280,15 @@ static void schemac__mcp_dec_SubscriptionsListenRequestParams(
     struct Schemac__Dec *d, struct McpSubscriptionsListenRequestParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
             break;
         case 13:
-            if (memcmp(k, "notifications", 13) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "notifications", 13, &seen, 1)) goto unknown;
             schemac__mcp_dec_SubscriptionFilter(d, &out->notifications);
             break;
         default:
@@ -13358,7 +13297,7 @@ static void schemac__mcp_dec_SubscriptionsListenRequestParams(
         }
     }
     // _meta notifications
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13366,28 +13305,24 @@ static void schemac__mcp_dec_SubscriptionsListenRequest(
     struct Schemac__Dec *d, struct McpSubscriptionsListenRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 schemac__mcp_const(d, "subscriptions/listen", 20);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_SubscriptionsListenRequestParams(d, &out->params);
             break;
         default:
@@ -13396,7 +13331,7 @@ static void schemac__mcp_dec_SubscriptionsListenRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13404,28 +13339,24 @@ static void schemac__mcp_dec_ListPromptsRequest(
     struct Schemac__Dec *d, struct McpListPromptsRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 schemac__mcp_const(d, "prompts/list", 12);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_PaginatedRequestParams(d, &out->params);
             break;
         default:
@@ -13434,7 +13365,7 @@ static void schemac__mcp_dec_ListPromptsRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13442,47 +13373,39 @@ static void schemac__mcp_dec_GetPromptRequestParams(
     struct Schemac__Dec *d, struct McpGetPromptRequestParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
             break;
         case 9:
-            if (memcmp(k, "arguments", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "arguments", 9, &seen, 1)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->arguments.n = n;
                 out->arguments.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->arguments.v), n);
-                schemac__mcp_byte(d, '{');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, '}'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->arguments.v[i].k = schemac__mcp_str(d);
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
                     out->arguments.v[i].v = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, '}');
+                out->arguments.n = i;
             }
             break;
         case 14:
-            if (memcmp(k, "inputResponses", 14) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "inputResponses", 14, &seen, 2)) goto unknown;
             schemac__mcp_dec_InputResponses(d, &out->inputResponses);
             break;
         case 4:
-            if (memcmp(k, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "name", 4, &seen, 3)) goto unknown;
             out->name = schemac__mcp_str(d);
             break;
         case 12:
-            if (memcmp(k, "requestState", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "requestState", 12, &seen, 4)) goto unknown;
             out->requestState = schemac__mcp_str(d);
             break;
         default:
@@ -13491,7 +13414,7 @@ static void schemac__mcp_dec_GetPromptRequestParams(
         }
     }
     // _meta name
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x9) != 0x9)
+    if (SCHEMAC_VALIDATE && (seen & 0x9) != 0x9)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13499,28 +13422,24 @@ static void schemac__mcp_dec_GetPromptRequest(
     struct Schemac__Dec *d, struct McpGetPromptRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 schemac__mcp_const(d, "prompts/get", 11);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_GetPromptRequestParams(d, &out->params);
             break;
         default:
@@ -13529,7 +13448,7 @@ static void schemac__mcp_dec_GetPromptRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13537,28 +13456,24 @@ static void schemac__mcp_dec_ListToolsRequest(
     struct Schemac__Dec *d, struct McpListToolsRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 schemac__mcp_const(d, "tools/list", 10);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_PaginatedRequestParams(d, &out->params);
             break;
         default:
@@ -13567,7 +13482,7 @@ static void schemac__mcp_dec_ListToolsRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13575,27 +13490,23 @@ static void schemac__mcp_dec_CompleteRequestParams_Context(
     struct Schemac__Dec *d, struct McpCompleteRequestParams_Context *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 9:
-            if (memcmp(k, "arguments", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "arguments", 9, &seen, 0)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->arguments.n = n;
                 out->arguments.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->arguments.v), n);
-                schemac__mcp_byte(d, '{');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, '}'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->arguments.v[i].k = schemac__mcp_str(d);
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
                     out->arguments.v[i].v = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, '}');
+                out->arguments.n = i;
             }
             break;
         default:
@@ -13609,23 +13520,20 @@ static void schemac__mcp_dec_PromptReference(
     struct Schemac__Dec *d, struct McpPromptReference *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
             if (k[0] == 'n') {
-                if (memcmp(k, "name", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "name", 4, &seen, 0)) goto unknown;
                 out->name = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 2)) goto unknown;
             schemac__mcp_const(d, "ref/prompt", 10);
             break;
         case 5:
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 1)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         default:
@@ -13634,7 +13542,7 @@ static void schemac__mcp_dec_PromptReference(
         }
     }
     // name type
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13642,17 +13550,15 @@ static void schemac__mcp_dec_ResourceTemplateReference(
     struct Schemac__Dec *d, struct McpResourceTemplateReference *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
-            if (memcmp(k, "type", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "type", 4, &seen, 0)) goto unknown;
             schemac__mcp_const(d, "ref/resource", 12);
             break;
         case 3:
-            if (memcmp(k, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "uri", 3, &seen, 1)) goto unknown;
             out->uri = schemac__mcp_str(d);
             break;
         default:
@@ -13661,7 +13567,7 @@ static void schemac__mcp_dec_ResourceTemplateReference(
         }
     }
     // type uri
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13687,30 +13593,26 @@ static void schemac__mcp_dec_CompleteRequestParams(
     struct Schemac__Dec *d, struct McpCompleteRequestParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
             break;
         case 8:
-            if (memcmp(k, "argument", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "argument", 8, &seen, 1)) goto unknown;
             {
                 memset(&out->argument, 0, sizeof out->argument);
-                uint64_t seen[1] = {0};
+                uint64_t seen = 0;
                 for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
                     switch (d->len) {
                     case 4:
-                        if (memcmp(k, "name", 4) != 0) goto unknown_1;
-                        SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                        if (!schemac__mcp_is(k, "name", 4, &seen, 0)) goto unknown_1;
                         out->argument.name = schemac__mcp_str(d);
                         break;
                     case 5:
-                        if (memcmp(k, "value", 5) != 0) goto unknown_1;
-                        SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                        if (!schemac__mcp_is(k, "value", 5, &seen, 1)) goto unknown_1;
                         out->argument.value = schemac__mcp_str(d);
                         break;
                     default:
@@ -13719,19 +13621,17 @@ static void schemac__mcp_dec_CompleteRequestParams(
                     }
                 }
                 // name value
-                if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+                if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
                     SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
             }
             break;
         case 7:
-            if (memcmp(k, "context", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "context", 7, &seen, 2)) goto unknown;
             schemac__mcp_dec_CompleteRequestParams_Context(d, &out->context);
             out->has.context = true;
             break;
         case 3:
-            if (memcmp(k, "ref", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "ref", 3, &seen, 3)) goto unknown;
             schemac__mcp_dec_CompleteRequestParams_Ref(d, &out->ref);
             break;
         default:
@@ -13740,7 +13640,7 @@ static void schemac__mcp_dec_CompleteRequestParams(
         }
     }
     // _meta argument ref
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xb) != 0xb)
+    if (SCHEMAC_VALIDATE && (seen & 0xb) != 0xb)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13748,28 +13648,24 @@ static void schemac__mcp_dec_CompleteRequest(
     struct Schemac__Dec *d, struct McpCompleteRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 schemac__mcp_const(d, "completion/complete", 19);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_CompleteRequestParams(d, &out->params);
             break;
         default:
@@ -13778,7 +13674,7 @@ static void schemac__mcp_dec_CompleteRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13845,18 +13741,16 @@ static void schemac__mcp_dec_Result(
 ) {
     memset(out, 0, sizeof *out);
     out->raw = schemac__mcp_keep(d);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
             break;
         case 10:
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 1)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         default:
@@ -13865,7 +13759,7 @@ static void schemac__mcp_dec_Result(
         }
     }
     // resultType
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x2) != 0x2)
+    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
     schemac__mcp_keep_end(d);
 }
@@ -13874,38 +13768,32 @@ static void schemac__mcp_dec_CompleteResult_Completion(
     struct Schemac__Dec *d, struct McpCompleteResult_Completion *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "hasMore", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "hasMore", 7, &seen, 0)) goto unknown;
             out->hasMore = schemac__mcp_bool(d);
             out->has.hasMore = true;
             break;
         case 5:
-            if (memcmp(k, "total", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "total", 5, &seen, 1)) goto unknown;
             out->total = schemac__mcp_i64(d);
             out->has.total = true;
             break;
         case 6:
-            if (memcmp(k, "values", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "values", 6, &seen, 2)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
                 if (SCHEMAC_VALIDATE && n > 100)
                     SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
-                out->values.n = n;
                 out->values.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->values.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->values.n = i;
             }
             break;
         default:
@@ -13914,7 +13802,7 @@ static void schemac__mcp_dec_CompleteResult_Completion(
         }
     }
     // values
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x4) != 0x4)
+    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13922,24 +13810,21 @@ static void schemac__mcp_dec_CompleteResult(
     struct Schemac__Dec *d, struct McpCompleteResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
             break;
         case 10:
             if (k[0] == 'c') {
-                if (memcmp(k, "completion", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "completion", 10, &seen, 1)) goto unknown;
                 schemac__mcp_dec_CompleteResult_Completion(d, &out->completion);
                 break;
             }
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 2)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         default:
@@ -13948,7 +13833,7 @@ static void schemac__mcp_dec_CompleteResult(
         }
     }
     // completion resultType
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x6) != 0x6)
+    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13956,22 +13841,19 @@ static void schemac__mcp_dec_CompleteResultResponse(
     struct Schemac__Dec *d, struct McpCompleteResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_CompleteResult(d, &out->result);
             break;
         default:
@@ -13980,7 +13862,7 @@ static void schemac__mcp_dec_CompleteResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -13988,12 +13870,11 @@ static void schemac__mcp_dec_ServerCapabilities_Prompts(
     struct Schemac__Dec *d, struct McpServerCapabilities_Prompts *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 11:
-            if (memcmp(k, "listChanged", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "listChanged", 11, &seen, 0)) goto unknown;
             out->listChanged = schemac__mcp_bool(d);
             out->has.listChanged = true;
             break;
@@ -14008,18 +13889,16 @@ static void schemac__mcp_dec_ServerCapabilities_Resources(
     struct Schemac__Dec *d, struct McpServerCapabilities_Resources *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 11:
-            if (memcmp(k, "listChanged", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "listChanged", 11, &seen, 0)) goto unknown;
             out->listChanged = schemac__mcp_bool(d);
             out->has.listChanged = true;
             break;
         case 9:
-            if (memcmp(k, "subscribe", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "subscribe", 9, &seen, 1)) goto unknown;
             out->subscribe = schemac__mcp_bool(d);
             out->has.subscribe = true;
             break;
@@ -14034,12 +13913,11 @@ static void schemac__mcp_dec_ServerCapabilities_Tools(
     struct Schemac__Dec *d, struct McpServerCapabilities_Tools *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 11:
-            if (memcmp(k, "listChanged", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "listChanged", 11, &seen, 0)) goto unknown;
             out->listChanged = schemac__mcp_bool(d);
             out->has.listChanged = true;
             break;
@@ -14054,75 +13932,62 @@ static void schemac__mcp_dec_ServerCapabilities(
     struct Schemac__Dec *d, struct McpServerCapabilities *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 11:
-            if (memcmp(k, "completions", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "completions", 11, &seen, 0)) goto unknown;
             schemac__mcp_dec_JSONObject(d, &out->completions);
             break;
         case 12:
-            if (memcmp(k, "experimental", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "experimental", 12, &seen, 1)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->experimental.n = n;
                 out->experimental.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->experimental.v), n);
-                schemac__mcp_byte(d, '{');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, '}'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->experimental.v[i].k = schemac__mcp_str(d);
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
                     schemac__mcp_dec_JSONObject(d, &out->experimental.v[i].v);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, '}');
+                out->experimental.n = i;
             }
             break;
         case 10:
-            if (memcmp(k, "extensions", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "extensions", 10, &seen, 2)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->extensions.n = n;
                 out->extensions.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->extensions.v), n);
-                schemac__mcp_byte(d, '{');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, '}'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->extensions.v[i].k = schemac__mcp_str(d);
                     schemac__ws(d);
                     schemac__mcp_byte(d, ':');
                     schemac__mcp_dec_JSONObject(d, &out->extensions.v[i].v);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, '}');
+                out->extensions.n = i;
             }
             break;
         case 7:
             if (k[0] == 'l') {
-                if (memcmp(k, "logging", 7) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+                if (!schemac__mcp_is(k, "logging", 7, &seen, 3)) goto unknown;
                 schemac__mcp_dec_JSONObject(d, &out->logging);
                 break;
             }
-            if (memcmp(k, "prompts", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "prompts", 7, &seen, 4)) goto unknown;
             schemac__mcp_dec_ServerCapabilities_Prompts(d, &out->prompts);
             out->has.prompts = true;
             break;
         case 9:
-            if (memcmp(k, "resources", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "resources", 9, &seen, 5)) goto unknown;
             schemac__mcp_dec_ServerCapabilities_Resources(d, &out->resources);
             out->has.resources = true;
             break;
         case 5:
-            if (memcmp(k, "tools", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 6, k);
+            if (!schemac__mcp_is(k, "tools", 5, &seen, 6)) goto unknown;
             schemac__mcp_dec_ServerCapabilities_Tools(d, &out->tools);
             out->has.tools = true;
             break;
@@ -14137,27 +14002,24 @@ static void schemac__mcp_dec_DiscoverResult(
     struct Schemac__Dec *d, struct McpDiscoverResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
                 out->has._meta = true;
                 break;
             }
-            if (memcmp(k, "ttlMs", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 6, k);
+            if (!schemac__mcp_is(k, "ttlMs", 5, &seen, 6)) goto unknown;
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             break;
         case 10:
             if (k[0] == 'c') {
-                if (memcmp(k, "cacheScope", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "cacheScope", 10, &seen, 1)) goto unknown;
                 char *s = schemac__mcp_str(d);
                 if (d->len == 7 && schemac__spells(s, "private", 7))
                     out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
@@ -14167,36 +14029,29 @@ static void schemac__mcp_dec_DiscoverResult(
                     SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
                 break;
             }
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 4)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         case 12:
             if (k[0] == 'c') {
-                if (memcmp(k, "capabilities", 12) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "capabilities", 12, &seen, 2)) goto unknown;
                 schemac__mcp_dec_ServerCapabilities(d, &out->capabilities);
                 break;
             }
-            if (memcmp(k, "instructions", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "instructions", 12, &seen, 3)) goto unknown;
             out->instructions = schemac__mcp_str(d);
             break;
         case 17:
-            if (memcmp(k, "supportedVersions", 17) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "supportedVersions", 17, &seen, 5)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->supportedVersions.n = n;
                 out->supportedVersions.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     out->supportedVersions.v[i] = schemac__mcp_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->supportedVersions.n = i;
             }
             break;
         default:
@@ -14205,7 +14060,7 @@ static void schemac__mcp_dec_DiscoverResult(
         }
     }
     // cacheScope capabilities resultType supportedVersions ttlMs
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x76) != 0x76)
+    if (SCHEMAC_VALIDATE && (seen & 0x76) != 0x76)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14213,22 +14068,19 @@ static void schemac__mcp_dec_DiscoverResultResponse(
     struct Schemac__Dec *d, struct McpDiscoverResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_DiscoverResult(d, &out->result);
             break;
         default:
@@ -14237,106 +14089,74 @@ static void schemac__mcp_dec_DiscoverResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
 static void schemac__mcp_dec_EnumSchema(
     struct Schemac__Dec *d, struct McpEnumSchema *out
 ) {
+    static const struct Schemac__McpBranch of[] = {
+        {1, 0x14, 0x0, 0x1f, NULL}, {2, 0x30, 0x0, 0x3b, NULL},
+        {3, 0x50, 0x0, 0x1db, schemac__mcp_fits_UntitledMultiSelectEnumSchema},
+        {4, 0x50, 0x0, 0x1db, schemac__mcp_fits_TitledMultiSelectEnumSchema},
+        {5, 0x14, 0x0, 0x21f, NULL},
+    };
 #ifdef MCP_CHOOSE_ENUM_SCHEMA
     // MCP_CHOOSE_ENUM_SCHEMA(span, d) selects a branch from the raw value.
     // mcp_member(d, "k", 1) reads sibling k.
-    struct Schemac__McpMark here = schemac__mcp_mark(d);
-    struct Raw span = schemac__mcp_raw(d);
-    (void)span;
-    schemac__mcp_release(d, here);
-    switch (MCP_CHOOSE_ENUM_SCHEMA(span, d)) {
-    case MCP_ENUM_SCHEMA_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA:
-        out->kind = MCP_ENUM_SCHEMA_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA;
-        schemac__mcp_dec_UntitledSingleSelectEnumSchema(d, &out->untitled_single_select_enum_schema);
-        return;
-    case MCP_ENUM_SCHEMA_TITLED_SINGLE_SELECT_ENUM_SCHEMA:
-        out->kind = MCP_ENUM_SCHEMA_TITLED_SINGLE_SELECT_ENUM_SCHEMA;
-        schemac__mcp_dec_TitledSingleSelectEnumSchema(d, &out->titled_single_select_enum_schema);
-        return;
-    case MCP_ENUM_SCHEMA_UNTITLED_MULTI_SELECT_ENUM_SCHEMA:
-        out->kind = MCP_ENUM_SCHEMA_UNTITLED_MULTI_SELECT_ENUM_SCHEMA;
-        schemac__mcp_dec_UntitledMultiSelectEnumSchema(d, &out->untitled_multi_select_enum_schema);
-        return;
-    case MCP_ENUM_SCHEMA_TITLED_MULTI_SELECT_ENUM_SCHEMA:
-        out->kind = MCP_ENUM_SCHEMA_TITLED_MULTI_SELECT_ENUM_SCHEMA;
-        schemac__mcp_dec_TitledMultiSelectEnumSchema(d, &out->titled_multi_select_enum_schema);
-        return;
-    case MCP_ENUM_SCHEMA_LEGACY_TITLED_ENUM_SCHEMA:
-        out->kind = MCP_ENUM_SCHEMA_LEGACY_TITLED_ENUM_SCHEMA;
-        schemac__mcp_dec_LegacyTitledEnumSchema(d, &out->legacy_titled_enum_schema);
-        return;
-    }
-    SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
+    struct Raw span = schemac__mcp_peek_raw(d);
+    (void)span; (void)of;
+    int pick = MCP_CHOOSE_ENUM_SCHEMA(span, d);
 #else
-    schemac__ws(d);
     static const char *const keys[] = {"default", "description", "enum", "title", "type", "oneOf", "items", "maxItems", "minItems", "enumNames"};
     static const uint32_t lens[] = {7, 11, 4, 5, 4, 5, 5, 8, 8, 9};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 10);
-    static const uint64_t need[] = {UINT64_C(20), UINT64_C(48), UINT64_C(80), UINT64_C(80), UINT64_C(20)};
-    static const uint64_t decl[] = {UINT64_C(31), UINT64_C(59), UINT64_C(475), UINT64_C(475), UINT64_C(543)};
-    uint32_t best = 5, score = 0, ties = 0;
-    for (uint32_t i = 0; i < 5; i++) {
-        if ((need[i] & ~have) != 0) continue;
-        uint32_t s = schemac__mcp_bits(have & decl[i]);
-        if (best == 5 || s > score) {
-            best = i, score = s, ties = 0;
-        } else if (s == score) ties++;
-    }
-    if (ties) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
-    switch (best) {
-    case 0:
+    int pick = schemac__mcp_choose(d, of, 5, have);
+#endif
+    switch (pick) {
+    case MCP_ENUM_SCHEMA_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA:
         out->kind = MCP_ENUM_SCHEMA_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_UntitledSingleSelectEnumSchema(d, &out->untitled_single_select_enum_schema);
         break;
-    case 1:
+    case MCP_ENUM_SCHEMA_TITLED_SINGLE_SELECT_ENUM_SCHEMA:
         out->kind = MCP_ENUM_SCHEMA_TITLED_SINGLE_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_TitledSingleSelectEnumSchema(d, &out->titled_single_select_enum_schema);
         break;
-    case 2:
+    case MCP_ENUM_SCHEMA_UNTITLED_MULTI_SELECT_ENUM_SCHEMA:
         out->kind = MCP_ENUM_SCHEMA_UNTITLED_MULTI_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_UntitledMultiSelectEnumSchema(d, &out->untitled_multi_select_enum_schema);
         break;
-    case 3:
+    case MCP_ENUM_SCHEMA_TITLED_MULTI_SELECT_ENUM_SCHEMA:
         out->kind = MCP_ENUM_SCHEMA_TITLED_MULTI_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_TitledMultiSelectEnumSchema(d, &out->titled_multi_select_enum_schema);
         break;
-    case 4:
+    case MCP_ENUM_SCHEMA_LEGACY_TITLED_ENUM_SCHEMA:
         out->kind = MCP_ENUM_SCHEMA_LEGACY_TITLED_ENUM_SCHEMA;
         schemac__mcp_dec_LegacyTitledEnumSchema(d, &out->legacy_titled_enum_schema);
         break;
     default: SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
     }
-#endif
 }
 
 static void schemac__mcp_dec_Error(
     struct Schemac__Dec *d, struct McpError *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
             if (k[0] == 'c') {
-                if (memcmp(k, "code", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "code", 4, &seen, 0)) goto unknown;
                 out->code = schemac__mcp_i64(d);
                 break;
             }
-            if (memcmp(k, "data", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "data", 4, &seen, 1)) goto unknown;
             out->data = schemac__mcp_raw(d);
             break;
         case 7:
-            if (memcmp(k, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "message", 7, &seen, 2)) goto unknown;
             out->message = schemac__mcp_str(d);
             break;
         default:
@@ -14345,7 +14165,7 @@ static void schemac__mcp_dec_Error(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14353,17 +14173,15 @@ static void schemac__mcp_dec_PromptMessage(
     struct Schemac__Dec *d, struct McpPromptMessage *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "content", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "content", 7, &seen, 0)) goto unknown;
             schemac__mcp_dec_ContentBlock(d, &out->content);
             break;
         case 4:
-            if (memcmp(k, "role", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "role", 4, &seen, 1)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 9 && schemac__spells(s, "assistant", 9))
@@ -14380,7 +14198,7 @@ static void schemac__mcp_dec_PromptMessage(
         }
     }
     // content role
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14388,40 +14206,33 @@ static void schemac__mcp_dec_GetPromptResult(
     struct Schemac__Dec *d, struct McpGetPromptResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
             break;
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 1)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 8:
-            if (memcmp(k, "messages", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "messages", 8, &seen, 2)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->messages.n = n;
                 out->messages.v = SCHEMAC__MCP_NEW(d->data, struct McpPromptMessage, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_PromptMessage(d, &out->messages.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->messages.n = i;
             }
             break;
         case 10:
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 3)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         default:
@@ -14430,7 +14241,7 @@ static void schemac__mcp_dec_GetPromptResult(
         }
     }
     // messages resultType
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xc) != 0xc)
+    if (SCHEMAC_VALIDATE && (seen & 0xc) != 0xc)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14441,14 +14252,14 @@ static void schemac__mcp_dec_GetPromptResultResponse_Result(
     static const char *const keys[] = {"_meta", "inputRequests", "requestState", "resultType", "description", "messages"};
     static const uint32_t lens[] = {5, 13, 12, 10, 11, 8};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 6);
-    if ((have & 0x38) == 0x8) {
-        out->kind = MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT;
-        schemac__mcp_dec_InputRequiredResult(d, &out->input_required_result);
-        return;
-    }
-    if ((have & 0x2e) == 0x28) {
+    if ((have & 0x28) == 0x28) {
         out->kind = MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_GET_PROMPT_RESULT;
         schemac__mcp_dec_GetPromptResult(d, &out->get_prompt_result);
+        return;
+    }
+    if ((have & 0x8) == 0x8) {
+        out->kind = MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT;
+        schemac__mcp_dec_InputRequiredResult(d, &out->input_required_result);
         return;
     }
     SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
@@ -14458,22 +14269,19 @@ static void schemac__mcp_dec_GetPromptResultResponse(
     struct Schemac__Dec *d, struct McpGetPromptResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_GetPromptResultResponse_Result(d, &out->result);
             break;
         default:
@@ -14482,7 +14290,7 @@ static void schemac__mcp_dec_GetPromptResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14490,13 +14298,12 @@ static void schemac__mcp_dec_HeaderMismatchError_Error(
     struct Schemac__Dec *d, struct McpHeaderMismatchError_Error *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
             if (k[0] == 'c') {
-                if (memcmp(k, "code", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "code", 4, &seen, 0)) goto unknown;
                 if (!SCHEMAC_VALIDATE) {
                     schemac__mcp_skip(d);
                 } else if (schemac__mcp_i64(d) != -32020) {
@@ -14504,13 +14311,11 @@ static void schemac__mcp_dec_HeaderMismatchError_Error(
                 }
                 break;
             }
-            if (memcmp(k, "data", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "data", 4, &seen, 1)) goto unknown;
             out->data = schemac__mcp_raw(d);
             break;
         case 7:
-            if (memcmp(k, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "message", 7, &seen, 2)) goto unknown;
             out->message = schemac__mcp_str(d);
             break;
         default:
@@ -14519,7 +14324,7 @@ static void schemac__mcp_dec_HeaderMismatchError_Error(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14527,23 +14332,20 @@ static void schemac__mcp_dec_HeaderMismatchError(
     struct Schemac__Dec *d, struct McpHeaderMismatchError *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "error", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "error", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_HeaderMismatchError_Error(d, &out->error);
             break;
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 1)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             out->has.id = true;
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 2)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         default:
@@ -14552,7 +14354,7 @@ static void schemac__mcp_dec_HeaderMismatchError(
         }
     }
     // error jsonrpc
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14560,24 +14362,20 @@ static void schemac__mcp_dec_Icons(
     struct Schemac__Dec *d, struct McpIcons *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "icons", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "icons", 5, &seen, 0)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->icons.n = n;
                 out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Icon(d, &out->icons.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->icons.n = i;
             }
             break;
         default:
@@ -14591,22 +14389,19 @@ static void schemac__mcp_dec_InputResponseRequestParams(
     struct Schemac__Dec *d, struct McpInputResponseRequestParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
             break;
         case 14:
-            if (memcmp(k, "inputResponses", 14) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "inputResponses", 14, &seen, 1)) goto unknown;
             schemac__mcp_dec_InputResponses(d, &out->inputResponses);
             break;
         case 12:
-            if (memcmp(k, "requestState", 12) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "requestState", 12, &seen, 2)) goto unknown;
             out->requestState = schemac__mcp_str(d);
             break;
         default:
@@ -14615,7 +14410,7 @@ static void schemac__mcp_dec_InputResponseRequestParams(
         }
     }
     // _meta
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14623,13 +14418,12 @@ static void schemac__mcp_dec_InternalError(
     struct Schemac__Dec *d, struct McpInternalError *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
             if (k[0] == 'c') {
-                if (memcmp(k, "code", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "code", 4, &seen, 0)) goto unknown;
                 if (!SCHEMAC_VALIDATE) {
                     schemac__mcp_skip(d);
                 } else if (schemac__mcp_i64(d) != -32603) {
@@ -14637,13 +14431,11 @@ static void schemac__mcp_dec_InternalError(
                 }
                 break;
             }
-            if (memcmp(k, "data", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "data", 4, &seen, 1)) goto unknown;
             out->data = schemac__mcp_raw(d);
             break;
         case 7:
-            if (memcmp(k, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "message", 7, &seen, 2)) goto unknown;
             out->message = schemac__mcp_str(d);
             break;
         default:
@@ -14652,7 +14444,7 @@ static void schemac__mcp_dec_InternalError(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14660,13 +14452,12 @@ static void schemac__mcp_dec_InvalidParamsError(
     struct Schemac__Dec *d, struct McpInvalidParamsError *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
             if (k[0] == 'c') {
-                if (memcmp(k, "code", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "code", 4, &seen, 0)) goto unknown;
                 if (!SCHEMAC_VALIDATE) {
                     schemac__mcp_skip(d);
                 } else if (schemac__mcp_i64(d) != -32602) {
@@ -14674,13 +14465,11 @@ static void schemac__mcp_dec_InvalidParamsError(
                 }
                 break;
             }
-            if (memcmp(k, "data", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "data", 4, &seen, 1)) goto unknown;
             out->data = schemac__mcp_raw(d);
             break;
         case 7:
-            if (memcmp(k, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "message", 7, &seen, 2)) goto unknown;
             out->message = schemac__mcp_str(d);
             break;
         default:
@@ -14689,7 +14478,7 @@ static void schemac__mcp_dec_InvalidParamsError(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14697,13 +14486,12 @@ static void schemac__mcp_dec_InvalidRequestError(
     struct Schemac__Dec *d, struct McpInvalidRequestError *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
             if (k[0] == 'c') {
-                if (memcmp(k, "code", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "code", 4, &seen, 0)) goto unknown;
                 if (!SCHEMAC_VALIDATE) {
                     schemac__mcp_skip(d);
                 } else if (schemac__mcp_i64(d) != -32600) {
@@ -14711,13 +14499,11 @@ static void schemac__mcp_dec_InvalidRequestError(
                 }
                 break;
             }
-            if (memcmp(k, "data", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "data", 4, &seen, 1)) goto unknown;
             out->data = schemac__mcp_raw(d);
             break;
         case 7:
-            if (memcmp(k, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "message", 7, &seen, 2)) goto unknown;
             out->message = schemac__mcp_str(d);
             break;
         default:
@@ -14726,7 +14512,7 @@ static void schemac__mcp_dec_InvalidRequestError(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14734,23 +14520,20 @@ static void schemac__mcp_dec_JSONRPCErrorResponse(
     struct Schemac__Dec *d, struct McpJSONRPCErrorResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "error", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "error", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_Error(d, &out->error);
             break;
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 1)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             out->has.id = true;
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 2)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         default:
@@ -14759,7 +14542,7 @@ static void schemac__mcp_dec_JSONRPCErrorResponse(
         }
     }
     // error jsonrpc
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14767,28 +14550,24 @@ static void schemac__mcp_dec_JSONRPCRequest(
     struct Schemac__Dec *d, struct McpJSONRPCRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 out->method = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             out->params = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->params.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->params.p, MCP_ERR_TYPE);
@@ -14799,7 +14578,7 @@ static void schemac__mcp_dec_JSONRPCRequest(
         }
     }
     // id jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14807,23 +14586,20 @@ static void schemac__mcp_dec_JSONRPCNotification(
     struct Schemac__Dec *d, struct McpJSONRPCNotification *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 0)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 1)) goto unknown;
                 out->method = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 2)) goto unknown;
             out->params = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->params.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->params.p, MCP_ERR_TYPE);
@@ -14834,7 +14610,7 @@ static void schemac__mcp_dec_JSONRPCNotification(
         }
     }
     // jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14842,22 +14618,19 @@ static void schemac__mcp_dec_JSONRPCResultResponse(
     struct Schemac__Dec *d, struct McpJSONRPCResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_Result(d, &out->result);
             break;
         default:
@@ -14866,7 +14639,7 @@ static void schemac__mcp_dec_JSONRPCResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14877,22 +14650,22 @@ static void schemac__mcp_dec_JSONRPCMessage(
     static const char *const keys[] = {"id", "jsonrpc", "method", "params", "result", "error"};
     static const uint32_t lens[] = {2, 7, 6, 6, 6, 5};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 6);
-    if ((have & 0x37) == 0x7) {
+    if ((have & 0x7) == 0x7) {
         out->kind = MCP_JSONRPC_MESSAGE_JSONRPC_REQUEST;
         schemac__mcp_dec_JSONRPCRequest(d, &out->jsonrpc_request);
         return;
     }
-    if ((have & 0x37) == 0x6) {
+    if ((have & 0x6) == 0x6) {
         out->kind = MCP_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION;
         schemac__mcp_dec_JSONRPCNotification(d, &out->jsonrpc_notification);
         return;
     }
-    if ((have & 0x3f) == 0x13) {
+    if ((have & 0x13) == 0x13) {
         out->kind = MCP_JSONRPC_MESSAGE_JSONRPC_RESULT_RESPONSE;
         schemac__mcp_dec_JSONRPCResultResponse(d, &out->jsonrpc_result_response);
         return;
     }
-    if ((have & 0x3e) == 0x22) {
+    if ((have & 0x22) == 0x22) {
         out->kind = MCP_JSONRPC_MESSAGE_JSONRPC_ERROR_RESPONSE;
         schemac__mcp_dec_JSONRPCErrorResponse(d, &out->jsonrpc_error_response);
         return;
@@ -14907,12 +14680,12 @@ static void schemac__mcp_dec_JSONRPCResponse(
     static const char *const keys[] = {"id", "jsonrpc", "result", "error"};
     static const uint32_t lens[] = {2, 7, 6, 5};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 4);
-    if ((have & 0xf) == 0x7) {
+    if ((have & 0x7) == 0x7) {
         out->kind = MCP_JSONRPC_RESPONSE_JSONRPC_RESULT_RESPONSE;
         schemac__mcp_dec_JSONRPCResultResponse(d, &out->jsonrpc_result_response);
         return;
     }
-    if ((have & 0xe) == 0xa) {
+    if ((have & 0xa) == 0xa) {
         out->kind = MCP_JSONRPC_RESPONSE_JSONRPC_ERROR_RESPONSE;
         schemac__mcp_dec_JSONRPCErrorResponse(d, &out->jsonrpc_error_response);
         return;
@@ -14924,28 +14697,24 @@ static void schemac__mcp_dec_PromptArgument(
     struct Schemac__Dec *d, struct McpPromptArgument *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 0)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "name", 4, &seen, 1)) goto unknown;
             out->name = schemac__mcp_str(d);
             break;
         case 8:
-            if (memcmp(k, "required", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "required", 8, &seen, 2)) goto unknown;
             out->required = schemac__mcp_bool(d);
             out->has.required = true;
             break;
         case 5:
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 3)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         default:
@@ -14954,7 +14723,7 @@ static void schemac__mcp_dec_PromptArgument(
         }
     }
     // name
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x2) != 0x2)
+    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -14962,63 +14731,51 @@ static void schemac__mcp_dec_Prompt(
     struct Schemac__Dec *d, struct McpPrompt *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 out->_meta = schemac__mcp_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
                 break;
             }
             if (k[0] == 'i') {
-                if (memcmp(k, "icons", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+                if (!schemac__mcp_is(k, "icons", 5, &seen, 3)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->icons.n = n;
                 out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Icon(d, &out->icons.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->icons.n = i;
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 5)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 9:
-            if (memcmp(k, "arguments", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "arguments", 9, &seen, 1)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->arguments.n = n;
                 out->arguments.v = SCHEMAC__MCP_NEW(d->data, struct McpPromptArgument, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_PromptArgument(d, &out->arguments.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->arguments.n = i;
             }
             break;
         case 11:
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 2)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "name", 4, &seen, 4)) goto unknown;
             out->name = schemac__mcp_str(d);
             break;
         default:
@@ -15027,7 +14784,7 @@ static void schemac__mcp_dec_Prompt(
         }
     }
     // name
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x10) != 0x10)
+    if (SCHEMAC_VALIDATE && (seen & 0x10) != 0x10)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15035,27 +14792,24 @@ static void schemac__mcp_dec_ListPromptsResult(
     struct Schemac__Dec *d, struct McpListPromptsResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
                 out->has._meta = true;
                 break;
             }
-            if (memcmp(k, "ttlMs", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "ttlMs", 5, &seen, 5)) goto unknown;
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             break;
         case 10:
             if (k[0] == 'c') {
-                if (memcmp(k, "cacheScope", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "cacheScope", 10, &seen, 1)) goto unknown;
                 char *s = schemac__mcp_str(d);
                 if (d->len == 7 && schemac__spells(s, "private", 7))
                     out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
@@ -15066,30 +14820,24 @@ static void schemac__mcp_dec_ListPromptsResult(
                 break;
             }
             if (k[0] == 'n') {
-                if (memcmp(k, "nextCursor", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "nextCursor", 10, &seen, 2)) goto unknown;
                 out->nextCursor = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 4)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         case 7:
-            if (memcmp(k, "prompts", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "prompts", 7, &seen, 3)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->prompts.n = n;
                 out->prompts.v = SCHEMAC__MCP_NEW(d->data, struct McpPrompt, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Prompt(d, &out->prompts.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->prompts.n = i;
             }
             break;
         default:
@@ -15098,7 +14846,7 @@ static void schemac__mcp_dec_ListPromptsResult(
         }
     }
     // cacheScope prompts resultType ttlMs
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3a) != 0x3a)
+    if (SCHEMAC_VALIDATE && (seen & 0x3a) != 0x3a)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15106,22 +14854,19 @@ static void schemac__mcp_dec_ListPromptsResultResponse(
     struct Schemac__Dec *d, struct McpListPromptsResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_ListPromptsResult(d, &out->result);
             break;
         default:
@@ -15130,7 +14875,7 @@ static void schemac__mcp_dec_ListPromptsResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15138,64 +14883,53 @@ static void schemac__mcp_dec_ResourceTemplate(
     struct Schemac__Dec *d, struct McpResourceTemplate *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 out->_meta = schemac__mcp_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
                 break;
             }
             if (k[0] == 'i') {
-                if (memcmp(k, "icons", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+                if (!schemac__mcp_is(k, "icons", 5, &seen, 3)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->icons.n = n;
                 out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Icon(d, &out->icons.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->icons.n = i;
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 6, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 6)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 11:
             if (k[0] == 'a') {
-                if (memcmp(k, "annotations", 11) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "annotations", 11, &seen, 1)) goto unknown;
                 schemac__mcp_dec_Annotations(d, &out->annotations);
                 out->has.annotations = true;
                 break;
             }
             if (k[0] == 'd') {
-                if (memcmp(k, "description", 11) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "description", 11, &seen, 2)) goto unknown;
                 out->description = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "uriTemplate", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 7, k);
+            if (!schemac__mcp_is(k, "uriTemplate", 11, &seen, 7)) goto unknown;
             out->uriTemplate = schemac__mcp_str(d);
             break;
         case 8:
-            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "mimeType", 8, &seen, 4)) goto unknown;
             out->mimeType = schemac__mcp_str(d);
             break;
         case 4:
-            if (memcmp(k, "name", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "name", 4, &seen, 5)) goto unknown;
             out->name = schemac__mcp_str(d);
             break;
         default:
@@ -15204,7 +14938,7 @@ static void schemac__mcp_dec_ResourceTemplate(
         }
     }
     // name uriTemplate
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xa0) != 0xa0)
+    if (SCHEMAC_VALIDATE && (seen & 0xa0) != 0xa0)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15212,27 +14946,24 @@ static void schemac__mcp_dec_ListResourceTemplatesResult(
     struct Schemac__Dec *d, struct McpListResourceTemplatesResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
                 out->has._meta = true;
                 break;
             }
-            if (memcmp(k, "ttlMs", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "ttlMs", 5, &seen, 5)) goto unknown;
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             break;
         case 10:
             if (k[0] == 'c') {
-                if (memcmp(k, "cacheScope", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "cacheScope", 10, &seen, 1)) goto unknown;
                 char *s = schemac__mcp_str(d);
                 if (d->len == 7 && schemac__spells(s, "private", 7))
                     out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
@@ -15243,30 +14974,24 @@ static void schemac__mcp_dec_ListResourceTemplatesResult(
                 break;
             }
             if (k[0] == 'n') {
-                if (memcmp(k, "nextCursor", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "nextCursor", 10, &seen, 2)) goto unknown;
                 out->nextCursor = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 4)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         case 17:
-            if (memcmp(k, "resourceTemplates", 17) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "resourceTemplates", 17, &seen, 3)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->resourceTemplates.n = n;
                 out->resourceTemplates.v = SCHEMAC__MCP_NEW(d->data, struct McpResourceTemplate, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_ResourceTemplate(d, &out->resourceTemplates.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->resourceTemplates.n = i;
             }
             break;
         default:
@@ -15275,7 +15000,7 @@ static void schemac__mcp_dec_ListResourceTemplatesResult(
         }
     }
     // cacheScope resourceTemplates resultType ttlMs
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3a) != 0x3a)
+    if (SCHEMAC_VALIDATE && (seen & 0x3a) != 0x3a)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15283,22 +15008,19 @@ static void schemac__mcp_dec_ListResourceTemplatesResultResponse(
     struct Schemac__Dec *d, struct McpListResourceTemplatesResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_ListResourceTemplatesResult(d, &out->result);
             break;
         default:
@@ -15307,7 +15029,7 @@ static void schemac__mcp_dec_ListResourceTemplatesResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15315,70 +15037,58 @@ static void schemac__mcp_dec_Resource(
     struct Schemac__Dec *d, struct McpResource *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 out->_meta = schemac__mcp_raw(d);
                 if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                     SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
                 break;
             }
             if (k[0] == 'i') {
-                if (memcmp(k, "icons", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+                if (!schemac__mcp_is(k, "icons", 5, &seen, 3)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->icons.n = n;
                 out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Icon(d, &out->icons.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->icons.n = i;
                 break;
             }
-            if (memcmp(k, "title", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 7, k);
+            if (!schemac__mcp_is(k, "title", 5, &seen, 7)) goto unknown;
             out->title = schemac__mcp_str(d);
             break;
         case 11:
             if (k[0] == 'a') {
-                if (memcmp(k, "annotations", 11) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "annotations", 11, &seen, 1)) goto unknown;
                 schemac__mcp_dec_Annotations(d, &out->annotations);
                 out->has.annotations = true;
                 break;
             }
-            if (memcmp(k, "description", 11) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "description", 11, &seen, 2)) goto unknown;
             out->description = schemac__mcp_str(d);
             break;
         case 8:
-            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "mimeType", 8, &seen, 4)) goto unknown;
             out->mimeType = schemac__mcp_str(d);
             break;
         case 4:
             if (k[0] == 'n') {
-                if (memcmp(k, "name", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+                if (!schemac__mcp_is(k, "name", 4, &seen, 5)) goto unknown;
                 out->name = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "size", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 6, k);
+            if (!schemac__mcp_is(k, "size", 4, &seen, 6)) goto unknown;
             out->size = schemac__mcp_i64(d);
             out->has.size = true;
             break;
         case 3:
-            if (memcmp(k, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 8, k);
+            if (!schemac__mcp_is(k, "uri", 3, &seen, 8)) goto unknown;
             out->uri = schemac__mcp_str(d);
             break;
         default:
@@ -15387,7 +15097,7 @@ static void schemac__mcp_dec_Resource(
         }
     }
     // name uri
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x120) != 0x120)
+    if (SCHEMAC_VALIDATE && (seen & 0x120) != 0x120)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15395,27 +15105,24 @@ static void schemac__mcp_dec_ListResourcesResult(
     struct Schemac__Dec *d, struct McpListResourcesResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
                 out->has._meta = true;
                 break;
             }
-            if (memcmp(k, "ttlMs", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "ttlMs", 5, &seen, 5)) goto unknown;
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             break;
         case 10:
             if (k[0] == 'c') {
-                if (memcmp(k, "cacheScope", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "cacheScope", 10, &seen, 1)) goto unknown;
                 char *s = schemac__mcp_str(d);
                 if (d->len == 7 && schemac__spells(s, "private", 7))
                     out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
@@ -15426,30 +15133,24 @@ static void schemac__mcp_dec_ListResourcesResult(
                 break;
             }
             if (k[0] == 'n') {
-                if (memcmp(k, "nextCursor", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "nextCursor", 10, &seen, 2)) goto unknown;
                 out->nextCursor = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 4)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         case 9:
-            if (memcmp(k, "resources", 9) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "resources", 9, &seen, 3)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->resources.n = n;
                 out->resources.v = SCHEMAC__MCP_NEW(d->data, struct McpResource, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Resource(d, &out->resources.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->resources.n = i;
             }
             break;
         default:
@@ -15458,7 +15159,7 @@ static void schemac__mcp_dec_ListResourcesResult(
         }
     }
     // cacheScope resources resultType ttlMs
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3a) != 0x3a)
+    if (SCHEMAC_VALIDATE && (seen & 0x3a) != 0x3a)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15466,22 +15167,19 @@ static void schemac__mcp_dec_ListResourcesResultResponse(
     struct Schemac__Dec *d, struct McpListResourcesResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_ListResourcesResult(d, &out->result);
             break;
         default:
@@ -15490,7 +15188,7 @@ static void schemac__mcp_dec_ListResourcesResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15498,43 +15196,36 @@ static void schemac__mcp_dec_ListToolsResult(
     struct Schemac__Dec *d, struct McpListToolsResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[1] == 'm') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
                 out->has._meta = true;
                 break;
             }
             if (k[1] == 'o') {
-                if (memcmp(k, "tools", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+                if (!schemac__mcp_is(k, "tools", 5, &seen, 4)) goto unknown;
                 uint32_t n = schemac__mcp_count(d);
-                out->tools.n = n;
                 out->tools.v = SCHEMAC__MCP_NEW(d->data, struct McpTool, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_Tool(d, &out->tools.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->tools.n = i;
                 break;
             }
-            if (memcmp(k, "ttlMs", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 5, k);
+            if (!schemac__mcp_is(k, "ttlMs", 5, &seen, 5)) goto unknown;
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             break;
         case 10:
             if (k[0] == 'c') {
-                if (memcmp(k, "cacheScope", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "cacheScope", 10, &seen, 1)) goto unknown;
                 char *s = schemac__mcp_str(d);
                 if (d->len == 7 && schemac__spells(s, "private", 7))
                     out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
@@ -15545,13 +15236,11 @@ static void schemac__mcp_dec_ListToolsResult(
                 break;
             }
             if (k[0] == 'n') {
-                if (memcmp(k, "nextCursor", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "nextCursor", 10, &seen, 2)) goto unknown;
                 out->nextCursor = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 3)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         default:
@@ -15560,7 +15249,7 @@ static void schemac__mcp_dec_ListToolsResult(
         }
     }
     // cacheScope resultType tools ttlMs
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3a) != 0x3a)
+    if (SCHEMAC_VALIDATE && (seen & 0x3a) != 0x3a)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15568,22 +15257,19 @@ static void schemac__mcp_dec_ListToolsResultResponse(
     struct Schemac__Dec *d, struct McpListToolsResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_ListToolsResult(d, &out->result);
             break;
         default:
@@ -15592,7 +15278,7 @@ static void schemac__mcp_dec_ListToolsResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15600,19 +15286,17 @@ static void schemac__mcp_dec_LoggingMessageNotificationParams(
     struct Schemac__Dec *d, struct McpLoggingMessageNotificationParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 schemac__mcp_dec_NotificationMetaObject(d, &out->_meta);
                 out->has._meta = true;
                 break;
             }
-            if (memcmp(k, "level", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "level", 5, &seen, 2)) goto unknown;
             {
                 char *s = schemac__mcp_str(d);
                 if (d->len == 5 && s[0] == 'a' && schemac__spells(s, "alert", 5))
@@ -15636,13 +15320,11 @@ static void schemac__mcp_dec_LoggingMessageNotificationParams(
             }
             break;
         case 4:
-            if (memcmp(k, "data", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "data", 4, &seen, 1)) goto unknown;
             out->data = schemac__mcp_raw(d);
             break;
         case 6:
-            if (memcmp(k, "logger", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "logger", 6, &seen, 3)) goto unknown;
             out->logger = schemac__mcp_str(d);
             break;
         default:
@@ -15651,7 +15333,7 @@ static void schemac__mcp_dec_LoggingMessageNotificationParams(
         }
     }
     // data level
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x6) != 0x6)
+    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15659,23 +15341,20 @@ static void schemac__mcp_dec_LoggingMessageNotification(
     struct Schemac__Dec *d, struct McpLoggingMessageNotification *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 0)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 1)) goto unknown;
                 schemac__mcp_const(d, "notifications/message", 21);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_LoggingMessageNotificationParams(d, &out->params);
             break;
         default:
@@ -15684,7 +15363,7 @@ static void schemac__mcp_dec_LoggingMessageNotification(
         }
     }
     // jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15692,13 +15371,12 @@ static void schemac__mcp_dec_MethodNotFoundError(
     struct Schemac__Dec *d, struct McpMethodNotFoundError *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
             if (k[0] == 'c') {
-                if (memcmp(k, "code", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "code", 4, &seen, 0)) goto unknown;
                 if (!SCHEMAC_VALIDATE) {
                     schemac__mcp_skip(d);
                 } else if (schemac__mcp_i64(d) != -32601) {
@@ -15706,13 +15384,11 @@ static void schemac__mcp_dec_MethodNotFoundError(
                 }
                 break;
             }
-            if (memcmp(k, "data", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "data", 4, &seen, 1)) goto unknown;
             out->data = schemac__mcp_raw(d);
             break;
         case 7:
-            if (memcmp(k, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "message", 7, &seen, 2)) goto unknown;
             out->message = schemac__mcp_str(d);
             break;
         default:
@@ -15721,7 +15397,7 @@ static void schemac__mcp_dec_MethodNotFoundError(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15729,21 +15405,19 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
     struct Schemac__Dec *d, struct McpMissingRequiredClientCapabilityError *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "error", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "error", 5, &seen, 0)) goto unknown;
             {
                 memset(&out->error, 0, sizeof out->error);
-                uint64_t seen[1] = {0};
+                uint64_t seen = 0;
                 for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
                     switch (d->len) {
                     case 4:
                         if (k[0] == 'c') {
-                            if (memcmp(k, "code", 4) != 0) goto unknown_1;
-                            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                            if (!schemac__mcp_is(k, "code", 4, &seen, 0)) goto unknown_1;
                             if (!SCHEMAC_VALIDATE) {
                                 schemac__mcp_skip(d);
                             } else if (schemac__mcp_i64(d) != -32021) {
@@ -15751,16 +15425,14 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
                             }
                             break;
                         }
-                        if (memcmp(k, "data", 4) != 0) goto unknown_1;
-                        SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                        if (!schemac__mcp_is(k, "data", 4, &seen, 1)) goto unknown_1;
                         {
                             memset(&out->error.data, 0, sizeof out->error.data);
-                            uint64_t seen[1] = {0};
+                            uint64_t seen = 0;
                             for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
                                 switch (d->len) {
                                 case 20:
-                                    if (memcmp(k, "requiredCapabilities", 20) != 0) goto unknown_2;
-                                    SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                                    if (!schemac__mcp_is(k, "requiredCapabilities", 20, &seen, 0)) goto unknown_2;
                                     schemac__mcp_dec_ClientCapabilities(d, &out->error.data.requiredCapabilities);
                                     break;
                                 default:
@@ -15769,13 +15441,12 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
                                 }
                             }
                             // requiredCapabilities
-                            if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+                            if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
                                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
                         }
                         break;
                     case 7:
-                        if (memcmp(k, "message", 7) != 0) goto unknown_1;
-                        SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                        if (!schemac__mcp_is(k, "message", 7, &seen, 2)) goto unknown_1;
                         out->error.message = schemac__mcp_str(d);
                         break;
                     default:
@@ -15784,19 +15455,17 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
                     }
                 }
                 // code data message
-                if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+                if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
                     SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
             }
             break;
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 1)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             out->has.id = true;
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 2)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         default:
@@ -15805,7 +15474,7 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
         }
     }
     // error jsonrpc
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15822,12 +15491,12 @@ static void schemac__mcp_dec_MultiSelectEnumSchema(
             have = schemac__mcp_peek_keys(d, keys, lens, 3);
         schemac__mcp_release(d, here);
     }
-    if ((have & 0x7) == 0x3) {
+    if ((have & 0x3) == 0x3) {
         out->kind = MCP_MULTI_SELECT_ENUM_SCHEMA_UNTITLED_MULTI_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_UntitledMultiSelectEnumSchema(d, &out->untitled_multi_select_enum_schema);
         return;
     }
-    if ((have & 0x7) == 0x4) {
+    if ((have & 0x4) == 0x4) {
         out->kind = MCP_MULTI_SELECT_ENUM_SCHEMA_TITLED_MULTI_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_TitledMultiSelectEnumSchema(d, &out->titled_multi_select_enum_schema);
         return;
@@ -15839,18 +15508,16 @@ static void schemac__mcp_dec_Notification(
     struct Schemac__Dec *d, struct McpNotification *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 0)) goto unknown;
                 out->method = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 1)) goto unknown;
             out->params = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->params.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->params.p, MCP_ERR_TYPE);
@@ -15861,7 +15528,7 @@ static void schemac__mcp_dec_Notification(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15869,12 +15536,11 @@ static void schemac__mcp_dec_NotificationParams(
     struct Schemac__Dec *d, struct McpNotificationParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_NotificationMetaObject(d, &out->_meta);
             out->has._meta = true;
             break;
@@ -15889,28 +15555,24 @@ static void schemac__mcp_dec_PaginatedRequest(
     struct Schemac__Dec *d, struct McpPaginatedRequest *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 2)) goto unknown;
                 out->method = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 3)) goto unknown;
             schemac__mcp_dec_PaginatedRequestParams(d, &out->params);
             break;
         default:
@@ -15919,7 +15581,7 @@ static void schemac__mcp_dec_PaginatedRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xf) != 0xf)
+    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15927,24 +15589,21 @@ static void schemac__mcp_dec_PaginatedResult(
     struct Schemac__Dec *d, struct McpPaginatedResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
             break;
         case 10:
             if (k[0] == 'n') {
-                if (memcmp(k, "nextCursor", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "nextCursor", 10, &seen, 1)) goto unknown;
                 out->nextCursor = schemac__mcp_str(d);
                 break;
             }
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 2)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         default:
@@ -15953,7 +15612,7 @@ static void schemac__mcp_dec_PaginatedResult(
         }
     }
     // resultType
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x4) != 0x4)
+    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15961,13 +15620,12 @@ static void schemac__mcp_dec_ParseError(
     struct Schemac__Dec *d, struct McpParseError *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 4:
             if (k[0] == 'c') {
-                if (memcmp(k, "code", 4) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "code", 4, &seen, 0)) goto unknown;
                 if (!SCHEMAC_VALIDATE) {
                     schemac__mcp_skip(d);
                 } else if (schemac__mcp_i64(d) != -32700) {
@@ -15975,13 +15633,11 @@ static void schemac__mcp_dec_ParseError(
                 }
                 break;
             }
-            if (memcmp(k, "data", 4) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "data", 4, &seen, 1)) goto unknown;
             out->data = schemac__mcp_raw(d);
             break;
         case 7:
-            if (memcmp(k, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "message", 7, &seen, 2)) goto unknown;
             out->message = schemac__mcp_str(d);
             break;
         default:
@@ -15990,7 +15646,7 @@ static void schemac__mcp_dec_ParseError(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -15998,35 +15654,30 @@ static void schemac__mcp_dec_ProgressNotificationParams(
     struct Schemac__Dec *d, struct McpProgressNotificationParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 schemac__mcp_dec_NotificationMetaObject(d, &out->_meta);
                 out->has._meta = true;
                 break;
             }
-            if (memcmp(k, "total", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "total", 5, &seen, 4)) goto unknown;
             out->total = schemac__mcp_real(d, 64);
             out->has.total = true;
             break;
         case 7:
-            if (memcmp(k, "message", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "message", 7, &seen, 1)) goto unknown;
             out->message = schemac__mcp_str(d);
             break;
         case 8:
-            if (memcmp(k, "progress", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "progress", 8, &seen, 2)) goto unknown;
             out->progress = schemac__mcp_real(d, 64);
             break;
         case 13:
-            if (memcmp(k, "progressToken", 13) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "progressToken", 13, &seen, 3)) goto unknown;
             schemac__mcp_dec_ProgressToken(d, &out->progressToken);
             break;
         default:
@@ -16035,7 +15686,7 @@ static void schemac__mcp_dec_ProgressNotificationParams(
         }
     }
     // progress progressToken
-    if (SCHEMAC_VALIDATE && (seen[0] & 0xc) != 0xc)
+    if (SCHEMAC_VALIDATE && (seen & 0xc) != 0xc)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16043,23 +15694,20 @@ static void schemac__mcp_dec_ProgressNotification(
     struct Schemac__Dec *d, struct McpProgressNotification *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 0)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 1)) goto unknown;
                 schemac__mcp_const(d, "notifications/progress", 22);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_ProgressNotificationParams(d, &out->params);
             break;
         default:
@@ -16068,7 +15716,7 @@ static void schemac__mcp_dec_ProgressNotification(
         }
     }
     // jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16076,23 +15724,20 @@ static void schemac__mcp_dec_PromptListChangedNotification(
     struct Schemac__Dec *d, struct McpPromptListChangedNotification *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 0)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 1)) goto unknown;
                 schemac__mcp_const(d, "notifications/prompts/list_changed", 34);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_NotificationParams(d, &out->params);
             out->has.params = true;
             break;
@@ -16102,7 +15747,7 @@ static void schemac__mcp_dec_PromptListChangedNotification(
         }
     }
     // jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16110,27 +15755,24 @@ static void schemac__mcp_dec_ReadResourceResult(
     struct Schemac__Dec *d, struct McpReadResourceResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
             if (k[0] == '_') {
-                if (memcmp(k, "_meta", 5) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
                 schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
                 out->has._meta = true;
                 break;
             }
-            if (memcmp(k, "ttlMs", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 4, k);
+            if (!schemac__mcp_is(k, "ttlMs", 5, &seen, 4)) goto unknown;
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             break;
         case 10:
             if (k[0] == 'c') {
-                if (memcmp(k, "cacheScope", 10) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "cacheScope", 10, &seen, 1)) goto unknown;
                 char *s = schemac__mcp_str(d);
                 if (d->len == 7 && schemac__spells(s, "private", 7))
                     out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
@@ -16140,25 +15782,20 @@ static void schemac__mcp_dec_ReadResourceResult(
                     SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
                 break;
             }
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 3, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 3)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         case 8:
-            if (memcmp(k, "contents", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "contents", 8, &seen, 2)) goto unknown;
             {
                 uint32_t n = schemac__mcp_count(d);
-                out->contents.n = n;
                 out->contents.v = SCHEMAC__MCP_NEW(d->data, struct McpEmbeddedResource_Resource, n);
-                schemac__mcp_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__mcp_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__mcp_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                     schemac__mcp_dec_EmbeddedResource_Resource(d, &out->contents.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__mcp_byte(d, ']');
+                out->contents.n = i;
             }
             break;
         default:
@@ -16167,7 +15804,7 @@ static void schemac__mcp_dec_ReadResourceResult(
         }
     }
     // cacheScope contents resultType ttlMs
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1e) != 0x1e)
+    if (SCHEMAC_VALIDATE && (seen & 0x1e) != 0x1e)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16178,14 +15815,14 @@ static void schemac__mcp_dec_ReadResourceResultResponse_Result(
     static const char *const keys[] = {"_meta", "inputRequests", "requestState", "resultType", "cacheScope", "contents", "ttlMs"};
     static const uint32_t lens[] = {5, 13, 12, 10, 10, 8, 5};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 7);
-    if ((have & 0x78) == 0x8) {
-        out->kind = MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT;
-        schemac__mcp_dec_InputRequiredResult(d, &out->input_required_result);
-        return;
-    }
-    if ((have & 0x7e) == 0x78) {
+    if ((have & 0x78) == 0x78) {
         out->kind = MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_READ_RESOURCE_RESULT;
         schemac__mcp_dec_ReadResourceResult(d, &out->read_resource_result);
+        return;
+    }
+    if ((have & 0x8) == 0x8) {
+        out->kind = MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT;
+        schemac__mcp_dec_InputRequiredResult(d, &out->input_required_result);
         return;
     }
     SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
@@ -16195,22 +15832,19 @@ static void schemac__mcp_dec_ReadResourceResultResponse(
     struct Schemac__Dec *d, struct McpReadResourceResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_ReadResourceResultResponse_Result(d, &out->result);
             break;
         default:
@@ -16219,7 +15853,7 @@ static void schemac__mcp_dec_ReadResourceResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16227,24 +15861,21 @@ static void schemac__mcp_dec_ResourceContents(
     struct Schemac__Dec *d, struct McpResourceContents *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             out->_meta = schemac__mcp_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
             break;
         case 8:
-            if (memcmp(k, "mimeType", 8) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "mimeType", 8, &seen, 1)) goto unknown;
             out->mimeType = schemac__mcp_str(d);
             break;
         case 3:
-            if (memcmp(k, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "uri", 3, &seen, 2)) goto unknown;
             out->uri = schemac__mcp_str(d);
             break;
         default:
@@ -16253,7 +15884,7 @@ static void schemac__mcp_dec_ResourceContents(
         }
     }
     // uri
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x4) != 0x4)
+    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16261,23 +15892,20 @@ static void schemac__mcp_dec_ResourceListChangedNotification(
     struct Schemac__Dec *d, struct McpResourceListChangedNotification *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 0)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 1)) goto unknown;
                 schemac__mcp_const(d, "notifications/resources/list_changed", 36);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_NotificationParams(d, &out->params);
             out->has.params = true;
             break;
@@ -16287,7 +15915,7 @@ static void schemac__mcp_dec_ResourceListChangedNotification(
         }
     }
     // jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16295,17 +15923,15 @@ static void schemac__mcp_dec_ResourceRequestParams(
     struct Schemac__Dec *d, struct McpResourceRequestParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
             break;
         case 3:
-            if (memcmp(k, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "uri", 3, &seen, 1)) goto unknown;
             out->uri = schemac__mcp_str(d);
             break;
         default:
@@ -16314,7 +15940,7 @@ static void schemac__mcp_dec_ResourceRequestParams(
         }
     }
     // _meta uri
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16322,18 +15948,16 @@ static void schemac__mcp_dec_ResourceUpdatedNotificationParams(
     struct Schemac__Dec *d, struct McpResourceUpdatedNotificationParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_NotificationMetaObject(d, &out->_meta);
             out->has._meta = true;
             break;
         case 3:
-            if (memcmp(k, "uri", 3) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "uri", 3, &seen, 1)) goto unknown;
             out->uri = schemac__mcp_str(d);
             break;
         default:
@@ -16342,7 +15966,7 @@ static void schemac__mcp_dec_ResourceUpdatedNotificationParams(
         }
     }
     // uri
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x2) != 0x2)
+    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16350,23 +15974,20 @@ static void schemac__mcp_dec_ResourceUpdatedNotification(
     struct Schemac__Dec *d, struct McpResourceUpdatedNotification *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 0)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 1)) goto unknown;
                 schemac__mcp_const(d, "notifications/resources/updated", 31);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_ResourceUpdatedNotificationParams(d, &out->params);
             break;
         default:
@@ -16375,7 +15996,7 @@ static void schemac__mcp_dec_ResourceUpdatedNotification(
         }
     }
     // jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16384,18 +16005,16 @@ static void schemac__mcp_dec_SubscriptionsAcknowledgedNotificationParams(
     struct McpSubscriptionsAcknowledgedNotificationParams *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_NotificationMetaObject(d, &out->_meta);
             out->has._meta = true;
             break;
         case 13:
-            if (memcmp(k, "notifications", 13) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "notifications", 13, &seen, 1)) goto unknown;
             schemac__mcp_dec_SubscriptionFilter(d, &out->notifications);
             break;
         default:
@@ -16404,7 +16023,7 @@ static void schemac__mcp_dec_SubscriptionsAcknowledgedNotificationParams(
         }
     }
     // notifications
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x2) != 0x2)
+    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16412,23 +16031,20 @@ static void schemac__mcp_dec_SubscriptionsAcknowledgedNotification(
     struct Schemac__Dec *d, struct McpSubscriptionsAcknowledgedNotification *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 0)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 1)) goto unknown;
                 schemac__mcp_const(d, "notifications/subscriptions/acknowledged", 40);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_SubscriptionsAcknowledgedNotificationParams(d, &out->params);
             break;
         default:
@@ -16437,7 +16053,7 @@ static void schemac__mcp_dec_SubscriptionsAcknowledgedNotification(
         }
     }
     // jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16445,23 +16061,20 @@ static void schemac__mcp_dec_ToolListChangedNotification(
     struct Schemac__Dec *d, struct McpToolListChangedNotification *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 0)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
             if (k[0] == 'm') {
-                if (memcmp(k, "method", 6) != 0) goto unknown;
-                SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                if (!schemac__mcp_is(k, "method", 6, &seen, 1)) goto unknown;
                 schemac__mcp_const(d, "notifications/tools/list_changed", 32);
                 break;
             }
-            if (memcmp(k, "params", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "params", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_NotificationParams(d, &out->params);
             out->has.params = true;
             break;
@@ -16471,7 +16084,7 @@ static void schemac__mcp_dec_ToolListChangedNotification(
         }
     }
     // jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16527,18 +16140,16 @@ static void schemac__mcp_dec_SubscriptionsListenResultMetaObject(
     struct Schemac__Dec *d, struct McpSubscriptionsListenResultMetaObject *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 34:
-            if (memcmp(k, "io.modelcontextprotocol/serverInfo", 34) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "io.modelcontextprotocol/serverInfo", 34, &seen, 0)) goto unknown;
             schemac__mcp_dec_Implementation(d, &out->io_modelcontextprotocol_serverInfo);
             out->has.io_modelcontextprotocol_serverInfo = true;
             break;
         case 38:
-            if (memcmp(k, "io.modelcontextprotocol/subscriptionId", 38) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "io.modelcontextprotocol/subscriptionId", 38, &seen, 1)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->io_modelcontextprotocol_subscriptionId);
             break;
         default:
@@ -16547,7 +16158,7 @@ static void schemac__mcp_dec_SubscriptionsListenResultMetaObject(
         }
     }
     // io.modelcontextprotocol/subscriptionId
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x2) != 0x2)
+    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16555,17 +16166,15 @@ static void schemac__mcp_dec_SubscriptionsListenResult(
     struct Schemac__Dec *d, struct McpSubscriptionsListenResult *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "_meta", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "_meta", 5, &seen, 0)) goto unknown;
             schemac__mcp_dec_SubscriptionsListenResultMetaObject(d, &out->_meta);
             break;
         case 10:
-            if (memcmp(k, "resultType", 10) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "resultType", 10, &seen, 1)) goto unknown;
             out->resultType = schemac__mcp_str(d);
             break;
         default:
@@ -16574,139 +16183,85 @@ static void schemac__mcp_dec_SubscriptionsListenResult(
         }
     }
     // _meta resultType
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
 static void schemac__mcp_dec_ServerResult(
     struct Schemac__Dec *d, struct McpServerResult *out
 ) {
+    static const struct Schemac__McpBranch of[] = {
+        {3, 0x1b2, 0x0, 0x1f3, NULL}, {4, 0x512, 0x0, 0x713, NULL},
+        {5, 0x912, 0x0, 0xb13, NULL}, {6, 0x1112, 0x0, 0x1113, NULL},
+        {8, 0x2112, 0x0, 0x2313, NULL}, {9, 0x8002, 0x0, 0xc003, NULL},
+        {10, 0x10112, 0x0, 0x10313, NULL}, {11, 0x20002, 0x0, 0xe0003, NULL},
+        {12, 0x100002, 0x0, 0x100003, NULL},
+        {7, 0x3, 0x0, 0x3, schemac__mcp_fits_SubscriptionsListenResult},
+        {1, 0x2, 0x0, 0x3, NULL}, {2, 0x2, 0x0, 0xf, NULL},
+    };
 #ifdef MCP_CHOOSE_SERVER_RESULT
     // MCP_CHOOSE_SERVER_RESULT(span, d) selects a branch from the raw value.
     // mcp_member(d, "k", 1) reads sibling k.
-    struct Schemac__McpMark here = schemac__mcp_mark(d);
-    struct Raw span = schemac__mcp_raw(d);
-    (void)span;
-    schemac__mcp_release(d, here);
-    switch (MCP_CHOOSE_SERVER_RESULT(span, d)) {
-    case MCP_SERVER_RESULT_RESULT:
-        out->kind = MCP_SERVER_RESULT_RESULT;
-        schemac__mcp_dec_Result(d, &out->result);
-        return;
-    case MCP_SERVER_RESULT_INPUT_REQUIRED_RESULT:
-        out->kind = MCP_SERVER_RESULT_INPUT_REQUIRED_RESULT;
-        schemac__mcp_dec_InputRequiredResult(d, &out->input_required_result);
-        return;
-    case MCP_SERVER_RESULT_DISCOVER_RESULT:
-        out->kind = MCP_SERVER_RESULT_DISCOVER_RESULT;
-        schemac__mcp_dec_DiscoverResult(d, &out->discover_result);
-        return;
-    case MCP_SERVER_RESULT_LIST_RESOURCES_RESULT:
-        out->kind = MCP_SERVER_RESULT_LIST_RESOURCES_RESULT;
-        schemac__mcp_dec_ListResourcesResult(d, &out->list_resources_result);
-        return;
-    case MCP_SERVER_RESULT_LIST_RESOURCE_TEMPLATES_RESULT:
-        out->kind = MCP_SERVER_RESULT_LIST_RESOURCE_TEMPLATES_RESULT;
-        schemac__mcp_dec_ListResourceTemplatesResult(d, &out->list_resource_templates_result);
-        return;
-    case MCP_SERVER_RESULT_READ_RESOURCE_RESULT:
-        out->kind = MCP_SERVER_RESULT_READ_RESOURCE_RESULT;
-        schemac__mcp_dec_ReadResourceResult(d, &out->read_resource_result);
-        return;
-    case MCP_SERVER_RESULT_SUBSCRIPTIONS_LISTEN_RESULT:
-        out->kind = MCP_SERVER_RESULT_SUBSCRIPTIONS_LISTEN_RESULT;
-        schemac__mcp_dec_SubscriptionsListenResult(d, &out->subscriptions_listen_result);
-        return;
-    case MCP_SERVER_RESULT_LIST_PROMPTS_RESULT:
-        out->kind = MCP_SERVER_RESULT_LIST_PROMPTS_RESULT;
-        schemac__mcp_dec_ListPromptsResult(d, &out->list_prompts_result);
-        return;
-    case MCP_SERVER_RESULT_GET_PROMPT_RESULT:
-        out->kind = MCP_SERVER_RESULT_GET_PROMPT_RESULT;
-        schemac__mcp_dec_GetPromptResult(d, &out->get_prompt_result);
-        return;
-    case MCP_SERVER_RESULT_LIST_TOOLS_RESULT:
-        out->kind = MCP_SERVER_RESULT_LIST_TOOLS_RESULT;
-        schemac__mcp_dec_ListToolsResult(d, &out->list_tools_result);
-        return;
-    case MCP_SERVER_RESULT_CALL_TOOL_RESULT:
-        out->kind = MCP_SERVER_RESULT_CALL_TOOL_RESULT;
-        schemac__mcp_dec_CallToolResult(d, &out->call_tool_result);
-        return;
-    case MCP_SERVER_RESULT_COMPLETE_RESULT:
-        out->kind = MCP_SERVER_RESULT_COMPLETE_RESULT;
-        schemac__mcp_dec_CompleteResult(d, &out->complete_result);
-        return;
-    }
-    SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
+    struct Raw span = schemac__mcp_peek_raw(d);
+    (void)span; (void)of;
+    int pick = MCP_CHOOSE_SERVER_RESULT(span, d);
 #else
-    schemac__ws(d);
     static const char *const keys[] = {"_meta", "resultType", "inputRequests", "requestState", "cacheScope", "capabilities", "instructions", "supportedVersions", "ttlMs", "nextCursor", "resources", "resourceTemplates", "contents", "prompts", "description", "messages", "tools", "content", "isError", "structuredContent", "completion"};
     static const uint32_t lens[] = {5, 10, 13, 12, 10, 12, 12, 17, 5, 10, 9, 17, 8, 7, 11, 8, 5, 7, 7, 17, 10};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 21);
-    static const uint64_t need[] = {UINT64_C(2), UINT64_C(2), UINT64_C(434), UINT64_C(1298), UINT64_C(2322), UINT64_C(4370), UINT64_C(3), UINT64_C(8466), UINT64_C(32770), UINT64_C(65810), UINT64_C(131074), UINT64_C(1048578)};
-    static const uint64_t decl[] = {UINT64_C(3), UINT64_C(15), UINT64_C(499), UINT64_C(1811), UINT64_C(2835), UINT64_C(4371), UINT64_C(3), UINT64_C(8979), UINT64_C(49155), UINT64_C(66323), UINT64_C(917507), UINT64_C(1048579)};
-    uint32_t best = 12, score = 0, ties = 0;
-    for (uint32_t i = 0; i < 12; i++) {
-        if ((need[i] & ~have) != 0) continue;
-        uint32_t s = schemac__mcp_bits(have & decl[i]);
-        if (best == 12 || s > score) {
-            best = i, score = s, ties = 0;
-        } else if (s == score) ties++;
-    }
-    if (ties) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
-    switch (best) {
-    case 0:
+    int pick = schemac__mcp_choose(d, of, 12, have);
+#endif
+    switch (pick) {
+    case MCP_SERVER_RESULT_RESULT:
         out->kind = MCP_SERVER_RESULT_RESULT;
         schemac__mcp_dec_Result(d, &out->result);
         break;
-    case 1:
+    case MCP_SERVER_RESULT_INPUT_REQUIRED_RESULT:
         out->kind = MCP_SERVER_RESULT_INPUT_REQUIRED_RESULT;
         schemac__mcp_dec_InputRequiredResult(d, &out->input_required_result);
         break;
-    case 2:
+    case MCP_SERVER_RESULT_DISCOVER_RESULT:
         out->kind = MCP_SERVER_RESULT_DISCOVER_RESULT;
         schemac__mcp_dec_DiscoverResult(d, &out->discover_result);
         break;
-    case 3:
+    case MCP_SERVER_RESULT_LIST_RESOURCES_RESULT:
         out->kind = MCP_SERVER_RESULT_LIST_RESOURCES_RESULT;
         schemac__mcp_dec_ListResourcesResult(d, &out->list_resources_result);
         break;
-    case 4:
+    case MCP_SERVER_RESULT_LIST_RESOURCE_TEMPLATES_RESULT:
         out->kind = MCP_SERVER_RESULT_LIST_RESOURCE_TEMPLATES_RESULT;
         schemac__mcp_dec_ListResourceTemplatesResult(d, &out->list_resource_templates_result);
         break;
-    case 5:
+    case MCP_SERVER_RESULT_READ_RESOURCE_RESULT:
         out->kind = MCP_SERVER_RESULT_READ_RESOURCE_RESULT;
         schemac__mcp_dec_ReadResourceResult(d, &out->read_resource_result);
         break;
-    case 6:
+    case MCP_SERVER_RESULT_SUBSCRIPTIONS_LISTEN_RESULT:
         out->kind = MCP_SERVER_RESULT_SUBSCRIPTIONS_LISTEN_RESULT;
         schemac__mcp_dec_SubscriptionsListenResult(d, &out->subscriptions_listen_result);
         break;
-    case 7:
+    case MCP_SERVER_RESULT_LIST_PROMPTS_RESULT:
         out->kind = MCP_SERVER_RESULT_LIST_PROMPTS_RESULT;
         schemac__mcp_dec_ListPromptsResult(d, &out->list_prompts_result);
         break;
-    case 8:
+    case MCP_SERVER_RESULT_GET_PROMPT_RESULT:
         out->kind = MCP_SERVER_RESULT_GET_PROMPT_RESULT;
         schemac__mcp_dec_GetPromptResult(d, &out->get_prompt_result);
         break;
-    case 9:
+    case MCP_SERVER_RESULT_LIST_TOOLS_RESULT:
         out->kind = MCP_SERVER_RESULT_LIST_TOOLS_RESULT;
         schemac__mcp_dec_ListToolsResult(d, &out->list_tools_result);
         break;
-    case 10:
+    case MCP_SERVER_RESULT_CALL_TOOL_RESULT:
         out->kind = MCP_SERVER_RESULT_CALL_TOOL_RESULT;
         schemac__mcp_dec_CallToolResult(d, &out->call_tool_result);
         break;
-    case 11:
+    case MCP_SERVER_RESULT_COMPLETE_RESULT:
         out->kind = MCP_SERVER_RESULT_COMPLETE_RESULT;
         schemac__mcp_dec_CompleteResult(d, &out->complete_result);
         break;
     default: SCHEMAC__MCP_FAIL(d->p, MCP_ERR_AMBIGUOUS);
     }
-#endif
 }
 
 static void schemac__mcp_dec_SingleSelectEnumSchema(
@@ -16716,12 +16271,12 @@ static void schemac__mcp_dec_SingleSelectEnumSchema(
     static const char *const keys[] = {"default", "description", "enum", "title", "type", "oneOf"};
     static const uint32_t lens[] = {7, 11, 4, 5, 4, 5};
     uint64_t have = schemac__mcp_peek_keys(d, keys, lens, 6);
-    if ((have & 0x34) == 0x14) {
+    if ((have & 0x14) == 0x14) {
         out->kind = MCP_SINGLE_SELECT_ENUM_SCHEMA_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_UntitledSingleSelectEnumSchema(d, &out->untitled_single_select_enum_schema);
         return;
     }
-    if ((have & 0x34) == 0x30) {
+    if ((have & 0x30) == 0x30) {
         out->kind = MCP_SINGLE_SELECT_ENUM_SCHEMA_TITLED_SINGLE_SELECT_ENUM_SCHEMA;
         schemac__mcp_dec_TitledSingleSelectEnumSchema(d, &out->titled_single_select_enum_schema);
         return;
@@ -16733,22 +16288,19 @@ static void schemac__mcp_dec_SubscriptionsListenResultResponse(
     struct Schemac__Dec *d, struct McpSubscriptionsListenResultResponse *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         case 6:
-            if (memcmp(k, "result", 6) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "result", 6, &seen, 2)) goto unknown;
             schemac__mcp_dec_SubscriptionsListenResult(d, &out->result);
             break;
         default:
@@ -16757,7 +16309,7 @@ static void schemac__mcp_dec_SubscriptionsListenResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
 }
 
@@ -16765,21 +16317,19 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError(
     struct Schemac__Dec *d, struct McpUnsupportedProtocolVersionError *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 5:
-            if (memcmp(k, "error", 5) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+            if (!schemac__mcp_is(k, "error", 5, &seen, 0)) goto unknown;
             {
                 memset(&out->error, 0, sizeof out->error);
-                uint64_t seen[1] = {0};
+                uint64_t seen = 0;
                 for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
                     switch (d->len) {
                     case 4:
                         if (k[0] == 'c') {
-                            if (memcmp(k, "code", 4) != 0) goto unknown_1;
-                            SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                            if (!schemac__mcp_is(k, "code", 4, &seen, 0)) goto unknown_1;
                             if (!SCHEMAC_VALIDATE) {
                                 schemac__mcp_skip(d);
                             } else if (schemac__mcp_i64(d) != -32022) {
@@ -16787,34 +16337,28 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError(
                             }
                             break;
                         }
-                        if (memcmp(k, "data", 4) != 0) goto unknown_1;
-                        SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                        if (!schemac__mcp_is(k, "data", 4, &seen, 1)) goto unknown_1;
                         {
                             memset(&out->error.data, 0, sizeof out->error.data);
-                            uint64_t seen[1] = {0};
+                            uint64_t seen = 0;
                             for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
                                 switch (d->len) {
                                 case 9:
                                     if (k[0] == 'r') {
-                                        if (memcmp(k, "requested", 9) != 0) goto unknown_2;
-                                        SCHEMAC__MCP_ONCE(seen, 0, 0, k);
+                                        if (!schemac__mcp_is(k, "requested", 9, &seen, 0)) goto unknown_2;
                                         out->error.data.requested = schemac__mcp_str(d);
                                         break;
                                     }
-                                    if (memcmp(k, "supported", 9) != 0) goto unknown_2;
-                                    SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+                                    if (!schemac__mcp_is(k, "supported", 9, &seen, 1)) goto unknown_2;
                                     {
                                         uint32_t n = schemac__mcp_count(d);
-                                        out->error.data.supported.n = n;
                                         out->error.data.supported.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-                                        schemac__mcp_byte(d, '[');
-                                        for (uint32_t i = 0; i < n; i++) {
-                                            if (i) schemac__mcp_byte(d, ',');
+                                        uint32_t i = 0;
+                                        for (; schemac__mcp_more(d, i, ']'); i++) {
+                                            if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
                                             out->error.data.supported.v[i] = schemac__mcp_str(d);
-                                            schemac__ws(d);
                                         }
-                                        schemac__ws(d);
-                                        schemac__mcp_byte(d, ']');
+                                        out->error.data.supported.n = i;
                                     }
                                     break;
                                 default:
@@ -16823,13 +16367,12 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError(
                                 }
                             }
                             // requested supported
-                            if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+                            if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
                                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
                         }
                         break;
                     case 7:
-                        if (memcmp(k, "message", 7) != 0) goto unknown_1;
-                        SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+                        if (!schemac__mcp_is(k, "message", 7, &seen, 2)) goto unknown_1;
                         out->error.message = schemac__mcp_str(d);
                         break;
                     default:
@@ -16838,19 +16381,17 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError(
                     }
                 }
                 // code data message
-                if (SCHEMAC_VALIDATE && (seen[0] & 0x7) != 0x7)
+                if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
                     SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
             }
             break;
         case 2:
-            if (memcmp(k, "id", 2) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 1, k);
+            if (!schemac__mcp_is(k, "id", 2, &seen, 1)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
             out->has.id = true;
             break;
         case 7:
-            if (memcmp(k, "jsonrpc", 7) != 0) goto unknown;
-            SCHEMAC__MCP_ONCE(seen, 0, 2, k);
+            if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 2)) goto unknown;
             schemac__mcp_const(d, "2.0", 3);
             break;
         default:
@@ -16859,1560 +16400,8 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError(
         }
     }
     // error jsonrpc
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x5) != 0x5)
+    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
-}
-
-void mcp_decode_annotations(char *buf,
-                            size_t n,
-                            struct Arena *data,
-                            struct Arena *scratch,
-                            struct McpAnnotations *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Annotations(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_audio_content(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpAudioContent *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_AudioContent(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_base_metadata(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpBaseMetadata *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_BaseMetadata(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_blob_resource_contents(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpBlobResourceContents *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_BlobResourceContents(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_boolean_schema(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpBooleanSchema *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_BooleanSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_cacheable_result(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpCacheableResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CacheableResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_result_meta_object(char *buf,
-                                   size_t n,
-                                   struct Arena *data,
-                                   struct Arena *scratch,
-                                   struct McpResultMetaObject *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ResultMetaObject(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_implementation(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpImplementation *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Implementation(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_icon(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct McpIcon *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Icon(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_call_tool_request(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpCallToolRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CallToolRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_request_id(char *buf,
-                           size_t n,
-                           struct Arena *data,
-                           struct Arena *scratch,
-                           struct McpRequestId *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_RequestId(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_call_tool_request_params(char *buf,
-                                         size_t n,
-                                         struct Arena *data,
-                                         struct Arena *scratch,
-                                         struct McpCallToolRequestParams *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CallToolRequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_request_meta_object(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpRequestMetaObject *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_RequestMetaObject(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_client_capabilities(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpClientCapabilities *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ClientCapabilities(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_json_object(char *buf,
-                            size_t n,
-                            struct Arena *data,
-                            struct Arena *scratch,
-                            struct McpJSONObject *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_JSONObject(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_json_value(char *buf,
-                           size_t n,
-                           struct Arena *data,
-                           struct Arena *scratch,
-                           struct McpJSONValue *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_JSONValue(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_json_array(char *buf,
-                           size_t n,
-                           struct Arena *data,
-                           struct Arena *scratch,
-                           struct McpJSONArray *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_JSONArray(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_progress_token(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpProgressToken *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ProgressToken(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_input_responses(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpInputResponses *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_InputResponses(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_input_response(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpInputResponse *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_InputResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_create_message_result(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpCreateMessageResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CreateMessageResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_text_content(char *buf,
-                             size_t n,
-                             struct Arena *data,
-                             struct Arena *scratch,
-                             struct McpTextContent *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_TextContent(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_image_content(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpImageContent *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ImageContent(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_tool_use_content(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpToolUseContent *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ToolUseContent(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_tool_result_content(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpToolResultContent *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ToolResultContent(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_content_block(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpContentBlock *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ContentBlock(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_resource_link(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpResourceLink *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ResourceLink(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_embedded_resource(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpEmbeddedResource *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_EmbeddedResource(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_text_resource_contents(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpTextResourceContents *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_TextResourceContents(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_sampling_message_content_block(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpSamplingMessageContentBlock *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SamplingMessageContentBlock(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_roots_result(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpListRootsResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListRootsResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_root(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct McpRoot *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Root(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_elicit_result(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpElicitResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ElicitResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_call_tool_result(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpCallToolResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CallToolResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_call_tool_result_response(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpCallToolResultResponse *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CallToolResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_input_required_result(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpInputRequiredResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_InputRequiredResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_input_requests(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpInputRequests *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_InputRequests(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_input_request(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpInputRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_InputRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_create_message_request(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpCreateMessageRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CreateMessageRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_create_message_request_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpCreateMessageRequestParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CreateMessageRequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_sampling_message(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpSamplingMessage *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SamplingMessage(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_model_preferences(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpModelPreferences *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ModelPreferences(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_model_hint(char *buf,
-                           size_t n,
-                           struct Arena *data,
-                           struct Arena *scratch,
-                           struct McpModelHint *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ModelHint(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_tool_choice(char *buf,
-                            size_t n,
-                            struct Arena *data,
-                            struct Arena *scratch,
-                            struct McpToolChoice *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ToolChoice(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_tool(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct McpTool *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Tool(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_tool_annotations(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpToolAnnotations *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ToolAnnotations(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_roots_request(char *buf,
-                                   size_t n,
-                                   struct Arena *data,
-                                   struct Arena *scratch,
-                                   struct McpListRootsRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListRootsRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_elicit_request(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpElicitRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ElicitRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_elicit_request_params(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpElicitRequestParams *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ElicitRequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_elicit_request_form_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpElicitRequestFormParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ElicitRequestFormParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_primitive_schema_definition(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpPrimitiveSchemaDefinition *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_PrimitiveSchemaDefinition(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_string_schema(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpStringSchema *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_StringSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_number_schema(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpNumberSchema *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_NumberSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_untitled_single_select_enum_schema(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpUntitledSingleSelectEnumSchema *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_UntitledSingleSelectEnumSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_titled_single_select_enum_schema(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpTitledSingleSelectEnumSchema *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_TitledSingleSelectEnumSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_untitled_multi_select_enum_schema(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpUntitledMultiSelectEnumSchema *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_UntitledMultiSelectEnumSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_titled_multi_select_enum_schema(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpTitledMultiSelectEnumSchema *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_TitledMultiSelectEnumSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_legacy_titled_enum_schema(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpLegacyTitledEnumSchema *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_LegacyTitledEnumSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_elicit_request_url_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpElicitRequestURLParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ElicitRequestURLParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_cancelled_notification(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpCancelledNotification *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CancelledNotification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_cancelled_notification_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpCancelledNotificationParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CancelledNotificationParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_notification_meta_object(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpNotificationMetaObject *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_NotificationMetaObject(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_client_request(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpClientRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ClientRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_discover_request(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpDiscoverRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_DiscoverRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_request_params(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpRequestParams *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_RequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_resources_request(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpListResourcesRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListResourcesRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_paginated_request_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpPaginatedRequestParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_PaginatedRequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_resource_templates_request(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpListResourceTemplatesRequest *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListResourceTemplatesRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_read_resource_request(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpReadResourceRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ReadResourceRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_read_resource_request_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpReadResourceRequestParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ReadResourceRequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_subscriptions_listen_request(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpSubscriptionsListenRequest *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SubscriptionsListenRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_subscriptions_listen_request_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpSubscriptionsListenRequestParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SubscriptionsListenRequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_subscription_filter(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpSubscriptionFilter *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SubscriptionFilter(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_prompts_request(char *buf,
-                                     size_t n,
-                                     struct Arena *data,
-                                     struct Arena *scratch,
-                                     struct McpListPromptsRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListPromptsRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_get_prompt_request(char *buf,
-                                   size_t n,
-                                   struct Arena *data,
-                                   struct Arena *scratch,
-                                   struct McpGetPromptRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_GetPromptRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_get_prompt_request_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpGetPromptRequestParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_GetPromptRequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_tools_request(char *buf,
-                                   size_t n,
-                                   struct Arena *data,
-                                   struct Arena *scratch,
-                                   struct McpListToolsRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListToolsRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_complete_request(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpCompleteRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CompleteRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_complete_request_params(char *buf,
-                                        size_t n,
-                                        struct Arena *data,
-                                        struct Arena *scratch,
-                                        struct McpCompleteRequestParams *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CompleteRequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_prompt_reference(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpPromptReference *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_PromptReference(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_resource_template_reference(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpResourceTemplateReference *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ResourceTemplateReference(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_result(char *buf,
-                       size_t n,
-                       struct Arena *data,
-                       struct Arena *scratch,
-                       struct McpResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Result(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_complete_result(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpCompleteResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CompleteResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_complete_result_response(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpCompleteResultResponse *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_CompleteResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_discover_result(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpDiscoverResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_DiscoverResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_server_capabilities(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpServerCapabilities *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ServerCapabilities(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_discover_result_response(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpDiscoverResultResponse *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_DiscoverResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_enum_schema(char *buf,
-                            size_t n,
-                            struct Arena *data,
-                            struct Arena *scratch,
-                            struct McpEnumSchema *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_EnumSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_error(char *buf,
-                      size_t n,
-                      struct Arena *data,
-                      struct Arena *scratch,
-                      struct McpError *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Error(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_get_prompt_result(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpGetPromptResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_GetPromptResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_prompt_message(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpPromptMessage *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_PromptMessage(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_get_prompt_result_response(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpGetPromptResultResponse *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_GetPromptResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_header_mismatch_error(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpHeaderMismatchError *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_HeaderMismatchError(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_icons(char *buf,
-                      size_t n,
-                      struct Arena *data,
-                      struct Arena *scratch,
-                      struct McpIcons *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Icons(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_input_response_request_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpInputResponseRequestParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_InputResponseRequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_internal_error(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpInternalError *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_InternalError(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_invalid_params_error(char *buf,
-                                     size_t n,
-                                     struct Arena *data,
-                                     struct Arena *scratch,
-                                     struct McpInvalidParamsError *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_InvalidParamsError(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_invalid_request_error(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpInvalidRequestError *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_InvalidRequestError(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_jsonrpc_error_response(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpJSONRPCErrorResponse *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_JSONRPCErrorResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_jsonrpc_message(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpJSONRPCMessage *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_JSONRPCMessage(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_jsonrpc_request(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpJSONRPCRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_JSONRPCRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_jsonrpc_notification(char *buf,
-                                     size_t n,
-                                     struct Arena *data,
-                                     struct Arena *scratch,
-                                     struct McpJSONRPCNotification *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_JSONRPCNotification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_jsonrpc_result_response(char *buf,
-                                        size_t n,
-                                        struct Arena *data,
-                                        struct Arena *scratch,
-                                        struct McpJSONRPCResultResponse *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_JSONRPCResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_jsonrpc_response(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpJSONRPCResponse *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_JSONRPCResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_prompts_result(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpListPromptsResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListPromptsResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_prompt(char *buf,
-                       size_t n,
-                       struct Arena *data,
-                       struct Arena *scratch,
-                       struct McpPrompt *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Prompt(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_prompt_argument(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpPromptArgument *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_PromptArgument(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_prompts_result_response(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpListPromptsResultResponse *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListPromptsResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_resource_templates_result(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpListResourceTemplatesResult *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListResourceTemplatesResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_resource_template(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpResourceTemplate *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ResourceTemplate(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_resource_templates_result_response(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpListResourceTemplatesResultResponse *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListResourceTemplatesResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_resources_result(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpListResourcesResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListResourcesResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_resource(char *buf,
-                         size_t n,
-                         struct Arena *data,
-                         struct Arena *scratch,
-                         struct McpResource *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Resource(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_resources_result_response(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpListResourcesResultResponse *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListResourcesResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_tools_result(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpListToolsResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListToolsResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_list_tools_result_response(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpListToolsResultResponse *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ListToolsResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_logging_message_notification(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpLoggingMessageNotification *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_LoggingMessageNotification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_logging_message_notification_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpLoggingMessageNotificationParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_LoggingMessageNotificationParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_method_not_found_error(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpMethodNotFoundError *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_MethodNotFoundError(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_missing_required_client_capability_error(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpMissingRequiredClientCapabilityError *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_MissingRequiredClientCapabilityError(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_multi_select_enum_schema(char *buf,
-                                         size_t n,
-                                         struct Arena *data,
-                                         struct Arena *scratch,
-                                         struct McpMultiSelectEnumSchema *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_MultiSelectEnumSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_notification(char *buf,
-                             size_t n,
-                             struct Arena *data,
-                             struct Arena *scratch,
-                             struct McpNotification *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_Notification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_notification_params(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpNotificationParams *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_NotificationParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_paginated_request(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpPaginatedRequest *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_PaginatedRequest(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_paginated_result(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpPaginatedResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_PaginatedResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_parse_error(char *buf,
-                            size_t n,
-                            struct Arena *data,
-                            struct Arena *scratch,
-                            struct McpParseError *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ParseError(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_progress_notification(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpProgressNotification *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ProgressNotification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_progress_notification_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpProgressNotificationParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ProgressNotificationParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_prompt_list_changed_notification(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpPromptListChangedNotification *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_PromptListChangedNotification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_read_resource_result(char *buf,
-                                     size_t n,
-                                     struct Arena *data,
-                                     struct Arena *scratch,
-                                     struct McpReadResourceResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ReadResourceResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_read_resource_result_response(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpReadResourceResultResponse *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ReadResourceResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_resource_contents(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpResourceContents *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ResourceContents(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_resource_list_changed_notification(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpResourceListChangedNotification *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ResourceListChangedNotification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_resource_request_params(char *buf,
-                                        size_t n,
-                                        struct Arena *data,
-                                        struct Arena *scratch,
-                                        struct McpResourceRequestParams *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ResourceRequestParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_resource_updated_notification(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpResourceUpdatedNotification *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ResourceUpdatedNotification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_resource_updated_notification_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpResourceUpdatedNotificationParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ResourceUpdatedNotificationParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_server_notification(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpServerNotification *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ServerNotification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_subscriptions_acknowledged_notification(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpSubscriptionsAcknowledgedNotification *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SubscriptionsAcknowledgedNotification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_subscriptions_acknowledged_notification_params(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpSubscriptionsAcknowledgedNotificationParams *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SubscriptionsAcknowledgedNotificationParams(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_tool_list_changed_notification(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpToolListChangedNotification *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ToolListChangedNotification(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_server_result(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpServerResult *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_ServerResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_subscriptions_listen_result(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpSubscriptionsListenResult *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SubscriptionsListenResult(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_subscriptions_listen_result_meta_object(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpSubscriptionsListenResultMetaObject *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SubscriptionsListenResultMetaObject(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_single_select_enum_schema(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpSingleSelectEnumSchema *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SingleSelectEnumSchema(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_subscriptions_listen_result_response(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpSubscriptionsListenResultResponse *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_SubscriptionsListenResultResponse(&d, out);
-    schemac__mcp_dec_finish(&d);
-}
-
-void mcp_decode_unsupported_protocol_version_error(
-    char *buf,
-    size_t n,
-    struct Arena *data,
-    struct Arena *scratch,
-    struct McpUnsupportedProtocolVersionError *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__mcp_dec_UnsupportedProtocolVersionError(&d, out);
-    schemac__mcp_dec_finish(&d);
 }
 
 static void schemac__mcp_enc_JSONValue(
@@ -18441,10 +16430,7 @@ static void schemac__mcp_enc_Annotations(
         }
         schemac__json(e, "]", 1);
     }
-    if (v->lastModified) {
-        schemac__json(e, ",\"lastModified\":", 16);
-        schemac__enc_cstr(e, v->lastModified);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"lastModified\":", 16, v->lastModified);
     if (v->has.priority) {
         schemac__json(e, ",\"priority\":", 12);
         schemac__mcp_enc_real(e, v->priority, 64);
@@ -18456,10 +16442,7 @@ static void schemac__mcp_enc_AudioContent(
     struct Schemac__Enc *e, const struct McpAudioContent *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (v->has.annotations) {
         schemac__json(e, ",\"annotations\":", 15);
         schemac__mcp_enc_Annotations(e, &v->annotations);
@@ -18468,25 +16451,17 @@ static void schemac__mcp_enc_AudioContent(
         SCHEMAC__MCP_ENC_FAIL("AudioContent.data", MCP_ERR_MISSING);
     schemac__json(e, ",\"data\":", 8);
     schemac__mcp_enc_bytes(e, v->data);
-    if (!v->mimeType)
-        SCHEMAC__MCP_ENC_FAIL("AudioContent.mimeType", MCP_ERR_MISSING);
     schemac__json(e, ",\"mimeType\":", 12);
-    schemac__enc_cstr(e, v->mimeType);
+    schemac__mcp_enc_req_str(e, "AudioContent.mimeType", v->mimeType);
     schemac__json(e, ",\"type\":\"audio\"}", 16);
 }
 
 static void schemac__mcp_enc_BaseMetadata(
     struct Schemac__Enc *e, const struct McpBaseMetadata *v
 ) {
-    schemac__json(e, "{", 1);
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("BaseMetadata.name", MCP_ERR_MISSING);
-    schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__json(e, "{\"name\":", 8);
+    schemac__mcp_enc_req_str(e, "BaseMetadata.name", v->name);
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, "}", 1);
 }
 
@@ -18494,22 +16469,14 @@ static void schemac__mcp_enc_BlobResourceContents(
     struct Schemac__Enc *e, const struct McpBlobResourceContents *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (!v->blob.p)
         SCHEMAC__MCP_ENC_FAIL("BlobResourceContents.blob", MCP_ERR_MISSING);
     schemac__json(e, ",\"blob\":", 8);
     schemac__mcp_enc_bytes(e, v->blob);
-    if (v->mimeType) {
-        schemac__json(e, ",\"mimeType\":", 12);
-        schemac__enc_cstr(e, v->mimeType);
-    }
-    if (!v->uri)
-        SCHEMAC__MCP_ENC_FAIL("BlobResourceContents.uri", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"mimeType\":", 12, v->mimeType);
     schemac__json(e, ",\"uri\":", 7);
-    schemac__enc_cstr(e, v->uri);
+    schemac__mcp_enc_req_str(e, "BlobResourceContents.uri", v->uri);
     schemac__json(e, "}", 1);
 }
 
@@ -18519,16 +16486,10 @@ static void schemac__mcp_enc_BooleanSchema(
     schemac__json(e, "{", 1);
     if (v->has.default_) {
         schemac__json(e, ",\"default\":", 11);
-        schemac__put(e, v->default_ ? "true" : "false", v->default_ ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->default_);
     }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"type\":\"boolean\"}", 18);
 }
 
@@ -18536,10 +16497,7 @@ static void schemac__mcp_enc_Icon(
     struct Schemac__Enc *e, const struct McpIcon *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->mimeType) {
-        schemac__json(e, ",\"mimeType\":", 12);
-        schemac__enc_cstr(e, v->mimeType);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"mimeType\":", 12, v->mimeType);
     if (v->sizes.v) {
         schemac__json(e, ",\"sizes\":[", 10);
         for (uint32_t i = 0; i < v->sizes.n; i++) {
@@ -18548,10 +16506,8 @@ static void schemac__mcp_enc_Icon(
         }
         schemac__json(e, "]", 1);
     }
-    if (!v->src)
-        SCHEMAC__MCP_ENC_FAIL("Icon.src", MCP_ERR_MISSING);
     schemac__json(e, ",\"src\":", 7);
-    schemac__enc_cstr(e, v->src);
+    schemac__mcp_enc_req_str(e, "Icon.src", v->src);
     if (v->has.theme) {
         schemac__json(e, ",\"theme\":", 9);
         switch (v->theme) {
@@ -18567,10 +16523,7 @@ static void schemac__mcp_enc_Implementation(
     struct Schemac__Enc *e, const struct McpImplementation *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (v->icons.v) {
         schemac__json(e, ",\"icons\":[", 10);
         for (uint32_t i = 0; i < v->icons.n; i++) {
@@ -18579,22 +16532,12 @@ static void schemac__mcp_enc_Implementation(
         }
         schemac__json(e, "]", 1);
     }
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("Implementation.name", MCP_ERR_MISSING);
     schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
-    if (!v->version)
-        SCHEMAC__MCP_ENC_FAIL("Implementation.version", MCP_ERR_MISSING);
+    schemac__mcp_enc_req_str(e, "Implementation.name", v->name);
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"version\":", 11);
-    schemac__enc_cstr(e, v->version);
-    if (v->websiteUrl) {
-        schemac__json(e, ",\"websiteUrl\":", 14);
-        schemac__enc_cstr(e, v->websiteUrl);
-    }
+    schemac__mcp_enc_req_str(e, "Implementation.version", v->version);
+    schemac__mcp_enc_opt_str(e, ",\"websiteUrl\":", 14, v->websiteUrl);
     schemac__json(e, "}", 1);
 }
 
@@ -18623,10 +16566,8 @@ static void schemac__mcp_enc_CacheableResult(
     case MCP_CACHE_SCOPE_PUBLIC:  schemac__put(e, "\"public\"", 8); break;
     default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
     }
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("CacheableResult.resultType", MCP_ERR_MISSING);
     schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__mcp_enc_req_str(e, "CacheableResult.resultType", v->resultType);
     schemac__json(e, ",\"ttlMs\":", 9);
     schemac__mcp_enc_i64(e, v->ttlMs);
     schemac__json(e, "}", 1);
@@ -18672,7 +16613,7 @@ static void schemac__mcp_enc_JSONValue_Alt(
         schemac__mcp_enc_i64(e, v->integer);
         break;
     case MCP_JSON_VALUE_ALT_BOOLEAN:
-        schemac__put(e, v->boolean ? "true" : "false", v->boolean ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->boolean);
         break;
     default:
         SCHEMAC__MCP_ENC_FAIL("JSONValue_Alt", MCP_ERR_MISSING);
@@ -18771,10 +16712,7 @@ static void schemac__mcp_enc_ClientCapabilities(
         }
         schemac__json(e, "}", 1);
     }
-    if (v->roots.p) {
-        schemac__json(e, ",\"roots\":", 9);
-        schemac__mcp_enc_raw(e, v->roots);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"roots\":", 9, v->roots);
     if (v->has.sampling) {
         schemac__json(e, ",\"sampling\":", 12);
         schemac__mcp_enc_ClientCapabilities_Sampling(e, &v->sampling);
@@ -18829,10 +16767,8 @@ static void schemac__mcp_enc_RequestMetaObject(
             SCHEMAC__MCP_ENC_FAIL("LoggingLevel", MCP_ERR_MISSING);
         }
     }
-    if (!v->io_modelcontextprotocol_protocolVersion)
-        SCHEMAC__MCP_ENC_FAIL("RequestMetaObject.io.modelcontextprotocol/protocolVersion", MCP_ERR_MISSING);
     schemac__json(e, ",\"io.modelcontextprotocol/protocolVersion\":", 43);
-    schemac__enc_cstr(e, v->io_modelcontextprotocol_protocolVersion);
+    schemac__mcp_enc_req_str(e, "RequestMetaObject.io.modelcontextprotocol/protocolVersion", v->io_modelcontextprotocol_protocolVersion);
     if (v->has.progressToken) {
         schemac__json(e, ",\"progressToken\":", 17);
         schemac__mcp_enc_ProgressToken(e, &v->progressToken);
@@ -18844,18 +16780,13 @@ static void schemac__mcp_enc_TextContent(
     struct Schemac__Enc *e, const struct McpTextContent *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (v->has.annotations) {
         schemac__json(e, ",\"annotations\":", 15);
         schemac__mcp_enc_Annotations(e, &v->annotations);
     }
-    if (!v->text)
-        SCHEMAC__MCP_ENC_FAIL("TextContent.text", MCP_ERR_MISSING);
     schemac__json(e, ",\"text\":", 8);
-    schemac__enc_cstr(e, v->text);
+    schemac__mcp_enc_req_str(e, "TextContent.text", v->text);
     schemac__json(e, ",\"type\":\"text\"}", 15);
 }
 
@@ -18863,10 +16794,7 @@ static void schemac__mcp_enc_ImageContent(
     struct Schemac__Enc *e, const struct McpImageContent *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (v->has.annotations) {
         schemac__json(e, ",\"annotations\":", 15);
         schemac__mcp_enc_Annotations(e, &v->annotations);
@@ -18875,10 +16803,8 @@ static void schemac__mcp_enc_ImageContent(
         SCHEMAC__MCP_ENC_FAIL("ImageContent.data", MCP_ERR_MISSING);
     schemac__json(e, ",\"data\":", 8);
     schemac__mcp_enc_bytes(e, v->data);
-    if (!v->mimeType)
-        SCHEMAC__MCP_ENC_FAIL("ImageContent.mimeType", MCP_ERR_MISSING);
     schemac__json(e, ",\"mimeType\":", 12);
-    schemac__enc_cstr(e, v->mimeType);
+    schemac__mcp_enc_req_str(e, "ImageContent.mimeType", v->mimeType);
     schemac__json(e, ",\"type\":\"image\"}", 16);
 }
 
@@ -18886,22 +16812,15 @@ static void schemac__mcp_enc_ToolUseContent(
     struct Schemac__Enc *e, const struct McpToolUseContent *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
-    if (!v->id)
-        SCHEMAC__MCP_ENC_FAIL("ToolUseContent.id", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     schemac__json(e, ",\"id\":", 6);
-    schemac__enc_cstr(e, v->id);
+    schemac__mcp_enc_req_str(e, "ToolUseContent.id", v->id);
     if (!v->input.p)
         SCHEMAC__MCP_ENC_FAIL("ToolUseContent.input", MCP_ERR_MISSING);
     schemac__json(e, ",\"input\":", 9);
     schemac__mcp_enc_raw(e, v->input);
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("ToolUseContent.name", MCP_ERR_MISSING);
     schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
+    schemac__mcp_enc_req_str(e, "ToolUseContent.name", v->name);
     schemac__json(e, ",\"type\":\"tool_use\"}", 19);
 }
 
@@ -18909,18 +16828,12 @@ static void schemac__mcp_enc_ResourceLink(
     struct Schemac__Enc *e, const struct McpResourceLink *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (v->has.annotations) {
         schemac__json(e, ",\"annotations\":", 15);
         schemac__mcp_enc_Annotations(e, &v->annotations);
     }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (v->icons.v) {
         schemac__json(e, ",\"icons\":[", 10);
         for (uint32_t i = 0; i < v->icons.n; i++) {
@@ -18929,27 +16842,16 @@ static void schemac__mcp_enc_ResourceLink(
         }
         schemac__json(e, "]", 1);
     }
-    if (v->mimeType) {
-        schemac__json(e, ",\"mimeType\":", 12);
-        schemac__enc_cstr(e, v->mimeType);
-    }
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("ResourceLink.name", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"mimeType\":", 12, v->mimeType);
     schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
+    schemac__mcp_enc_req_str(e, "ResourceLink.name", v->name);
     if (v->has.size) {
         schemac__json(e, ",\"size\":", 8);
         schemac__mcp_enc_i64(e, v->size);
     }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
-    schemac__json(e, ",\"type\":\"resource_link\"", 23);
-    if (!v->uri)
-        SCHEMAC__MCP_ENC_FAIL("ResourceLink.uri", MCP_ERR_MISSING);
-    schemac__json(e, ",\"uri\":", 7);
-    schemac__enc_cstr(e, v->uri);
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
+    schemac__json(e, ",\"type\":\"resource_link\",\"uri\":", 30);
+    schemac__mcp_enc_req_str(e, "ResourceLink.uri", v->uri);
     schemac__json(e, "}", 1);
 }
 
@@ -18957,22 +16859,12 @@ static void schemac__mcp_enc_TextResourceContents(
     struct Schemac__Enc *e, const struct McpTextResourceContents *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
-    if (v->mimeType) {
-        schemac__json(e, ",\"mimeType\":", 12);
-        schemac__enc_cstr(e, v->mimeType);
-    }
-    if (!v->text)
-        SCHEMAC__MCP_ENC_FAIL("TextResourceContents.text", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
+    schemac__mcp_enc_opt_str(e, ",\"mimeType\":", 12, v->mimeType);
     schemac__json(e, ",\"text\":", 8);
-    schemac__enc_cstr(e, v->text);
-    if (!v->uri)
-        SCHEMAC__MCP_ENC_FAIL("TextResourceContents.uri", MCP_ERR_MISSING);
+    schemac__mcp_enc_req_str(e, "TextResourceContents.text", v->text);
     schemac__json(e, ",\"uri\":", 7);
-    schemac__enc_cstr(e, v->uri);
+    schemac__mcp_enc_req_str(e, "TextResourceContents.uri", v->uri);
     schemac__json(e, "}", 1);
 }
 
@@ -18995,10 +16887,7 @@ static void schemac__mcp_enc_EmbeddedResource(
     struct Schemac__Enc *e, const struct McpEmbeddedResource *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (v->has.annotations) {
         schemac__json(e, ",\"annotations\":", 15);
         schemac__mcp_enc_Annotations(e, &v->annotations);
@@ -19036,10 +16925,7 @@ static void schemac__mcp_enc_ToolResultContent(
     struct Schemac__Enc *e, const struct McpToolResultContent *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (!v->content.v)
         SCHEMAC__MCP_ENC_FAIL("ToolResultContent.content", MCP_ERR_MISSING);
     schemac__json(e, ",\"content\":[", 12);
@@ -19050,16 +16936,11 @@ static void schemac__mcp_enc_ToolResultContent(
     schemac__json(e, "]", 1);
     if (v->has.isError) {
         schemac__json(e, ",\"isError\":", 11);
-        schemac__put(e, v->isError ? "true" : "false", v->isError ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->isError);
     }
-    if (v->structuredContent.p) {
-        schemac__json(e, ",\"structuredContent\":", 21);
-        schemac__mcp_enc_raw(e, v->structuredContent);
-    }
-    if (!v->toolUseId)
-        SCHEMAC__MCP_ENC_FAIL("ToolResultContent.toolUseId", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"structuredContent\":", 21, v->structuredContent);
     schemac__json(e, ",\"toolUseId\":", 13);
-    schemac__enc_cstr(e, v->toolUseId);
+    schemac__mcp_enc_req_str(e, "ToolResultContent.toolUseId", v->toolUseId);
     schemac__json(e, ",\"type\":\"tool_result\"}", 22);
 }
 
@@ -19123,26 +17004,18 @@ static void schemac__mcp_enc_CreateMessageResult(
     struct Schemac__Enc *e, const struct McpCreateMessageResult *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     schemac__json(e, ",\"content\":", 11);
     schemac__mcp_enc_Content(e, &v->content);
-    if (!v->model)
-        SCHEMAC__MCP_ENC_FAIL("CreateMessageResult.model", MCP_ERR_MISSING);
     schemac__json(e, ",\"model\":", 9);
-    schemac__enc_cstr(e, v->model);
+    schemac__mcp_enc_req_str(e, "CreateMessageResult.model", v->model);
     schemac__json(e, ",\"role\":", 8);
     switch (v->role) {
     case MCP_ROLE_ASSISTANT: schemac__put(e, "\"assistant\"", 11); break;
     case MCP_ROLE_USER:      schemac__put(e, "\"user\"", 6); break;
     default: SCHEMAC__MCP_ENC_FAIL("Role", MCP_ERR_MISSING);
     }
-    if (v->stopReason) {
-        schemac__json(e, ",\"stopReason\":", 14);
-        schemac__enc_cstr(e, v->stopReason);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"stopReason\":", 14, v->stopReason);
     schemac__json(e, "}", 1);
 }
 
@@ -19150,18 +17023,10 @@ static void schemac__mcp_enc_Root(
     struct Schemac__Enc *e, const struct McpRoot *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
-    if (v->name) {
-        schemac__json(e, ",\"name\":", 8);
-        schemac__enc_cstr(e, v->name);
-    }
-    if (!v->uri)
-        SCHEMAC__MCP_ENC_FAIL("Root.uri", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
+    schemac__mcp_enc_opt_str(e, ",\"name\":", 8, v->name);
     schemac__json(e, ",\"uri\":", 7);
-    schemac__enc_cstr(e, v->uri);
+    schemac__mcp_enc_req_str(e, "Root.uri", v->uri);
     schemac__json(e, "}", 1);
 }
 
@@ -19262,22 +17127,14 @@ static void schemac__mcp_enc_CallToolRequestParams(
 ) {
     schemac__json(e, "{\"_meta\":", 9);
     schemac__mcp_enc_RequestMetaObject(e, &v->_meta);
-    if (v->arguments.p) {
-        schemac__json(e, ",\"arguments\":", 13);
-        schemac__mcp_enc_raw(e, v->arguments);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"arguments\":", 13, v->arguments);
     if (v->inputResponses.v) {
         schemac__json(e, ",\"inputResponses\":", 18);
         schemac__mcp_enc_InputResponses(e, &v->inputResponses);
     }
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("CallToolRequestParams.name", MCP_ERR_MISSING);
     schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
-    if (v->requestState) {
-        schemac__json(e, ",\"requestState\":", 16);
-        schemac__enc_cstr(e, v->requestState);
-    }
+    schemac__mcp_enc_req_str(e, "CallToolRequestParams.name", v->name);
+    schemac__mcp_enc_opt_str(e, ",\"requestState\":", 16, v->requestState);
     schemac__json(e, "}", 1);
 }
 
@@ -19309,16 +17166,11 @@ static void schemac__mcp_enc_CallToolResult(
     schemac__json(e, "]", 1);
     if (v->has.isError) {
         schemac__json(e, ",\"isError\":", 11);
-        schemac__put(e, v->isError ? "true" : "false", v->isError ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->isError);
     }
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("CallToolResult.resultType", MCP_ERR_MISSING);
     schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
-    if (v->structuredContent.p) {
-        schemac__json(e, ",\"structuredContent\":", 21);
-        schemac__mcp_enc_raw(e, v->structuredContent);
-    }
+    schemac__mcp_enc_req_str(e, "CallToolResult.resultType", v->resultType);
+    schemac__mcp_enc_opt_raw(e, ",\"structuredContent\":", 21, v->structuredContent);
     schemac__json(e, "}", 1);
 }
 
@@ -19326,10 +17178,7 @@ static void schemac__mcp_enc_SamplingMessage(
     struct Schemac__Enc *e, const struct McpSamplingMessage *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     schemac__json(e, ",\"content\":", 11);
     schemac__mcp_enc_Content(e, &v->content);
     schemac__json(e, ",\"role\":", 8);
@@ -19345,10 +17194,7 @@ static void schemac__mcp_enc_ModelHint(
     struct Schemac__Enc *e, const struct McpModelHint *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->name) {
-        schemac__json(e, ",\"name\":", 8);
-        schemac__enc_cstr(e, v->name);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"name\":", 8, v->name);
     schemac__json(e, "}", 1);
 }
 
@@ -19405,24 +17251,21 @@ static void schemac__mcp_enc_ToolAnnotations(
     schemac__json(e, "{", 1);
     if (v->has.destructiveHint) {
         schemac__json(e, ",\"destructiveHint\":", 19);
-        schemac__put(e, v->destructiveHint ? "true" : "false", v->destructiveHint ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->destructiveHint);
     }
     if (v->has.idempotentHint) {
         schemac__json(e, ",\"idempotentHint\":", 18);
-        schemac__put(e, v->idempotentHint ? "true" : "false", v->idempotentHint ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->idempotentHint);
     }
     if (v->has.openWorldHint) {
         schemac__json(e, ",\"openWorldHint\":", 17);
-        schemac__put(e, v->openWorldHint ? "true" : "false", v->openWorldHint ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->openWorldHint);
     }
     if (v->has.readOnlyHint) {
         schemac__json(e, ",\"readOnlyHint\":", 16);
-        schemac__put(e, v->readOnlyHint ? "true" : "false", v->readOnlyHint ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->readOnlyHint);
     }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, "}", 1);
 }
 
@@ -19430,10 +17273,7 @@ static void schemac__mcp_enc_Tool_InputSchema(
     struct Schemac__Enc *e, const struct McpTool_InputSchema *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_schema) {
-        schemac__json(e, ",\"$schema\":", 11);
-        schemac__enc_cstr(e, v->_schema);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"$schema\":", 11, v->_schema);
     schemac__json(e, ",\"type\":\"object\"", 16);
     static const char *const declared[] = {"$schema", "type"};
     static const uint32_t declared_n[] = {7, 4};
@@ -19445,10 +17285,7 @@ static void schemac__mcp_enc_Tool_OutputSchema(
     struct Schemac__Enc *e, const struct McpTool_OutputSchema *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_schema) {
-        schemac__json(e, ",\"$schema\":", 11);
-        schemac__enc_cstr(e, v->_schema);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"$schema\":", 11, v->_schema);
     static const char *const declared[] = {"$schema"};
     static const uint32_t declared_n[] = {7};
     schemac__mcp_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0);
@@ -19459,18 +17296,12 @@ static void schemac__mcp_enc_Tool(
     struct Schemac__Enc *e, const struct McpTool *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (v->has.annotations) {
         schemac__json(e, ",\"annotations\":", 15);
         schemac__mcp_enc_ToolAnnotations(e, &v->annotations);
     }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (v->icons.v) {
         schemac__json(e, ",\"icons\":[", 10);
         for (uint32_t i = 0; i < v->icons.n; i++) {
@@ -19481,18 +17312,13 @@ static void schemac__mcp_enc_Tool(
     }
     schemac__json(e, ",\"inputSchema\":", 15);
     schemac__mcp_enc_Tool_InputSchema(e, &v->inputSchema);
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("Tool.name", MCP_ERR_MISSING);
     schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
+    schemac__mcp_enc_req_str(e, "Tool.name", v->name);
     if (v->has.outputSchema) {
         schemac__json(e, ",\"outputSchema\":", 16);
         schemac__mcp_enc_Tool_OutputSchema(e, &v->outputSchema);
     }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, "}", 1);
 }
 
@@ -19539,10 +17365,7 @@ static void schemac__mcp_enc_CreateMessageRequestParams(
         }
         schemac__json(e, "]", 1);
     }
-    if (v->systemPrompt) {
-        schemac__json(e, ",\"systemPrompt\":", 16);
-        schemac__enc_cstr(e, v->systemPrompt);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"systemPrompt\":", 16, v->systemPrompt);
     if (v->has.temperature) {
         schemac__json(e, ",\"temperature\":", 15);
         schemac__mcp_enc_real(e, v->temperature, 64);
@@ -19574,10 +17397,7 @@ static void schemac__mcp_enc_ListRootsRequest_Params(
     struct Schemac__Enc *e, const struct McpListRootsRequest_Params *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     schemac__json(e, "}", 1);
 }
 
@@ -19596,14 +17416,8 @@ static void schemac__mcp_enc_StringSchema(
     struct Schemac__Enc *e, const struct McpStringSchema *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->default_) {
-        schemac__json(e, ",\"default\":", 11);
-        schemac__enc_cstr(e, v->default_);
-    }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"default\":", 11, v->default_);
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (v->has.format) {
         schemac__json(e, ",\"format\":", 10);
         switch (v->format) {
@@ -19627,10 +17441,7 @@ static void schemac__mcp_enc_StringSchema(
         schemac__json(e, ",\"minLength\":", 13);
         schemac__mcp_enc_i64(e, v->minLength);
     }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"type\":\"string\"}", 17);
 }
 
@@ -19642,10 +17453,7 @@ static void schemac__mcp_enc_NumberSchema(
         schemac__json(e, ",\"default\":", 11);
         schemac__mcp_enc_real(e, v->default_, 64);
     }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (v->has.maximum) {
         schemac__json(e, ",\"maximum\":", 11);
         schemac__mcp_enc_real(e, v->maximum, 64);
@@ -19654,10 +17462,7 @@ static void schemac__mcp_enc_NumberSchema(
         schemac__json(e, ",\"minimum\":", 11);
         schemac__mcp_enc_real(e, v->minimum, 64);
     }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"type\":", 8);
     switch (v->type) {
     case MCP_NUMBER_SCHEMA_TYPE_INTEGER:
@@ -19674,14 +17479,8 @@ static void schemac__mcp_enc_UntitledSingleSelectEnumSchema(
     struct Schemac__Enc *e, const struct McpUntitledSingleSelectEnumSchema *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->default_) {
-        schemac__json(e, ",\"default\":", 11);
-        schemac__enc_cstr(e, v->default_);
-    }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"default\":", 11, v->default_);
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (!v->enum_.v)
         SCHEMAC__MCP_ENC_FAIL("UntitledSingleSelectEnumSchema.enum", MCP_ERR_MISSING);
     schemac__json(e, ",\"enum\":[", 9);
@@ -19690,10 +17489,7 @@ static void schemac__mcp_enc_UntitledSingleSelectEnumSchema(
         schemac__enc_cstr(e, v->enum_.v[i]);
     }
     schemac__json(e, "]", 1);
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"type\":\"string\"}", 17);
 }
 
@@ -19701,15 +17497,10 @@ static void schemac__mcp_enc_TitledSingleSelectEnumSchema_OneOf_Item(
     struct Schemac__Enc *e,
     const struct McpTitledSingleSelectEnumSchema_OneOf_Item *v
 ) {
-    schemac__json(e, "{", 1);
-    if (!v->const_)
-        SCHEMAC__MCP_ENC_FAIL("TitledSingleSelectEnumSchema_OneOf_Item.const", MCP_ERR_MISSING);
-    schemac__json(e, ",\"const\":", 9);
-    schemac__enc_cstr(e, v->const_);
-    if (!v->title)
-        SCHEMAC__MCP_ENC_FAIL("TitledSingleSelectEnumSchema_OneOf_Item.title", MCP_ERR_MISSING);
+    schemac__json(e, "{\"const\":", 9);
+    schemac__mcp_enc_req_str(e, "TitledSingleSelectEnumSchema_OneOf_Item.const", v->const_);
     schemac__json(e, ",\"title\":", 9);
-    schemac__enc_cstr(e, v->title);
+    schemac__mcp_enc_req_str(e, "TitledSingleSelectEnumSchema_OneOf_Item.title", v->title);
     schemac__json(e, "}", 1);
 }
 
@@ -19717,14 +17508,8 @@ static void schemac__mcp_enc_TitledSingleSelectEnumSchema(
     struct Schemac__Enc *e, const struct McpTitledSingleSelectEnumSchema *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->default_) {
-        schemac__json(e, ",\"default\":", 11);
-        schemac__enc_cstr(e, v->default_);
-    }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"default\":", 11, v->default_);
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (!v->oneOf.v)
         SCHEMAC__MCP_ENC_FAIL("TitledSingleSelectEnumSchema.oneOf", MCP_ERR_MISSING);
     schemac__json(e, ",\"oneOf\":[", 10);
@@ -19733,10 +17518,7 @@ static void schemac__mcp_enc_TitledSingleSelectEnumSchema(
         schemac__mcp_enc_TitledSingleSelectEnumSchema_OneOf_Item(e, &v->oneOf.v[i]);
     }
     schemac__json(e, "]", 1);
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"type\":\"string\"}", 17);
 }
 
@@ -19752,10 +17534,7 @@ static void schemac__mcp_enc_UntitledMultiSelectEnumSchema(
         }
         schemac__json(e, "]", 1);
     }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     schemac__json(e, ",\"items\":{", 10);
     if (!v->items.enum_.v)
         SCHEMAC__MCP_ENC_FAIL("enum", MCP_ERR_MISSING);
@@ -19773,10 +17552,7 @@ static void schemac__mcp_enc_UntitledMultiSelectEnumSchema(
         schemac__json(e, ",\"minItems\":", 12);
         schemac__mcp_enc_i64(e, v->minItems);
     }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"type\":\"array\"}", 16);
 }
 
@@ -19784,15 +17560,10 @@ static void schemac__mcp_enc_TitledMultiSelectEnumSchema_ItemsAnyOf_Item(
     struct Schemac__Enc *e,
     const struct McpTitledMultiSelectEnumSchema_ItemsAnyOf_Item *v
 ) {
-    schemac__json(e, "{", 1);
-    if (!v->const_)
-        SCHEMAC__MCP_ENC_FAIL("TitledMultiSelectEnumSchema_ItemsAnyOf_Item.const", MCP_ERR_MISSING);
-    schemac__json(e, ",\"const\":", 9);
-    schemac__enc_cstr(e, v->const_);
-    if (!v->title)
-        SCHEMAC__MCP_ENC_FAIL("TitledMultiSelectEnumSchema_ItemsAnyOf_Item.title", MCP_ERR_MISSING);
+    schemac__json(e, "{\"const\":", 9);
+    schemac__mcp_enc_req_str(e, "TitledMultiSelectEnumSchema_ItemsAnyOf_Item.const", v->const_);
     schemac__json(e, ",\"title\":", 9);
-    schemac__enc_cstr(e, v->title);
+    schemac__mcp_enc_req_str(e, "TitledMultiSelectEnumSchema_ItemsAnyOf_Item.title", v->title);
     schemac__json(e, "}", 1);
 }
 
@@ -19808,10 +17579,7 @@ static void schemac__mcp_enc_TitledMultiSelectEnumSchema(
         }
         schemac__json(e, "]", 1);
     }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     schemac__json(e, ",\"items\":{", 10);
     if (!v->items.anyOf.v)
         SCHEMAC__MCP_ENC_FAIL("anyOf", MCP_ERR_MISSING);
@@ -19829,10 +17597,7 @@ static void schemac__mcp_enc_TitledMultiSelectEnumSchema(
         schemac__json(e, ",\"minItems\":", 12);
         schemac__mcp_enc_i64(e, v->minItems);
     }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"type\":\"array\"}", 16);
 }
 
@@ -19840,14 +17605,8 @@ static void schemac__mcp_enc_LegacyTitledEnumSchema(
     struct Schemac__Enc *e, const struct McpLegacyTitledEnumSchema *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->default_) {
-        schemac__json(e, ",\"default\":", 11);
-        schemac__enc_cstr(e, v->default_);
-    }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"default\":", 11, v->default_);
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (!v->enum_.v)
         SCHEMAC__MCP_ENC_FAIL("LegacyTitledEnumSchema.enum", MCP_ERR_MISSING);
     schemac__json(e, ",\"enum\":[", 9);
@@ -19864,10 +17623,7 @@ static void schemac__mcp_enc_LegacyTitledEnumSchema(
         }
         schemac__json(e, "]", 1);
     }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"type\":\"string\"}", 17);
 }
 
@@ -19909,10 +17665,7 @@ static void schemac__mcp_enc_ElicitRequestFormParams_RequestedSchema(
     const struct McpElicitRequestFormParams_RequestedSchema *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_schema) {
-        schemac__json(e, ",\"$schema\":", 11);
-        schemac__enc_cstr(e, v->_schema);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"$schema\":", 11, v->_schema);
     if (!v->properties.v)
         SCHEMAC__MCP_ENC_FAIL("ElicitRequestFormParams_RequestedSchema.properties", MCP_ERR_MISSING);
     schemac__json(e, ",\"properties\":{", 15);
@@ -19937,11 +17690,8 @@ static void schemac__mcp_enc_ElicitRequestFormParams_RequestedSchema(
 static void schemac__mcp_enc_ElicitRequestFormParams(
     struct Schemac__Enc *e, const struct McpElicitRequestFormParams *v
 ) {
-    schemac__json(e, "{", 1);
-    if (!v->message)
-        SCHEMAC__MCP_ENC_FAIL("ElicitRequestFormParams.message", MCP_ERR_MISSING);
-    schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->message);
+    schemac__json(e, "{\"message\":", 11);
+    schemac__mcp_enc_req_str(e, "ElicitRequestFormParams.message", v->message);
     if (v->has.mode) {
         schemac__json(e, ",\"mode\":\"form\"", 14);
     }
@@ -19953,16 +17703,10 @@ static void schemac__mcp_enc_ElicitRequestFormParams(
 static void schemac__mcp_enc_ElicitRequestURLParams(
     struct Schemac__Enc *e, const struct McpElicitRequestURLParams *v
 ) {
-    schemac__json(e, "{", 1);
-    if (!v->message)
-        SCHEMAC__MCP_ENC_FAIL("ElicitRequestURLParams.message", MCP_ERR_MISSING);
-    schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->message);
-    schemac__json(e, ",\"mode\":\"url\"", 13);
-    if (!v->url)
-        SCHEMAC__MCP_ENC_FAIL("ElicitRequestURLParams.url", MCP_ERR_MISSING);
-    schemac__json(e, ",\"url\":", 7);
-    schemac__enc_cstr(e, v->url);
+    schemac__json(e, "{\"message\":", 11);
+    schemac__mcp_enc_req_str(e, "ElicitRequestURLParams.message", v->message);
+    schemac__json(e, ",\"mode\":\"url\",\"url\":", 20);
+    schemac__mcp_enc_req_str(e, "ElicitRequestURLParams.url", v->url);
     schemac__json(e, "}", 1);
 }
 
@@ -20032,14 +17776,9 @@ static void schemac__mcp_enc_InputRequiredResult(
         schemac__json(e, ",\"inputRequests\":", 17);
         schemac__mcp_enc_InputRequests(e, &v->inputRequests);
     }
-    if (v->requestState) {
-        schemac__json(e, ",\"requestState\":", 16);
-        schemac__enc_cstr(e, v->requestState);
-    }
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("InputRequiredResult.resultType", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"requestState\":", 16, v->requestState);
     schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__mcp_enc_req_str(e, "InputRequiredResult.resultType", v->resultType);
     schemac__json(e, "}", 1);
 }
 
@@ -20087,10 +17826,7 @@ static void schemac__mcp_enc_CancelledNotificationParams(
         schemac__json(e, ",\"_meta\":", 9);
         schemac__mcp_enc_NotificationMetaObject(e, &v->_meta);
     }
-    if (v->reason) {
-        schemac__json(e, ",\"reason\":", 10);
-        schemac__enc_cstr(e, v->reason);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"reason\":", 10, v->reason);
     schemac__json(e, ",\"requestId\":", 13);
     schemac__mcp_enc_RequestId(e, &v->requestId);
     schemac__json(e, "}", 1);
@@ -20127,10 +17863,7 @@ static void schemac__mcp_enc_PaginatedRequestParams(
 ) {
     schemac__json(e, "{\"_meta\":", 9);
     schemac__mcp_enc_RequestMetaObject(e, &v->_meta);
-    if (v->cursor) {
-        schemac__json(e, ",\"cursor\":", 10);
-        schemac__enc_cstr(e, v->cursor);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"cursor\":", 10, v->cursor);
     schemac__json(e, "}", 1);
 }
 
@@ -20163,14 +17896,9 @@ static void schemac__mcp_enc_ReadResourceRequestParams(
         schemac__json(e, ",\"inputResponses\":", 18);
         schemac__mcp_enc_InputResponses(e, &v->inputResponses);
     }
-    if (v->requestState) {
-        schemac__json(e, ",\"requestState\":", 16);
-        schemac__enc_cstr(e, v->requestState);
-    }
-    if (!v->uri)
-        SCHEMAC__MCP_ENC_FAIL("ReadResourceRequestParams.uri", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"requestState\":", 16, v->requestState);
     schemac__json(e, ",\"uri\":", 7);
-    schemac__enc_cstr(e, v->uri);
+    schemac__mcp_enc_req_str(e, "ReadResourceRequestParams.uri", v->uri);
     schemac__json(e, "}", 1);
 }
 
@@ -20190,7 +17918,7 @@ static void schemac__mcp_enc_SubscriptionFilter(
     schemac__json(e, "{", 1);
     if (v->has.promptsListChanged) {
         schemac__json(e, ",\"promptsListChanged\":", 22);
-        schemac__put(e, v->promptsListChanged ? "true" : "false", v->promptsListChanged ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->promptsListChanged);
     }
     if (v->resourceSubscriptions.v) {
         schemac__json(e, ",\"resourceSubscriptions\":[", 26);
@@ -20202,11 +17930,11 @@ static void schemac__mcp_enc_SubscriptionFilter(
     }
     if (v->has.resourcesListChanged) {
         schemac__json(e, ",\"resourcesListChanged\":", 24);
-        schemac__put(e, v->resourcesListChanged ? "true" : "false", v->resourcesListChanged ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->resourcesListChanged);
     }
     if (v->has.toolsListChanged) {
         schemac__json(e, ",\"toolsListChanged\":", 20);
-        schemac__put(e, v->toolsListChanged ? "true" : "false", v->toolsListChanged ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->toolsListChanged);
     }
     schemac__json(e, "}", 1);
 }
@@ -20260,14 +17988,9 @@ static void schemac__mcp_enc_GetPromptRequestParams(
         schemac__json(e, ",\"inputResponses\":", 18);
         schemac__mcp_enc_InputResponses(e, &v->inputResponses);
     }
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("GetPromptRequestParams.name", MCP_ERR_MISSING);
     schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
-    if (v->requestState) {
-        schemac__json(e, ",\"requestState\":", 16);
-        schemac__enc_cstr(e, v->requestState);
-    }
+    schemac__mcp_enc_req_str(e, "GetPromptRequestParams.name", v->name);
+    schemac__mcp_enc_opt_str(e, ",\"requestState\":", 16, v->requestState);
     schemac__json(e, "}", 1);
 }
 
@@ -20311,26 +18034,17 @@ static void schemac__mcp_enc_CompleteRequestParams_Context(
 static void schemac__mcp_enc_PromptReference(
     struct Schemac__Enc *e, const struct McpPromptReference *v
 ) {
-    schemac__json(e, "{", 1);
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("PromptReference.name", MCP_ERR_MISSING);
-    schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__json(e, "{\"name\":", 8);
+    schemac__mcp_enc_req_str(e, "PromptReference.name", v->name);
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"type\":\"ref/prompt\"}", 21);
 }
 
 static void schemac__mcp_enc_ResourceTemplateReference(
     struct Schemac__Enc *e, const struct McpResourceTemplateReference *v
 ) {
-    schemac__json(e, "{\"type\":\"ref/resource\"", 22);
-    if (!v->uri)
-        SCHEMAC__MCP_ENC_FAIL("ResourceTemplateReference.uri", MCP_ERR_MISSING);
-    schemac__json(e, ",\"uri\":", 7);
-    schemac__enc_cstr(e, v->uri);
+    schemac__json(e, "{\"type\":\"ref/resource\",\"uri\":", 29);
+    schemac__mcp_enc_req_str(e, "ResourceTemplateReference.uri", v->uri);
     schemac__json(e, "}", 1);
 }
 
@@ -20354,15 +18068,10 @@ static void schemac__mcp_enc_CompleteRequestParams(
 ) {
     schemac__json(e, "{\"_meta\":", 9);
     schemac__mcp_enc_RequestMetaObject(e, &v->_meta);
-    schemac__json(e, ",\"argument\":{", 13);
-    if (!v->argument.name)
-        SCHEMAC__MCP_ENC_FAIL("name", MCP_ERR_MISSING);
-    schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->argument.name);
-    if (!v->argument.value)
-        SCHEMAC__MCP_ENC_FAIL("value", MCP_ERR_MISSING);
+    schemac__json(e, ",\"argument\":{\"name\":", 20);
+    schemac__mcp_enc_req_str(e, "name", v->argument.name);
     schemac__json(e, ",\"value\":", 9);
-    schemac__enc_cstr(e, v->argument.value);
+    schemac__mcp_enc_req_str(e, "value", v->argument.value);
     schemac__json(e, "}", 1);
     if (v->has.context) {
         schemac__json(e, ",\"context\":", 11);
@@ -20430,10 +18139,8 @@ static void schemac__mcp_enc_Result(
         schemac__json(e, ",\"_meta\":", 9);
         schemac__mcp_enc_ResultMetaObject(e, &v->_meta);
     }
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("Result.resultType", MCP_ERR_MISSING);
     schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__mcp_enc_req_str(e, "Result.resultType", v->resultType);
     static const char *const declared[] = {"_meta", "resultType"};
     static const uint32_t declared_n[] = {5, 10};
     schemac__mcp_enc_raw_except(e, v->raw, declared, declared_n, 2, 0, 0);
@@ -20446,7 +18153,7 @@ static void schemac__mcp_enc_CompleteResult_Completion(
     schemac__json(e, "{", 1);
     if (v->has.hasMore) {
         schemac__json(e, ",\"hasMore\":", 11);
-        schemac__put(e, v->hasMore ? "true" : "false", v->hasMore ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->hasMore);
     }
     if (v->has.total) {
         schemac__json(e, ",\"total\":", 9);
@@ -20472,10 +18179,8 @@ static void schemac__mcp_enc_CompleteResult(
     }
     schemac__json(e, ",\"completion\":", 14);
     schemac__mcp_enc_CompleteResult_Completion(e, &v->completion);
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("CompleteResult.resultType", MCP_ERR_MISSING);
     schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__mcp_enc_req_str(e, "CompleteResult.resultType", v->resultType);
     schemac__json(e, "}", 1);
 }
 
@@ -20495,7 +18200,7 @@ static void schemac__mcp_enc_ServerCapabilities_Prompts(
     schemac__json(e, "{", 1);
     if (v->has.listChanged) {
         schemac__json(e, ",\"listChanged\":", 15);
-        schemac__put(e, v->listChanged ? "true" : "false", v->listChanged ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->listChanged);
     }
     schemac__json(e, "}", 1);
 }
@@ -20506,11 +18211,11 @@ static void schemac__mcp_enc_ServerCapabilities_Resources(
     schemac__json(e, "{", 1);
     if (v->has.listChanged) {
         schemac__json(e, ",\"listChanged\":", 15);
-        schemac__put(e, v->listChanged ? "true" : "false", v->listChanged ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->listChanged);
     }
     if (v->has.subscribe) {
         schemac__json(e, ",\"subscribe\":", 13);
-        schemac__put(e, v->subscribe ? "true" : "false", v->subscribe ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->subscribe);
     }
     schemac__json(e, "}", 1);
 }
@@ -20521,7 +18226,7 @@ static void schemac__mcp_enc_ServerCapabilities_Tools(
     schemac__json(e, "{", 1);
     if (v->has.listChanged) {
         schemac__json(e, ",\"listChanged\":", 15);
-        schemac__put(e, v->listChanged ? "true" : "false", v->listChanged ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->listChanged);
     }
     schemac__json(e, "}", 1);
 }
@@ -20589,14 +18294,9 @@ static void schemac__mcp_enc_DiscoverResult(
     }
     schemac__json(e, ",\"capabilities\":", 16);
     schemac__mcp_enc_ServerCapabilities(e, &v->capabilities);
-    if (v->instructions) {
-        schemac__json(e, ",\"instructions\":", 16);
-        schemac__enc_cstr(e, v->instructions);
-    }
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("DiscoverResult.resultType", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"instructions\":", 16, v->instructions);
     schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__mcp_enc_req_str(e, "DiscoverResult.resultType", v->resultType);
     if (!v->supportedVersions.v)
         SCHEMAC__MCP_ENC_FAIL("DiscoverResult.supportedVersions", MCP_ERR_MISSING);
     schemac__json(e, ",\"supportedVersions\":[", 22);
@@ -20648,14 +18348,9 @@ static void schemac__mcp_enc_Error(
 ) {
     schemac__json(e, "{\"code\":", 8);
     schemac__mcp_enc_i64(e, v->code);
-    if (v->data.p) {
-        schemac__json(e, ",\"data\":", 8);
-        schemac__mcp_enc_raw(e, v->data);
-    }
-    if (!v->message)
-        SCHEMAC__MCP_ENC_FAIL("Error.message", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"data\":", 8, v->data);
     schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->message);
+    schemac__mcp_enc_req_str(e, "Error.message", v->message);
     schemac__json(e, "}", 1);
 }
 
@@ -20681,10 +18376,7 @@ static void schemac__mcp_enc_GetPromptResult(
         schemac__json(e, ",\"_meta\":", 9);
         schemac__mcp_enc_ResultMetaObject(e, &v->_meta);
     }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (!v->messages.v)
         SCHEMAC__MCP_ENC_FAIL("GetPromptResult.messages", MCP_ERR_MISSING);
     schemac__json(e, ",\"messages\":[", 13);
@@ -20692,11 +18384,8 @@ static void schemac__mcp_enc_GetPromptResult(
         schemac__json(e, ",", 1);
         schemac__mcp_enc_PromptMessage(e, &v->messages.v[i]);
     }
-    schemac__json(e, "]", 1);
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("GetPromptResult.resultType", MCP_ERR_MISSING);
-    schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__json(e, "],\"resultType\":", 15);
+    schemac__mcp_enc_req_str(e, "GetPromptResult.resultType", v->resultType);
     schemac__json(e, "}", 1);
 }
 
@@ -20729,14 +18418,9 @@ static void schemac__mcp_enc_HeaderMismatchError_Error(
     struct Schemac__Enc *e, const struct McpHeaderMismatchError_Error *v
 ) {
     schemac__json(e, "{\"code\":-32020", 14);
-    if (v->data.p) {
-        schemac__json(e, ",\"data\":", 8);
-        schemac__mcp_enc_raw(e, v->data);
-    }
-    if (!v->message)
-        SCHEMAC__MCP_ENC_FAIL("HeaderMismatchError_Error.message", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"data\":", 8, v->data);
     schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->message);
+    schemac__mcp_enc_req_str(e, "HeaderMismatchError_Error.message", v->message);
     schemac__json(e, "}", 1);
 }
 
@@ -20776,10 +18460,7 @@ static void schemac__mcp_enc_InputResponseRequestParams(
         schemac__json(e, ",\"inputResponses\":", 18);
         schemac__mcp_enc_InputResponses(e, &v->inputResponses);
     }
-    if (v->requestState) {
-        schemac__json(e, ",\"requestState\":", 16);
-        schemac__enc_cstr(e, v->requestState);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"requestState\":", 16, v->requestState);
     schemac__json(e, "}", 1);
 }
 
@@ -20787,14 +18468,9 @@ static void schemac__mcp_enc_InternalError(
     struct Schemac__Enc *e, const struct McpInternalError *v
 ) {
     schemac__json(e, "{\"code\":-32603", 14);
-    if (v->data.p) {
-        schemac__json(e, ",\"data\":", 8);
-        schemac__mcp_enc_raw(e, v->data);
-    }
-    if (!v->message)
-        SCHEMAC__MCP_ENC_FAIL("InternalError.message", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"data\":", 8, v->data);
     schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->message);
+    schemac__mcp_enc_req_str(e, "InternalError.message", v->message);
     schemac__json(e, "}", 1);
 }
 
@@ -20802,14 +18478,9 @@ static void schemac__mcp_enc_InvalidParamsError(
     struct Schemac__Enc *e, const struct McpInvalidParamsError *v
 ) {
     schemac__json(e, "{\"code\":-32602", 14);
-    if (v->data.p) {
-        schemac__json(e, ",\"data\":", 8);
-        schemac__mcp_enc_raw(e, v->data);
-    }
-    if (!v->message)
-        SCHEMAC__MCP_ENC_FAIL("InvalidParamsError.message", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"data\":", 8, v->data);
     schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->message);
+    schemac__mcp_enc_req_str(e, "InvalidParamsError.message", v->message);
     schemac__json(e, "}", 1);
 }
 
@@ -20817,14 +18488,9 @@ static void schemac__mcp_enc_InvalidRequestError(
     struct Schemac__Enc *e, const struct McpInvalidRequestError *v
 ) {
     schemac__json(e, "{\"code\":-32600", 14);
-    if (v->data.p) {
-        schemac__json(e, ",\"data\":", 8);
-        schemac__mcp_enc_raw(e, v->data);
-    }
-    if (!v->message)
-        SCHEMAC__MCP_ENC_FAIL("InvalidRequestError.message", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"data\":", 8, v->data);
     schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->message);
+    schemac__mcp_enc_req_str(e, "InvalidRequestError.message", v->message);
     schemac__json(e, "}", 1);
 }
 
@@ -20845,30 +18511,18 @@ static void schemac__mcp_enc_JSONRPCRequest(
 ) {
     schemac__json(e, "{\"id\":", 6);
     schemac__mcp_enc_RequestId(e, &v->id);
-    schemac__json(e, ",\"jsonrpc\":\"2.0\"", 16);
-    if (!v->method)
-        SCHEMAC__MCP_ENC_FAIL("JSONRPCRequest.method", MCP_ERR_MISSING);
-    schemac__json(e, ",\"method\":", 10);
-    schemac__enc_cstr(e, v->method);
-    if (v->params.p) {
-        schemac__json(e, ",\"params\":", 10);
-        schemac__mcp_enc_raw(e, v->params);
-    }
+    schemac__json(e, ",\"jsonrpc\":\"2.0\",\"method\":", 26);
+    schemac__mcp_enc_req_str(e, "JSONRPCRequest.method", v->method);
+    schemac__mcp_enc_opt_raw(e, ",\"params\":", 10, v->params);
     schemac__json(e, "}", 1);
 }
 
 static void schemac__mcp_enc_JSONRPCNotification(
     struct Schemac__Enc *e, const struct McpJSONRPCNotification *v
 ) {
-    schemac__json(e, "{\"jsonrpc\":\"2.0\"", 16);
-    if (!v->method)
-        SCHEMAC__MCP_ENC_FAIL("JSONRPCNotification.method", MCP_ERR_MISSING);
-    schemac__json(e, ",\"method\":", 10);
-    schemac__enc_cstr(e, v->method);
-    if (v->params.p) {
-        schemac__json(e, ",\"params\":", 10);
-        schemac__mcp_enc_raw(e, v->params);
-    }
+    schemac__json(e, "{\"jsonrpc\":\"2.0\",\"method\":", 26);
+    schemac__mcp_enc_req_str(e, "JSONRPCNotification.method", v->method);
+    schemac__mcp_enc_opt_raw(e, ",\"params\":", 10, v->params);
     schemac__json(e, "}", 1);
 }
 
@@ -20922,22 +18576,14 @@ static void schemac__mcp_enc_PromptArgument(
     struct Schemac__Enc *e, const struct McpPromptArgument *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("PromptArgument.name", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
+    schemac__mcp_enc_req_str(e, "PromptArgument.name", v->name);
     if (v->has.required) {
         schemac__json(e, ",\"required\":", 12);
-        schemac__put(e, v->required ? "true" : "false", v->required ? 4 : 5);
+        schemac__mcp_enc_bool(e, v->required);
     }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, "}", 1);
 }
 
@@ -20945,10 +18591,7 @@ static void schemac__mcp_enc_Prompt(
     struct Schemac__Enc *e, const struct McpPrompt *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (v->arguments.v) {
         schemac__json(e, ",\"arguments\":[", 14);
         for (uint32_t i = 0; i < v->arguments.n; i++) {
@@ -20957,10 +18600,7 @@ static void schemac__mcp_enc_Prompt(
         }
         schemac__json(e, "]", 1);
     }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (v->icons.v) {
         schemac__json(e, ",\"icons\":[", 10);
         for (uint32_t i = 0; i < v->icons.n; i++) {
@@ -20969,14 +18609,9 @@ static void schemac__mcp_enc_Prompt(
         }
         schemac__json(e, "]", 1);
     }
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("Prompt.name", MCP_ERR_MISSING);
     schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
+    schemac__mcp_enc_req_str(e, "Prompt.name", v->name);
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, "}", 1);
 }
 
@@ -20994,10 +18629,7 @@ static void schemac__mcp_enc_ListPromptsResult(
     case MCP_CACHE_SCOPE_PUBLIC:  schemac__put(e, "\"public\"", 8); break;
     default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
     }
-    if (v->nextCursor) {
-        schemac__json(e, ",\"nextCursor\":", 14);
-        schemac__enc_cstr(e, v->nextCursor);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"nextCursor\":", 14, v->nextCursor);
     if (!v->prompts.v)
         SCHEMAC__MCP_ENC_FAIL("ListPromptsResult.prompts", MCP_ERR_MISSING);
     schemac__json(e, ",\"prompts\":[", 12);
@@ -21005,11 +18637,8 @@ static void schemac__mcp_enc_ListPromptsResult(
         schemac__json(e, ",", 1);
         schemac__mcp_enc_Prompt(e, &v->prompts.v[i]);
     }
-    schemac__json(e, "]", 1);
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("ListPromptsResult.resultType", MCP_ERR_MISSING);
-    schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__json(e, "],\"resultType\":", 15);
+    schemac__mcp_enc_req_str(e, "ListPromptsResult.resultType", v->resultType);
     schemac__json(e, ",\"ttlMs\":", 9);
     schemac__mcp_enc_i64(e, v->ttlMs);
     schemac__json(e, "}", 1);
@@ -21029,18 +18658,12 @@ static void schemac__mcp_enc_ResourceTemplate(
     struct Schemac__Enc *e, const struct McpResourceTemplate *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (v->has.annotations) {
         schemac__json(e, ",\"annotations\":", 15);
         schemac__mcp_enc_Annotations(e, &v->annotations);
     }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (v->icons.v) {
         schemac__json(e, ",\"icons\":[", 10);
         for (uint32_t i = 0; i < v->icons.n; i++) {
@@ -21049,22 +18672,12 @@ static void schemac__mcp_enc_ResourceTemplate(
         }
         schemac__json(e, "]", 1);
     }
-    if (v->mimeType) {
-        schemac__json(e, ",\"mimeType\":", 12);
-        schemac__enc_cstr(e, v->mimeType);
-    }
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("ResourceTemplate.name", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"mimeType\":", 12, v->mimeType);
     schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
-    if (!v->uriTemplate)
-        SCHEMAC__MCP_ENC_FAIL("ResourceTemplate.uriTemplate", MCP_ERR_MISSING);
+    schemac__mcp_enc_req_str(e, "ResourceTemplate.name", v->name);
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"uriTemplate\":", 15);
-    schemac__enc_cstr(e, v->uriTemplate);
+    schemac__mcp_enc_req_str(e, "ResourceTemplate.uriTemplate", v->uriTemplate);
     schemac__json(e, "}", 1);
 }
 
@@ -21082,10 +18695,7 @@ static void schemac__mcp_enc_ListResourceTemplatesResult(
     case MCP_CACHE_SCOPE_PUBLIC:  schemac__put(e, "\"public\"", 8); break;
     default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
     }
-    if (v->nextCursor) {
-        schemac__json(e, ",\"nextCursor\":", 14);
-        schemac__enc_cstr(e, v->nextCursor);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"nextCursor\":", 14, v->nextCursor);
     if (!v->resourceTemplates.v)
         SCHEMAC__MCP_ENC_FAIL("ListResourceTemplatesResult.resourceTemplates", MCP_ERR_MISSING);
     schemac__json(e, ",\"resourceTemplates\":[", 22);
@@ -21093,11 +18703,8 @@ static void schemac__mcp_enc_ListResourceTemplatesResult(
         schemac__json(e, ",", 1);
         schemac__mcp_enc_ResourceTemplate(e, &v->resourceTemplates.v[i]);
     }
-    schemac__json(e, "]", 1);
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("ListResourceTemplatesResult.resultType", MCP_ERR_MISSING);
-    schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__json(e, "],\"resultType\":", 15);
+    schemac__mcp_enc_req_str(e, "ListResourceTemplatesResult.resultType", v->resultType);
     schemac__json(e, ",\"ttlMs\":", 9);
     schemac__mcp_enc_i64(e, v->ttlMs);
     schemac__json(e, "}", 1);
@@ -21118,18 +18725,12 @@ static void schemac__mcp_enc_Resource(
     struct Schemac__Enc *e, const struct McpResource *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
     if (v->has.annotations) {
         schemac__json(e, ",\"annotations\":", 15);
         schemac__mcp_enc_Annotations(e, &v->annotations);
     }
-    if (v->description) {
-        schemac__json(e, ",\"description\":", 15);
-        schemac__enc_cstr(e, v->description);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
     if (v->icons.v) {
         schemac__json(e, ",\"icons\":[", 10);
         for (uint32_t i = 0; i < v->icons.n; i++) {
@@ -21138,26 +18739,16 @@ static void schemac__mcp_enc_Resource(
         }
         schemac__json(e, "]", 1);
     }
-    if (v->mimeType) {
-        schemac__json(e, ",\"mimeType\":", 12);
-        schemac__enc_cstr(e, v->mimeType);
-    }
-    if (!v->name)
-        SCHEMAC__MCP_ENC_FAIL("Resource.name", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"mimeType\":", 12, v->mimeType);
     schemac__json(e, ",\"name\":", 8);
-    schemac__enc_cstr(e, v->name);
+    schemac__mcp_enc_req_str(e, "Resource.name", v->name);
     if (v->has.size) {
         schemac__json(e, ",\"size\":", 8);
         schemac__mcp_enc_i64(e, v->size);
     }
-    if (v->title) {
-        schemac__json(e, ",\"title\":", 9);
-        schemac__enc_cstr(e, v->title);
-    }
-    if (!v->uri)
-        SCHEMAC__MCP_ENC_FAIL("Resource.uri", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"title\":", 9, v->title);
     schemac__json(e, ",\"uri\":", 7);
-    schemac__enc_cstr(e, v->uri);
+    schemac__mcp_enc_req_str(e, "Resource.uri", v->uri);
     schemac__json(e, "}", 1);
 }
 
@@ -21175,10 +18766,7 @@ static void schemac__mcp_enc_ListResourcesResult(
     case MCP_CACHE_SCOPE_PUBLIC:  schemac__put(e, "\"public\"", 8); break;
     default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
     }
-    if (v->nextCursor) {
-        schemac__json(e, ",\"nextCursor\":", 14);
-        schemac__enc_cstr(e, v->nextCursor);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"nextCursor\":", 14, v->nextCursor);
     if (!v->resources.v)
         SCHEMAC__MCP_ENC_FAIL("ListResourcesResult.resources", MCP_ERR_MISSING);
     schemac__json(e, ",\"resources\":[", 14);
@@ -21186,11 +18774,8 @@ static void schemac__mcp_enc_ListResourcesResult(
         schemac__json(e, ",", 1);
         schemac__mcp_enc_Resource(e, &v->resources.v[i]);
     }
-    schemac__json(e, "]", 1);
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("ListResourcesResult.resultType", MCP_ERR_MISSING);
-    schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__json(e, "],\"resultType\":", 15);
+    schemac__mcp_enc_req_str(e, "ListResourcesResult.resultType", v->resultType);
     schemac__json(e, ",\"ttlMs\":", 9);
     schemac__mcp_enc_i64(e, v->ttlMs);
     schemac__json(e, "}", 1);
@@ -21220,14 +18805,9 @@ static void schemac__mcp_enc_ListToolsResult(
     case MCP_CACHE_SCOPE_PUBLIC:  schemac__put(e, "\"public\"", 8); break;
     default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
     }
-    if (v->nextCursor) {
-        schemac__json(e, ",\"nextCursor\":", 14);
-        schemac__enc_cstr(e, v->nextCursor);
-    }
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("ListToolsResult.resultType", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"nextCursor\":", 14, v->nextCursor);
     schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__mcp_enc_req_str(e, "ListToolsResult.resultType", v->resultType);
     if (!v->tools.v)
         SCHEMAC__MCP_ENC_FAIL("ListToolsResult.tools", MCP_ERR_MISSING);
     schemac__json(e, ",\"tools\":[", 10);
@@ -21283,10 +18863,7 @@ static void schemac__mcp_enc_LoggingMessageNotificationParams(
     default:
         SCHEMAC__MCP_ENC_FAIL("LoggingLevel", MCP_ERR_MISSING);
     }
-    if (v->logger) {
-        schemac__json(e, ",\"logger\":", 10);
-        schemac__enc_cstr(e, v->logger);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"logger\":", 10, v->logger);
     schemac__json(e, "}", 1);
 }
 
@@ -21302,14 +18879,9 @@ static void schemac__mcp_enc_MethodNotFoundError(
     struct Schemac__Enc *e, const struct McpMethodNotFoundError *v
 ) {
     schemac__json(e, "{\"code\":-32601", 14);
-    if (v->data.p) {
-        schemac__json(e, ",\"data\":", 8);
-        schemac__mcp_enc_raw(e, v->data);
-    }
-    if (!v->message)
-        SCHEMAC__MCP_ENC_FAIL("MethodNotFoundError.message", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"data\":", 8, v->data);
     schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->message);
+    schemac__mcp_enc_req_str(e, "MethodNotFoundError.message", v->message);
     schemac__json(e, "}", 1);
 }
 
@@ -21319,11 +18891,8 @@ static void schemac__mcp_enc_MissingRequiredClientCapabilityError(
 ) {
     schemac__json(e, "{\"error\":{\"code\":-32021,\"data\":{\"requiredCapabilities\":", 55);
     schemac__mcp_enc_ClientCapabilities(e, &v->error.data.requiredCapabilities);
-    schemac__json(e, "}", 1);
-    if (!v->error.message)
-        SCHEMAC__MCP_ENC_FAIL("message", MCP_ERR_MISSING);
-    schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->error.message);
+    schemac__json(e, "},\"message\":", 12);
+    schemac__mcp_enc_req_str(e, "message", v->error.message);
     schemac__json(e, "}", 1);
     if (v->has.id) {
         schemac__json(e, ",\"id\":", 6);
@@ -21350,15 +18919,9 @@ static void schemac__mcp_enc_MultiSelectEnumSchema(
 static void schemac__mcp_enc_Notification(
     struct Schemac__Enc *e, const struct McpNotification *v
 ) {
-    schemac__json(e, "{", 1);
-    if (!v->method)
-        SCHEMAC__MCP_ENC_FAIL("Notification.method", MCP_ERR_MISSING);
-    schemac__json(e, ",\"method\":", 10);
-    schemac__enc_cstr(e, v->method);
-    if (v->params.p) {
-        schemac__json(e, ",\"params\":", 10);
-        schemac__mcp_enc_raw(e, v->params);
-    }
+    schemac__json(e, "{\"method\":", 10);
+    schemac__mcp_enc_req_str(e, "Notification.method", v->method);
+    schemac__mcp_enc_opt_raw(e, ",\"params\":", 10, v->params);
     schemac__json(e, "}", 1);
 }
 
@@ -21378,11 +18941,8 @@ static void schemac__mcp_enc_PaginatedRequest(
 ) {
     schemac__json(e, "{\"id\":", 6);
     schemac__mcp_enc_RequestId(e, &v->id);
-    schemac__json(e, ",\"jsonrpc\":\"2.0\"", 16);
-    if (!v->method)
-        SCHEMAC__MCP_ENC_FAIL("PaginatedRequest.method", MCP_ERR_MISSING);
-    schemac__json(e, ",\"method\":", 10);
-    schemac__enc_cstr(e, v->method);
+    schemac__json(e, ",\"jsonrpc\":\"2.0\",\"method\":", 26);
+    schemac__mcp_enc_req_str(e, "PaginatedRequest.method", v->method);
     schemac__json(e, ",\"params\":", 10);
     schemac__mcp_enc_PaginatedRequestParams(e, &v->params);
     schemac__json(e, "}", 1);
@@ -21396,14 +18956,9 @@ static void schemac__mcp_enc_PaginatedResult(
         schemac__json(e, ",\"_meta\":", 9);
         schemac__mcp_enc_ResultMetaObject(e, &v->_meta);
     }
-    if (v->nextCursor) {
-        schemac__json(e, ",\"nextCursor\":", 14);
-        schemac__enc_cstr(e, v->nextCursor);
-    }
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("PaginatedResult.resultType", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_str(e, ",\"nextCursor\":", 14, v->nextCursor);
     schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__mcp_enc_req_str(e, "PaginatedResult.resultType", v->resultType);
     schemac__json(e, "}", 1);
 }
 
@@ -21411,14 +18966,9 @@ static void schemac__mcp_enc_ParseError(
     struct Schemac__Enc *e, const struct McpParseError *v
 ) {
     schemac__json(e, "{\"code\":-32700", 14);
-    if (v->data.p) {
-        schemac__json(e, ",\"data\":", 8);
-        schemac__mcp_enc_raw(e, v->data);
-    }
-    if (!v->message)
-        SCHEMAC__MCP_ENC_FAIL("ParseError.message", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"data\":", 8, v->data);
     schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->message);
+    schemac__mcp_enc_req_str(e, "ParseError.message", v->message);
     schemac__json(e, "}", 1);
 }
 
@@ -21430,10 +18980,7 @@ static void schemac__mcp_enc_ProgressNotificationParams(
         schemac__json(e, ",\"_meta\":", 9);
         schemac__mcp_enc_NotificationMetaObject(e, &v->_meta);
     }
-    if (v->message) {
-        schemac__json(e, ",\"message\":", 11);
-        schemac__enc_cstr(e, v->message);
-    }
+    schemac__mcp_enc_opt_str(e, ",\"message\":", 11, v->message);
     schemac__json(e, ",\"progress\":", 12);
     schemac__mcp_enc_real(e, v->progress, 64);
     schemac__json(e, ",\"progressToken\":", 17);
@@ -21485,11 +19032,8 @@ static void schemac__mcp_enc_ReadResourceResult(
         schemac__json(e, ",", 1);
         schemac__mcp_enc_EmbeddedResource_Resource(e, &v->contents.v[i]);
     }
-    schemac__json(e, "]", 1);
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("ReadResourceResult.resultType", MCP_ERR_MISSING);
-    schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__json(e, "],\"resultType\":", 15);
+    schemac__mcp_enc_req_str(e, "ReadResourceResult.resultType", v->resultType);
     schemac__json(e, ",\"ttlMs\":", 9);
     schemac__mcp_enc_i64(e, v->ttlMs);
     schemac__json(e, "}", 1);
@@ -21524,18 +19068,10 @@ static void schemac__mcp_enc_ResourceContents(
     struct Schemac__Enc *e, const struct McpResourceContents *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->_meta.p) {
-        schemac__json(e, ",\"_meta\":", 9);
-        schemac__mcp_enc_raw(e, v->_meta);
-    }
-    if (v->mimeType) {
-        schemac__json(e, ",\"mimeType\":", 12);
-        schemac__enc_cstr(e, v->mimeType);
-    }
-    if (!v->uri)
-        SCHEMAC__MCP_ENC_FAIL("ResourceContents.uri", MCP_ERR_MISSING);
+    schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
+    schemac__mcp_enc_opt_str(e, ",\"mimeType\":", 12, v->mimeType);
     schemac__json(e, ",\"uri\":", 7);
-    schemac__enc_cstr(e, v->uri);
+    schemac__mcp_enc_req_str(e, "ResourceContents.uri", v->uri);
     schemac__json(e, "}", 1);
 }
 
@@ -21555,10 +19091,8 @@ static void schemac__mcp_enc_ResourceRequestParams(
 ) {
     schemac__json(e, "{\"_meta\":", 9);
     schemac__mcp_enc_RequestMetaObject(e, &v->_meta);
-    if (!v->uri)
-        SCHEMAC__MCP_ENC_FAIL("ResourceRequestParams.uri", MCP_ERR_MISSING);
     schemac__json(e, ",\"uri\":", 7);
-    schemac__enc_cstr(e, v->uri);
+    schemac__mcp_enc_req_str(e, "ResourceRequestParams.uri", v->uri);
     schemac__json(e, "}", 1);
 }
 
@@ -21570,10 +19104,8 @@ static void schemac__mcp_enc_ResourceUpdatedNotificationParams(
         schemac__json(e, ",\"_meta\":", 9);
         schemac__mcp_enc_NotificationMetaObject(e, &v->_meta);
     }
-    if (!v->uri)
-        SCHEMAC__MCP_ENC_FAIL("ResourceUpdatedNotificationParams.uri", MCP_ERR_MISSING);
     schemac__json(e, ",\"uri\":", 7);
-    schemac__enc_cstr(e, v->uri);
+    schemac__mcp_enc_req_str(e, "ResourceUpdatedNotificationParams.uri", v->uri);
     schemac__json(e, "}", 1);
 }
 
@@ -21671,10 +19203,8 @@ static void schemac__mcp_enc_SubscriptionsListenResult(
 ) {
     schemac__json(e, "{\"_meta\":", 9);
     schemac__mcp_enc_SubscriptionsListenResultMetaObject(e, &v->_meta);
-    if (!v->resultType)
-        SCHEMAC__MCP_ENC_FAIL("SubscriptionsListenResult.resultType", MCP_ERR_MISSING);
     schemac__json(e, ",\"resultType\":", 14);
-    schemac__enc_cstr(e, v->resultType);
+    schemac__mcp_enc_req_str(e, "SubscriptionsListenResult.resultType", v->resultType);
     schemac__json(e, "}", 1);
 }
 
@@ -21751,11 +19281,8 @@ static void schemac__mcp_enc_SubscriptionsListenResultResponse(
 static void schemac__mcp_enc_UnsupportedProtocolVersionError(
     struct Schemac__Enc *e, const struct McpUnsupportedProtocolVersionError *v
 ) {
-    schemac__json(e, "{\"error\":{\"code\":-32022,\"data\":{", 32);
-    if (!v->error.data.requested)
-        SCHEMAC__MCP_ENC_FAIL("requested", MCP_ERR_MISSING);
-    schemac__json(e, ",\"requested\":", 13);
-    schemac__enc_cstr(e, v->error.data.requested);
+    schemac__json(e, "{\"error\":{\"code\":-32022,\"data\":{\"requested\":", 44);
+    schemac__mcp_enc_req_str(e, "requested", v->error.data.requested);
     if (!v->error.data.supported.v)
         SCHEMAC__MCP_ENC_FAIL("supported", MCP_ERR_MISSING);
     schemac__json(e, ",\"supported\":[", 14);
@@ -21763,11 +19290,8 @@ static void schemac__mcp_enc_UnsupportedProtocolVersionError(
         schemac__json(e, ",", 1);
         schemac__enc_cstr(e, v->error.data.supported.v[i]);
     }
-    schemac__json(e, "]}", 2);
-    if (!v->error.message)
-        SCHEMAC__MCP_ENC_FAIL("message", MCP_ERR_MISSING);
-    schemac__json(e, ",\"message\":", 11);
-    schemac__enc_cstr(e, v->error.message);
+    schemac__json(e, "]},\"message\":", 13);
+    schemac__mcp_enc_req_str(e, "message", v->error.message);
     schemac__json(e, "}", 1);
     if (v->has.id) {
         schemac__json(e, ",\"id\":", 6);
@@ -21776,1167 +19300,171 @@ static void schemac__mcp_enc_UnsupportedProtocolVersionError(
     schemac__json(e, ",\"jsonrpc\":\"2.0\"}", 17);
 }
 
-size_t mcp_encode_annotations(
-    char *out, size_t cap, const struct McpAnnotations *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Annotations(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_audio_content(
-    char *out, size_t cap, const struct McpAudioContent *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_AudioContent(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_base_metadata(
-    char *out, size_t cap, const struct McpBaseMetadata *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_BaseMetadata(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_blob_resource_contents(
-    char *out, size_t cap, const struct McpBlobResourceContents *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_BlobResourceContents(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_boolean_schema(
-    char *out, size_t cap, const struct McpBooleanSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_BooleanSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_cacheable_result(
-    char *out, size_t cap, const struct McpCacheableResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CacheableResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_result_meta_object(
-    char *out, size_t cap, const struct McpResultMetaObject *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ResultMetaObject(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_implementation(
-    char *out, size_t cap, const struct McpImplementation *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Implementation(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_icon(char *out, size_t cap, const struct McpIcon *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Icon(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_call_tool_request(
-    char *out, size_t cap, const struct McpCallToolRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CallToolRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_request_id(
-    char *out, size_t cap, const struct McpRequestId *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_RequestId(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_call_tool_request_params(
-    char *out, size_t cap, const struct McpCallToolRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CallToolRequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_request_meta_object(
-    char *out, size_t cap, const struct McpRequestMetaObject *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_RequestMetaObject(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_client_capabilities(
-    char *out, size_t cap, const struct McpClientCapabilities *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ClientCapabilities(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_json_object(
-    char *out, size_t cap, const struct McpJSONObject *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_JSONObject(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_json_value(
-    char *out, size_t cap, const struct McpJSONValue *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_JSONValue(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_json_array(
-    char *out, size_t cap, const struct McpJSONArray *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_JSONArray(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_progress_token(
-    char *out, size_t cap, const struct McpProgressToken *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ProgressToken(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_input_responses(
-    char *out, size_t cap, const struct McpInputResponses *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_InputResponses(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_input_response(
-    char *out, size_t cap, const struct McpInputResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_InputResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_create_message_result(
-    char *out, size_t cap, const struct McpCreateMessageResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CreateMessageResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_text_content(
-    char *out, size_t cap, const struct McpTextContent *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_TextContent(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_image_content(
-    char *out, size_t cap, const struct McpImageContent *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ImageContent(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_tool_use_content(
-    char *out, size_t cap, const struct McpToolUseContent *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ToolUseContent(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_tool_result_content(
-    char *out, size_t cap, const struct McpToolResultContent *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ToolResultContent(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_content_block(
-    char *out, size_t cap, const struct McpContentBlock *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ContentBlock(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_resource_link(
-    char *out, size_t cap, const struct McpResourceLink *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ResourceLink(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_embedded_resource(
-    char *out, size_t cap, const struct McpEmbeddedResource *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_EmbeddedResource(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_text_resource_contents(
-    char *out, size_t cap, const struct McpTextResourceContents *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_TextResourceContents(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_sampling_message_content_block(
-    char *out, size_t cap, const struct McpSamplingMessageContentBlock *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SamplingMessageContentBlock(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_roots_result(
-    char *out, size_t cap, const struct McpListRootsResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListRootsResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_root(char *out, size_t cap, const struct McpRoot *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Root(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_elicit_result(
-    char *out, size_t cap, const struct McpElicitResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ElicitResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_call_tool_result(
-    char *out, size_t cap, const struct McpCallToolResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CallToolResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_call_tool_result_response(
-    char *out, size_t cap, const struct McpCallToolResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CallToolResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_input_required_result(
-    char *out, size_t cap, const struct McpInputRequiredResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_InputRequiredResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_input_requests(
-    char *out, size_t cap, const struct McpInputRequests *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_InputRequests(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_input_request(
-    char *out, size_t cap, const struct McpInputRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_InputRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_create_message_request(
-    char *out, size_t cap, const struct McpCreateMessageRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CreateMessageRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_create_message_request_params(
-    char *out, size_t cap, const struct McpCreateMessageRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CreateMessageRequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_sampling_message(
-    char *out, size_t cap, const struct McpSamplingMessage *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SamplingMessage(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_model_preferences(
-    char *out, size_t cap, const struct McpModelPreferences *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ModelPreferences(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_model_hint(
-    char *out, size_t cap, const struct McpModelHint *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ModelHint(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_tool_choice(
-    char *out, size_t cap, const struct McpToolChoice *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ToolChoice(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_tool(char *out, size_t cap, const struct McpTool *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Tool(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_tool_annotations(
-    char *out, size_t cap, const struct McpToolAnnotations *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ToolAnnotations(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_roots_request(
-    char *out, size_t cap, const struct McpListRootsRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListRootsRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_elicit_request(
-    char *out, size_t cap, const struct McpElicitRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ElicitRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_elicit_request_params(
-    char *out, size_t cap, const struct McpElicitRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ElicitRequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_elicit_request_form_params(
-    char *out, size_t cap, const struct McpElicitRequestFormParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ElicitRequestFormParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_primitive_schema_definition(
-    char *out, size_t cap, const struct McpPrimitiveSchemaDefinition *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_PrimitiveSchemaDefinition(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_string_schema(
-    char *out, size_t cap, const struct McpStringSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_StringSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_number_schema(
-    char *out, size_t cap, const struct McpNumberSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_NumberSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_untitled_single_select_enum_schema(
-    char *out, size_t cap, const struct McpUntitledSingleSelectEnumSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_UntitledSingleSelectEnumSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_titled_single_select_enum_schema(
-    char *out, size_t cap, const struct McpTitledSingleSelectEnumSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_TitledSingleSelectEnumSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_untitled_multi_select_enum_schema(
-    char *out, size_t cap, const struct McpUntitledMultiSelectEnumSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_UntitledMultiSelectEnumSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_titled_multi_select_enum_schema(
-    char *out, size_t cap, const struct McpTitledMultiSelectEnumSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_TitledMultiSelectEnumSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_legacy_titled_enum_schema(
-    char *out, size_t cap, const struct McpLegacyTitledEnumSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_LegacyTitledEnumSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_elicit_request_url_params(
-    char *out, size_t cap, const struct McpElicitRequestURLParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ElicitRequestURLParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_cancelled_notification(
-    char *out, size_t cap, const struct McpCancelledNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CancelledNotification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_cancelled_notification_params(
-    char *out, size_t cap, const struct McpCancelledNotificationParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CancelledNotificationParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_notification_meta_object(
-    char *out, size_t cap, const struct McpNotificationMetaObject *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_NotificationMetaObject(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_client_request(
-    char *out, size_t cap, const struct McpClientRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ClientRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_discover_request(
-    char *out, size_t cap, const struct McpDiscoverRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_DiscoverRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_request_params(
-    char *out, size_t cap, const struct McpRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_RequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_resources_request(
-    char *out, size_t cap, const struct McpListResourcesRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListResourcesRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_paginated_request_params(
-    char *out, size_t cap, const struct McpPaginatedRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_PaginatedRequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_resource_templates_request(
-    char *out, size_t cap, const struct McpListResourceTemplatesRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListResourceTemplatesRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_read_resource_request(
-    char *out, size_t cap, const struct McpReadResourceRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ReadResourceRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_read_resource_request_params(
-    char *out, size_t cap, const struct McpReadResourceRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ReadResourceRequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_subscriptions_listen_request(
-    char *out, size_t cap, const struct McpSubscriptionsListenRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SubscriptionsListenRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_subscriptions_listen_request_params(
-    char *out, size_t cap, const struct McpSubscriptionsListenRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SubscriptionsListenRequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_subscription_filter(
-    char *out, size_t cap, const struct McpSubscriptionFilter *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SubscriptionFilter(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_prompts_request(
-    char *out, size_t cap, const struct McpListPromptsRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListPromptsRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_get_prompt_request(
-    char *out, size_t cap, const struct McpGetPromptRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_GetPromptRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_get_prompt_request_params(
-    char *out, size_t cap, const struct McpGetPromptRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_GetPromptRequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_tools_request(
-    char *out, size_t cap, const struct McpListToolsRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListToolsRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_complete_request(
-    char *out, size_t cap, const struct McpCompleteRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CompleteRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_complete_request_params(
-    char *out, size_t cap, const struct McpCompleteRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CompleteRequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_prompt_reference(
-    char *out, size_t cap, const struct McpPromptReference *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_PromptReference(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_resource_template_reference(
-    char *out, size_t cap, const struct McpResourceTemplateReference *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ResourceTemplateReference(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_result(char *out, size_t cap, const struct McpResult *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Result(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_complete_result(
-    char *out, size_t cap, const struct McpCompleteResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CompleteResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_complete_result_response(
-    char *out, size_t cap, const struct McpCompleteResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_CompleteResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_discover_result(
-    char *out, size_t cap, const struct McpDiscoverResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_DiscoverResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_server_capabilities(
-    char *out, size_t cap, const struct McpServerCapabilities *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ServerCapabilities(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_discover_result_response(
-    char *out, size_t cap, const struct McpDiscoverResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_DiscoverResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_enum_schema(
-    char *out, size_t cap, const struct McpEnumSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_EnumSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_error(char *out, size_t cap, const struct McpError *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Error(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_get_prompt_result(
-    char *out, size_t cap, const struct McpGetPromptResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_GetPromptResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_prompt_message(
-    char *out, size_t cap, const struct McpPromptMessage *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_PromptMessage(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_get_prompt_result_response(
-    char *out, size_t cap, const struct McpGetPromptResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_GetPromptResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_header_mismatch_error(
-    char *out, size_t cap, const struct McpHeaderMismatchError *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_HeaderMismatchError(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_icons(char *out, size_t cap, const struct McpIcons *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Icons(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_input_response_request_params(
-    char *out, size_t cap, const struct McpInputResponseRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_InputResponseRequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_internal_error(
-    char *out, size_t cap, const struct McpInternalError *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_InternalError(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_invalid_params_error(
-    char *out, size_t cap, const struct McpInvalidParamsError *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_InvalidParamsError(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_invalid_request_error(
-    char *out, size_t cap, const struct McpInvalidRequestError *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_InvalidRequestError(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_jsonrpc_error_response(
-    char *out, size_t cap, const struct McpJSONRPCErrorResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_JSONRPCErrorResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_jsonrpc_message(
-    char *out, size_t cap, const struct McpJSONRPCMessage *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_JSONRPCMessage(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_jsonrpc_request(
-    char *out, size_t cap, const struct McpJSONRPCRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_JSONRPCRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_jsonrpc_notification(
-    char *out, size_t cap, const struct McpJSONRPCNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_JSONRPCNotification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_jsonrpc_result_response(
-    char *out, size_t cap, const struct McpJSONRPCResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_JSONRPCResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_jsonrpc_response(
-    char *out, size_t cap, const struct McpJSONRPCResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_JSONRPCResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_prompts_result(
-    char *out, size_t cap, const struct McpListPromptsResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListPromptsResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_prompt(char *out, size_t cap, const struct McpPrompt *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Prompt(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_prompt_argument(
-    char *out, size_t cap, const struct McpPromptArgument *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_PromptArgument(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_prompts_result_response(
-    char *out, size_t cap, const struct McpListPromptsResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListPromptsResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_resource_templates_result(
-    char *out, size_t cap, const struct McpListResourceTemplatesResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListResourceTemplatesResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_resource_template(
-    char *out, size_t cap, const struct McpResourceTemplate *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ResourceTemplate(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_resource_templates_result_response(
-    char *out,
-    size_t cap,
-    const struct McpListResourceTemplatesResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListResourceTemplatesResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_resources_result(
-    char *out, size_t cap, const struct McpListResourcesResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListResourcesResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_resource(char *out, size_t cap, const struct McpResource *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Resource(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_resources_result_response(
-    char *out, size_t cap, const struct McpListResourcesResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListResourcesResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_tools_result(
-    char *out, size_t cap, const struct McpListToolsResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListToolsResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_list_tools_result_response(
-    char *out, size_t cap, const struct McpListToolsResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ListToolsResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_logging_message_notification(
-    char *out, size_t cap, const struct McpLoggingMessageNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_LoggingMessageNotification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_logging_message_notification_params(
-    char *out, size_t cap, const struct McpLoggingMessageNotificationParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_LoggingMessageNotificationParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_method_not_found_error(
-    char *out, size_t cap, const struct McpMethodNotFoundError *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_MethodNotFoundError(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_missing_required_client_capability_error(
-    char *out,
-    size_t cap,
-    const struct McpMissingRequiredClientCapabilityError *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_MissingRequiredClientCapabilityError(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_multi_select_enum_schema(
-    char *out, size_t cap, const struct McpMultiSelectEnumSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_MultiSelectEnumSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_notification(
-    char *out, size_t cap, const struct McpNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_Notification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_notification_params(
-    char *out, size_t cap, const struct McpNotificationParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_NotificationParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_paginated_request(
-    char *out, size_t cap, const struct McpPaginatedRequest *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_PaginatedRequest(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_paginated_result(
-    char *out, size_t cap, const struct McpPaginatedResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_PaginatedResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_parse_error(
-    char *out, size_t cap, const struct McpParseError *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ParseError(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_progress_notification(
-    char *out, size_t cap, const struct McpProgressNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ProgressNotification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_progress_notification_params(
-    char *out, size_t cap, const struct McpProgressNotificationParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ProgressNotificationParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_prompt_list_changed_notification(
-    char *out, size_t cap, const struct McpPromptListChangedNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_PromptListChangedNotification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_read_resource_result(
-    char *out, size_t cap, const struct McpReadResourceResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ReadResourceResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_read_resource_result_response(
-    char *out, size_t cap, const struct McpReadResourceResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ReadResourceResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_resource_contents(
-    char *out, size_t cap, const struct McpResourceContents *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ResourceContents(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_resource_list_changed_notification(
-    char *out, size_t cap, const struct McpResourceListChangedNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ResourceListChangedNotification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_resource_request_params(
-    char *out, size_t cap, const struct McpResourceRequestParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ResourceRequestParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_resource_updated_notification(
-    char *out, size_t cap, const struct McpResourceUpdatedNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ResourceUpdatedNotification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_resource_updated_notification_params(
-    char *out, size_t cap, const struct McpResourceUpdatedNotificationParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ResourceUpdatedNotificationParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_server_notification(
-    char *out, size_t cap, const struct McpServerNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ServerNotification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_subscriptions_acknowledged_notification(
-    char *out,
-    size_t cap,
-    const struct McpSubscriptionsAcknowledgedNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SubscriptionsAcknowledgedNotification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_subscriptions_acknowledged_notification_params(
-    char *out,
-    size_t cap,
-    const struct McpSubscriptionsAcknowledgedNotificationParams *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SubscriptionsAcknowledgedNotificationParams(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_tool_list_changed_notification(
-    char *out, size_t cap, const struct McpToolListChangedNotification *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ToolListChangedNotification(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_server_result(
-    char *out, size_t cap, const struct McpServerResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_ServerResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_subscriptions_listen_result(
-    char *out, size_t cap, const struct McpSubscriptionsListenResult *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SubscriptionsListenResult(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_subscriptions_listen_result_meta_object(
-    char *out,
-    size_t cap,
-    const struct McpSubscriptionsListenResultMetaObject *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SubscriptionsListenResultMetaObject(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_single_select_enum_schema(
-    char *out, size_t cap, const struct McpSingleSelectEnumSchema *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SingleSelectEnumSchema(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_subscriptions_listen_result_response(
-    char *out, size_t cap, const struct McpSubscriptionsListenResultResponse *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_SubscriptionsListenResultResponse(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t mcp_encode_unsupported_protocol_version_error(
-    char *out, size_t cap, const struct McpUnsupportedProtocolVersionError *v
-) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__mcp_enc_UnsupportedProtocolVersionError(&e, v);
-    return schemac__enc_end(&e);
-}
+#define SCHEMAC__MCP_CODEC(T, name) \
+    void mcp_decode_##name( \
+        char *buf, \
+        size_t n, \
+        struct Arena *data, \
+        struct Arena *scratch, \
+        struct Mcp##T *out \
+    ) { \
+        struct Schemac__Dec d = schemac__dec(buf, n, data, scratch); \
+        schemac__mcp_dec_##T(&d, out); \
+        schemac__mcp_dec_finish(&d); \
+    } \
+ \
+    size_t mcp_encode_##name(char *out, size_t cap, const struct Mcp##T *v) { \
+        struct Schemac__Enc e = schemac__enc(out, cap); \
+        schemac__mcp_enc_##T(&e, v); \
+        return schemac__enc_end(&e); \
+    }
+
+SCHEMAC__MCP_CODEC(Annotations, annotations)
+SCHEMAC__MCP_CODEC(AudioContent, audio_content)
+SCHEMAC__MCP_CODEC(BaseMetadata, base_metadata)
+SCHEMAC__MCP_CODEC(BlobResourceContents, blob_resource_contents)
+SCHEMAC__MCP_CODEC(BooleanSchema, boolean_schema)
+SCHEMAC__MCP_CODEC(CacheableResult, cacheable_result)
+SCHEMAC__MCP_CODEC(ResultMetaObject, result_meta_object)
+SCHEMAC__MCP_CODEC(Implementation, implementation)
+SCHEMAC__MCP_CODEC(Icon, icon)
+SCHEMAC__MCP_CODEC(CallToolRequest, call_tool_request)
+SCHEMAC__MCP_CODEC(RequestId, request_id)
+SCHEMAC__MCP_CODEC(CallToolRequestParams, call_tool_request_params)
+SCHEMAC__MCP_CODEC(RequestMetaObject, request_meta_object)
+SCHEMAC__MCP_CODEC(ClientCapabilities, client_capabilities)
+SCHEMAC__MCP_CODEC(JSONObject, json_object)
+SCHEMAC__MCP_CODEC(JSONValue, json_value)
+SCHEMAC__MCP_CODEC(JSONArray, json_array)
+SCHEMAC__MCP_CODEC(ProgressToken, progress_token)
+SCHEMAC__MCP_CODEC(InputResponses, input_responses)
+SCHEMAC__MCP_CODEC(InputResponse, input_response)
+SCHEMAC__MCP_CODEC(CreateMessageResult, create_message_result)
+SCHEMAC__MCP_CODEC(TextContent, text_content)
+SCHEMAC__MCP_CODEC(ImageContent, image_content)
+SCHEMAC__MCP_CODEC(ToolUseContent, tool_use_content)
+SCHEMAC__MCP_CODEC(ToolResultContent, tool_result_content)
+SCHEMAC__MCP_CODEC(ContentBlock, content_block)
+SCHEMAC__MCP_CODEC(ResourceLink, resource_link)
+SCHEMAC__MCP_CODEC(EmbeddedResource, embedded_resource)
+SCHEMAC__MCP_CODEC(TextResourceContents, text_resource_contents)
+SCHEMAC__MCP_CODEC(SamplingMessageContentBlock, sampling_message_content_block)
+SCHEMAC__MCP_CODEC(ListRootsResult, list_roots_result)
+SCHEMAC__MCP_CODEC(Root, root)
+SCHEMAC__MCP_CODEC(ElicitResult, elicit_result)
+SCHEMAC__MCP_CODEC(CallToolResult, call_tool_result)
+SCHEMAC__MCP_CODEC(CallToolResultResponse, call_tool_result_response)
+SCHEMAC__MCP_CODEC(InputRequiredResult, input_required_result)
+SCHEMAC__MCP_CODEC(InputRequests, input_requests)
+SCHEMAC__MCP_CODEC(InputRequest, input_request)
+SCHEMAC__MCP_CODEC(CreateMessageRequest, create_message_request)
+SCHEMAC__MCP_CODEC(CreateMessageRequestParams, create_message_request_params)
+SCHEMAC__MCP_CODEC(SamplingMessage, sampling_message)
+SCHEMAC__MCP_CODEC(ModelPreferences, model_preferences)
+SCHEMAC__MCP_CODEC(ModelHint, model_hint)
+SCHEMAC__MCP_CODEC(ToolChoice, tool_choice)
+SCHEMAC__MCP_CODEC(Tool, tool)
+SCHEMAC__MCP_CODEC(ToolAnnotations, tool_annotations)
+SCHEMAC__MCP_CODEC(ListRootsRequest, list_roots_request)
+SCHEMAC__MCP_CODEC(ElicitRequest, elicit_request)
+SCHEMAC__MCP_CODEC(ElicitRequestParams, elicit_request_params)
+SCHEMAC__MCP_CODEC(ElicitRequestFormParams, elicit_request_form_params)
+SCHEMAC__MCP_CODEC(PrimitiveSchemaDefinition, primitive_schema_definition)
+SCHEMAC__MCP_CODEC(StringSchema, string_schema)
+SCHEMAC__MCP_CODEC(NumberSchema, number_schema)
+SCHEMAC__MCP_CODEC(UntitledSingleSelectEnumSchema, untitled_single_select_enum_schema)
+SCHEMAC__MCP_CODEC(TitledSingleSelectEnumSchema, titled_single_select_enum_schema)
+SCHEMAC__MCP_CODEC(UntitledMultiSelectEnumSchema, untitled_multi_select_enum_schema)
+SCHEMAC__MCP_CODEC(TitledMultiSelectEnumSchema, titled_multi_select_enum_schema)
+SCHEMAC__MCP_CODEC(LegacyTitledEnumSchema, legacy_titled_enum_schema)
+SCHEMAC__MCP_CODEC(ElicitRequestURLParams, elicit_request_url_params)
+SCHEMAC__MCP_CODEC(CancelledNotification, cancelled_notification)
+SCHEMAC__MCP_CODEC(CancelledNotificationParams, cancelled_notification_params)
+SCHEMAC__MCP_CODEC(NotificationMetaObject, notification_meta_object)
+SCHEMAC__MCP_CODEC(ClientRequest, client_request)
+SCHEMAC__MCP_CODEC(DiscoverRequest, discover_request)
+SCHEMAC__MCP_CODEC(RequestParams, request_params)
+SCHEMAC__MCP_CODEC(ListResourcesRequest, list_resources_request)
+SCHEMAC__MCP_CODEC(PaginatedRequestParams, paginated_request_params)
+SCHEMAC__MCP_CODEC(ListResourceTemplatesRequest, list_resource_templates_request)
+SCHEMAC__MCP_CODEC(ReadResourceRequest, read_resource_request)
+SCHEMAC__MCP_CODEC(ReadResourceRequestParams, read_resource_request_params)
+SCHEMAC__MCP_CODEC(SubscriptionsListenRequest, subscriptions_listen_request)
+SCHEMAC__MCP_CODEC(SubscriptionsListenRequestParams, subscriptions_listen_request_params)
+SCHEMAC__MCP_CODEC(SubscriptionFilter, subscription_filter)
+SCHEMAC__MCP_CODEC(ListPromptsRequest, list_prompts_request)
+SCHEMAC__MCP_CODEC(GetPromptRequest, get_prompt_request)
+SCHEMAC__MCP_CODEC(GetPromptRequestParams, get_prompt_request_params)
+SCHEMAC__MCP_CODEC(ListToolsRequest, list_tools_request)
+SCHEMAC__MCP_CODEC(CompleteRequest, complete_request)
+SCHEMAC__MCP_CODEC(CompleteRequestParams, complete_request_params)
+SCHEMAC__MCP_CODEC(PromptReference, prompt_reference)
+SCHEMAC__MCP_CODEC(ResourceTemplateReference, resource_template_reference)
+SCHEMAC__MCP_CODEC(Result, result)
+SCHEMAC__MCP_CODEC(CompleteResult, complete_result)
+SCHEMAC__MCP_CODEC(CompleteResultResponse, complete_result_response)
+SCHEMAC__MCP_CODEC(DiscoverResult, discover_result)
+SCHEMAC__MCP_CODEC(ServerCapabilities, server_capabilities)
+SCHEMAC__MCP_CODEC(DiscoverResultResponse, discover_result_response)
+SCHEMAC__MCP_CODEC(EnumSchema, enum_schema)
+SCHEMAC__MCP_CODEC(Error, error)
+SCHEMAC__MCP_CODEC(GetPromptResult, get_prompt_result)
+SCHEMAC__MCP_CODEC(PromptMessage, prompt_message)
+SCHEMAC__MCP_CODEC(GetPromptResultResponse, get_prompt_result_response)
+SCHEMAC__MCP_CODEC(HeaderMismatchError, header_mismatch_error)
+SCHEMAC__MCP_CODEC(Icons, icons)
+SCHEMAC__MCP_CODEC(InputResponseRequestParams, input_response_request_params)
+SCHEMAC__MCP_CODEC(InternalError, internal_error)
+SCHEMAC__MCP_CODEC(InvalidParamsError, invalid_params_error)
+SCHEMAC__MCP_CODEC(InvalidRequestError, invalid_request_error)
+SCHEMAC__MCP_CODEC(JSONRPCErrorResponse, jsonrpc_error_response)
+SCHEMAC__MCP_CODEC(JSONRPCMessage, jsonrpc_message)
+SCHEMAC__MCP_CODEC(JSONRPCRequest, jsonrpc_request)
+SCHEMAC__MCP_CODEC(JSONRPCNotification, jsonrpc_notification)
+SCHEMAC__MCP_CODEC(JSONRPCResultResponse, jsonrpc_result_response)
+SCHEMAC__MCP_CODEC(JSONRPCResponse, jsonrpc_response)
+SCHEMAC__MCP_CODEC(ListPromptsResult, list_prompts_result)
+SCHEMAC__MCP_CODEC(Prompt, prompt)
+SCHEMAC__MCP_CODEC(PromptArgument, prompt_argument)
+SCHEMAC__MCP_CODEC(ListPromptsResultResponse, list_prompts_result_response)
+SCHEMAC__MCP_CODEC(ListResourceTemplatesResult, list_resource_templates_result)
+SCHEMAC__MCP_CODEC(ResourceTemplate, resource_template)
+SCHEMAC__MCP_CODEC(ListResourceTemplatesResultResponse, list_resource_templates_result_response)
+SCHEMAC__MCP_CODEC(ListResourcesResult, list_resources_result)
+SCHEMAC__MCP_CODEC(Resource, resource)
+SCHEMAC__MCP_CODEC(ListResourcesResultResponse, list_resources_result_response)
+SCHEMAC__MCP_CODEC(ListToolsResult, list_tools_result)
+SCHEMAC__MCP_CODEC(ListToolsResultResponse, list_tools_result_response)
+SCHEMAC__MCP_CODEC(LoggingMessageNotification, logging_message_notification)
+SCHEMAC__MCP_CODEC(LoggingMessageNotificationParams, logging_message_notification_params)
+SCHEMAC__MCP_CODEC(MethodNotFoundError, method_not_found_error)
+SCHEMAC__MCP_CODEC(MissingRequiredClientCapabilityError, missing_required_client_capability_error)
+SCHEMAC__MCP_CODEC(MultiSelectEnumSchema, multi_select_enum_schema)
+SCHEMAC__MCP_CODEC(Notification, notification)
+SCHEMAC__MCP_CODEC(NotificationParams, notification_params)
+SCHEMAC__MCP_CODEC(PaginatedRequest, paginated_request)
+SCHEMAC__MCP_CODEC(PaginatedResult, paginated_result)
+SCHEMAC__MCP_CODEC(ParseError, parse_error)
+SCHEMAC__MCP_CODEC(ProgressNotification, progress_notification)
+SCHEMAC__MCP_CODEC(ProgressNotificationParams, progress_notification_params)
+SCHEMAC__MCP_CODEC(PromptListChangedNotification, prompt_list_changed_notification)
+SCHEMAC__MCP_CODEC(ReadResourceResult, read_resource_result)
+SCHEMAC__MCP_CODEC(ReadResourceResultResponse, read_resource_result_response)
+SCHEMAC__MCP_CODEC(ResourceContents, resource_contents)
+SCHEMAC__MCP_CODEC(ResourceListChangedNotification, resource_list_changed_notification)
+SCHEMAC__MCP_CODEC(ResourceRequestParams, resource_request_params)
+SCHEMAC__MCP_CODEC(ResourceUpdatedNotification, resource_updated_notification)
+SCHEMAC__MCP_CODEC(ResourceUpdatedNotificationParams, resource_updated_notification_params)
+SCHEMAC__MCP_CODEC(ServerNotification, server_notification)
+SCHEMAC__MCP_CODEC(SubscriptionsAcknowledgedNotification, subscriptions_acknowledged_notification)
+SCHEMAC__MCP_CODEC(SubscriptionsAcknowledgedNotificationParams, subscriptions_acknowledged_notification_params)
+SCHEMAC__MCP_CODEC(ToolListChangedNotification, tool_list_changed_notification)
+SCHEMAC__MCP_CODEC(ServerResult, server_result)
+SCHEMAC__MCP_CODEC(SubscriptionsListenResult, subscriptions_listen_result)
+SCHEMAC__MCP_CODEC(SubscriptionsListenResultMetaObject, subscriptions_listen_result_meta_object)
+SCHEMAC__MCP_CODEC(SingleSelectEnumSchema, single_select_enum_schema)
+SCHEMAC__MCP_CODEC(SubscriptionsListenResultResponse, subscriptions_listen_result_response)
+SCHEMAC__MCP_CODEC(UnsupportedProtocolVersionError, unsupported_protocol_version_error)
 
 #endif // MCP_IMPLEMENTATION
 

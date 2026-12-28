@@ -130,21 +130,15 @@ enum Err {
 extern "C" {
 #endif
 
-void decode_Plain(char *buf,
-                  size_t n,
-                  struct Arena *data,
-                  struct Arena *scratch,
-                  struct Plain *out);
-void decode_Detailed(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct Detailed *out);
-void decode_Override(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct Override *out);
+void decode_Plain(
+    char *buf, size_t n, struct Arena *scratch, struct Plain *out
+);
+void decode_Detailed(
+    char *buf, size_t n, struct Arena *scratch, struct Detailed *out
+);
+void decode_Override(
+    char *buf, size_t n, struct Arena *scratch, struct Override *out
+);
 
 size_t encode_Plain(char *out, size_t cap, const struct Plain *v);
 size_t encode_Detailed(char *out, size_t cap, const struct Detailed *v);
@@ -236,28 +230,21 @@ struct Schemac__Count {
     uint32_t n;
 };
 
-struct Schemac__Open {
-    uint32_t slot;     // count table index
-    uint32_t len : 31; // members read
-    uint32_t obj : 1;  // 1 for object, 0 for array
-};
-
 struct Schemac__Dec {
     char *p, *end;
-    char *base; // counts are offsets from here
-    struct Arena *data, *scratch;
+    char *base;                   // counts are offsets from here
+    struct Arena *data, *scratch; // null where the header has no use for one
 
-    struct Schemac__Count *counts;
-    uint32_t count_n, count_cap, count_at;
-    struct Schemac__Open *open;
-    uint32_t open_cap, verdict_cap;
+    struct Schemac__Count *counts; // the containers scanned, in order
+    uint32_t count_n, count_cap, count_at, verdict_cap;
     uint8_t *verdicts; // by container, then recursive type: 0 unknown, 1 no, 2 yes
 
+    uint32_t depth;      // recursive values open
     uint32_t keep_depth; // preserve input while nonzero
     uint32_t len, nuls;  // of the last string or key: bytes, and \u0000 kept
 
-    // Only decoders with choosers track the enclosing object.
-    struct Raw obj;
+    char *peek;      // room to unescape a name, without an arena
+    const char *obj; // the enclosing object, for choosers
 };
 
 // buf is modified during decoding and must outlive all decoded values.
@@ -363,15 +350,17 @@ static inline void *schemac__override_alloc(
 #define SCHEMAC__OVERRIDE_NEW(a, T, n) \
     ((T *)schemac__override_alloc((a), sizeof(T), alignof(T), (n)))
 
-// Validation rejects duplicate declared members.
-// Without validation, the last declared value wins. Map entries and unknown
-// members of open objects retain duplicates.
-
-#define SCHEMAC__OVERRIDE_ONCE(seen, w, b, at) do { \
-        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
-            SCHEMAC__OVERRIDE_FAIL((at), OVERRIDE_ERR_DUPLICATE); \
-        (seen)[(w)] |= UINT64_C(1) << (b); \
-    } while (0)
+// Require the key k to be name, and set its bit in seen. Validation rejects
+// duplicates; without it, k is not compared and the last value wins. Unless told
+// to inline this, gcc calls it.
+[[gnu::always_inline]] static inline void schemac__override_must_be(
+    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+) {
+    if (!schemac__spells(k, name, n)) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
+    if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
+        SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_DUPLICATE);
+    *seen |= UINT64_C(1) << bit;
+}
 
 static inline void schemac__override_byte(struct Schemac__Dec *d, char c) {
     if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
@@ -395,6 +384,8 @@ static inline void schemac__override_release(
     d->p = m.p;
     d->count_at = m.count_at;
 }
+
+#define SCHEMAC__OVERRIDE_SPARE(n) SCHEMAC__OVERRIDE_NEW(d->scratch, char, (n))
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
@@ -638,76 +629,70 @@ static char *schemac__override_lit_end(
     return p + n;
 }
 
-// Only the last allocation can grow in place. Reload table pointers
-// from d after growth.
-static void *schemac__override_grow_table(
-    struct Arena *a, void *old, uint32_t *cap, size_t size, size_t align
-) {
-    uint32_t n    = *cap ? *cap * 2 : 16;
-    size_t   have = (size_t)*cap * size;
+// Only the last allocation can grow in place.
+static void schemac__override_grow_counts(struct Schemac__Dec *d) {
+    struct Arena *a    = d->scratch;
+    uint32_t      n    = d->count_cap ? d->count_cap * 2 : 16;
+    size_t        have = d->count_cap * sizeof *d->counts;
 
-    if (have && (char *)old + have == a->beg
-        && have <= (size_t)(a->end - a->beg)) {
+    if (have && (char *)d->counts + have == a->beg && have <= (size_t)(a->end - a->beg)) {
         a->beg += have;
-        *cap = n;
-        return old;
+    } else {
+        struct Schemac__Count *v = SCHEMAC__OVERRIDE_NEW(a, struct Schemac__Count, n);
+        if (have) memcpy(v, d->counts, have);
+        d->counts = v;
     }
-
-    void *p = schemac__override_alloc(a, size, align, n);
-    if (have) memcpy(p, old, have);
-    *cap = n;
-    return p;
+    d->count_cap = n;
 }
 
-#define SCHEMAC__OVERRIDE_GROW_TABLE(d, T, v, cap) \
-    ((T *)schemac__override_grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
-
-// Record bounds and counts for all nested containers without moving the cursor.
-static void schemac__override_scan(struct Schemac__Dec *d) {
-    char *p = d->p, *end = d->end;
-    int   depth = 0;
+// Measure the container at the cursor, and leave the cursor there.
+static struct Schemac__Count schemac__override_scan(struct Schemac__Dec *d) {
+    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p, *end = d->end;
+    uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
+    bool                  bare  = false; // the container just opened holds nothing yet
+    struct Schemac__Count root  = {};
+    uint32_t top = 0; // the innermost open one, whose end is the next one out
+    if (p >= end || (*p != '{' && *p != '[')) SCHEMAC__OVERRIDE_FAIL(p, OVERRIDE_ERR_SYNTAX);
+    root.at = (uint32_t)(p - d->base);
     do {
         p = schemac__ws_end(p, end);
-        if (depth > 0) {
-            struct Schemac__Open *top = &d->open[depth - 1];
-            if (p < end && *p == (top->obj ? '}' : ']')) {
+        if (depth) {
+            if (p < end && *p == close[depth - 1]) {
                 p++;
-                d->counts[top->slot].end = (uint32_t)(p - d->base);
-                d->counts[top->slot].n   = top->len;
                 depth--;
+                bare = false;
+                uint32_t out = d->counts[top].end;
+                d->counts[top].end = (uint32_t)(p - d->base);
+                top = out;
                 continue;
             }
-            if (top->len > 0) {
+            if (!bare) {
                 if (p >= end || *p != ',') SCHEMAC__OVERRIDE_FAIL(p, OVERRIDE_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            if (top->obj) {
+            if (close[depth - 1] == '}') {
                 p = schemac__ws_end(schemac__override_str_end(p, end), end);
                 if (p >= end || *p != ':') SCHEMAC__OVERRIDE_FAIL(p, OVERRIDE_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            top->len++;
+            root.n += depth == 1;
+            d->counts[top].n++;
+            if (p >= end) SCHEMAC__OVERRIDE_FAIL(p, OVERRIDE_ERR_SYNTAX);
         }
-        if (p >= end) SCHEMAC__OVERRIDE_FAIL(p, OVERRIDE_ERR_SYNTAX);
 
+        bare = false;
         switch (*p) {
         case '{':
-        case '[': {
-            if (depth >= SCHEMAC_MAX_DEPTH) SCHEMAC__OVERRIDE_FAIL(p, OVERRIDE_ERR_DEPTH);
-            if (d->count_n == d->count_cap)
-                d->counts = SCHEMAC__OVERRIDE_GROW_TABLE(
-                    d, struct Schemac__Count, d->counts, d->count_cap);
-            if ((uint32_t)depth == d->open_cap)
-                d->open = SCHEMAC__OVERRIDE_GROW_TABLE(
-                    d, struct Schemac__Open, d->open, d->open_cap);
-            d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            struct Schemac__Open open = {};
-            open.slot = d->count_n++;
-            open.obj  = *p == '{';
-            d->open[depth++] = open;
-            p++;
+        case '[':
+            if (depth >= max) SCHEMAC__OVERRIDE_FAIL(p, OVERRIDE_ERR_DEPTH);
+            if (d->count_n == d->count_cap) schemac__override_grow_counts(d);
+            d->counts[d->count_n].at  = (uint32_t)(p - d->base);
+            d->counts[d->count_n].end = top;
+            d->counts[d->count_n].n   = 0;
+            top = d->count_n++;
+            close[depth++] = (char)(*p++ + 2); // [ and ], as { and }, are 2 apart
+            bare = true;
             break;
-        }
         case '"': p = schemac__override_str_end(p, end);             break;
         case 't': p = schemac__override_lit_end(p, end, "true", 4);  break;
         case 'f': p = schemac__override_lit_end(p, end, "false", 5); break;
@@ -715,27 +700,28 @@ static void schemac__override_scan(struct Schemac__Dec *d) {
         default:  p = schemac__override_num_end(p, end);             break;
         }
     } while (depth);
+    root.end = (uint32_t)(p - d->base);
+    return root;
 }
 
-static struct Schemac__Count *schemac__override_container(
+static struct Schemac__Count schemac__override_container(
     struct Schemac__Dec *d
 ) {
     uint32_t want = (uint32_t)(d->p - d->base);
     while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
     if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
-        return &d->counts[d->count_at];
-
+        return d->counts[d->count_at];
     uint32_t slot = d->count_at = d->count_n;
-    schemac__override_scan(d);
-    if (slot == d->count_n) SCHEMAC__OVERRIDE_FAIL(d->p, OVERRIDE_ERR_SYNTAX); // a scalar
-    return &d->counts[slot];
+    struct Schemac__Count c = schemac__override_scan(d);
+    c = d->counts[slot]; // so that the scan's own count can be optimised out
+    return c;
 }
 
 [[maybe_unused]] static uint32_t schemac__override_count(
     struct Schemac__Dec *d
 ) {
     schemac__ws(d);
-    return schemac__override_container(d)->n;
+    return schemac__override_container(d).n;
 }
 
 // Reject trailing data when validation is enabled.
@@ -813,14 +799,13 @@ static struct Schemac__Count *schemac__override_container(
     return start;
 }
 
-// Advance the count cursor along with the input.
 [[maybe_unused]] static void schemac__override_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p >= d->end) SCHEMAC__OVERRIDE_FAIL(d->p, OVERRIDE_ERR_SYNTAX);
 
     switch (*d->p) {
     case '{':
-    case '[': d->p = d->base + schemac__override_container(d)->end; return;
+    case '[': d->p = d->base + schemac__override_container(d).end;        return;
     case '"': d->p = schemac__override_str_end(d->p, d->end);             return;
     case 't': d->p = schemac__override_lit_end(d->p, d->end, "true", 4);  return;
     case 'f': d->p = schemac__override_lit_end(d->p, d->end, "false", 5); return;
@@ -838,8 +823,10 @@ static inline char *schemac__override_text(
     d->len = n - 2;
     if (!memchr(p, '\\', n)) return p + 1;
 
+    char *copy = SCHEMAC__OVERRIDE_SPARE(n);
+    if (!copy) return p + 1;
     struct Schemac__Dec tmp = *d;
-    tmp.p   = (char *)memcpy(SCHEMAC__OVERRIDE_NEW(d->scratch, char, n), p, n);
+    tmp.p   = (char *)memcpy(copy, p, n);
     tmp.end = tmp.p + n;
     p       = schemac__override_str(&tmp);
     d->len  = tmp.len;
@@ -907,16 +894,6 @@ static inline char *schemac__override_text(
     return seen;
 }
 
-// Include both brackets and leave the cursor in place.
-[[maybe_unused]] static struct Raw schemac__override_extent(
-    struct Schemac__Dec *d
-) {
-    schemac__ws(d);
-    struct Schemac__Count *c = schemac__override_container(d);
-    struct Raw r = {d->base + c->at, c->end - c->at};
-    return r;
-}
-
 // Chooser lookups must leave the active decoder's scan tables untouched.
 static const char *schemac__override_span_value(
     const char *p, const char *end
@@ -955,12 +932,9 @@ static const char *schemac__override_span_value(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
     struct Raw found = {};
-    if (!d->obj.n) return found;
+    if (!d->obj) return found;
 
-    const char *p = d->obj.p, *end = d->obj.p + d->obj.n;
-    p = schemac__ws_end((char *)p, (char *)end);
-    if (p >= end || *p != '{') return found;
-    p++;
+    const char *p = d->obj + 1, *end = d->end;
 
     while (p < end) {
         p = schemac__ws_end((char *)p, (char *)end);
@@ -1004,6 +978,51 @@ static const char *schemac__override_span_value(
     return r;
 }
 
+[[maybe_unused]] static void schemac__override_vet(struct Schemac__Dec *d) {
+    schemac__ws(d);
+    struct Schemac__OverrideMark m = schemac__override_mark(d);
+    schemac__override_skip(d);
+    schemac__override_release(d, m);
+}
+
+[[maybe_unused]] static struct Raw schemac__override_peek_raw(
+    struct Schemac__Dec *d
+) {
+    struct Schemac__OverrideMark m = schemac__override_mark(d);
+    struct Raw           r = schemac__override_raw(d);
+    schemac__override_release(d, m);
+    return r;
+}
+
+struct Schemac__OverrideBranch {
+    int      kind;
+    uint64_t need, deny, decl; // what the value must have, must not have, and may have
+    bool (*is)(struct Schemac__Dec *); // set where a lower branch might take what it refuses
+};
+
+// Of the branches the value may be, pick the one that declares most of what it has. If its
+// check fails, go on with the next.
+[[maybe_unused]] static int schemac__override_choose(
+    struct Schemac__Dec *d,
+    const struct Schemac__OverrideBranch *of,
+    int n,
+    uint64_t have
+) {
+    int left = 0;
+    for (int i = 0; i < n; i++) left += (have & (of[i].need | of[i].deny)) == of[i].need;
+    bool any = left, vetted = false;
+    for (uint32_t score = schemac__override_bits(have);; score--)
+        for (int i = 0; i < n; i++) {
+            if (any && (have & (of[i].need | of[i].deny)) != of[i].need) continue;
+            if (schemac__override_bits(have & of[i].decl) != score) continue;
+            if (left < 2 || !of[i].is) return of[i].kind;
+            if (!vetted) schemac__override_vet(d);
+            vetted = true;
+            if (of[i].is(d)) return of[i].kind;
+            left--;
+        }
+}
+
 #ifdef SCHEMAC_DEFAULTS
 void schemac_override_fail_hook(const char *at, enum Err err) {
     fprintf(stderr, "override: decode failed at %p, error %d\n",
@@ -1023,16 +1042,14 @@ static void schemac__override_dec_Plain(
     struct Schemac__Dec *d, struct Plain *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__override_first_key(d); k; k = schemac__override_next_key(d)) {
         switch (d->len) {
         case 4:
-            if (!schemac__spells(k, "text", 4)) goto unknown;
-            SCHEMAC__OVERRIDE_ONCE(seen, 0, 0, k);
+            schemac__override_must_be(k, "text", 4, &seen, 0);
             out->text = schemac__override_str(d);
             break;
         default:
-        unknown:
             if (SCHEMAC_VALIDATE) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
             schemac__override_skip(d);
         }
@@ -1043,22 +1060,19 @@ static void schemac__override_dec_Detailed(
     struct Schemac__Dec *d, struct Detailed *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__override_first_key(d); k; k = schemac__override_next_key(d)) {
         switch (d->len) {
         case 4:
             if (k[0] == 't') {
-                if (!schemac__spells(k, "text", 4)) goto unknown;
-                SCHEMAC__OVERRIDE_ONCE(seen, 0, 0, k);
+                schemac__override_must_be(k, "text", 4, &seen, 0);
                 out->text = schemac__override_str(d);
                 break;
             }
-            if (!schemac__spells(k, "note", 4)) goto unknown;
-            SCHEMAC__OVERRIDE_ONCE(seen, 0, 1, k);
+            schemac__override_must_be(k, "note", 4, &seen, 1);
             out->note = schemac__override_str(d);
             break;
         default:
-        unknown:
             if (SCHEMAC_VALIDATE) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
             schemac__override_skip(d);
         }
@@ -1068,108 +1082,57 @@ static void schemac__override_dec_Detailed(
 static void schemac__override_dec_Result(
     struct Schemac__Dec *d, struct Result *out
 ) {
+    static const struct Schemac__OverrideBranch of[] = {
+        {1, 0x0, 0x2, 0x1, NULL}, {2, 0x0, 0x0, 0x3, NULL},
+    };
 #ifdef OVERRIDE_CHOOSE_RESULT
     // OVERRIDE_CHOOSE_RESULT(span, d) selects a branch from the raw value.
     // override_member(d, "k", 1) reads sibling k.
-    struct Schemac__OverrideMark here = schemac__override_mark(d);
-    struct Raw span = schemac__override_raw(d);
-    (void)span;
-    schemac__override_release(d, here);
-    switch (OVERRIDE_CHOOSE_RESULT(span, d)) {
-    case RESULT_PLAIN:
-        out->kind = RESULT_PLAIN;
-        schemac__override_dec_Plain(d, &out->plain);
-        return;
-    case RESULT_DETAILED:
-        out->kind = RESULT_DETAILED;
-        schemac__override_dec_Detailed(d, &out->detailed);
-        return;
-    }
-    SCHEMAC__OVERRIDE_FAIL(d->p, OVERRIDE_ERR_AMBIGUOUS);
+    struct Raw span = schemac__override_peek_raw(d);
+    (void)span; (void)of;
+    int pick = OVERRIDE_CHOOSE_RESULT(span, d);
 #else
-    schemac__ws(d);
     static const char *const keys[] = {"text", "note"};
     static const uint32_t lens[] = {4, 4};
     uint64_t have = schemac__override_peek_keys(d, keys, lens, 2);
-    static const uint64_t need[] = {UINT64_C(0), UINT64_C(0)};
-    static const uint64_t decl[] = {UINT64_C(1), UINT64_C(3)};
-    uint32_t best = 2, score = 0, ties = 0;
-    for (uint32_t i = 0; i < 2; i++) {
-        if ((need[i] & ~have) != 0) continue;
-        uint32_t s = schemac__override_bits(have & decl[i]);
-        if (best == 2 || s > score) {
-            best = i, score = s, ties = 0;
-        } else if (s == score) ties++;
-    }
-    if (ties) SCHEMAC__OVERRIDE_FAIL(d->p, OVERRIDE_ERR_AMBIGUOUS);
-    switch (best) {
-    case 0:
+    int pick = schemac__override_choose(d, of, 2, have);
+#endif
+    switch (pick) {
+    case RESULT_PLAIN:
         out->kind = RESULT_PLAIN;
         schemac__override_dec_Plain(d, &out->plain);
         break;
-    case 1:
+    case RESULT_DETAILED:
         out->kind = RESULT_DETAILED;
         schemac__override_dec_Detailed(d, &out->detailed);
         break;
     default: SCHEMAC__OVERRIDE_FAIL(d->p, OVERRIDE_ERR_AMBIGUOUS);
     }
-#endif
 }
 
 static void schemac__override_dec_Override(
     struct Schemac__Dec *d, struct Override *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
-    struct Raw outer = d->obj;
-    d->obj = schemac__override_extent(d);
+    uint64_t seen = 0;
+    const char *outer = d->obj;
+    schemac__ws(d);
+    d->obj = d->p;
     for (char *k = schemac__override_first_key(d); k; k = schemac__override_next_key(d)) {
         switch (d->len) {
         case 6:
-            if (!schemac__spells(k, "result", 6)) goto unknown;
-            SCHEMAC__OVERRIDE_ONCE(seen, 0, 0, k);
+            schemac__override_must_be(k, "result", 6, &seen, 0);
             schemac__override_dec_Result(d, &out->result);
             break;
         default:
-        unknown:
             if (SCHEMAC_VALIDATE) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
             schemac__override_skip(d);
         }
     }
     // result
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x1) != 0x1)
+    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__OVERRIDE_FAIL(d->p, OVERRIDE_ERR_MISSING);
     d->obj = outer;
-}
-
-void decode_Plain(char *buf,
-                  size_t n,
-                  struct Arena *data,
-                  struct Arena *scratch,
-                  struct Plain *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__override_dec_Plain(&d, out);
-    schemac__override_dec_finish(&d);
-}
-
-void decode_Detailed(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct Detailed *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__override_dec_Detailed(&d, out);
-    schemac__override_dec_finish(&d);
-}
-
-void decode_Override(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct Override *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__override_dec_Override(&d, out);
-    schemac__override_dec_finish(&d);
 }
 
 static void schemac__override_enc_Plain(
@@ -1221,23 +1184,27 @@ static void schemac__override_enc_Override(
     schemac__json(e, "}", 1);
 }
 
-size_t encode_Plain(char *out, size_t cap, const struct Plain *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__override_enc_Plain(&e, v);
-    return schemac__enc_end(&e);
-}
+#define SCHEMAC__OVERRIDE_CODEC(T) \
+    void decode_##T( \
+        char *buf, \
+        size_t n, \
+        struct Arena *scratch, \
+        struct T *out \
+    ) { \
+        struct Schemac__Dec d = schemac__dec(buf, n, NULL, scratch); \
+        schemac__override_dec_##T(&d, out); \
+        schemac__override_dec_finish(&d); \
+    } \
+ \
+    size_t encode_##T(char *out, size_t cap, const struct T *v) { \
+        struct Schemac__Enc e = schemac__enc(out, cap); \
+        schemac__override_enc_##T(&e, v); \
+        return schemac__enc_end(&e); \
+    }
 
-size_t encode_Detailed(char *out, size_t cap, const struct Detailed *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__override_enc_Detailed(&e, v);
-    return schemac__enc_end(&e);
-}
-
-size_t encode_Override(char *out, size_t cap, const struct Override *v) {
-    struct Schemac__Enc e = schemac__enc(out, cap);
-    schemac__override_enc_Override(&e, v);
-    return schemac__enc_end(&e);
-}
+SCHEMAC__OVERRIDE_CODEC(Plain)
+SCHEMAC__OVERRIDE_CODEC(Detailed)
+SCHEMAC__OVERRIDE_CODEC(Override)
 
 #endif // OVERRIDE_IMPLEMENTATION
 

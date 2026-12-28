@@ -76,11 +76,7 @@ enum Err {
 extern "C" {
 #endif
 
-void decode_Map(char *buf,
-                size_t n,
-                struct Arena *data,
-                struct Arena *scratch,
-                struct Map *out);
+void decode_Map(char *buf, size_t n, struct Arena *data, struct Map *out);
 
 size_t encode_Map(char *out, size_t cap, const struct Map *v);
 
@@ -138,11 +134,6 @@ static inline void heap_free(struct Arena *a) {
 #ifdef MAP_IMPLEMENTATION
 
 // --- runtime -----------------------------------------------------------------
-#ifndef SCHEMAC__RAW
-#define SCHEMAC__RAW
-// Raw JSON borrows the input buffer.
-struct Raw { const char *p; uint32_t n; };
-#endif
 
 #include <string.h>
 
@@ -167,28 +158,21 @@ struct Schemac__Count {
     uint32_t n;
 };
 
-struct Schemac__Open {
-    uint32_t slot;     // count table index
-    uint32_t len : 31; // members read
-    uint32_t obj : 1;  // 1 for object, 0 for array
-};
-
 struct Schemac__Dec {
     char *p, *end;
-    char *base; // counts are offsets from here
-    struct Arena *data, *scratch;
+    char *base;                   // counts are offsets from here
+    struct Arena *data, *scratch; // null where the header has no use for one
 
-    struct Schemac__Count *counts;
-    uint32_t count_n, count_cap, count_at;
-    struct Schemac__Open *open;
-    uint32_t open_cap, verdict_cap;
+    struct Schemac__Count *counts; // the containers scanned, in order
+    uint32_t count_n, count_cap, count_at, verdict_cap;
     uint8_t *verdicts; // by container, then recursive type: 0 unknown, 1 no, 2 yes
 
+    uint32_t depth;      // recursive values open
     uint32_t keep_depth; // preserve input while nonzero
     uint32_t len, nuls;  // of the last string or key: bytes, and \u0000 kept
 
-    // Only decoders with choosers track the enclosing object.
-    struct Raw obj;
+    char *peek;      // room to unescape a name, without an arena
+    const char *obj; // the enclosing object, for choosers
 };
 
 // buf is modified during decoding and must outlive all decoded values.
@@ -293,21 +277,66 @@ static inline void *schemac__map_alloc(
 #define SCHEMAC__MAP_NEW(a, T, n) \
     ((T *)schemac__map_alloc((a), sizeof(T), alignof(T), (n)))
 
-// Validation rejects duplicate declared members.
-// Without validation, the last declared value wins. Map entries and unknown
-// members of open objects retain duplicates.
+// Room for v[n], where v is the last thing allocated in a.
+static inline void *schemac__map_push(
+    struct Arena *a, void *v, size_t n, size_t size, size_t align
+) {
+    if ((size_t)(a->end - a->beg) < size) {
+        void *old = v;
+        v = schemac__map_alloc(a, size, align, 2 * n + 1);
+        if (n) memcpy(v, old, n * size);
+        a->beg = (char *)v + n * size;
+    }
+    a->beg += size;
+    return v;
+}
 
-#define SCHEMAC__MAP_ONCE(seen, w, b, at) do { \
-        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
-            SCHEMAC__MAP_FAIL((at), MAP_ERR_DUPLICATE); \
-        (seen)[(w)] |= UINT64_C(1) << (b); \
-    } while (0)
+#define SCHEMAC__MAP_PUSH(a, v, n) \
+    ((__typeof__(v))schemac__map_push((a), (v), (n), sizeof *(v), alignof(__typeof__(*(v)))))
+
+// Require the key k to be name, and set its bit in seen. Validation rejects
+// duplicates; without it, k is not compared and the last value wins. Unless told
+// to inline this, gcc calls it.
+[[gnu::always_inline]] static inline void schemac__map_must_be(
+    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+) {
+    if (!schemac__spells(k, name, n)) SCHEMAC__MAP_FAIL(k, MAP_ERR_UNKNOWN);
+    if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
+        SCHEMAC__MAP_FAIL(k, MAP_ERR_DUPLICATE);
+    *seen |= UINT64_C(1) << bit;
+}
 
 static inline void schemac__map_byte(struct Schemac__Dec *d, char c) {
     if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
         SCHEMAC__MAP_FAIL(d->p, MAP_ERR_SYNTAX);
     d->p++;
 }
+
+// Step to element or member i and return true, or past the closing bracket and
+// return false.
+static inline bool schemac__map_more(
+    struct Schemac__Dec *d, uint32_t i, char close
+) {
+    schemac__ws(d);
+    if (!i) {
+        schemac__map_byte(d, (char)(close - 2)); // [ and ], as { and }, are 2 apart
+        schemac__ws(d);
+    }
+    if (d->p >= d->end) SCHEMAC__MAP_FAIL(d->p, MAP_ERR_SYNTAX);
+    if (*d->p == close) {
+        d->p++;
+        return false;
+    }
+    if (!i) return true;
+    schemac__map_byte(d, ',');
+    schemac__ws(d);
+    if (SCHEMAC_VALIDATE && d->p < d->end && *d->p == close)
+        SCHEMAC__MAP_FAIL(d->p, MAP_ERR_SYNTAX);
+    return true;
+}
+
+// No longer text spells a name looked for.
+#define SCHEMAC__MAP_SPARE(n) ((n) <= 50 ? d->peek : NULL)
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
@@ -551,76 +580,44 @@ static char *schemac__map_lit_end(
     return p + n;
 }
 
-// Only the last allocation can grow in place. Reload table pointers
-// from d after growth.
-static void *schemac__map_grow_table(
-    struct Arena *a, void *old, uint32_t *cap, size_t size, size_t align
-) {
-    uint32_t n    = *cap ? *cap * 2 : 16;
-    size_t   have = (size_t)*cap * size;
-
-    if (have && (char *)old + have == a->beg
-        && have <= (size_t)(a->end - a->beg)) {
-        a->beg += have;
-        *cap = n;
-        return old;
-    }
-
-    void *p = schemac__map_alloc(a, size, align, n);
-    if (have) memcpy(p, old, have);
-    *cap = n;
-    return p;
-}
-
-#define SCHEMAC__MAP_GROW_TABLE(d, T, v, cap) \
-    ((T *)schemac__map_grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
-
-// Record bounds and counts for all nested containers without moving the cursor.
-static void schemac__map_scan(struct Schemac__Dec *d) {
-    char *p = d->p, *end = d->end;
-    int   depth = 0;
+// Measure the container at the cursor, and leave the cursor there.
+static struct Schemac__Count schemac__map_scan(struct Schemac__Dec *d) {
+    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p, *end = d->end;
+    uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
+    bool                  bare  = false; // the container just opened holds nothing yet
+    struct Schemac__Count root  = {};
+    if (p >= end || (*p != '{' && *p != '[')) SCHEMAC__MAP_FAIL(p, MAP_ERR_SYNTAX);
+    root.at = (uint32_t)(p - d->base);
     do {
         p = schemac__ws_end(p, end);
-        if (depth > 0) {
-            struct Schemac__Open *top = &d->open[depth - 1];
-            if (p < end && *p == (top->obj ? '}' : ']')) {
+        if (depth) {
+            if (p < end && *p == close[depth - 1]) {
                 p++;
-                d->counts[top->slot].end = (uint32_t)(p - d->base);
-                d->counts[top->slot].n   = top->len;
                 depth--;
+                bare = false;
                 continue;
             }
-            if (top->len > 0) {
+            if (!bare) {
                 if (p >= end || *p != ',') SCHEMAC__MAP_FAIL(p, MAP_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            if (top->obj) {
+            if (close[depth - 1] == '}') {
                 p = schemac__ws_end(schemac__map_str_end(p, end), end);
                 if (p >= end || *p != ':') SCHEMAC__MAP_FAIL(p, MAP_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            top->len++;
+            root.n += depth == 1;
+            if (p >= end) SCHEMAC__MAP_FAIL(p, MAP_ERR_SYNTAX);
         }
-        if (p >= end) SCHEMAC__MAP_FAIL(p, MAP_ERR_SYNTAX);
 
+        bare = false;
         switch (*p) {
         case '{':
-        case '[': {
-            if (depth >= SCHEMAC_MAX_DEPTH) SCHEMAC__MAP_FAIL(p, MAP_ERR_DEPTH);
-            if (d->count_n == d->count_cap)
-                d->counts = SCHEMAC__MAP_GROW_TABLE(
-                    d, struct Schemac__Count, d->counts, d->count_cap);
-            if ((uint32_t)depth == d->open_cap)
-                d->open = SCHEMAC__MAP_GROW_TABLE(
-                    d, struct Schemac__Open, d->open, d->open_cap);
-            d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            struct Schemac__Open open = {};
-            open.slot = d->count_n++;
-            open.obj  = *p == '{';
-            d->open[depth++] = open;
-            p++;
+        case '[':
+            if (depth >= max) SCHEMAC__MAP_FAIL(p, MAP_ERR_DEPTH);
+            close[depth++] = (char)(*p++ + 2); // [ and ], as { and }, are 2 apart
+            bare = true;
             break;
-        }
         case '"': p = schemac__map_str_end(p, end);             break;
         case 't': p = schemac__map_lit_end(p, end, "true", 4);  break;
         case 'f': p = schemac__map_lit_end(p, end, "false", 5); break;
@@ -628,23 +625,13 @@ static void schemac__map_scan(struct Schemac__Dec *d) {
         default:  p = schemac__map_num_end(p, end);             break;
         }
     } while (depth);
+    root.end = (uint32_t)(p - d->base);
+    return root;
 }
 
-static struct Schemac__Count *schemac__map_container(struct Schemac__Dec *d) {
-    uint32_t want = (uint32_t)(d->p - d->base);
-    while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
-    if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
-        return &d->counts[d->count_at];
-
-    uint32_t slot = d->count_at = d->count_n;
-    schemac__map_scan(d);
-    if (slot == d->count_n) SCHEMAC__MAP_FAIL(d->p, MAP_ERR_SYNTAX); // a scalar
-    return &d->counts[slot];
-}
-
-[[maybe_unused]] static uint32_t schemac__map_count(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    return schemac__map_container(d)->n;
+static struct Schemac__Count schemac__map_container(struct Schemac__Dec *d) {
+    struct Schemac__Count c = schemac__map_scan(d);
+    return c;
 }
 
 // Reject trailing data when validation is enabled.
@@ -781,14 +768,13 @@ static uint64_t schemac__map_integer(
     return (int64_t)schemac__map_integer(d, (uint64_t)INT64_MAX + 1, INT64_MAX);
 }
 
-// Advance the count cursor along with the input.
 [[maybe_unused]] static void schemac__map_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p >= d->end) SCHEMAC__MAP_FAIL(d->p, MAP_ERR_SYNTAX);
 
     switch (*d->p) {
     case '{':
-    case '[': d->p = d->base + schemac__map_container(d)->end; return;
+    case '[': d->p = d->base + schemac__map_container(d).end;        return;
     case '"': d->p = schemac__map_str_end(d->p, d->end);             return;
     case 't': d->p = schemac__map_lit_end(d->p, d->end, "true", 4);  return;
     case 'f': d->p = schemac__map_lit_end(d->p, d->end, "false", 5); return;
@@ -806,8 +792,10 @@ static inline char *schemac__map_text(
     d->len = n - 2;
     if (!memchr(p, '\\', n)) return p + 1;
 
+    char *copy = SCHEMAC__MAP_SPARE(n);
+    if (!copy) return p + 1;
     struct Schemac__Dec tmp = *d;
-    tmp.p   = (char *)memcpy(SCHEMAC__MAP_NEW(d->scratch, char, n), p, n);
+    tmp.p   = (char *)memcpy(copy, p, n);
     tmp.end = tmp.p + n;
     p       = schemac__map_str(&tmp);
     d->len  = tmp.len;
@@ -870,65 +858,44 @@ void schemac_map_fail_hook(const char *at, enum Err err) {
 
 static void schemac__map_dec_Map(struct Schemac__Dec *d, struct Map *out) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__map_first_key(d); k; k = schemac__map_next_key(d)) {
         switch (d->len) {
         case 8:
-            if (!schemac__spells(k, "versions", 8)) goto unknown;
-            SCHEMAC__MAP_ONCE(seen, 0, 0, k);
+            schemac__map_must_be(k, "versions", 8, &seen, 0);
             {
-                uint32_t n = schemac__map_count(d);
-                out->versions.n = n;
-                out->versions.v = SCHEMAC__MAP_NEW(d->data, __typeof__(*out->versions.v), n);
-                schemac__map_byte(d, '{');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__map_byte(d, ',');
+                out->versions.v = SCHEMAC__MAP_NEW(d->data, __typeof__(*out->versions.v), 0);
+                uint32_t i = 0;
+                for (; schemac__map_more(d, i, '}'); i++) {
+                    out->versions.v = SCHEMAC__MAP_PUSH(d->data, out->versions.v, i);
                     out->versions.v[i].k = schemac__map_str(d);
                     schemac__ws(d);
                     schemac__map_byte(d, ':');
                     out->versions.v[i].v = schemac__map_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__map_byte(d, '}');
+                out->versions.n = i;
             }
             break;
         case 6:
-            if (!schemac__spells(k, "counts", 6)) goto unknown;
-            SCHEMAC__MAP_ONCE(seen, 0, 1, k);
+            schemac__map_must_be(k, "counts", 6, &seen, 1);
             {
-                uint32_t n = schemac__map_count(d);
-                out->counts.n = n;
-                out->counts.v = SCHEMAC__MAP_NEW(d->data, __typeof__(*out->counts.v), n);
-                schemac__map_byte(d, '{');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__map_byte(d, ',');
+                out->counts.v = SCHEMAC__MAP_NEW(d->data, __typeof__(*out->counts.v), 0);
+                uint32_t i = 0;
+                for (; schemac__map_more(d, i, '}'); i++) {
+                    out->counts.v = SCHEMAC__MAP_PUSH(d->data, out->counts.v, i);
                     out->counts.v[i].k = schemac__map_str(d);
                     schemac__ws(d);
                     schemac__map_byte(d, ':');
                     out->counts.v[i].v = schemac__map_i64(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__map_byte(d, '}');
+                out->counts.n = i;
             }
             break;
         default:
-        unknown:
             if (SCHEMAC_VALIDATE) SCHEMAC__MAP_FAIL(k, MAP_ERR_UNKNOWN);
             schemac__map_skip(d);
         }
     }
-}
-
-void decode_Map(char *buf,
-                size_t n,
-                struct Arena *data,
-                struct Arena *scratch,
-                struct Map *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__map_dec_Map(&d, out);
-    schemac__map_dec_finish(&d);
 }
 
 static void schemac__map_enc_Map(struct Schemac__Enc *e, const struct Map *v) {
@@ -954,6 +921,14 @@ static void schemac__map_enc_Map(struct Schemac__Enc *e, const struct Map *v) {
         schemac__json(e, "}", 1);
     }
     schemac__json(e, "}", 1);
+}
+
+void decode_Map(char *buf, size_t n, struct Arena *data, struct Map *out) {
+    struct Schemac__Dec d = schemac__dec(buf, n, data, NULL);
+    char peek[50];
+    d.peek = peek;
+    schemac__map_dec_Map(&d, out);
+    schemac__map_dec_finish(&d);
 }
 
 size_t encode_Map(char *out, size_t cap, const struct Map *v) {

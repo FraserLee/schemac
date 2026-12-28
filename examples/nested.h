@@ -97,11 +97,7 @@ enum Err {
 extern "C" {
 #endif
 
-void decode_Nested(char *buf,
-                   size_t n,
-                   struct Arena *data,
-                   struct Arena *scratch,
-                   struct Nested *out);
+void decode_Nested(char *buf, size_t n, struct Arena *data, struct Nested *out);
 
 size_t encode_Nested(char *out, size_t cap, const struct Nested *v);
 
@@ -160,11 +156,6 @@ static inline void heap_free(struct Arena *a) {
 #ifdef NESTED_IMPLEMENTATION
 
 // --- runtime -----------------------------------------------------------------
-#ifndef SCHEMAC__RAW
-#define SCHEMAC__RAW
-// Raw JSON borrows the input buffer.
-struct Raw { const char *p; uint32_t n; };
-#endif
 
 #include <string.h>
 
@@ -189,28 +180,21 @@ struct Schemac__Count {
     uint32_t n;
 };
 
-struct Schemac__Open {
-    uint32_t slot;     // count table index
-    uint32_t len : 31; // members read
-    uint32_t obj : 1;  // 1 for object, 0 for array
-};
-
 struct Schemac__Dec {
     char *p, *end;
-    char *base; // counts are offsets from here
-    struct Arena *data, *scratch;
+    char *base;                   // counts are offsets from here
+    struct Arena *data, *scratch; // null where the header has no use for one
 
-    struct Schemac__Count *counts;
-    uint32_t count_n, count_cap, count_at;
-    struct Schemac__Open *open;
-    uint32_t open_cap, verdict_cap;
+    struct Schemac__Count *counts; // the containers scanned, in order
+    uint32_t count_n, count_cap, count_at, verdict_cap;
     uint8_t *verdicts; // by container, then recursive type: 0 unknown, 1 no, 2 yes
 
+    uint32_t depth;      // recursive values open
     uint32_t keep_depth; // preserve input while nonzero
     uint32_t len, nuls;  // of the last string or key: bytes, and \u0000 kept
 
-    // Only decoders with choosers track the enclosing object.
-    struct Raw obj;
+    char *peek;      // room to unescape a name, without an arena
+    const char *obj; // the enclosing object, for choosers
 };
 
 // buf is modified during decoding and must outlive all decoded values.
@@ -316,21 +300,66 @@ static inline void *schemac__nested_alloc(
 #define SCHEMAC__NESTED_NEW(a, T, n) \
     ((T *)schemac__nested_alloc((a), sizeof(T), alignof(T), (n)))
 
-// Validation rejects duplicate declared members.
-// Without validation, the last declared value wins. Map entries and unknown
-// members of open objects retain duplicates.
+// Room for v[n], where v is the last thing allocated in a.
+static inline void *schemac__nested_push(
+    struct Arena *a, void *v, size_t n, size_t size, size_t align
+) {
+    if ((size_t)(a->end - a->beg) < size) {
+        void *old = v;
+        v = schemac__nested_alloc(a, size, align, 2 * n + 1);
+        if (n) memcpy(v, old, n * size);
+        a->beg = (char *)v + n * size;
+    }
+    a->beg += size;
+    return v;
+}
 
-#define SCHEMAC__NESTED_ONCE(seen, w, b, at) do { \
-        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
-            SCHEMAC__NESTED_FAIL((at), NESTED_ERR_DUPLICATE); \
-        (seen)[(w)] |= UINT64_C(1) << (b); \
-    } while (0)
+#define SCHEMAC__NESTED_PUSH(a, v, n) \
+    ((__typeof__(v))schemac__nested_push((a), (v), (n), sizeof *(v), alignof(__typeof__(*(v)))))
+
+// Require the key k to be name, and set its bit in seen. Validation rejects
+// duplicates; without it, k is not compared and the last value wins. Unless told
+// to inline this, gcc calls it.
+[[gnu::always_inline]] static inline void schemac__nested_must_be(
+    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+) {
+    if (!schemac__spells(k, name, n)) SCHEMAC__NESTED_FAIL(k, NESTED_ERR_UNKNOWN);
+    if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
+        SCHEMAC__NESTED_FAIL(k, NESTED_ERR_DUPLICATE);
+    *seen |= UINT64_C(1) << bit;
+}
 
 static inline void schemac__nested_byte(struct Schemac__Dec *d, char c) {
     if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
         SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
     d->p++;
 }
+
+// Step to element or member i and return true, or past the closing bracket and
+// return false.
+static inline bool schemac__nested_more(
+    struct Schemac__Dec *d, uint32_t i, char close
+) {
+    schemac__ws(d);
+    if (!i) {
+        schemac__nested_byte(d, (char)(close - 2)); // [ and ], as { and }, are 2 apart
+        schemac__ws(d);
+    }
+    if (d->p >= d->end) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
+    if (*d->p == close) {
+        d->p++;
+        return false;
+    }
+    if (!i) return true;
+    schemac__nested_byte(d, ',');
+    schemac__ws(d);
+    if (SCHEMAC_VALIDATE && d->p < d->end && *d->p == close)
+        SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
+    return true;
+}
+
+// No longer text spells a name looked for.
+#define SCHEMAC__NESTED_SPARE(n) ((n) <= 32 ? d->peek : NULL)
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
@@ -574,76 +603,44 @@ static char *schemac__nested_lit_end(
     return p + n;
 }
 
-// Only the last allocation can grow in place. Reload table pointers
-// from d after growth.
-static void *schemac__nested_grow_table(
-    struct Arena *a, void *old, uint32_t *cap, size_t size, size_t align
-) {
-    uint32_t n    = *cap ? *cap * 2 : 16;
-    size_t   have = (size_t)*cap * size;
-
-    if (have && (char *)old + have == a->beg
-        && have <= (size_t)(a->end - a->beg)) {
-        a->beg += have;
-        *cap = n;
-        return old;
-    }
-
-    void *p = schemac__nested_alloc(a, size, align, n);
-    if (have) memcpy(p, old, have);
-    *cap = n;
-    return p;
-}
-
-#define SCHEMAC__NESTED_GROW_TABLE(d, T, v, cap) \
-    ((T *)schemac__nested_grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
-
-// Record bounds and counts for all nested containers without moving the cursor.
-static void schemac__nested_scan(struct Schemac__Dec *d) {
-    char *p = d->p, *end = d->end;
-    int   depth = 0;
+// Measure the container at the cursor, and leave the cursor there.
+static struct Schemac__Count schemac__nested_scan(struct Schemac__Dec *d) {
+    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p, *end = d->end;
+    uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
+    bool                  bare  = false; // the container just opened holds nothing yet
+    struct Schemac__Count root  = {};
+    if (p >= end || (*p != '{' && *p != '[')) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
+    root.at = (uint32_t)(p - d->base);
     do {
         p = schemac__ws_end(p, end);
-        if (depth > 0) {
-            struct Schemac__Open *top = &d->open[depth - 1];
-            if (p < end && *p == (top->obj ? '}' : ']')) {
+        if (depth) {
+            if (p < end && *p == close[depth - 1]) {
                 p++;
-                d->counts[top->slot].end = (uint32_t)(p - d->base);
-                d->counts[top->slot].n   = top->len;
                 depth--;
+                bare = false;
                 continue;
             }
-            if (top->len > 0) {
+            if (!bare) {
                 if (p >= end || *p != ',') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            if (top->obj) {
+            if (close[depth - 1] == '}') {
                 p = schemac__ws_end(schemac__nested_str_end(p, end), end);
                 if (p >= end || *p != ':') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            top->len++;
+            root.n += depth == 1;
+            if (p >= end) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
         }
-        if (p >= end) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
 
+        bare = false;
         switch (*p) {
         case '{':
-        case '[': {
-            if (depth >= SCHEMAC_MAX_DEPTH) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_DEPTH);
-            if (d->count_n == d->count_cap)
-                d->counts = SCHEMAC__NESTED_GROW_TABLE(
-                    d, struct Schemac__Count, d->counts, d->count_cap);
-            if ((uint32_t)depth == d->open_cap)
-                d->open = SCHEMAC__NESTED_GROW_TABLE(
-                    d, struct Schemac__Open, d->open, d->open_cap);
-            d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            struct Schemac__Open open = {};
-            open.slot = d->count_n++;
-            open.obj  = *p == '{';
-            d->open[depth++] = open;
-            p++;
+        case '[':
+            if (depth >= max) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_DEPTH);
+            close[depth++] = (char)(*p++ + 2); // [ and ], as { and }, are 2 apart
+            bare = true;
             break;
-        }
         case '"': p = schemac__nested_str_end(p, end);             break;
         case 't': p = schemac__nested_lit_end(p, end, "true", 4);  break;
         case 'f': p = schemac__nested_lit_end(p, end, "false", 5); break;
@@ -651,25 +648,18 @@ static void schemac__nested_scan(struct Schemac__Dec *d) {
         default:  p = schemac__nested_num_end(p, end);             break;
         }
     } while (depth);
+    root.end = (uint32_t)(p - d->base);
+    return root;
 }
 
-static struct Schemac__Count *schemac__nested_container(
-    struct Schemac__Dec *d
-) {
-    uint32_t want = (uint32_t)(d->p - d->base);
-    while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
-    if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
-        return &d->counts[d->count_at];
-
-    uint32_t slot = d->count_at = d->count_n;
-    schemac__nested_scan(d);
-    if (slot == d->count_n) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX); // a scalar
-    return &d->counts[slot];
+static struct Schemac__Count schemac__nested_container(struct Schemac__Dec *d) {
+    struct Schemac__Count c = schemac__nested_scan(d);
+    return c;
 }
 
 [[maybe_unused]] static uint32_t schemac__nested_count(struct Schemac__Dec *d) {
     schemac__ws(d);
-    return schemac__nested_container(d)->n;
+    return schemac__nested_container(d).n;
 }
 
 // Reject trailing data when validation is enabled.
@@ -808,14 +798,13 @@ static uint64_t schemac__nested_integer(
     return (int64_t)schemac__nested_integer(d, (uint64_t)INT64_MAX + 1, INT64_MAX);
 }
 
-// Advance the count cursor along with the input.
 [[maybe_unused]] static void schemac__nested_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p >= d->end) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
 
     switch (*d->p) {
     case '{':
-    case '[': d->p = d->base + schemac__nested_container(d)->end; return;
+    case '[': d->p = d->base + schemac__nested_container(d).end;        return;
     case '"': d->p = schemac__nested_str_end(d->p, d->end);             return;
     case 't': d->p = schemac__nested_lit_end(d->p, d->end, "true", 4);  return;
     case 'f': d->p = schemac__nested_lit_end(d->p, d->end, "false", 5); return;
@@ -833,8 +822,10 @@ static inline char *schemac__nested_text(
     d->len = n - 2;
     if (!memchr(p, '\\', n)) return p + 1;
 
+    char *copy = SCHEMAC__NESTED_SPARE(n);
+    if (!copy) return p + 1;
     struct Schemac__Dec tmp = *d;
-    tmp.p   = (char *)memcpy(SCHEMAC__NESTED_NEW(d->scratch, char, n), p, n);
+    tmp.p   = (char *)memcpy(copy, p, n);
     tmp.end = tmp.p + n;
     p       = schemac__nested_str(&tmp);
     d->len  = tmp.len;
@@ -909,45 +900,37 @@ static void schemac__nested_dec_Lines_Item(
     struct Schemac__Dec *d, struct Lines_Item *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__nested_first_key(d); k; k = schemac__nested_next_key(d)) {
         switch (d->len) {
         case 3:
             if (k[0] == 's') {
-                if (!schemac__spells(k, "sku", 3)) goto unknown;
-                SCHEMAC__NESTED_ONCE(seen, 0, 0, k);
+                schemac__nested_must_be(k, "sku", 3, &seen, 0);
                 out->sku = schemac__nested_str(d);
                 break;
             }
-            if (!schemac__spells(k, "qty", 3)) goto unknown;
-            SCHEMAC__NESTED_ONCE(seen, 0, 1, k);
+            schemac__nested_must_be(k, "qty", 3, &seen, 1);
             out->qty = schemac__nested_i64(d);
             break;
         case 4:
-            if (!schemac__spells(k, "tags", 4)) goto unknown;
-            SCHEMAC__NESTED_ONCE(seen, 0, 2, k);
+            schemac__nested_must_be(k, "tags", 4, &seen, 2);
             {
-                uint32_t n = schemac__nested_count(d);
-                out->tags.n = n;
-                out->tags.v = SCHEMAC__NESTED_NEW(d->data, const char *, n);
-                schemac__nested_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__nested_byte(d, ',');
+                out->tags.v = SCHEMAC__NESTED_NEW(d->data, const char *, 0);
+                uint32_t i = 0;
+                for (; schemac__nested_more(d, i, ']'); i++) {
+                    out->tags.v = SCHEMAC__NESTED_PUSH(d->data, out->tags.v, i);
                     out->tags.v[i] = schemac__nested_str(d);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__nested_byte(d, ']');
+                out->tags.n = i;
             }
             break;
         default:
-        unknown:
             if (SCHEMAC_VALIDATE) SCHEMAC__NESTED_FAIL(k, NESTED_ERR_UNKNOWN);
             schemac__nested_skip(d);
         }
     }
     // sku qty
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_MISSING);
 }
 
@@ -955,50 +938,34 @@ static void schemac__nested_dec_Nested(
     struct Schemac__Dec *d, struct Nested *out
 ) {
     memset(out, 0, sizeof *out);
-    uint64_t seen[1] = {0};
+    uint64_t seen = 0;
     for (char *k = schemac__nested_first_key(d); k; k = schemac__nested_next_key(d)) {
         switch (d->len) {
         case 2:
-            if (!schemac__spells(k, "id", 2)) goto unknown;
-            SCHEMAC__NESTED_ONCE(seen, 0, 0, k);
+            schemac__nested_must_be(k, "id", 2, &seen, 0);
             out->id = schemac__nested_str(d);
             break;
         case 5:
-            if (!schemac__spells(k, "lines", 5)) goto unknown;
-            SCHEMAC__NESTED_ONCE(seen, 0, 1, k);
+            schemac__nested_must_be(k, "lines", 5, &seen, 1);
             {
                 uint32_t n = schemac__nested_count(d);
-                out->lines.n = n;
                 out->lines.v = SCHEMAC__NESTED_NEW(d->data, struct Lines_Item, n);
-                schemac__nested_byte(d, '[');
-                for (uint32_t i = 0; i < n; i++) {
-                    if (i) schemac__nested_byte(d, ',');
+                uint32_t i = 0;
+                for (; schemac__nested_more(d, i, ']'); i++) {
+                    if (i == n) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
                     schemac__nested_dec_Lines_Item(d, &out->lines.v[i]);
-                    schemac__ws(d);
                 }
-                schemac__ws(d);
-                schemac__nested_byte(d, ']');
+                out->lines.n = i;
             }
             break;
         default:
-        unknown:
             if (SCHEMAC_VALIDATE) SCHEMAC__NESTED_FAIL(k, NESTED_ERR_UNKNOWN);
             schemac__nested_skip(d);
         }
     }
     // id lines
-    if (SCHEMAC_VALIDATE && (seen[0] & 0x3) != 0x3)
+    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
         SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_MISSING);
-}
-
-void decode_Nested(char *buf,
-                   size_t n,
-                   struct Arena *data,
-                   struct Arena *scratch,
-                   struct Nested *out) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);
-    schemac__nested_dec_Nested(&d, out);
-    schemac__nested_dec_finish(&d);
 }
 
 static void schemac__nested_enc_Lines_Item(
@@ -1038,6 +1005,16 @@ static void schemac__nested_enc_Nested(
         schemac__nested_enc_Lines_Item(e, &v->lines.v[i]);
     }
     schemac__json(e, "]}", 2);
+}
+
+void decode_Nested(
+    char *buf, size_t n, struct Arena *data, struct Nested *out
+) {
+    struct Schemac__Dec d = schemac__dec(buf, n, data, NULL);
+    char peek[32];
+    d.peek = peek;
+    schemac__nested_dec_Nested(&d, out);
+    schemac__nested_dec_finish(&d);
 }
 
 size_t encode_Nested(char *out, size_t cap, const struct Nested *v) {
