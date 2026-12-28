@@ -3516,6 +3516,58 @@ static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, 
     }
 }
 
+// Whether v, a branch of an anyOf that alt gives, is a union that only it holds.
+static bool is_nameless(L *l, const struct JsSchema *alt, const Variant *v)
+{
+    const struct JsObject *k = keywords(alt);
+    const Type            *t = ir_at(l->ir, v->type);
+    return t->kind == T_UNION && !t->un.one && !t->n_asserts && !v->cname.n && !v->boxed &&
+           !k->_ref && !k->_dynamicRef && !k->discriminator.kind;
+}
+
+// Whether v can be w's sibling: not where both take objects, which keys would tell apart
+// otherwise than now, nor where they would share a name, unless they are the same scalar.
+static bool can_join(L *l, const Variant *v, const Variant *w, bool *same)
+{
+    const Type *t = ir_at(l->ir, v->type), *u = ir_at(l->ir, w->type);
+    if (t->kind == T_STRUCT || t->kind == T_MAP || t->kind == T_UNION)
+        return !(shape_kinds(l, w->type) & TOK_OBJ);
+    if (t->kind != u->kind || t->kind == T_ENUM || t->kind == T_TUPLE || v->schema.n ||
+        w->schema.n) return true;
+    *same = t->kind <= T_NULL && !t->n_asserts && !u->n_asserts &&
+            !memcmp(&t->num, &u->num, sizeof t->num);
+    return *same;
+}
+
+// Put the branches of each nameless union among vs in its place, if all can join the
+// others. Leave out what another already is.
+static Variant *splice(L *l, const struct JsSchema *alts, Variant *vs, int32_t *n)
+{
+    int32_t room = 0, out = 0;
+    for (int32_t i = 0; i < *n; i++)
+        room += is_nameless(l, &alts[i], &vs[i]) ? ir_at(l->ir, vs[i].type)->un.n : 1;
+
+    Variant *all = New(l->a, Variant, room);
+    for (int32_t i = 0; i < *n; i++) {
+        const Type *t      = ir_at(l->ir, vs[i].type);
+        bool        joined = is_nameless(l, &alts[i], &vs[i]);
+        int32_t     start  = out;
+        for (int32_t j = 0; joined && j < t->un.n; j++) {
+            Variant v    = t->un.variants[j];
+            bool    same = false;
+            if (ir_at(l->ir, v.type)->kind == T_ENUM) v.cname = (Str){0}; // no longer the string
+            for (int32_t k = 0; joined && !same && k < start + *n - i - 1; k++)
+                joined = can_join(l, &v, k < start ? &all[k] : &vs[i + 1 + k - start], &same);
+            if (!same) all[out++] = v;
+        }
+        if (joined) continue;
+        out        = start;
+        all[out++] = vs[i];
+    }
+    *n = out;
+    return all;
+}
+
 // Lay out alts, a union in o. Where a branch alone would lose members that o asks for
 // beside them, each branch with room for those holds them too.
 static void lower_union(L *l, TypeId id, const struct JsObject *o, struct JsSchema *alts,
@@ -3555,6 +3607,7 @@ static void lower_union(L *l, TypeId id, const struct JsObject *o, struct JsSche
                           .doc = doc_of(&alts[i])};
     }
     l->took_own = all;
+    if (alts == o->anyOf.v && !o->discriminator.kind) vs = splice(l, alts, vs, &n);
     Type *t = ir_at(l->ir, id);
     t->kind        = T_UNION;
     t->un.variants = vs;

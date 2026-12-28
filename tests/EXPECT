@@ -221,6 +221,16 @@ rt          branches-that-check               {"paint":"beige"} -> !SCHEMA
 rt          branches-that-check               {"tint":"blue"} -> !SCHEMA
 rt          branches-that-check               {"port":0} -> !RANGE
 rt          branches-that-check               {"items":["a","b"]} -> !SCHEMA
+ident       union-in-union                    SC_VALUE_BOOLEAN
+noident     union-in-union                    SC_VALUE_NULL_[0-9]
+ident       union-in-union                    char \*folds
+ident       union-in-union                    SC_ALIKE_ALT_INTEGER
+rt          union-in-union                    {"value":{"k":1},"folds":null,"words":"b","alike":"x","typed":null} -> {"value":{"k":1},"folds":null,"words":"b","alike":"x","typed":null}
+rt          union-in-union                    {"value":null,"words":"abc","alike":2,"typed":"abc"} -> {"value":null,"words":"abc","alike":2,"typed":"abc"}
+rt          union-in-union                    {"value":false,"words":null,"alike":"abc","typed":"b"} -> {"value":false,"words":null,"alike":"abc","typed":"b"}
+rt          union-in-union                    {"words":"c"} -> !RANGE
+rt          union-in-union                    {"alike":"xy"} -> !RANGE
+rt          union-in-union                    {"typed":"c"} -> !RANGE
 rt          members-beside-union              {"own":{"id":1,"note":"n","a":"x"}} -> {"own":{"id":1,"note":"n","a":"x"}}
 rt          members-beside-union              {"own":{"b":2,"id":1}} -> {"own":{"id":1,"b":2}}
 rt          members-beside-union              {"own":{"a":"x"}} -> !AMBIGUOUS

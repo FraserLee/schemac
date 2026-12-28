@@ -1,0 +1,7 @@
+{"$defs":{"P":{"type":"object","properties":{"k":{"type":"integer"}},"required":["k"]}},
+ "type":"object","properties":{
+   "value":{"anyOf":[{"$ref":"#/$defs/P"},{"type":["string","integer","null"]},{"type":["boolean","null"]}]},
+   "folds":{"anyOf":[{"type":["string","null"]},{"type":"null"}]},
+   "words":{"anyOf":[{"enum":["a","b",null]},{"type":"string","minLength":3}]},
+   "alike":{"anyOf":[{"type":"string","minLength":3},{"type":["string","integer"],"maxLength":1}]},
+   "typed":{"type":["string","null"],"anyOf":[{"enum":["a","b"]},{"minLength":3}]}}}

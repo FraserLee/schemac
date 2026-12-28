@@ -40,6 +40,9 @@ Beside a
 .Ic type ,
 branches that only constrain it become checks, though an enum among them
 keeps the union.
+A list of types in an
+.Ic anyOf
+adds its types to that union.
 Strings become
 .Vt const char *
 or enums.
