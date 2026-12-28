@@ -3677,8 +3677,8 @@ static struct JsSchema *as_enum(L *l, const struct JsObject *o, Str base, Str **
             doc          = (Str){0};
         }
     }
-    if (kinds != TOK_STR && kinds != (TOK_STR | TOK_NULL) && kinds != TOK_NUM &&
-        kinds != TOK_BOOL) return nullptr;
+    unsigned some = kinds & ~(unsigned)TOK_NULL;
+    if (some != TOK_STR && some != TOK_NUM && some != TOK_BOOL) return nullptr;
     if (kinds & TOK_NULL) all[kept++] = null; // last, so that says lines up without it
 
     struct JsSchema *s = object_schema(l->a, o);
@@ -3869,20 +3869,19 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
     uint32_t nulls = 0;
     for (uint32_t i = 0; i < o->enum_.n; i++) nulls += o->enum_.v[i].p[0] == 'n';
     if (nulls && nulls < o->enum_.n) {
-        struct JsObject *strs = New(l->a, struct JsObject, 1);
-        *strs        = *o;
-        strs->enum_.v = New(l->a, struct Raw, o->enum_.n);
-        strs->enum_.n = 0;
+        struct JsSchema *rest = object_schema(l->a, o);
+        struct JsObject *some = rest->object;
+        some->enum_.v = New(l->a, struct Raw, o->enum_.n);
+        some->enum_.n = 0;
         for (uint32_t i = 0; i < o->enum_.n; i++)
-            if (o->enum_.v[i].p[0] != 'n') strs->enum_.v[strs->enum_.n++] = o->enum_.v[i];
-        if (all_strings(strs)) {
+            if (o->enum_.v[i].p[0] != 'n') some->enum_.v[some->enum_.n++] = o->enum_.v[i];
+        if (all_strings(some) || all_numbers(some) || all_bools(some)) {
             Variant *vs = New(l->a, Variant, 2);
             TypeId   en = lower_any(l, path);
             TypeId   nu = lower_any(l, path_child(l, path, S("null")));
-            lower_enum(l, ir_at(l->ir, en), strs);
-            tell_nuls(l, en, strs->enum_.v, strs->enum_.n, path);
+            lower_shape(l, en, rest, path, base);
             ir_at(l->ir, nu)->kind = T_NULL;
-            vs[0] = (Variant){.type = en, .cname = S("string")};
+            vs[0] = (Variant){.type = en, .cname = all_strings(some) ? S("string") : S("")};
             vs[1] = (Variant){.type = nu, .cname = S("null")};
             Type *t        = ir_at(l->ir, id);
             t->kind        = T_UNION;

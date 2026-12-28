@@ -1,1 +1,2 @@
-{"type":"object","properties":{"e":{"type":["string","null"],"enum":["a","b",null]},"f":{"enum":["a",null]},"l":{"type":"array","items":{"enum":["x",null]}}}}
+{"type":"object","properties":{"e":{"type":["string","null"],"enum":["a","b",null]},"f":{"enum":["a",null]},"n":{"enum":[1,2,null]},"t":{"oneOf":[{"const":true},{"type":"null"}]},
+  "l":{"type":"array","items":{"enum":["x",null]}}}}

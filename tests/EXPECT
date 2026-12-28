@@ -131,7 +131,11 @@ rt          map-counted                       {} -> !RANGE
 rt          map-counted                       {"a":1,"b":2,"c":3} -> !RANGE
 ident       nullable-enum                     SC_E_A
 ident       nullable-enum                     \} e
+ident       nullable-enum                     int64_t n
 rt          nullable-enum                     {"e":null,"f":"a","l":["x",null]} -> {"e":null,"f":"a","l":["x",null]}
+rt          nullable-enum                     {"n":null,"t":null} -> {"n":null,"t":null}
+rt          nullable-enum                     {"n":2,"t":true} -> {"n":2,"t":true}
+rt          nullable-enum                     {"n":3} -> !ENUM
 rt          nullable-enum                     {"e":"c"} -> !ENUM
 rt          allof-closure                     {"id":1,"extra":2} -> {"id":1,"extra":2}
 rt          allof-closure                     {"id":1,"z":2} -> !UNKNOWN
