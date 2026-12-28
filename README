@@ -107,19 +107,20 @@ Performance
 
 Measured on an Apple M4 Pro. Parse times include validation and decoding (CPU
 time). "Load time" covers startup, initial json schema loading, one 60 KB
-decode, and exit (wall time). "Peak" is measured, minus the input buffer
-(think: streaming).
+decode, and exit (wall time). "Peak" is measured minus the size of the input
+buffer (think: streaming).
 
                        load time  222B parse  60KB parse  peak             output
-    schemac               1.6 ms    120 ns       28 us    23 KB  schema-typed | C structs
-    datamodel-codegen   108.4 ms   1600 ns      170 us   320 KB  schema-typed | pydantic models
-    quicktype             1.7 ms   1900 ns      170 us   190 KB       partial | C (cJSON data)
-    Ajv (Node)           52.2 ms    640 ns      100 us    84 KB       generic | JS objects
+    schemac               1.6 ms    120 ns       29 us    23 KB  schema-typed | C structs
+    datamodel-codegen   110.5 ms   1700 ns      170 us   320 KB  schema-typed | pydantic models
+    go-jsonschema         4.6 ms   7400 ns     2200 us  1100 KB  schema-typed | Go structs
+    quicktype             1.9 ms   1900 ns      170 us   190 KB       partial | C (cJSON data)
+    Ajv (Node)           52.5 ms    650 ns      100 us    84 KB       generic | JS objects
     jsonschema (Rust)     3.1 ms    650 ns      120 us   400 KB       generic | serde DOM
-    valijson              2.8 ms   2300 ns      250 us   130 KB       generic | RapidJSON DOM
-    fastjsonschema       25.1 ms   3300 ns      270 us   230 KB       generic | Python dicts
-    jsonschema (Python)  50.2 ms  44000 ns     2500 us   230 KB       generic | Python dicts
-    RapidJSON SAX         5.9 ms   2200 ns      530 us   2.7 KB  n/a (validates only)
+    valijson              2.8 ms   2300 ns      260 us   130 KB       generic | RapidJSON DOM
+    fastjsonschema       25.4 ms   3300 ns      270 us   230 KB       generic | Python dicts
+    jsonschema (Python)  50.9 ms  44000 ns     2500 us   230 KB       generic | Python dicts
+    RapidJSON SAX         6.1 ms   2200 ns      530 us   2.7 KB  n/a (validates only)
 
 
 Examples and tests
