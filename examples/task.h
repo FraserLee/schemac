@@ -86,7 +86,7 @@ void decode_Task(char *buf,
                  struct Arena *scratch,
                  struct Task *out);
 
-size_t encode_Task(const struct Task *v, char *out, size_t cap);
+size_t encode_Task(char *out, size_t cap, const struct Task *v);
 
 // at points to the decode error. what identifies the value or key.
 [[noreturn]] void schemac_task_fail_hook(const char *at, enum Err err);
@@ -241,12 +241,17 @@ struct Schemac__Enc {
 #endif
 };
 
-// Pass null and zero capacity to measure output.
+// Like snprintf: keep a byte for the NUL, and measure when cap is 0.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
     struct Schemac__Enc e = {};
-    e.p   = out;
-    e.cap = cap;
+    e.p   = cap ? out : NULL;
+    e.cap = cap ? cap - 1 : 0;
     return e;
+}
+
+static inline size_t schemac__enc_end(struct Schemac__Enc *e) {
+    if (e->p) e->p[e->len < e->cap ? e->len : e->cap] = 0;
+    return e->len;
 }
 
 static inline void schemac__put(
@@ -880,10 +885,10 @@ static void schemac__task_enc_Task(
     schemac__enc_close(e, '}');
 }
 
-size_t encode_Task(const struct Task *v, char *out, size_t cap) {
+size_t encode_Task(char *out, size_t cap, const struct Task *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__task_enc_Task(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 #endif // TASK_IMPLEMENTATION

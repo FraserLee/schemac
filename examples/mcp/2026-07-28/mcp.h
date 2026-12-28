@@ -4117,436 +4117,436 @@ void mcp_decode_unsupported_protocol_version_error(
 );
 
 size_t mcp_encode_annotations(
-    const struct McpAnnotations *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpAnnotations *v
 );
 size_t mcp_encode_audio_content(
-    const struct McpAudioContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpAudioContent *v
 );
 size_t mcp_encode_base_metadata(
-    const struct McpBaseMetadata *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpBaseMetadata *v
 );
 size_t mcp_encode_blob_resource_contents(
-    const struct McpBlobResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpBlobResourceContents *v
 );
 size_t mcp_encode_boolean_schema(
-    const struct McpBooleanSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpBooleanSchema *v
 );
 size_t mcp_encode_cacheable_result(
-    const struct McpCacheableResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCacheableResult *v
 );
 size_t mcp_encode_result_meta_object(
-    const struct McpResultMetaObject *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResultMetaObject *v
 );
 size_t mcp_encode_implementation(
-    const struct McpImplementation *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpImplementation *v
 );
-size_t mcp_encode_icon(const struct McpIcon *v, char *out, size_t cap);
+size_t mcp_encode_icon(char *out, size_t cap, const struct McpIcon *v);
 size_t mcp_encode_call_tool_request(
-    const struct McpCallToolRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCallToolRequest *v
 );
 size_t mcp_encode_request_id(
-    const struct McpRequestId *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpRequestId *v
 );
 size_t mcp_encode_call_tool_request_params(
-    const struct McpCallToolRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCallToolRequestParams *v
 );
 size_t mcp_encode_request_meta_object(
-    const struct McpRequestMetaObject *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpRequestMetaObject *v
 );
 size_t mcp_encode_client_capabilities(
-    const struct McpClientCapabilities *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpClientCapabilities *v
 );
 size_t mcp_encode_json_object(
-    const struct McpJSONObject *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONObject *v
 );
 size_t mcp_encode_json_value(
-    const struct McpJSONValue *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONValue *v
 );
 size_t mcp_encode_json_array(
-    const struct McpJSONArray *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONArray *v
 );
 size_t mcp_encode_progress_token(
-    const struct McpProgressToken *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpProgressToken *v
 );
 size_t mcp_encode_input_responses(
-    const struct McpInputResponses *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputResponses *v
 );
 size_t mcp_encode_input_response(
-    const struct McpInputResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputResponse *v
 );
 size_t mcp_encode_create_message_result(
-    const struct McpCreateMessageResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCreateMessageResult *v
 );
 size_t mcp_encode_text_content(
-    const struct McpTextContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpTextContent *v
 );
 size_t mcp_encode_image_content(
-    const struct McpImageContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpImageContent *v
 );
 size_t mcp_encode_tool_use_content(
-    const struct McpToolUseContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpToolUseContent *v
 );
 size_t mcp_encode_tool_result_content(
-    const struct McpToolResultContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpToolResultContent *v
 );
 size_t mcp_encode_content_block(
-    const struct McpContentBlock *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpContentBlock *v
 );
 size_t mcp_encode_resource_link(
-    const struct McpResourceLink *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceLink *v
 );
 size_t mcp_encode_embedded_resource(
-    const struct McpEmbeddedResource *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpEmbeddedResource *v
 );
 size_t mcp_encode_text_resource_contents(
-    const struct McpTextResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpTextResourceContents *v
 );
 size_t mcp_encode_sampling_message_content_block(
-    const struct McpSamplingMessageContentBlock *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSamplingMessageContentBlock *v
 );
 size_t mcp_encode_list_roots_result(
-    const struct McpListRootsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListRootsResult *v
 );
-size_t mcp_encode_root(const struct McpRoot *v, char *out, size_t cap);
+size_t mcp_encode_root(char *out, size_t cap, const struct McpRoot *v);
 size_t mcp_encode_elicit_result(
-    const struct McpElicitResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpElicitResult *v
 );
 size_t mcp_encode_call_tool_result(
-    const struct McpCallToolResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCallToolResult *v
 );
 size_t mcp_encode_call_tool_result_response(
-    const struct McpCallToolResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCallToolResultResponse *v
 );
 size_t mcp_encode_input_required_result(
-    const struct McpInputRequiredResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputRequiredResult *v
 );
 size_t mcp_encode_input_requests(
-    const struct McpInputRequests *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputRequests *v
 );
 size_t mcp_encode_input_request(
-    const struct McpInputRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputRequest *v
 );
 size_t mcp_encode_create_message_request(
-    const struct McpCreateMessageRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCreateMessageRequest *v
 );
 size_t mcp_encode_create_message_request_params(
-    const struct McpCreateMessageRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCreateMessageRequestParams *v
 );
 size_t mcp_encode_sampling_message(
-    const struct McpSamplingMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSamplingMessage *v
 );
 size_t mcp_encode_model_preferences(
-    const struct McpModelPreferences *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpModelPreferences *v
 );
 size_t mcp_encode_model_hint(
-    const struct McpModelHint *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpModelHint *v
 );
 size_t mcp_encode_tool_choice(
-    const struct McpToolChoice *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpToolChoice *v
 );
-size_t mcp_encode_tool(const struct McpTool *v, char *out, size_t cap);
+size_t mcp_encode_tool(char *out, size_t cap, const struct McpTool *v);
 size_t mcp_encode_tool_annotations(
-    const struct McpToolAnnotations *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpToolAnnotations *v
 );
 size_t mcp_encode_list_roots_request(
-    const struct McpListRootsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListRootsRequest *v
 );
 size_t mcp_encode_elicit_request(
-    const struct McpElicitRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpElicitRequest *v
 );
 size_t mcp_encode_elicit_request_params(
-    const struct McpElicitRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpElicitRequestParams *v
 );
 size_t mcp_encode_elicit_request_form_params(
-    const struct McpElicitRequestFormParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpElicitRequestFormParams *v
 );
 size_t mcp_encode_primitive_schema_definition(
-    const struct McpPrimitiveSchemaDefinition *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPrimitiveSchemaDefinition *v
 );
 size_t mcp_encode_string_schema(
-    const struct McpStringSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpStringSchema *v
 );
 size_t mcp_encode_number_schema(
-    const struct McpNumberSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpNumberSchema *v
 );
 size_t mcp_encode_untitled_single_select_enum_schema(
-    const struct McpUntitledSingleSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpUntitledSingleSelectEnumSchema *v
 );
 size_t mcp_encode_titled_single_select_enum_schema(
-    const struct McpTitledSingleSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpTitledSingleSelectEnumSchema *v
 );
 size_t mcp_encode_untitled_multi_select_enum_schema(
-    const struct McpUntitledMultiSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpUntitledMultiSelectEnumSchema *v
 );
 size_t mcp_encode_titled_multi_select_enum_schema(
-    const struct McpTitledMultiSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpTitledMultiSelectEnumSchema *v
 );
 size_t mcp_encode_legacy_titled_enum_schema(
-    const struct McpLegacyTitledEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpLegacyTitledEnumSchema *v
 );
 size_t mcp_encode_elicit_request_url_params(
-    const struct McpElicitRequestURLParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpElicitRequestURLParams *v
 );
 size_t mcp_encode_cancelled_notification(
-    const struct McpCancelledNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCancelledNotification *v
 );
 size_t mcp_encode_cancelled_notification_params(
-    const struct McpCancelledNotificationParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCancelledNotificationParams *v
 );
 size_t mcp_encode_notification_meta_object(
-    const struct McpNotificationMetaObject *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpNotificationMetaObject *v
 );
 size_t mcp_encode_client_request(
-    const struct McpClientRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpClientRequest *v
 );
 size_t mcp_encode_discover_request(
-    const struct McpDiscoverRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpDiscoverRequest *v
 );
 size_t mcp_encode_request_params(
-    const struct McpRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpRequestParams *v
 );
 size_t mcp_encode_list_resources_request(
-    const struct McpListResourcesRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListResourcesRequest *v
 );
 size_t mcp_encode_paginated_request_params(
-    const struct McpPaginatedRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPaginatedRequestParams *v
 );
 size_t mcp_encode_list_resource_templates_request(
-    const struct McpListResourceTemplatesRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListResourceTemplatesRequest *v
 );
 size_t mcp_encode_read_resource_request(
-    const struct McpReadResourceRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpReadResourceRequest *v
 );
 size_t mcp_encode_read_resource_request_params(
-    const struct McpReadResourceRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpReadResourceRequestParams *v
 );
 size_t mcp_encode_subscriptions_listen_request(
-    const struct McpSubscriptionsListenRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSubscriptionsListenRequest *v
 );
 size_t mcp_encode_subscriptions_listen_request_params(
-    const struct McpSubscriptionsListenRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSubscriptionsListenRequestParams *v
 );
 size_t mcp_encode_subscription_filter(
-    const struct McpSubscriptionFilter *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSubscriptionFilter *v
 );
 size_t mcp_encode_list_prompts_request(
-    const struct McpListPromptsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListPromptsRequest *v
 );
 size_t mcp_encode_get_prompt_request(
-    const struct McpGetPromptRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpGetPromptRequest *v
 );
 size_t mcp_encode_get_prompt_request_params(
-    const struct McpGetPromptRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpGetPromptRequestParams *v
 );
 size_t mcp_encode_list_tools_request(
-    const struct McpListToolsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListToolsRequest *v
 );
 size_t mcp_encode_complete_request(
-    const struct McpCompleteRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCompleteRequest *v
 );
 size_t mcp_encode_complete_request_params(
-    const struct McpCompleteRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCompleteRequestParams *v
 );
 size_t mcp_encode_prompt_reference(
-    const struct McpPromptReference *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPromptReference *v
 );
 size_t mcp_encode_resource_template_reference(
-    const struct McpResourceTemplateReference *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceTemplateReference *v
 );
-size_t mcp_encode_result(const struct McpResult *v, char *out, size_t cap);
+size_t mcp_encode_result(char *out, size_t cap, const struct McpResult *v);
 size_t mcp_encode_complete_result(
-    const struct McpCompleteResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCompleteResult *v
 );
 size_t mcp_encode_complete_result_response(
-    const struct McpCompleteResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCompleteResultResponse *v
 );
 size_t mcp_encode_discover_result(
-    const struct McpDiscoverResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpDiscoverResult *v
 );
 size_t mcp_encode_server_capabilities(
-    const struct McpServerCapabilities *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpServerCapabilities *v
 );
 size_t mcp_encode_discover_result_response(
-    const struct McpDiscoverResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpDiscoverResultResponse *v
 );
 size_t mcp_encode_enum_schema(
-    const struct McpEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpEnumSchema *v
 );
-size_t mcp_encode_error(const struct McpError *v, char *out, size_t cap);
+size_t mcp_encode_error(char *out, size_t cap, const struct McpError *v);
 size_t mcp_encode_get_prompt_result(
-    const struct McpGetPromptResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpGetPromptResult *v
 );
 size_t mcp_encode_prompt_message(
-    const struct McpPromptMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPromptMessage *v
 );
 size_t mcp_encode_get_prompt_result_response(
-    const struct McpGetPromptResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpGetPromptResultResponse *v
 );
 size_t mcp_encode_header_mismatch_error(
-    const struct McpHeaderMismatchError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpHeaderMismatchError *v
 );
-size_t mcp_encode_icons(const struct McpIcons *v, char *out, size_t cap);
+size_t mcp_encode_icons(char *out, size_t cap, const struct McpIcons *v);
 size_t mcp_encode_input_response_request_params(
-    const struct McpInputResponseRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputResponseRequestParams *v
 );
 size_t mcp_encode_internal_error(
-    const struct McpInternalError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInternalError *v
 );
 size_t mcp_encode_invalid_params_error(
-    const struct McpInvalidParamsError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInvalidParamsError *v
 );
 size_t mcp_encode_invalid_request_error(
-    const struct McpInvalidRequestError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInvalidRequestError *v
 );
 size_t mcp_encode_jsonrpc_error_response(
-    const struct McpJSONRPCErrorResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCErrorResponse *v
 );
 size_t mcp_encode_jsonrpc_message(
-    const struct McpJSONRPCMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCMessage *v
 );
 size_t mcp_encode_jsonrpc_request(
-    const struct McpJSONRPCRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCRequest *v
 );
 size_t mcp_encode_jsonrpc_notification(
-    const struct McpJSONRPCNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCNotification *v
 );
 size_t mcp_encode_jsonrpc_result_response(
-    const struct McpJSONRPCResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCResultResponse *v
 );
 size_t mcp_encode_jsonrpc_response(
-    const struct McpJSONRPCResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCResponse *v
 );
 size_t mcp_encode_list_prompts_result(
-    const struct McpListPromptsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListPromptsResult *v
 );
-size_t mcp_encode_prompt(const struct McpPrompt *v, char *out, size_t cap);
+size_t mcp_encode_prompt(char *out, size_t cap, const struct McpPrompt *v);
 size_t mcp_encode_prompt_argument(
-    const struct McpPromptArgument *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPromptArgument *v
 );
 size_t mcp_encode_list_prompts_result_response(
-    const struct McpListPromptsResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListPromptsResultResponse *v
 );
 size_t mcp_encode_list_resource_templates_result(
-    const struct McpListResourceTemplatesResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListResourceTemplatesResult *v
 );
 size_t mcp_encode_resource_template(
-    const struct McpResourceTemplate *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceTemplate *v
 );
 size_t mcp_encode_list_resource_templates_result_response(
-    const struct McpListResourceTemplatesResultResponse *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct McpListResourceTemplatesResultResponse *v
 );
 size_t mcp_encode_list_resources_result(
-    const struct McpListResourcesResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListResourcesResult *v
 );
-size_t mcp_encode_resource(const struct McpResource *v, char *out, size_t cap);
+size_t mcp_encode_resource(char *out, size_t cap, const struct McpResource *v);
 size_t mcp_encode_list_resources_result_response(
-    const struct McpListResourcesResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListResourcesResultResponse *v
 );
 size_t mcp_encode_list_tools_result(
-    const struct McpListToolsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListToolsResult *v
 );
 size_t mcp_encode_list_tools_result_response(
-    const struct McpListToolsResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListToolsResultResponse *v
 );
 size_t mcp_encode_logging_message_notification(
-    const struct McpLoggingMessageNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpLoggingMessageNotification *v
 );
 size_t mcp_encode_logging_message_notification_params(
-    const struct McpLoggingMessageNotificationParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpLoggingMessageNotificationParams *v
 );
 size_t mcp_encode_method_not_found_error(
-    const struct McpMethodNotFoundError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpMethodNotFoundError *v
 );
 size_t mcp_encode_missing_required_client_capability_error(
-    const struct McpMissingRequiredClientCapabilityError *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct McpMissingRequiredClientCapabilityError *v
 );
 size_t mcp_encode_multi_select_enum_schema(
-    const struct McpMultiSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpMultiSelectEnumSchema *v
 );
 size_t mcp_encode_notification(
-    const struct McpNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpNotification *v
 );
 size_t mcp_encode_notification_params(
-    const struct McpNotificationParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpNotificationParams *v
 );
 size_t mcp_encode_paginated_request(
-    const struct McpPaginatedRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPaginatedRequest *v
 );
 size_t mcp_encode_paginated_result(
-    const struct McpPaginatedResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPaginatedResult *v
 );
 size_t mcp_encode_parse_error(
-    const struct McpParseError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpParseError *v
 );
 size_t mcp_encode_progress_notification(
-    const struct McpProgressNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpProgressNotification *v
 );
 size_t mcp_encode_progress_notification_params(
-    const struct McpProgressNotificationParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpProgressNotificationParams *v
 );
 size_t mcp_encode_prompt_list_changed_notification(
-    const struct McpPromptListChangedNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPromptListChangedNotification *v
 );
 size_t mcp_encode_read_resource_result(
-    const struct McpReadResourceResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpReadResourceResult *v
 );
 size_t mcp_encode_read_resource_result_response(
-    const struct McpReadResourceResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpReadResourceResultResponse *v
 );
 size_t mcp_encode_resource_contents(
-    const struct McpResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceContents *v
 );
 size_t mcp_encode_resource_list_changed_notification(
-    const struct McpResourceListChangedNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceListChangedNotification *v
 );
 size_t mcp_encode_resource_request_params(
-    const struct McpResourceRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceRequestParams *v
 );
 size_t mcp_encode_resource_updated_notification(
-    const struct McpResourceUpdatedNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceUpdatedNotification *v
 );
 size_t mcp_encode_resource_updated_notification_params(
-    const struct McpResourceUpdatedNotificationParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceUpdatedNotificationParams *v
 );
 size_t mcp_encode_server_notification(
-    const struct McpServerNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpServerNotification *v
 );
 size_t mcp_encode_subscriptions_acknowledged_notification(
-    const struct McpSubscriptionsAcknowledgedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct McpSubscriptionsAcknowledgedNotification *v
 );
 size_t mcp_encode_subscriptions_acknowledged_notification_params(
-    const struct McpSubscriptionsAcknowledgedNotificationParams *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct McpSubscriptionsAcknowledgedNotificationParams *v
 );
 size_t mcp_encode_tool_list_changed_notification(
-    const struct McpToolListChangedNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpToolListChangedNotification *v
 );
 size_t mcp_encode_server_result(
-    const struct McpServerResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpServerResult *v
 );
 size_t mcp_encode_subscriptions_listen_result(
-    const struct McpSubscriptionsListenResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSubscriptionsListenResult *v
 );
 size_t mcp_encode_subscriptions_listen_result_meta_object(
-    const struct McpSubscriptionsListenResultMetaObject *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct McpSubscriptionsListenResultMetaObject *v
 );
 size_t mcp_encode_single_select_enum_schema(
-    const struct McpSingleSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSingleSelectEnumSchema *v
 );
 size_t mcp_encode_subscriptions_listen_result_response(
-    const struct McpSubscriptionsListenResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSubscriptionsListenResultResponse *v
 );
 size_t mcp_encode_unsupported_protocol_version_error(
-    const struct McpUnsupportedProtocolVersionError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpUnsupportedProtocolVersionError *v
 );
 
 // at points to the decode error. what identifies the value or key.
@@ -4697,12 +4697,17 @@ struct Schemac__Enc {
 #endif
 };
 
-// Pass null and zero capacity to measure output.
+// Like snprintf: keep a byte for the NUL, and measure when cap is 0.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
     struct Schemac__Enc e = {};
-    e.p   = out;
-    e.cap = cap;
+    e.p   = cap ? out : NULL;
+    e.cap = cap ? cap - 1 : 0;
     return e;
+}
+
+static inline size_t schemac__enc_end(struct Schemac__Enc *e) {
+    if (e->p) e->p[e->len < e->cap ? e->len : e->cap] = 0;
+    return e->len;
 }
 
 static inline void schemac__put(
@@ -18485,1165 +18490,1165 @@ static void schemac__mcp_enc_UnsupportedProtocolVersionError(
 }
 
 size_t mcp_encode_annotations(
-    const struct McpAnnotations *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpAnnotations *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Annotations(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_audio_content(
-    const struct McpAudioContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpAudioContent *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_AudioContent(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_base_metadata(
-    const struct McpBaseMetadata *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpBaseMetadata *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_BaseMetadata(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_blob_resource_contents(
-    const struct McpBlobResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpBlobResourceContents *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_BlobResourceContents(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_boolean_schema(
-    const struct McpBooleanSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpBooleanSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_BooleanSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_cacheable_result(
-    const struct McpCacheableResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCacheableResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CacheableResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_result_meta_object(
-    const struct McpResultMetaObject *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResultMetaObject *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ResultMetaObject(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_implementation(
-    const struct McpImplementation *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpImplementation *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Implementation(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
-size_t mcp_encode_icon(const struct McpIcon *v, char *out, size_t cap) {
+size_t mcp_encode_icon(char *out, size_t cap, const struct McpIcon *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Icon(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_call_tool_request(
-    const struct McpCallToolRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCallToolRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CallToolRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_request_id(
-    const struct McpRequestId *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpRequestId *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_RequestId(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_call_tool_request_params(
-    const struct McpCallToolRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCallToolRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CallToolRequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_request_meta_object(
-    const struct McpRequestMetaObject *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpRequestMetaObject *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_RequestMetaObject(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_client_capabilities(
-    const struct McpClientCapabilities *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpClientCapabilities *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ClientCapabilities(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_json_object(
-    const struct McpJSONObject *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONObject *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_JSONObject(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_json_value(
-    const struct McpJSONValue *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONValue *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_JSONValue(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_json_array(
-    const struct McpJSONArray *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONArray *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_JSONArray(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_progress_token(
-    const struct McpProgressToken *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpProgressToken *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ProgressToken(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_input_responses(
-    const struct McpInputResponses *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputResponses *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_InputResponses(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_input_response(
-    const struct McpInputResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_InputResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_create_message_result(
-    const struct McpCreateMessageResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCreateMessageResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CreateMessageResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_text_content(
-    const struct McpTextContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpTextContent *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_TextContent(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_image_content(
-    const struct McpImageContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpImageContent *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ImageContent(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_tool_use_content(
-    const struct McpToolUseContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpToolUseContent *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ToolUseContent(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_tool_result_content(
-    const struct McpToolResultContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpToolResultContent *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ToolResultContent(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_content_block(
-    const struct McpContentBlock *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpContentBlock *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ContentBlock(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_resource_link(
-    const struct McpResourceLink *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceLink *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ResourceLink(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_embedded_resource(
-    const struct McpEmbeddedResource *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpEmbeddedResource *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_EmbeddedResource(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_text_resource_contents(
-    const struct McpTextResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpTextResourceContents *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_TextResourceContents(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_sampling_message_content_block(
-    const struct McpSamplingMessageContentBlock *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSamplingMessageContentBlock *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SamplingMessageContentBlock(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_roots_result(
-    const struct McpListRootsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListRootsResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListRootsResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
-size_t mcp_encode_root(const struct McpRoot *v, char *out, size_t cap) {
+size_t mcp_encode_root(char *out, size_t cap, const struct McpRoot *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Root(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_elicit_result(
-    const struct McpElicitResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpElicitResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ElicitResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_call_tool_result(
-    const struct McpCallToolResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCallToolResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CallToolResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_call_tool_result_response(
-    const struct McpCallToolResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCallToolResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CallToolResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_input_required_result(
-    const struct McpInputRequiredResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputRequiredResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_InputRequiredResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_input_requests(
-    const struct McpInputRequests *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputRequests *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_InputRequests(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_input_request(
-    const struct McpInputRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_InputRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_create_message_request(
-    const struct McpCreateMessageRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCreateMessageRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CreateMessageRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_create_message_request_params(
-    const struct McpCreateMessageRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCreateMessageRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CreateMessageRequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_sampling_message(
-    const struct McpSamplingMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSamplingMessage *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SamplingMessage(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_model_preferences(
-    const struct McpModelPreferences *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpModelPreferences *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ModelPreferences(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_model_hint(
-    const struct McpModelHint *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpModelHint *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ModelHint(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_tool_choice(
-    const struct McpToolChoice *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpToolChoice *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ToolChoice(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
-size_t mcp_encode_tool(const struct McpTool *v, char *out, size_t cap) {
+size_t mcp_encode_tool(char *out, size_t cap, const struct McpTool *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Tool(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_tool_annotations(
-    const struct McpToolAnnotations *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpToolAnnotations *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ToolAnnotations(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_roots_request(
-    const struct McpListRootsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListRootsRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListRootsRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_elicit_request(
-    const struct McpElicitRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpElicitRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ElicitRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_elicit_request_params(
-    const struct McpElicitRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpElicitRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ElicitRequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_elicit_request_form_params(
-    const struct McpElicitRequestFormParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpElicitRequestFormParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ElicitRequestFormParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_primitive_schema_definition(
-    const struct McpPrimitiveSchemaDefinition *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPrimitiveSchemaDefinition *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_PrimitiveSchemaDefinition(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_string_schema(
-    const struct McpStringSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpStringSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_StringSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_number_schema(
-    const struct McpNumberSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpNumberSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_NumberSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_untitled_single_select_enum_schema(
-    const struct McpUntitledSingleSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpUntitledSingleSelectEnumSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_UntitledSingleSelectEnumSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_titled_single_select_enum_schema(
-    const struct McpTitledSingleSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpTitledSingleSelectEnumSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_TitledSingleSelectEnumSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_untitled_multi_select_enum_schema(
-    const struct McpUntitledMultiSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpUntitledMultiSelectEnumSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_UntitledMultiSelectEnumSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_titled_multi_select_enum_schema(
-    const struct McpTitledMultiSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpTitledMultiSelectEnumSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_TitledMultiSelectEnumSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_legacy_titled_enum_schema(
-    const struct McpLegacyTitledEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpLegacyTitledEnumSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_LegacyTitledEnumSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_elicit_request_url_params(
-    const struct McpElicitRequestURLParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpElicitRequestURLParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ElicitRequestURLParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_cancelled_notification(
-    const struct McpCancelledNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCancelledNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CancelledNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_cancelled_notification_params(
-    const struct McpCancelledNotificationParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCancelledNotificationParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CancelledNotificationParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_notification_meta_object(
-    const struct McpNotificationMetaObject *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpNotificationMetaObject *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_NotificationMetaObject(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_client_request(
-    const struct McpClientRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpClientRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ClientRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_discover_request(
-    const struct McpDiscoverRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpDiscoverRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_DiscoverRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_request_params(
-    const struct McpRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_RequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_resources_request(
-    const struct McpListResourcesRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListResourcesRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListResourcesRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_paginated_request_params(
-    const struct McpPaginatedRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPaginatedRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_PaginatedRequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_resource_templates_request(
-    const struct McpListResourceTemplatesRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListResourceTemplatesRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListResourceTemplatesRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_read_resource_request(
-    const struct McpReadResourceRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpReadResourceRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ReadResourceRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_read_resource_request_params(
-    const struct McpReadResourceRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpReadResourceRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ReadResourceRequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_subscriptions_listen_request(
-    const struct McpSubscriptionsListenRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSubscriptionsListenRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SubscriptionsListenRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_subscriptions_listen_request_params(
-    const struct McpSubscriptionsListenRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSubscriptionsListenRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SubscriptionsListenRequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_subscription_filter(
-    const struct McpSubscriptionFilter *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSubscriptionFilter *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SubscriptionFilter(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_prompts_request(
-    const struct McpListPromptsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListPromptsRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListPromptsRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_get_prompt_request(
-    const struct McpGetPromptRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpGetPromptRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_GetPromptRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_get_prompt_request_params(
-    const struct McpGetPromptRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpGetPromptRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_GetPromptRequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_tools_request(
-    const struct McpListToolsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListToolsRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListToolsRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_complete_request(
-    const struct McpCompleteRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCompleteRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CompleteRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_complete_request_params(
-    const struct McpCompleteRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCompleteRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CompleteRequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_prompt_reference(
-    const struct McpPromptReference *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPromptReference *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_PromptReference(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_resource_template_reference(
-    const struct McpResourceTemplateReference *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceTemplateReference *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ResourceTemplateReference(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
-size_t mcp_encode_result(const struct McpResult *v, char *out, size_t cap) {
+size_t mcp_encode_result(char *out, size_t cap, const struct McpResult *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Result(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_complete_result(
-    const struct McpCompleteResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCompleteResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CompleteResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_complete_result_response(
-    const struct McpCompleteResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpCompleteResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_CompleteResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_discover_result(
-    const struct McpDiscoverResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpDiscoverResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_DiscoverResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_server_capabilities(
-    const struct McpServerCapabilities *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpServerCapabilities *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ServerCapabilities(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_discover_result_response(
-    const struct McpDiscoverResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpDiscoverResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_DiscoverResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_enum_schema(
-    const struct McpEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpEnumSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_EnumSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
-size_t mcp_encode_error(const struct McpError *v, char *out, size_t cap) {
+size_t mcp_encode_error(char *out, size_t cap, const struct McpError *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Error(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_get_prompt_result(
-    const struct McpGetPromptResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpGetPromptResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_GetPromptResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_prompt_message(
-    const struct McpPromptMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPromptMessage *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_PromptMessage(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_get_prompt_result_response(
-    const struct McpGetPromptResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpGetPromptResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_GetPromptResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_header_mismatch_error(
-    const struct McpHeaderMismatchError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpHeaderMismatchError *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_HeaderMismatchError(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
-size_t mcp_encode_icons(const struct McpIcons *v, char *out, size_t cap) {
+size_t mcp_encode_icons(char *out, size_t cap, const struct McpIcons *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Icons(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_input_response_request_params(
-    const struct McpInputResponseRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInputResponseRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_InputResponseRequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_internal_error(
-    const struct McpInternalError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInternalError *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_InternalError(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_invalid_params_error(
-    const struct McpInvalidParamsError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInvalidParamsError *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_InvalidParamsError(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_invalid_request_error(
-    const struct McpInvalidRequestError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpInvalidRequestError *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_InvalidRequestError(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_jsonrpc_error_response(
-    const struct McpJSONRPCErrorResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCErrorResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_JSONRPCErrorResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_jsonrpc_message(
-    const struct McpJSONRPCMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCMessage *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_JSONRPCMessage(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_jsonrpc_request(
-    const struct McpJSONRPCRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_JSONRPCRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_jsonrpc_notification(
-    const struct McpJSONRPCNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_JSONRPCNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_jsonrpc_result_response(
-    const struct McpJSONRPCResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_JSONRPCResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_jsonrpc_response(
-    const struct McpJSONRPCResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpJSONRPCResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_JSONRPCResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_prompts_result(
-    const struct McpListPromptsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListPromptsResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListPromptsResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
-size_t mcp_encode_prompt(const struct McpPrompt *v, char *out, size_t cap) {
+size_t mcp_encode_prompt(char *out, size_t cap, const struct McpPrompt *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Prompt(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_prompt_argument(
-    const struct McpPromptArgument *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPromptArgument *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_PromptArgument(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_prompts_result_response(
-    const struct McpListPromptsResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListPromptsResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListPromptsResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_resource_templates_result(
-    const struct McpListResourceTemplatesResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListResourceTemplatesResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListResourceTemplatesResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_resource_template(
-    const struct McpResourceTemplate *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceTemplate *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ResourceTemplate(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_resource_templates_result_response(
-    const struct McpListResourceTemplatesResultResponse *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct McpListResourceTemplatesResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListResourceTemplatesResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_resources_result(
-    const struct McpListResourcesResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListResourcesResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListResourcesResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
-size_t mcp_encode_resource(const struct McpResource *v, char *out, size_t cap) {
+size_t mcp_encode_resource(char *out, size_t cap, const struct McpResource *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Resource(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_resources_result_response(
-    const struct McpListResourcesResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListResourcesResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListResourcesResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_tools_result(
-    const struct McpListToolsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListToolsResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListToolsResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_list_tools_result_response(
-    const struct McpListToolsResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpListToolsResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ListToolsResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_logging_message_notification(
-    const struct McpLoggingMessageNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpLoggingMessageNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_LoggingMessageNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_logging_message_notification_params(
-    const struct McpLoggingMessageNotificationParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpLoggingMessageNotificationParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_LoggingMessageNotificationParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_method_not_found_error(
-    const struct McpMethodNotFoundError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpMethodNotFoundError *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_MethodNotFoundError(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_missing_required_client_capability_error(
-    const struct McpMissingRequiredClientCapabilityError *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct McpMissingRequiredClientCapabilityError *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_MissingRequiredClientCapabilityError(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_multi_select_enum_schema(
-    const struct McpMultiSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpMultiSelectEnumSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_MultiSelectEnumSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_notification(
-    const struct McpNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_Notification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_notification_params(
-    const struct McpNotificationParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpNotificationParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_NotificationParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_paginated_request(
-    const struct McpPaginatedRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPaginatedRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_PaginatedRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_paginated_result(
-    const struct McpPaginatedResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPaginatedResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_PaginatedResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_parse_error(
-    const struct McpParseError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpParseError *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ParseError(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_progress_notification(
-    const struct McpProgressNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpProgressNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ProgressNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_progress_notification_params(
-    const struct McpProgressNotificationParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpProgressNotificationParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ProgressNotificationParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_prompt_list_changed_notification(
-    const struct McpPromptListChangedNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpPromptListChangedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_PromptListChangedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_read_resource_result(
-    const struct McpReadResourceResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpReadResourceResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ReadResourceResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_read_resource_result_response(
-    const struct McpReadResourceResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpReadResourceResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ReadResourceResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_resource_contents(
-    const struct McpResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceContents *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ResourceContents(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_resource_list_changed_notification(
-    const struct McpResourceListChangedNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceListChangedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ResourceListChangedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_resource_request_params(
-    const struct McpResourceRequestParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceRequestParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ResourceRequestParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_resource_updated_notification(
-    const struct McpResourceUpdatedNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceUpdatedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ResourceUpdatedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_resource_updated_notification_params(
-    const struct McpResourceUpdatedNotificationParams *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpResourceUpdatedNotificationParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ResourceUpdatedNotificationParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_server_notification(
-    const struct McpServerNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpServerNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ServerNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_subscriptions_acknowledged_notification(
-    const struct McpSubscriptionsAcknowledgedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct McpSubscriptionsAcknowledgedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SubscriptionsAcknowledgedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_subscriptions_acknowledged_notification_params(
-    const struct McpSubscriptionsAcknowledgedNotificationParams *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct McpSubscriptionsAcknowledgedNotificationParams *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SubscriptionsAcknowledgedNotificationParams(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_tool_list_changed_notification(
-    const struct McpToolListChangedNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpToolListChangedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ToolListChangedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_server_result(
-    const struct McpServerResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpServerResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_ServerResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_subscriptions_listen_result(
-    const struct McpSubscriptionsListenResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSubscriptionsListenResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SubscriptionsListenResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_subscriptions_listen_result_meta_object(
-    const struct McpSubscriptionsListenResultMetaObject *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct McpSubscriptionsListenResultMetaObject *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SubscriptionsListenResultMetaObject(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_single_select_enum_schema(
-    const struct McpSingleSelectEnumSchema *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSingleSelectEnumSchema *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SingleSelectEnumSchema(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_subscriptions_listen_result_response(
-    const struct McpSubscriptionsListenResultResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpSubscriptionsListenResultResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_SubscriptionsListenResultResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp_encode_unsupported_protocol_version_error(
-    const struct McpUnsupportedProtocolVersionError *v, char *out, size_t cap
+    char *out, size_t cap, const struct McpUnsupportedProtocolVersionError *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp_enc_UnsupportedProtocolVersionError(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 #endif // MCP_IMPLEMENTATION

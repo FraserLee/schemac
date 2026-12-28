@@ -73,7 +73,7 @@ void decode_Point(char *buf,
                   struct Arena *scratch,
                   struct Point *out);
 
-size_t encode_Point(const struct Point *v, char *out, size_t cap);
+size_t encode_Point(char *out, size_t cap, const struct Point *v);
 
 // at points to the decode error. what identifies the value or key.
 [[noreturn]] void schemac_point_fail_hook(const char *at, enum Err err);
@@ -227,12 +227,17 @@ struct Schemac__Enc {
 #endif
 };
 
-// Pass null and zero capacity to measure output.
+// Like snprintf: keep a byte for the NUL, and measure when cap is 0.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
     struct Schemac__Enc e = {};
-    e.p   = out;
-    e.cap = cap;
+    e.p   = cap ? out : NULL;
+    e.cap = cap ? cap - 1 : 0;
     return e;
+}
+
+static inline size_t schemac__enc_end(struct Schemac__Enc *e) {
+    if (e->p) e->p[e->len < e->cap ? e->len : e->cap] = 0;
+    return e->len;
 }
 
 static inline void schemac__put(
@@ -913,10 +918,10 @@ static void schemac__point_enc_Point(
     schemac__enc_close(e, '}');
 }
 
-size_t encode_Point(const struct Point *v, char *out, size_t cap) {
+size_t encode_Point(char *out, size_t cap, const struct Point *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__point_enc_Point(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 #endif // POINT_IMPLEMENTATION

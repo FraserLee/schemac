@@ -1893,243 +1893,243 @@ void mcp20241105_decode_server_result(char *buf,
                                       struct Mcp20241105ServerResult *out);
 
 size_t mcp20241105_encode_annotated(
-    const struct Mcp20241105Annotated *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Annotated *v
 );
 size_t mcp20241105_encode_blob_resource_contents(
-    const struct Mcp20241105BlobResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105BlobResourceContents *v
 );
 size_t mcp20241105_encode_call_tool_request(
-    const struct Mcp20241105CallToolRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CallToolRequest *v
 );
 size_t mcp20241105_encode_call_tool_result(
-    const struct Mcp20241105CallToolResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CallToolResult *v
 );
 size_t mcp20241105_encode_text_content(
-    const struct Mcp20241105TextContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105TextContent *v
 );
 size_t mcp20241105_encode_image_content(
-    const struct Mcp20241105ImageContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ImageContent *v
 );
 size_t mcp20241105_encode_embedded_resource(
-    const struct Mcp20241105EmbeddedResource *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105EmbeddedResource *v
 );
 size_t mcp20241105_encode_text_resource_contents(
-    const struct Mcp20241105TextResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105TextResourceContents *v
 );
 size_t mcp20241105_encode_cancelled_notification(
-    const struct Mcp20241105CancelledNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CancelledNotification *v
 );
 size_t mcp20241105_encode_request_id(
-    const struct Mcp20241105RequestId *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105RequestId *v
 );
 size_t mcp20241105_encode_client_capabilities(
-    const struct Mcp20241105ClientCapabilities *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ClientCapabilities *v
 );
 size_t mcp20241105_encode_client_notification(
-    const struct Mcp20241105ClientNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ClientNotification *v
 );
 size_t mcp20241105_encode_initialized_notification(
-    const struct Mcp20241105InitializedNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105InitializedNotification *v
 );
 size_t mcp20241105_encode_progress_notification(
-    const struct Mcp20241105ProgressNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ProgressNotification *v
 );
 size_t mcp20241105_encode_progress_token(
-    const struct Mcp20241105ProgressToken *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ProgressToken *v
 );
 size_t mcp20241105_encode_roots_list_changed_notification(
-    const struct Mcp20241105RootsListChangedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105RootsListChangedNotification *v
 );
 size_t mcp20241105_encode_client_request(
-    const struct Mcp20241105ClientRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ClientRequest *v
 );
 size_t mcp20241105_encode_initialize_request(
-    const struct Mcp20241105InitializeRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105InitializeRequest *v
 );
 size_t mcp20241105_encode_implementation(
-    const struct Mcp20241105Implementation *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Implementation *v
 );
 size_t mcp20241105_encode_ping_request(
-    const struct Mcp20241105PingRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PingRequest *v
 );
 size_t mcp20241105_encode_list_resources_request(
-    const struct Mcp20241105ListResourcesRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListResourcesRequest *v
 );
 size_t mcp20241105_encode_list_resource_templates_request(
-    const struct Mcp20241105ListResourceTemplatesRequest *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105ListResourceTemplatesRequest *v
 );
 size_t mcp20241105_encode_read_resource_request(
-    const struct Mcp20241105ReadResourceRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ReadResourceRequest *v
 );
 size_t mcp20241105_encode_subscribe_request(
-    const struct Mcp20241105SubscribeRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105SubscribeRequest *v
 );
 size_t mcp20241105_encode_unsubscribe_request(
-    const struct Mcp20241105UnsubscribeRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105UnsubscribeRequest *v
 );
 size_t mcp20241105_encode_list_prompts_request(
-    const struct Mcp20241105ListPromptsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListPromptsRequest *v
 );
 size_t mcp20241105_encode_get_prompt_request(
-    const struct Mcp20241105GetPromptRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105GetPromptRequest *v
 );
 size_t mcp20241105_encode_list_tools_request(
-    const struct Mcp20241105ListToolsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListToolsRequest *v
 );
 size_t mcp20241105_encode_set_level_request(
-    const struct Mcp20241105SetLevelRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105SetLevelRequest *v
 );
 size_t mcp20241105_encode_complete_request(
-    const struct Mcp20241105CompleteRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CompleteRequest *v
 );
 size_t mcp20241105_encode_prompt_reference(
-    const struct Mcp20241105PromptReference *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PromptReference *v
 );
 size_t mcp20241105_encode_resource_reference(
-    const struct Mcp20241105ResourceReference *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ResourceReference *v
 );
 size_t mcp20241105_encode_client_result(
-    const struct Mcp20241105ClientResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ClientResult *v
 );
 size_t mcp20241105_encode_result(
-    const struct Mcp20241105Result *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Result *v
 );
 size_t mcp20241105_encode_create_message_result(
-    const struct Mcp20241105CreateMessageResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CreateMessageResult *v
 );
 size_t mcp20241105_encode_list_roots_result(
-    const struct Mcp20241105ListRootsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListRootsResult *v
 );
 size_t mcp20241105_encode_root(
-    const struct Mcp20241105Root *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Root *v
 );
 size_t mcp20241105_encode_complete_result(
-    const struct Mcp20241105CompleteResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CompleteResult *v
 );
 size_t mcp20241105_encode_create_message_request(
-    const struct Mcp20241105CreateMessageRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CreateMessageRequest *v
 );
 size_t mcp20241105_encode_sampling_message(
-    const struct Mcp20241105SamplingMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105SamplingMessage *v
 );
 size_t mcp20241105_encode_model_preferences(
-    const struct Mcp20241105ModelPreferences *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ModelPreferences *v
 );
 size_t mcp20241105_encode_model_hint(
-    const struct Mcp20241105ModelHint *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ModelHint *v
 );
 size_t mcp20241105_encode_get_prompt_result(
-    const struct Mcp20241105GetPromptResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105GetPromptResult *v
 );
 size_t mcp20241105_encode_prompt_message(
-    const struct Mcp20241105PromptMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PromptMessage *v
 );
 size_t mcp20241105_encode_initialize_result(
-    const struct Mcp20241105InitializeResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105InitializeResult *v
 );
 size_t mcp20241105_encode_server_capabilities(
-    const struct Mcp20241105ServerCapabilities *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ServerCapabilities *v
 );
 size_t mcp20241105_encode_jsonrpc_error(
-    const struct Mcp20241105JSONRPCError *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105JSONRPCError *v
 );
 size_t mcp20241105_encode_jsonrpc_message(
-    const struct Mcp20241105JSONRPCMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105JSONRPCMessage *v
 );
 size_t mcp20241105_encode_jsonrpc_request(
-    const struct Mcp20241105JSONRPCRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105JSONRPCRequest *v
 );
 size_t mcp20241105_encode_jsonrpc_notification(
-    const struct Mcp20241105JSONRPCNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105JSONRPCNotification *v
 );
 size_t mcp20241105_encode_jsonrpc_response(
-    const struct Mcp20241105JSONRPCResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105JSONRPCResponse *v
 );
 size_t mcp20241105_encode_list_prompts_result(
-    const struct Mcp20241105ListPromptsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListPromptsResult *v
 );
 size_t mcp20241105_encode_prompt(
-    const struct Mcp20241105Prompt *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Prompt *v
 );
 size_t mcp20241105_encode_prompt_argument(
-    const struct Mcp20241105PromptArgument *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PromptArgument *v
 );
 size_t mcp20241105_encode_list_resource_templates_result(
-    const struct Mcp20241105ListResourceTemplatesResult *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105ListResourceTemplatesResult *v
 );
 size_t mcp20241105_encode_resource_template(
-    const struct Mcp20241105ResourceTemplate *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ResourceTemplate *v
 );
 size_t mcp20241105_encode_list_resources_result(
-    const struct Mcp20241105ListResourcesResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListResourcesResult *v
 );
 size_t mcp20241105_encode_resource(
-    const struct Mcp20241105Resource *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Resource *v
 );
 size_t mcp20241105_encode_list_roots_request(
-    const struct Mcp20241105ListRootsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListRootsRequest *v
 );
 size_t mcp20241105_encode_list_tools_result(
-    const struct Mcp20241105ListToolsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListToolsResult *v
 );
 size_t mcp20241105_encode_tool(
-    const struct Mcp20241105Tool *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Tool *v
 );
 size_t mcp20241105_encode_logging_message_notification(
-    const struct Mcp20241105LoggingMessageNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105LoggingMessageNotification *v
 );
 size_t mcp20241105_encode_notification(
-    const struct Mcp20241105Notification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Notification *v
 );
 size_t mcp20241105_encode_paginated_request(
-    const struct Mcp20241105PaginatedRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PaginatedRequest *v
 );
 size_t mcp20241105_encode_paginated_result(
-    const struct Mcp20241105PaginatedResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PaginatedResult *v
 );
 size_t mcp20241105_encode_prompt_list_changed_notification(
-    const struct Mcp20241105PromptListChangedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105PromptListChangedNotification *v
 );
 size_t mcp20241105_encode_read_resource_result(
-    const struct Mcp20241105ReadResourceResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ReadResourceResult *v
 );
 size_t mcp20241105_encode_request(
-    const struct Mcp20241105Request *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Request *v
 );
 size_t mcp20241105_encode_resource_contents(
-    const struct Mcp20241105ResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ResourceContents *v
 );
 size_t mcp20241105_encode_resource_list_changed_notification(
-    const struct Mcp20241105ResourceListChangedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105ResourceListChangedNotification *v
 );
 size_t mcp20241105_encode_resource_updated_notification(
-    const struct Mcp20241105ResourceUpdatedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105ResourceUpdatedNotification *v
 );
 size_t mcp20241105_encode_server_notification(
-    const struct Mcp20241105ServerNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ServerNotification *v
 );
 size_t mcp20241105_encode_tool_list_changed_notification(
-    const struct Mcp20241105ToolListChangedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105ToolListChangedNotification *v
 );
 size_t mcp20241105_encode_server_request(
-    const struct Mcp20241105ServerRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ServerRequest *v
 );
 size_t mcp20241105_encode_server_result(
-    const struct Mcp20241105ServerResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ServerResult *v
 );
 
 // at points to the decode error. what identifies the value or key.
@@ -2284,12 +2284,17 @@ struct Schemac__Enc {
 #endif
 };
 
-// Pass null and zero capacity to measure output.
+// Like snprintf: keep a byte for the NUL, and measure when cap is 0.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
     struct Schemac__Enc e = {};
-    e.p   = out;
-    e.cap = cap;
+    e.p   = cap ? out : NULL;
+    e.cap = cap ? cap - 1 : 0;
     return e;
+}
+
+static inline size_t schemac__enc_end(struct Schemac__Enc *e) {
+    if (e->p) e->p[e->len < e->cap ? e->len : e->cap] = 0;
+    return e->len;
 }
 
 static inline void schemac__put(
@@ -9546,617 +9551,617 @@ static void schemac__mcp20241105_enc_ServerResult(
 }
 
 size_t mcp20241105_encode_annotated(
-    const struct Mcp20241105Annotated *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Annotated *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_Annotated(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_blob_resource_contents(
-    const struct Mcp20241105BlobResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105BlobResourceContents *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_BlobResourceContents(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_call_tool_request(
-    const struct Mcp20241105CallToolRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CallToolRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_CallToolRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_call_tool_result(
-    const struct Mcp20241105CallToolResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CallToolResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_CallToolResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_text_content(
-    const struct Mcp20241105TextContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105TextContent *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_TextContent(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_image_content(
-    const struct Mcp20241105ImageContent *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ImageContent *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ImageContent(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_embedded_resource(
-    const struct Mcp20241105EmbeddedResource *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105EmbeddedResource *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_EmbeddedResource(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_text_resource_contents(
-    const struct Mcp20241105TextResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105TextResourceContents *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_TextResourceContents(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_cancelled_notification(
-    const struct Mcp20241105CancelledNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CancelledNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_CancelledNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_request_id(
-    const struct Mcp20241105RequestId *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105RequestId *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_RequestId(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_client_capabilities(
-    const struct Mcp20241105ClientCapabilities *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ClientCapabilities *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ClientCapabilities(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_client_notification(
-    const struct Mcp20241105ClientNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ClientNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ClientNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_initialized_notification(
-    const struct Mcp20241105InitializedNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105InitializedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_InitializedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_progress_notification(
-    const struct Mcp20241105ProgressNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ProgressNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ProgressNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_progress_token(
-    const struct Mcp20241105ProgressToken *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ProgressToken *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ProgressToken(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_roots_list_changed_notification(
-    const struct Mcp20241105RootsListChangedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105RootsListChangedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_RootsListChangedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_client_request(
-    const struct Mcp20241105ClientRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ClientRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ClientRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_initialize_request(
-    const struct Mcp20241105InitializeRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105InitializeRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_InitializeRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_implementation(
-    const struct Mcp20241105Implementation *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Implementation *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_Implementation(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_ping_request(
-    const struct Mcp20241105PingRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PingRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_PingRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_list_resources_request(
-    const struct Mcp20241105ListResourcesRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListResourcesRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ListResourcesRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_list_resource_templates_request(
-    const struct Mcp20241105ListResourceTemplatesRequest *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105ListResourceTemplatesRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ListResourceTemplatesRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_read_resource_request(
-    const struct Mcp20241105ReadResourceRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ReadResourceRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ReadResourceRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_subscribe_request(
-    const struct Mcp20241105SubscribeRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105SubscribeRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_SubscribeRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_unsubscribe_request(
-    const struct Mcp20241105UnsubscribeRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105UnsubscribeRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_UnsubscribeRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_list_prompts_request(
-    const struct Mcp20241105ListPromptsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListPromptsRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ListPromptsRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_get_prompt_request(
-    const struct Mcp20241105GetPromptRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105GetPromptRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_GetPromptRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_list_tools_request(
-    const struct Mcp20241105ListToolsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListToolsRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ListToolsRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_set_level_request(
-    const struct Mcp20241105SetLevelRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105SetLevelRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_SetLevelRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_complete_request(
-    const struct Mcp20241105CompleteRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CompleteRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_CompleteRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_prompt_reference(
-    const struct Mcp20241105PromptReference *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PromptReference *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_PromptReference(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_resource_reference(
-    const struct Mcp20241105ResourceReference *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ResourceReference *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ResourceReference(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_client_result(
-    const struct Mcp20241105ClientResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ClientResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ClientResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_result(
-    const struct Mcp20241105Result *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Result *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_Result(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_create_message_result(
-    const struct Mcp20241105CreateMessageResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CreateMessageResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_CreateMessageResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_list_roots_result(
-    const struct Mcp20241105ListRootsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListRootsResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ListRootsResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_root(
-    const struct Mcp20241105Root *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Root *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_Root(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_complete_result(
-    const struct Mcp20241105CompleteResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CompleteResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_CompleteResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_create_message_request(
-    const struct Mcp20241105CreateMessageRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105CreateMessageRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_CreateMessageRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_sampling_message(
-    const struct Mcp20241105SamplingMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105SamplingMessage *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_SamplingMessage(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_model_preferences(
-    const struct Mcp20241105ModelPreferences *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ModelPreferences *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ModelPreferences(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_model_hint(
-    const struct Mcp20241105ModelHint *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ModelHint *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ModelHint(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_get_prompt_result(
-    const struct Mcp20241105GetPromptResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105GetPromptResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_GetPromptResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_prompt_message(
-    const struct Mcp20241105PromptMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PromptMessage *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_PromptMessage(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_initialize_result(
-    const struct Mcp20241105InitializeResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105InitializeResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_InitializeResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_server_capabilities(
-    const struct Mcp20241105ServerCapabilities *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ServerCapabilities *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ServerCapabilities(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_jsonrpc_error(
-    const struct Mcp20241105JSONRPCError *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105JSONRPCError *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_JSONRPCError(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_jsonrpc_message(
-    const struct Mcp20241105JSONRPCMessage *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105JSONRPCMessage *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_JSONRPCMessage(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_jsonrpc_request(
-    const struct Mcp20241105JSONRPCRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105JSONRPCRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_JSONRPCRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_jsonrpc_notification(
-    const struct Mcp20241105JSONRPCNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105JSONRPCNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_JSONRPCNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_jsonrpc_response(
-    const struct Mcp20241105JSONRPCResponse *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105JSONRPCResponse *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_JSONRPCResponse(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_list_prompts_result(
-    const struct Mcp20241105ListPromptsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListPromptsResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ListPromptsResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_prompt(
-    const struct Mcp20241105Prompt *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Prompt *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_Prompt(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_prompt_argument(
-    const struct Mcp20241105PromptArgument *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PromptArgument *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_PromptArgument(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_list_resource_templates_result(
-    const struct Mcp20241105ListResourceTemplatesResult *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105ListResourceTemplatesResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ListResourceTemplatesResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_resource_template(
-    const struct Mcp20241105ResourceTemplate *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ResourceTemplate *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ResourceTemplate(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_list_resources_result(
-    const struct Mcp20241105ListResourcesResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListResourcesResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ListResourcesResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_resource(
-    const struct Mcp20241105Resource *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Resource *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_Resource(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_list_roots_request(
-    const struct Mcp20241105ListRootsRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListRootsRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ListRootsRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_list_tools_result(
-    const struct Mcp20241105ListToolsResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ListToolsResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ListToolsResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_tool(
-    const struct Mcp20241105Tool *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Tool *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_Tool(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_logging_message_notification(
-    const struct Mcp20241105LoggingMessageNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105LoggingMessageNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_LoggingMessageNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_notification(
-    const struct Mcp20241105Notification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Notification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_Notification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_paginated_request(
-    const struct Mcp20241105PaginatedRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PaginatedRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_PaginatedRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_paginated_result(
-    const struct Mcp20241105PaginatedResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105PaginatedResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_PaginatedResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_prompt_list_changed_notification(
-    const struct Mcp20241105PromptListChangedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105PromptListChangedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_PromptListChangedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_read_resource_result(
-    const struct Mcp20241105ReadResourceResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ReadResourceResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ReadResourceResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_request(
-    const struct Mcp20241105Request *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105Request *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_Request(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_resource_contents(
-    const struct Mcp20241105ResourceContents *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ResourceContents *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ResourceContents(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_resource_list_changed_notification(
-    const struct Mcp20241105ResourceListChangedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105ResourceListChangedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ResourceListChangedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_resource_updated_notification(
-    const struct Mcp20241105ResourceUpdatedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105ResourceUpdatedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ResourceUpdatedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_server_notification(
-    const struct Mcp20241105ServerNotification *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ServerNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ServerNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_tool_list_changed_notification(
-    const struct Mcp20241105ToolListChangedNotification *v,
     char *out,
-    size_t cap
+    size_t cap,
+    const struct Mcp20241105ToolListChangedNotification *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ToolListChangedNotification(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_server_request(
-    const struct Mcp20241105ServerRequest *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ServerRequest *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ServerRequest(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 size_t mcp20241105_encode_server_result(
-    const struct Mcp20241105ServerResult *v, char *out, size_t cap
+    char *out, size_t cap, const struct Mcp20241105ServerResult *v
 ) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__mcp20241105_enc_ServerResult(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 #endif // MCP20241105_IMPLEMENTATION

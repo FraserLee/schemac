@@ -88,7 +88,7 @@ void decode_Tuple(char *buf,
                   struct Arena *scratch,
                   struct Tuple *out);
 
-size_t encode_Tuple(const struct Tuple *v, char *out, size_t cap);
+size_t encode_Tuple(char *out, size_t cap, const struct Tuple *v);
 
 // at points to the decode error. what identifies the value or key.
 [[noreturn]] void schemac_tuple_fail_hook(const char *at, enum Err err);
@@ -243,12 +243,17 @@ struct Schemac__Enc {
 #endif
 };
 
-// Pass null and zero capacity to measure output.
+// Like snprintf: keep a byte for the NUL, and measure when cap is 0.
 static inline struct Schemac__Enc schemac__enc(char *out, size_t cap) {
     struct Schemac__Enc e = {};
-    e.p   = out;
-    e.cap = cap;
+    e.p   = cap ? out : NULL;
+    e.cap = cap ? cap - 1 : 0;
     return e;
+}
+
+static inline size_t schemac__enc_end(struct Schemac__Enc *e) {
+    if (e->p) e->p[e->len < e->cap ? e->len : e->cap] = 0;
+    return e->len;
 }
 
 static inline void schemac__put(
@@ -1122,10 +1127,10 @@ static void schemac__tuple_enc_Tuple(
     schemac__enc_close(e, '}');
 }
 
-size_t encode_Tuple(const struct Tuple *v, char *out, size_t cap) {
+size_t encode_Tuple(char *out, size_t cap, const struct Tuple *v) {
     struct Schemac__Enc e = schemac__enc(out, cap);
     schemac__tuple_enc_Tuple(&e, v);
-    return e.len;
+    return schemac__enc_end(&e);
 }
 
 #endif // TUPLE_IMPLEMENTATION
