@@ -4684,29 +4684,19 @@ struct McpListRootsResult {
     struct { struct McpRoot *v; uint32_t n; } roots;
 };
 
-struct McpJSONValue_Alt {
-    enum McpJSONValue_AltKind : uint8_t {
-        MCP_JSON_VALUE_ALT_STRING = 1,
-        MCP_JSON_VALUE_ALT_INTEGER,
-        MCP_JSON_VALUE_ALT_BOOLEAN,
-    } kind;
-
-    union {
-        const char *string;
-        int64_t integer;
-        bool boolean;
-    };
-};
-
 struct McpElicitResult_Content {
     enum McpElicitResult_ContentKind : uint8_t {
         MCP_ELICIT_RESULT_CONTENT_ARRAY = 1,
-        MCP_ELICIT_RESULT_CONTENT_JSON_VALUE_ALT,
+        MCP_ELICIT_RESULT_CONTENT_STRING,
+        MCP_ELICIT_RESULT_CONTENT_INTEGER,
+        MCP_ELICIT_RESULT_CONTENT_BOOLEAN,
     } kind;
 
     union {
         struct { const char **v; uint32_t n; } array;
-        struct McpJSONValue_Alt json_value_alt;
+        const char *string;
+        int64_t integer;
+        bool boolean;
     };
 };
 
@@ -4780,13 +4770,17 @@ struct McpJSONValue {
     enum McpJSONValueKind : uint8_t {
         MCP_JSON_VALUE_JSON_OBJECT = 1,
         MCP_JSON_VALUE_JSON_ARRAY,
-        MCP_JSON_VALUE_JSON_VALUE_ALT,
+        MCP_JSON_VALUE_STRING,
+        MCP_JSON_VALUE_INTEGER,
+        MCP_JSON_VALUE_BOOLEAN,
     } kind;
 
     union {
         struct McpJSONObject json_object;
         struct McpJSONArray json_array;
-        struct McpJSONValue_Alt json_value_alt;
+        const char *string;
+        int64_t integer;
+        bool boolean;
     };
 };
 
@@ -6914,7 +6908,6 @@ struct McpUnsupportedProtocolVersionError {
 using enum McpIcon::McpIcon_Theme;
 using enum McpRequestId::McpRequestIdKind;
 using enum McpJSONValue::McpJSONValueKind;
-using enum McpJSONValue_Alt::McpJSONValue_AltKind;
 using enum McpProgressToken::McpProgressTokenKind;
 using enum McpInputResponse::McpInputResponseKind;
 using enum McpContent::McpContentKind;
@@ -6952,11 +6945,9 @@ static constexpr McpRequestId::McpRequestIdKind
 static constexpr McpJSONValue::McpJSONValueKind
     MCP_JSON_VALUE_JSON_OBJECT = McpJSONValue::MCP_JSON_VALUE_JSON_OBJECT,
     MCP_JSON_VALUE_JSON_ARRAY = McpJSONValue::MCP_JSON_VALUE_JSON_ARRAY,
-    MCP_JSON_VALUE_JSON_VALUE_ALT = McpJSONValue::MCP_JSON_VALUE_JSON_VALUE_ALT;
-static constexpr McpJSONValue_Alt::McpJSONValue_AltKind
-    MCP_JSON_VALUE_ALT_STRING = McpJSONValue_Alt::MCP_JSON_VALUE_ALT_STRING,
-    MCP_JSON_VALUE_ALT_INTEGER = McpJSONValue_Alt::MCP_JSON_VALUE_ALT_INTEGER,
-    MCP_JSON_VALUE_ALT_BOOLEAN = McpJSONValue_Alt::MCP_JSON_VALUE_ALT_BOOLEAN;
+    MCP_JSON_VALUE_STRING = McpJSONValue::MCP_JSON_VALUE_STRING,
+    MCP_JSON_VALUE_INTEGER = McpJSONValue::MCP_JSON_VALUE_INTEGER,
+    MCP_JSON_VALUE_BOOLEAN = McpJSONValue::MCP_JSON_VALUE_BOOLEAN;
 static constexpr McpProgressToken::McpProgressTokenKind
     MCP_PROGRESS_TOKEN_STRING = McpProgressToken::MCP_PROGRESS_TOKEN_STRING,
     MCP_PROGRESS_TOKEN_INTEGER = McpProgressToken::MCP_PROGRESS_TOKEN_INTEGER;
@@ -6992,7 +6983,9 @@ static constexpr McpElicitResult::McpElicitResult_Action
     MCP_ELICIT_RESULT_ACTION_DECLINE = McpElicitResult::MCP_ELICIT_RESULT_ACTION_DECLINE;
 static constexpr McpElicitResult_Content::McpElicitResult_ContentKind
     MCP_ELICIT_RESULT_CONTENT_ARRAY = McpElicitResult_Content::MCP_ELICIT_RESULT_CONTENT_ARRAY,
-    MCP_ELICIT_RESULT_CONTENT_JSON_VALUE_ALT = McpElicitResult_Content::MCP_ELICIT_RESULT_CONTENT_JSON_VALUE_ALT;
+    MCP_ELICIT_RESULT_CONTENT_STRING = McpElicitResult_Content::MCP_ELICIT_RESULT_CONTENT_STRING,
+    MCP_ELICIT_RESULT_CONTENT_INTEGER = McpElicitResult_Content::MCP_ELICIT_RESULT_CONTENT_INTEGER,
+    MCP_ELICIT_RESULT_CONTENT_BOOLEAN = McpElicitResult_Content::MCP_ELICIT_RESULT_CONTENT_BOOLEAN;
 static constexpr McpCallToolResultResponse::McpCallToolResultResponse_Result::McpCallToolResultResponse_ResultKind
     MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = McpCallToolResultResponse::McpCallToolResultResponse_Result::MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT,
     MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT = McpCallToolResultResponse::McpCallToolResultResponse_Result::MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT;
@@ -7095,7 +7088,6 @@ using McpIcon_Theme = McpIcon::McpIcon_Theme;
 using McpRequestIdKind = McpRequestId::McpRequestIdKind;
 using McpClientCapabilities_Elicitation = McpClientCapabilities::McpClientCapabilities_Elicitation;
 using McpJSONValueKind = McpJSONValue::McpJSONValueKind;
-using McpJSONValue_AltKind = McpJSONValue_Alt::McpJSONValue_AltKind;
 using McpClientCapabilities_Sampling = McpClientCapabilities::McpClientCapabilities_Sampling;
 using McpProgressTokenKind = McpProgressToken::McpProgressTokenKind;
 using McpInputResponseKind = McpInputResponse::McpInputResponseKind;
@@ -10438,28 +10430,6 @@ static void schemac__mcp_dec_JSONArray(
     out->n = i;
 }
 
-static void schemac__mcp_dec_JSONValue_Alt(
-    struct Schemac__Dec *d, struct McpJSONValue_Alt *out
-) {
-    schemac__ws(d);
-    switch (*d->p) {
-    case '"':
-        out->kind = MCP_JSON_VALUE_ALT_STRING;
-        out->string = schemac__mcp_str(d);
-        break;
-    case '-': case '0': case '1': case '2': case '3': case '4': case '5':
-    case '6': case '7': case '8': case '9':
-        out->kind = MCP_JSON_VALUE_ALT_INTEGER;
-        out->integer = schemac__mcp_i64(d);
-        break;
-    case 't': case 'f':
-        out->kind = MCP_JSON_VALUE_ALT_BOOLEAN;
-        out->boolean = schemac__mcp_bool(d);
-        break;
-    default: SCHEMAC__MCP_FAIL(d->p, MCP_ERR_TYPE);
-    }
-}
-
 static void schemac__mcp_dec_JSONValue(
     struct Schemac__Dec *d, struct McpJSONValue *out
 ) {
@@ -10469,10 +10439,18 @@ static void schemac__mcp_dec_JSONValue(
         out->kind = MCP_JSON_VALUE_JSON_ARRAY;
         schemac__mcp_dec_JSONArray(d, &out->json_array);
         break;
-    case '"': case '-': case '0': case '1': case '2': case '3': case '4':
-    case '5': case '6': case '7': case '8': case '9': case 't': case 'f':
-        out->kind = MCP_JSON_VALUE_JSON_VALUE_ALT;
-        schemac__mcp_dec_JSONValue_Alt(d, &out->json_value_alt);
+    case '"':
+        out->kind = MCP_JSON_VALUE_STRING;
+        out->string = schemac__mcp_str(d);
+        break;
+    case '-': case '0': case '1': case '2': case '3': case '4': case '5':
+    case '6': case '7': case '8': case '9':
+        out->kind = MCP_JSON_VALUE_INTEGER;
+        out->integer = schemac__mcp_i64(d);
+        break;
+    case 't': case 'f':
+        out->kind = MCP_JSON_VALUE_BOOLEAN;
+        out->boolean = schemac__mcp_bool(d);
         break;
     default:
         out->kind = MCP_JSON_VALUE_JSON_OBJECT;
@@ -11246,10 +11224,18 @@ static void schemac__mcp_dec_ElicitResult_Content(
             out->array.n = i;
         }
         break;
-    case '"': case '-': case '0': case '1': case '2': case '3': case '4':
-    case '5': case '6': case '7': case '8': case '9': case 't': case 'f':
-        out->kind = MCP_ELICIT_RESULT_CONTENT_JSON_VALUE_ALT;
-        schemac__mcp_dec_JSONValue_Alt(d, &out->json_value_alt);
+    case '"':
+        out->kind = MCP_ELICIT_RESULT_CONTENT_STRING;
+        out->string = schemac__mcp_str(d);
+        break;
+    case '-': case '0': case '1': case '2': case '3': case '4': case '5':
+    case '6': case '7': case '8': case '9':
+        out->kind = MCP_ELICIT_RESULT_CONTENT_INTEGER;
+        out->integer = schemac__mcp_i64(d);
+        break;
+    case 't': case 'f':
+        out->kind = MCP_ELICIT_RESULT_CONTENT_BOOLEAN;
+        out->boolean = schemac__mcp_bool(d);
         break;
     default: SCHEMAC__MCP_FAIL(d->p, MCP_ERR_TYPE);
     }
@@ -16340,24 +16326,6 @@ static void schemac__mcp_enc_JSONArray(
     e->nest--;
 }
 
-static void schemac__mcp_enc_JSONValue_Alt(
-    struct Schemac__Enc *e, const struct McpJSONValue_Alt *v
-) {
-    switch (v->kind) {
-    case MCP_JSON_VALUE_ALT_STRING:
-        schemac__enc_cstr(e, v->string);
-        break;
-    case MCP_JSON_VALUE_ALT_INTEGER:
-        schemac__mcp_enc_i64(e, v->integer);
-        break;
-    case MCP_JSON_VALUE_ALT_BOOLEAN:
-        schemac__mcp_enc_bool(e, v->boolean);
-        break;
-    default:
-        SCHEMAC__MCP_ENC_FAIL("JSONValue_Alt", MCP_ERR_MISSING);
-    }
-}
-
 static void schemac__mcp_enc_JSONValue(
     struct Schemac__Enc *e, const struct McpJSONValue *v
 ) {
@@ -16368,8 +16336,14 @@ static void schemac__mcp_enc_JSONValue(
     case MCP_JSON_VALUE_JSON_ARRAY:
         schemac__mcp_enc_JSONArray(e, &v->json_array);
         break;
-    case MCP_JSON_VALUE_JSON_VALUE_ALT:
-        schemac__mcp_enc_JSONValue_Alt(e, &v->json_value_alt);
+    case MCP_JSON_VALUE_STRING:
+        schemac__enc_cstr(e, v->string);
+        break;
+    case MCP_JSON_VALUE_INTEGER:
+        schemac__mcp_enc_i64(e, v->integer);
+        break;
+    case MCP_JSON_VALUE_BOOLEAN:
+        schemac__mcp_enc_bool(e, v->boolean);
         break;
     default:
         SCHEMAC__MCP_ENC_FAIL("JSONValue", MCP_ERR_MISSING);
@@ -16796,8 +16770,14 @@ static void schemac__mcp_enc_ElicitResult_Content(
         }
         schemac__json(e, "]", 1);
         break;
-    case MCP_ELICIT_RESULT_CONTENT_JSON_VALUE_ALT:
-        schemac__mcp_enc_JSONValue_Alt(e, &v->json_value_alt);
+    case MCP_ELICIT_RESULT_CONTENT_STRING:
+        schemac__enc_cstr(e, v->string);
+        break;
+    case MCP_ELICIT_RESULT_CONTENT_INTEGER:
+        schemac__mcp_enc_i64(e, v->integer);
+        break;
+    case MCP_ELICIT_RESULT_CONTENT_BOOLEAN:
+        schemac__mcp_enc_bool(e, v->boolean);
         break;
     default:
         SCHEMAC__MCP_ENC_FAIL("ElicitResult_Content", MCP_ERR_MISSING);
