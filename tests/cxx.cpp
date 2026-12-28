@@ -3,8 +3,8 @@
 #define MCP_IMPLEMENTATION
 #define SCHEMAC_DEFAULTS
 #include "mcp.h"
-#define IN_IMPLEMENTATION
-#include "in.h"
+#define GEN_IMPLEMENTATION
+#include "gen.h"
 
 #include <cstdio>
 #include <cstring>
@@ -45,8 +45,8 @@ int main()
 
     // Storage in place.
     char entity[] = "{\"name\":\"n\",\"position\":[1,2,3],\"path\":[[4,5]]}";
-    InEntity en = {};
-    in_decode_entity(entity, sizeof entity - 1, &data, &scratch, &en);
+    GenEntity en = {};
+    gen_decode_entity(entity, sizeof entity - 1, &data, &scratch, &en);
     CHECK(strcmp(en.name, "n") == 0 && en.position[2] == 3 && en.path.v[0][1] == 5);
 
     heap_free(&data);

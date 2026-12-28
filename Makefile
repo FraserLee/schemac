@@ -16,7 +16,7 @@ GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_two_versions build/cxx17 build/cxx20 \
            build/mcp_choose build/generated build/generated_trusted build/meta build/two_headers \
            build/with_runtime \
-           build/inline build/inline_trusted \
+           \
            build/members build/members_trusted \
            build/rx_match build/rx_cxx17 build/rx_cxx20 build/rx_sim build/rx_diff
 
@@ -178,7 +178,7 @@ rx_diff_big: build/test_rx
 	done
 
 # Check nested enum compatibility in C++17 and C++20.
-build/cxx%: tests/cxx.cpp $(MCP) build/in.h
+build/cxx%: tests/cxx.cpp $(MCP) build/gen.h
 	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -I$(dir $(MCP)) -Ibuild -Itests -o $@ $<
 
 # The compiler embeds the runtime.
@@ -207,16 +207,6 @@ build/generated: tests/generated.c build/gen.h
 
 build/generated_trusted: tests/generated.c build/gen.h
 	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ $<
-
-# Values stored in place, under validation and without it.
-build/in.h: build/schemac tests/inline.json
-	./build/schemac -p In -o build tests/inline.json
-
-build/inline: tests/inline.c build/in.h
-	$(TESTCC) -Ibuild -o $@ tests/inline.c
-
-build/inline_trusted: tests/inline.c build/in.h
-	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/inline.c
 
 build/members.h: build/schemac tests/members.json
 	./build/schemac -p Members -o build tests/members.json
