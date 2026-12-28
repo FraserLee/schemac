@@ -1565,8 +1565,6 @@ static Checks *checks_new(Ir *ir, Arena *a, Patterns rx)
     Checks *c = New(a, Checks, 1);
     *c = (Checks){.ir = ir, .a = a, .b = sb_new(a), .rx = rx, .nm = schemac_names(ir, a),
                   .of = New(a, Known, ir->n), .loops = New(a, TypeId, ir->n)};
-    for (TypeId id = 1; ir->validate && id < (TypeId)ir->n; id++)
-        if (ir->validate[id]) checks_fn(c, id);
     return c;
 }
 

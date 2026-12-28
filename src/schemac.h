@@ -408,9 +408,6 @@ typedef struct {
     Str         module;
     Str         command; // what produced it, for the header
     Str         source;  // the schema text, if the header is to show it
-
-    // Extra validators requested by tests/test_compiler.c, indexed by TypeId.
-    bool       *validate;
 } Ir;
 
 Ir      ir_new      (Arena *a, Str prefix, Str module);
