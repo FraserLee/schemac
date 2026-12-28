@@ -300,5 +300,5 @@ Reference resolution uses RFC 3986 URIs and RFC 6901 pointers.
 .Ic $dynamicRef
 uses the outermost indexed anchor rather than runtime dynamic scope.
 .Pp
-Floating-point decoding is not always correctly rounded and can differ by a
-few units in the last place.
+Numbers with more than 19 digits or a power of ten beyond about 20 can decode
+a few units in the last place off.
