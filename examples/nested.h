@@ -97,7 +97,9 @@ enum Err {
 extern "C" {
 #endif
 
-void decode_Nested(char *buf, size_t n, struct Arena *data, struct Nested *out);
+// buf ends with a NUL, is changed by decoding, and must outlive the result. Returns
+// the length of the first value, with any whitespace around it.
+size_t decode_Nested(char *buf, struct Arena *data, struct Nested *out);
 
 size_t encode_Nested(char *out, size_t cap, const struct Nested *v);
 
@@ -181,8 +183,8 @@ struct Schemac__Count {
 };
 
 struct Schemac__Dec {
-    char *p, *end;
-    char *base;                   // counts are offsets from here
+    char *p, *base;  // counts are offsets from the base
+    const char *end; // there is no NUL before here, as far as schemac__look has been
     struct Arena *data, *scratch; // null where the header has no use for one
 
     struct Schemac__Count *counts; // the containers scanned, in order
@@ -197,15 +199,14 @@ struct Schemac__Dec {
     const char *obj; // the enclosing object, for choosers
 };
 
-// buf is modified during decoding and must outlive all decoded values.
 static inline struct Schemac__Dec schemac__dec(
-    char *buf, size_t n, struct Arena *data, struct Arena *scratch
+    char *buf, struct Arena *data, struct Arena *scratch
 ) {
     struct Schemac__Dec d = {};
     d.p = d.base = buf;
-    d.end        = buf + n;
-    d.data       = data;
-    d.scratch    = scratch;
+    d.end     = buf;
+    d.data    = data;
+    d.scratch = scratch;
     return d;
 }
 
@@ -232,8 +233,29 @@ static inline char *schemac__ws_end(const char *p, const char *end) {
     return p < end && (unsigned char)*p <= ' ' ? schemac__ws_run(p, end) : (char *)p;
 }
 
+// Move end on, in short steps as other documents may follow this one, and return
+// whether n bytes from p precede the NUL.
+[[gnu::noinline, maybe_unused]] static bool schemac__look(
+    const char **end, const char *p, ptrdiff_t n
+) {
+    const char *nul = (const char *)memchr(p, '\0', 1024);
+    *end = nul ? nul : p + 1024;
+    return *end - p >= n;
+}
+
+static inline bool schemac__has(const char **end, const char *p, ptrdiff_t n) {
+    return *end - p >= n || schemac__look(end, p, n);
+}
+
+// Skip whitespace in text that ends with a NUL.
+static inline char *schemac__space_end(const char *p, const char **end) {
+    while ((unsigned char)*p <= ' ' &&
+           (p = schemac__ws_run(p, *end)) >= *end && schemac__has(end, p, 1));
+    return (char *)p;
+}
+
 static inline void schemac__ws(struct Schemac__Dec *d) {
-    d->p = schemac__ws_end(d->p, d->end);
+    d->p = schemac__space_end(d->p, &d->end);
 }
 
 // Whether a name picked out by its length and at most one byte is the whole of
@@ -352,7 +374,7 @@ static inline void *schemac__nested_push(
 }
 
 static inline void schemac__nested_byte(struct Schemac__Dec *d, char c) {
-    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+    if (SCHEMAC_VALIDATE ? *d->p != c : !*d->p)
         SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
     d->p++;
 }
@@ -367,7 +389,7 @@ static inline bool schemac__nested_more(
         schemac__nested_byte(d, (char)(close - 2)); // [ and ], as { and }, are 2 apart
         schemac__ws(d);
     }
-    if (d->p >= d->end) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
+    if (!*d->p) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
     if (*d->p == close) {
         d->p++;
         return false;
@@ -375,7 +397,7 @@ static inline bool schemac__nested_more(
     if (!i) return true;
     schemac__nested_byte(d, ',');
     schemac__ws(d);
-    if (SCHEMAC_VALIDATE && d->p < d->end && *d->p == close)
+    if (SCHEMAC_VALIDATE && *d->p == close)
         SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
     return true;
 }
@@ -521,7 +543,7 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 
 #include <stdio.h>
 
-// Caller guarantees four bytes.
+// Reads no further than a NUL.
 static uint32_t schemac__nested_hex4(const char *p) {
     uint32_t v = 0;
     for (int i = 0; i < 4; i++) {
@@ -538,18 +560,17 @@ static uint32_t schemac__nested_hex4(const char *p) {
 
 // Step past the non-ASCII characters at p, or fail there or at a control byte. Long
 // forms, surrogates and anything past 10FFFF show in the first two bytes.
-static char *schemac__nested_utf8_end(char *p, char *end) {
+static char *schemac__nested_utf8_end(char *p) {
     if (!SCHEMAC_VALIDATE) return p + 1;
     if ((unsigned char)*p < 0x20) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
-    while (p < end && (unsigned char)*p >= 0x80) {
+    while ((unsigned char)*p >= 0x80) {
         const unsigned char *s = (const unsigned char *)p;
-        ptrdiff_t left = end - p;
-        if (left > 1 && *s >= 0xC2 && *s < 0xE0 && s[1] >> 6 == 2)
+        if (*s >= 0xC2 && *s < 0xE0 && s[1] >> 6 == 2)
             p += 2;
-        else if (left > 2 && *s >> 4 == 14 && s[1] >> 6 == 2 && s[2] >> 6 == 2 &&
+        else if (*s >> 4 == 14 && s[1] >> 6 == 2 && s[2] >> 6 == 2 &&
                  (*s != 0xE0 || s[1] >= 0xA0) && (*s != 0xED || s[1] < 0xA0))
             p += 3;
-        else if (left > 3 && *s >= 0xF0 && *s < 0xF5 && s[1] >> 6 == 2 &&
+        else if (*s >= 0xF0 && *s < 0xF5 && s[1] >> 6 == 2 &&
                  s[2] >> 6 == 2 && s[3] >> 6 == 2 &&
                  (*s != 0xF0 || s[1] >= 0x90) && (*s != 0xF4 || s[1] < 0x90))
             p += 4;
@@ -559,27 +580,33 @@ static char *schemac__nested_utf8_end(char *p, char *end) {
     return p;
 }
 
+// Step past characters to copy as they are, at most to the NUL.
+static inline char *schemac__nested_plain(char *p, const char **end) {
+    while ((p = schemac__run(p, *end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) >= *end &&
+           schemac__has(end, p, 1));
+    return p;
+}
+
 // Step past the string at p. Given d, also unescape it to w, which may be p + 1, and
 // leave its length in d->len.
 [[gnu::noinline]] static char *schemac__nested_unescape(
-    struct Schemac__Dec *d, char *p, char *end, char *w
+    struct Schemac__Dec *d, char *p, const char **end, char *w
 ) {
     static const char from_b[] = "\b\0\0\0\f\0\0\0\0\0\0\0\n\0\0\0\r\0\t";
     char *s = w;
-    if (p >= end || *p != '"') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
+    if (*p != '"') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
     if (d) d->nuls = 0;
     for (p++;;) {
         char *run = p;
-        while ((p = schemac__run(p, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) < end &&
-               *p != '"' && *p != '\\')
-            p = schemac__nested_utf8_end(p, end);
+        while (*(p = schemac__nested_plain(p, end)) && *p != '"' && *p != '\\')
+            p = schemac__nested_utf8_end(p);
         if (d) w = (char *)memmove(w, run, (size_t)(p - run)) + (p - run);
-        if (p < end && *p == '"') break;
+        if (*p == '"') break;
+        if (!*p || !*++p) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
         if (!SCHEMAC_VALIDATE && !d) {
-            p += 2;
+            p++;
             continue;
         }
-        if (p >= end || ++p >= end) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
         char c = *p >= 'b' && *p <= 't'                ? from_b[*p - 'b']
                : *p == '"' || *p == '\\' || *p == '/' ? *p : '\0';
         if (c) {
@@ -587,10 +614,10 @@ static char *schemac__nested_utf8_end(char *p, char *end) {
             p++;
             continue;
         }
-        if (*p != 'u' || end - p < 5) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
+        if (*p != 'u') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
         uint32_t cp = schemac__nested_hex4(p + 1);
         if (cp >= 0xD800 && cp < 0xE000) { // half of a surrogate pair
-            if (cp >= 0xDC00 || end - p < 11 || p[5] != '\\' || p[6] != 'u')
+            if (cp >= 0xDC00 || p[5] != '\\' || p[6] != 'u')
                 SCHEMAC__NESTED_FAIL(p, NESTED_ERR_UTF8);
             uint32_t lo = schemac__nested_hex4(p + 7);
             if (lo < 0xDC00 || lo > 0xDFFF) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_UTF8);
@@ -611,85 +638,83 @@ static char *schemac__nested_utf8_end(char *p, char *end) {
 }
 
 // Step past a string with nothing to unescape or check, or return null.
-[[gnu::always_inline]] static inline char *schemac__nested_plain_end(char *p, char *end) {
-    if (p >= end || *p != '"') return NULL;
-    p = schemac__run(p + 1, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE);
-    return p < end && *p == '"' ? p + 1 : NULL;
+[[gnu::always_inline]] static inline char *schemac__nested_plain_end(char *p, const char **end) {
+    if (*p != '"') return NULL;
+    p = schemac__nested_plain(p + 1, end);
+    return *p == '"' ? p + 1 : NULL;
 }
 
-static char *schemac__nested_str_end(char *p, char *end) {
+static char *schemac__nested_str_end(char *p, const char **end) {
     char *q = schemac__nested_plain_end(p, end);
     return q ? q : schemac__nested_unescape(NULL, p, end, NULL);
 }
 
 // Step past the digits at p, and append them to v, which holds 19.
-static inline char *schemac__nested_digits(char *p, char *end, uint64_t *v) {
-    for (; p < end && *p >= '0' && *p <= '9'; p++) *v = *v * 10 + (uint64_t)(*p - '0');
+static inline char *schemac__nested_digits(char *p, uint64_t *v) {
+    for (; *p >= '0' && *p <= '9'; p++) *v = *v * 10 + (uint64_t)(*p - '0');
     return p;
 }
 
 // Step past a run of digits, which must have at least one.
-static char *schemac__nested_digits_end(char *p, char *end) {
+static char *schemac__nested_digits_end(char *p) {
     uint64_t v = 0;
-    char    *q = schemac__nested_digits(p, end, &v);
+    char    *q = schemac__nested_digits(p, &v);
     if (q == p) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
     return q;
 }
 
-static char *schemac__nested_num_end(char *p, char *end) {
-    if (p < end && *p == '-') p++;
+static char *schemac__nested_num_end(char *p) {
+    if (*p == '-') p++;
     if (!SCHEMAC_VALIDATE) {
-        for (; p < end; p++)
-            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
-                *p != '+' && *p != '-') break;
+        while ((*p >= '0' && *p <= '9') || *p == '.' || *p == 'e' || *p == 'E' ||
+               *p == '+' || *p == '-') p++;
         return p;
     }
-    p = p < end && *p == '0' ? p + 1 : schemac__nested_digits_end(p, end);
-    if (p < end && *p == '.') p = schemac__nested_digits_end(p + 1, end);
-    if (p < end && (*p == 'e' || *p == 'E')) {
+    p = *p == '0' ? p + 1 : schemac__nested_digits_end(p);
+    if (*p == '.') p = schemac__nested_digits_end(p + 1);
+    if (*p == 'e' || *p == 'E') {
         p++;
-        if (p < end && (*p == '+' || *p == '-')) p++;
-        p = schemac__nested_digits_end(p, end);
+        if (*p == '+' || *p == '-') p++;
+        p = schemac__nested_digits_end(p);
     }
     return p;
 }
 
 static char *schemac__nested_lit_end(
-    char *p, char *end, const char *lit, size_t n
+    char *p, const char **end, const char *lit, ptrdiff_t n
 ) {
-    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
+    if (!schemac__has(end, p, n) || (SCHEMAC_VALIDATE && memcmp(p, lit, (size_t)n) != 0))
         SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
     return p + n;
 }
 
 // Measure the container at the cursor, and leave the cursor there.
 static struct Schemac__Count schemac__nested_scan(struct Schemac__Dec *d) {
-    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p, *end = d->end;
+    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p;
     uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
     bool                  bare  = false; // the container just opened holds nothing yet
     struct Schemac__Count root  = {};
-    if (p >= end || (*p != '{' && *p != '[')) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
+    if (*p != '{' && *p != '[') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
     root.at = (uint32_t)(p - d->base);
     do {
-        p = schemac__ws_end(p, end);
+        p = schemac__space_end(p, &d->end);
         if (depth) {
-            if (p < end && *p == close[depth - 1]) {
+            if (*p == close[depth - 1]) {
                 p++;
                 depth--;
                 bare = false;
                 continue;
             }
             if (!bare) {
-                if (p >= end || *p != ',') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
-                p = schemac__ws_end(p + 1, end);
+                if (*p != ',') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
+                p = schemac__space_end(p + 1, &d->end);
             }
             if (close[depth - 1] == '}') {
-                p = schemac__ws_end(schemac__nested_str_end(p, end), end);
-                if (p >= end || *p != ':') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
-                p = schemac__ws_end(p + 1, end);
+                p = schemac__space_end(schemac__nested_str_end(p, &d->end), &d->end);
+                if (*p != ':') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
+                p = schemac__space_end(p + 1, &d->end);
             }
             root.n += depth == 1;
-            if (p >= end) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
         }
 
         bare = false;
@@ -700,11 +725,11 @@ static struct Schemac__Count schemac__nested_scan(struct Schemac__Dec *d) {
             close[depth++] = (char)(*p++ + 2); // [ and ], as { and }, are 2 apart
             bare = true;
             break;
-        case '"': p = schemac__nested_str_end(p, end);             break;
-        case 't': p = schemac__nested_lit_end(p, end, "true", 4);  break;
-        case 'f': p = schemac__nested_lit_end(p, end, "false", 5); break;
-        case 'n': p = schemac__nested_lit_end(p, end, "null", 4);  break;
-        default:  p = schemac__nested_num_end(p, end);             break;
+        case '"': p = schemac__nested_str_end(p, &d->end);             break;
+        case 't': p = schemac__nested_lit_end(p, &d->end, "true", 4);  break;
+        case 'f': p = schemac__nested_lit_end(p, &d->end, "false", 5); break;
+        case 'n': p = schemac__nested_lit_end(p, &d->end, "null", 4);  break;
+        default:  p = schemac__nested_num_end(p);                      break;
         }
     } while (depth);
     root.end = (uint32_t)(p - d->base);
@@ -721,20 +746,12 @@ static struct Schemac__Count schemac__nested_container(struct Schemac__Dec *d) {
     return schemac__nested_container(d).n;
 }
 
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__nested_dec_finish(
-    struct Schemac__Dec *d
-) {
-    schemac__ws(d);
-    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
-}
-
 // Read a string, and leave its length in d->len.
 [[maybe_unused]] static char *schemac__nested_str(struct Schemac__Dec *d) {
     schemac__ws(d);
-    char *p = d->p, *s = p + 1, *end = schemac__nested_plain_end(p, d->end);
+    char *p = d->p, *s = p + 1, *end = schemac__nested_plain_end(p, &d->end);
     if (!end) {
-        d->p = schemac__nested_unescape(d, p, d->end, s);
+        d->p = schemac__nested_unescape(d, p, &d->end, s);
         return s;
     }
     d->p    = end;
@@ -746,9 +763,9 @@ static struct Schemac__Count schemac__nested_container(struct Schemac__Dec *d) {
 
 static inline void schemac__nested_number_head(struct Schemac__Dec *d) {
     if (!SCHEMAC_VALIDATE) return;
-    if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
+    if (d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_TYPE);
-    if (d->p[0] == '0' && d->end - d->p >= 2 && d->p[1] >= '0' && d->p[1] <= '9')
+    if (d->p[0] == '0' && d->p[1] >= '0' && d->p[1] <= '9')
         SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
 }
 
@@ -783,14 +800,14 @@ static uint64_t schemac__nested_integer(
     struct Schemac__Dec *d, uint64_t below, uint64_t above
 ) {
     schemac__ws(d);
-    bool neg = d->p < d->end && *d->p == '-';
+    bool neg = *d->p == '-';
     d->p += neg;
     schemac__nested_number_head(d);
     uint64_t u   = 0;
     int      err = 0;
-    char    *p   = schemac__nested_digits(d->p, d->end, &u);
-    if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
-        p   = schemac__nested_num_end(d->p, d->end);
+    char    *p   = schemac__nested_digits(d->p, &u);
+    if (p - d->p > 19 || *p == '.' || *p == 'e' || *p == 'E') {
+        p   = schemac__nested_num_end(d->p);
         err = schemac__nested_whole(d->p, p, 0, 0, &u);
     }
     uint64_t limit = neg ? below : above;
@@ -806,37 +823,35 @@ static uint64_t schemac__nested_integer(
 
 [[maybe_unused]] static void schemac__nested_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
-    if (d->p >= d->end) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
-
     switch (*d->p) {
     case '{':
-    case '[': d->p = d->base + schemac__nested_container(d).end;        return;
-    case '"': d->p = schemac__nested_str_end(d->p, d->end);             return;
-    case 't': d->p = schemac__nested_lit_end(d->p, d->end, "true", 4);  return;
-    case 'f': d->p = schemac__nested_lit_end(d->p, d->end, "false", 5); return;
-    case 'n': d->p = schemac__nested_lit_end(d->p, d->end, "null", 4);  return;
-    default:  d->p = schemac__nested_num_end(d->p, d->end);             return;
+    case '[': d->p = d->base + schemac__nested_container(d).end;         return;
+    case '"': d->p = schemac__nested_str_end(d->p, &d->end);             return;
+    case 't': d->p = schemac__nested_lit_end(d->p, &d->end, "true", 4);  return;
+    case 'f': d->p = schemac__nested_lit_end(d->p, &d->end, "false", 5); return;
+    case 'n': d->p = schemac__nested_lit_end(d->p, &d->end, "null", 4);  return;
+    default:  d->p = schemac__nested_num_end(d->p);                      return;
     }
 }
 
 // Decode a string, quotes included, but leave the input be. It may lack a NUL
 // terminator, and has its length in d->len.
 static inline char *schemac__nested_text(
-    struct Schemac__Dec *d, char *p, char *end
+    struct Schemac__Dec *d, char *p, const char *end
 ) {
     d->nuls = 0;
     d->len  = (uint32_t)(end - p - 2);
     if (schemac__run(p + 1, end, false, false) == end - 1) return p + 1;
     char *s = SCHEMAC__NESTED_SPARE((uint32_t)(end - p));
     if (!s) return p + 1;
-    schemac__nested_unescape(d, p, end, s);
+    schemac__nested_unescape(d, p, &end, s);
     return s;
 }
 
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__nested_key(struct Schemac__Dec *d) {
     schemac__ws(d);
-    char *start = d->p, *end = schemac__nested_str_end(start, d->end);
+    char *start = d->p, *end = schemac__nested_str_end(start, &d->end);
     d->p = end;
     schemac__ws(d);
     schemac__nested_byte(d, ':');
@@ -851,14 +866,14 @@ static inline char *schemac__nested_text(
     schemac__ws(d);
     schemac__nested_byte(d, '{');
     schemac__ws(d);
-    if (d->p >= d->end || *d->p != '}') return schemac__nested_key(d);
+    if (*d->p != '}') return schemac__nested_key(d);
     d->p++;
     return NULL;
 }
 
 [[maybe_unused]] static char *schemac__nested_next_key(struct Schemac__Dec *d) {
     schemac__ws(d);
-    if (d->p < d->end && *d->p == ',') {
+    if (*d->p == ',') {
         d->p++;
         return schemac__nested_key(d);
     }
@@ -1008,14 +1023,13 @@ static void schemac__nested_enc_Nested(
     schemac__json(e, "]}", 2);
 }
 
-void decode_Nested(
-    char *buf, size_t n, struct Arena *data, struct Nested *out
-) {
-    struct Schemac__Dec d = schemac__dec(buf, n, data, NULL);
+size_t decode_Nested(char *buf, struct Arena *data, struct Nested *out) {
+    struct Schemac__Dec d = schemac__dec(buf, data, NULL);
     char peek[32];
     d.peek = peek;
     schemac__nested_dec_Nested(&d, out);
-    schemac__nested_dec_finish(&d);
+    schemac__ws(&d);
+    return (size_t)(d.p - d.base);
 }
 
 size_t encode_Nested(char *out, size_t cap, const struct Nested *v) {

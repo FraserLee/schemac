@@ -7269,816 +7269,677 @@ enum McpErr {
 extern "C" {
 #endif
 
-void mcp_decode_annotations(char *buf,
-                            size_t n,
-                            struct Arena *data,
-                            struct Arena *scratch,
-                            struct McpAnnotations *out);
-void mcp_decode_audio_content(char *buf,
-                              size_t n,
+// buf ends with a NUL, is changed by decoding, and must outlive the result. Returns
+// the length of the first value, with any whitespace around it.
+size_t mcp_decode_annotations(char *buf,
                               struct Arena *data,
                               struct Arena *scratch,
-                              struct McpAudioContent *out);
-void mcp_decode_base_metadata(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpBaseMetadata *out);
-void mcp_decode_blob_resource_contents(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpBlobResourceContents *out);
-void mcp_decode_boolean_schema(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpBooleanSchema *out);
-void mcp_decode_cacheable_result(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpCacheableResult *out);
-void mcp_decode_result_meta_object(char *buf,
-                                   size_t n,
-                                   struct Arena *data,
-                                   struct Arena *scratch,
-                                   struct McpResultMetaObject *out);
-void mcp_decode_implementation(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpImplementation *out);
-void mcp_decode_icon(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct McpIcon *out);
-void mcp_decode_call_tool_request(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpCallToolRequest *out);
-void mcp_decode_request_id(char *buf,
-                           size_t n,
-                           struct Arena *data,
-                           struct Arena *scratch,
-                           struct McpRequestId *out);
-void mcp_decode_call_tool_request_params(char *buf,
-                                         size_t n,
-                                         struct Arena *data,
-                                         struct Arena *scratch,
-                                         struct McpCallToolRequestParams *out);
-void mcp_decode_request_meta_object(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpRequestMetaObject *out);
-void mcp_decode_client_capabilities(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpClientCapabilities *out);
-void mcp_decode_json_object(char *buf,
-                            size_t n,
-                            struct Arena *data,
-                            struct Arena *scratch,
-                            struct McpJSONObject *out);
-void mcp_decode_json_value(char *buf,
-                           size_t n,
-                           struct Arena *data,
-                           struct Arena *scratch,
-                           struct McpJSONValue *out);
-void mcp_decode_json_array(char *buf,
-                           size_t n,
-                           struct Arena *data,
-                           struct Arena *scratch,
-                           struct McpJSONArray *out);
-void mcp_decode_progress_token(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpProgressToken *out);
-void mcp_decode_input_responses(char *buf,
-                                size_t n,
+                              struct McpAnnotations *out);
+size_t mcp_decode_audio_content(char *buf,
                                 struct Arena *data,
                                 struct Arena *scratch,
-                                struct McpInputResponses *out);
-void mcp_decode_input_response(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpInputResponse *out);
-void mcp_decode_create_message_result(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpCreateMessageResult *out);
-void mcp_decode_text_content(char *buf,
-                             size_t n,
-                             struct Arena *data,
-                             struct Arena *scratch,
-                             struct McpTextContent *out);
-void mcp_decode_image_content(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpImageContent *out);
-void mcp_decode_tool_use_content(char *buf,
-                                 size_t n,
+                                struct McpAudioContent *out);
+size_t mcp_decode_base_metadata(char *buf,
+                                struct Arena *data,
+                                struct Arena *scratch,
+                                struct McpBaseMetadata *out);
+size_t mcp_decode_blob_resource_contents(char *buf,
+                                         struct Arena *data,
+                                         struct Arena *scratch,
+                                         struct McpBlobResourceContents *out);
+size_t mcp_decode_boolean_schema(char *buf,
                                  struct Arena *data,
                                  struct Arena *scratch,
-                                 struct McpToolUseContent *out);
-void mcp_decode_tool_result_content(char *buf,
-                                    size_t n,
+                                 struct McpBooleanSchema *out);
+size_t mcp_decode_cacheable_result(char *buf,
+                                   struct Arena *data,
+                                   struct Arena *scratch,
+                                   struct McpCacheableResult *out);
+size_t mcp_decode_result_meta_object(char *buf,
+                                     struct Arena *data,
+                                     struct Arena *scratch,
+                                     struct McpResultMetaObject *out);
+size_t mcp_decode_implementation(char *buf,
+                                 struct Arena *data,
+                                 struct Arena *scratch,
+                                 struct McpImplementation *out);
+size_t mcp_decode_icon(
+    char *buf, struct Arena *data, struct Arena *scratch, struct McpIcon *out
+);
+size_t mcp_decode_call_tool_request(char *buf,
                                     struct Arena *data,
                                     struct Arena *scratch,
-                                    struct McpToolResultContent *out);
-void mcp_decode_content_block(char *buf,
-                              size_t n,
+                                    struct McpCallToolRequest *out);
+size_t mcp_decode_request_id(char *buf,
+                             struct Arena *data,
+                             struct Arena *scratch,
+                             struct McpRequestId *out);
+size_t mcp_decode_call_tool_request_params(
+    char *buf,
+    struct Arena *data,
+    struct Arena *scratch,
+    struct McpCallToolRequestParams *out
+);
+size_t mcp_decode_request_meta_object(char *buf,
+                                      struct Arena *data,
+                                      struct Arena *scratch,
+                                      struct McpRequestMetaObject *out);
+size_t mcp_decode_client_capabilities(char *buf,
+                                      struct Arena *data,
+                                      struct Arena *scratch,
+                                      struct McpClientCapabilities *out);
+size_t mcp_decode_json_object(char *buf,
                               struct Arena *data,
                               struct Arena *scratch,
-                              struct McpContentBlock *out);
-void mcp_decode_resource_link(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpResourceLink *out);
-void mcp_decode_embedded_resource(char *buf,
-                                  size_t n,
+                              struct McpJSONObject *out);
+size_t mcp_decode_json_value(char *buf,
+                             struct Arena *data,
+                             struct Arena *scratch,
+                             struct McpJSONValue *out);
+size_t mcp_decode_json_array(char *buf,
+                             struct Arena *data,
+                             struct Arena *scratch,
+                             struct McpJSONArray *out);
+size_t mcp_decode_progress_token(char *buf,
+                                 struct Arena *data,
+                                 struct Arena *scratch,
+                                 struct McpProgressToken *out);
+size_t mcp_decode_input_responses(char *buf,
                                   struct Arena *data,
                                   struct Arena *scratch,
-                                  struct McpEmbeddedResource *out);
-void mcp_decode_text_resource_contents(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpTextResourceContents *out);
-void mcp_decode_sampling_message_content_block(
+                                  struct McpInputResponses *out);
+size_t mcp_decode_input_response(char *buf,
+                                 struct Arena *data,
+                                 struct Arena *scratch,
+                                 struct McpInputResponse *out);
+size_t mcp_decode_create_message_result(char *buf,
+                                        struct Arena *data,
+                                        struct Arena *scratch,
+                                        struct McpCreateMessageResult *out);
+size_t mcp_decode_text_content(char *buf,
+                               struct Arena *data,
+                               struct Arena *scratch,
+                               struct McpTextContent *out);
+size_t mcp_decode_image_content(char *buf,
+                                struct Arena *data,
+                                struct Arena *scratch,
+                                struct McpImageContent *out);
+size_t mcp_decode_tool_use_content(char *buf,
+                                   struct Arena *data,
+                                   struct Arena *scratch,
+                                   struct McpToolUseContent *out);
+size_t mcp_decode_tool_result_content(char *buf,
+                                      struct Arena *data,
+                                      struct Arena *scratch,
+                                      struct McpToolResultContent *out);
+size_t mcp_decode_content_block(char *buf,
+                                struct Arena *data,
+                                struct Arena *scratch,
+                                struct McpContentBlock *out);
+size_t mcp_decode_resource_link(char *buf,
+                                struct Arena *data,
+                                struct Arena *scratch,
+                                struct McpResourceLink *out);
+size_t mcp_decode_embedded_resource(char *buf,
+                                    struct Arena *data,
+                                    struct Arena *scratch,
+                                    struct McpEmbeddedResource *out);
+size_t mcp_decode_text_resource_contents(char *buf,
+                                         struct Arena *data,
+                                         struct Arena *scratch,
+                                         struct McpTextResourceContents *out);
+size_t mcp_decode_sampling_message_content_block(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpSamplingMessageContentBlock *out
 );
-void mcp_decode_list_roots_result(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpListRootsResult *out);
-void mcp_decode_root(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct McpRoot *out);
-void mcp_decode_elicit_result(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpElicitResult *out);
-void mcp_decode_call_tool_result(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpCallToolResult *out);
-void mcp_decode_call_tool_result_response(
+size_t mcp_decode_list_roots_result(char *buf,
+                                    struct Arena *data,
+                                    struct Arena *scratch,
+                                    struct McpListRootsResult *out);
+size_t mcp_decode_root(
+    char *buf, struct Arena *data, struct Arena *scratch, struct McpRoot *out
+);
+size_t mcp_decode_elicit_result(char *buf,
+                                struct Arena *data,
+                                struct Arena *scratch,
+                                struct McpElicitResult *out);
+size_t mcp_decode_call_tool_result(char *buf,
+                                   struct Arena *data,
+                                   struct Arena *scratch,
+                                   struct McpCallToolResult *out);
+size_t mcp_decode_call_tool_result_response(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpCallToolResultResponse *out
 );
-void mcp_decode_input_required_result(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpInputRequiredResult *out);
-void mcp_decode_input_requests(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpInputRequests *out);
-void mcp_decode_input_request(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpInputRequest *out);
-void mcp_decode_create_message_request(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpCreateMessageRequest *out);
-void mcp_decode_create_message_request_params(
+size_t mcp_decode_input_required_result(char *buf,
+                                        struct Arena *data,
+                                        struct Arena *scratch,
+                                        struct McpInputRequiredResult *out);
+size_t mcp_decode_input_requests(char *buf,
+                                 struct Arena *data,
+                                 struct Arena *scratch,
+                                 struct McpInputRequests *out);
+size_t mcp_decode_input_request(char *buf,
+                                struct Arena *data,
+                                struct Arena *scratch,
+                                struct McpInputRequest *out);
+size_t mcp_decode_create_message_request(char *buf,
+                                         struct Arena *data,
+                                         struct Arena *scratch,
+                                         struct McpCreateMessageRequest *out);
+size_t mcp_decode_create_message_request_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpCreateMessageRequestParams *out
 );
-void mcp_decode_sampling_message(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpSamplingMessage *out);
-void mcp_decode_model_preferences(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpModelPreferences *out);
-void mcp_decode_model_hint(char *buf,
-                           size_t n,
-                           struct Arena *data,
-                           struct Arena *scratch,
-                           struct McpModelHint *out);
-void mcp_decode_tool_choice(char *buf,
-                            size_t n,
-                            struct Arena *data,
-                            struct Arena *scratch,
-                            struct McpToolChoice *out);
-void mcp_decode_tool(char *buf,
-                     size_t n,
-                     struct Arena *data,
-                     struct Arena *scratch,
-                     struct McpTool *out);
-void mcp_decode_tool_annotations(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpToolAnnotations *out);
-void mcp_decode_list_roots_request(char *buf,
-                                   size_t n,
+size_t mcp_decode_sampling_message(char *buf,
                                    struct Arena *data,
                                    struct Arena *scratch,
-                                   struct McpListRootsRequest *out);
-void mcp_decode_elicit_request(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpElicitRequest *out);
-void mcp_decode_elicit_request_params(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpElicitRequestParams *out);
-void mcp_decode_elicit_request_form_params(
+                                   struct McpSamplingMessage *out);
+size_t mcp_decode_model_preferences(char *buf,
+                                    struct Arena *data,
+                                    struct Arena *scratch,
+                                    struct McpModelPreferences *out);
+size_t mcp_decode_model_hint(char *buf,
+                             struct Arena *data,
+                             struct Arena *scratch,
+                             struct McpModelHint *out);
+size_t mcp_decode_tool_choice(char *buf,
+                              struct Arena *data,
+                              struct Arena *scratch,
+                              struct McpToolChoice *out);
+size_t mcp_decode_tool(
+    char *buf, struct Arena *data, struct Arena *scratch, struct McpTool *out
+);
+size_t mcp_decode_tool_annotations(char *buf,
+                                   struct Arena *data,
+                                   struct Arena *scratch,
+                                   struct McpToolAnnotations *out);
+size_t mcp_decode_list_roots_request(char *buf,
+                                     struct Arena *data,
+                                     struct Arena *scratch,
+                                     struct McpListRootsRequest *out);
+size_t mcp_decode_elicit_request(char *buf,
+                                 struct Arena *data,
+                                 struct Arena *scratch,
+                                 struct McpElicitRequest *out);
+size_t mcp_decode_elicit_request_params(char *buf,
+                                        struct Arena *data,
+                                        struct Arena *scratch,
+                                        struct McpElicitRequestParams *out);
+size_t mcp_decode_elicit_request_form_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpElicitRequestFormParams *out
 );
-void mcp_decode_primitive_schema_definition(
+size_t mcp_decode_primitive_schema_definition(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpPrimitiveSchemaDefinition *out
 );
-void mcp_decode_string_schema(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpStringSchema *out);
-void mcp_decode_number_schema(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpNumberSchema *out);
-void mcp_decode_untitled_single_select_enum_schema(
+size_t mcp_decode_string_schema(char *buf,
+                                struct Arena *data,
+                                struct Arena *scratch,
+                                struct McpStringSchema *out);
+size_t mcp_decode_number_schema(char *buf,
+                                struct Arena *data,
+                                struct Arena *scratch,
+                                struct McpNumberSchema *out);
+size_t mcp_decode_untitled_single_select_enum_schema(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpUntitledSingleSelectEnumSchema *out
 );
-void mcp_decode_titled_single_select_enum_schema(
+size_t mcp_decode_titled_single_select_enum_schema(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpTitledSingleSelectEnumSchema *out
 );
-void mcp_decode_untitled_multi_select_enum_schema(
+size_t mcp_decode_untitled_multi_select_enum_schema(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpUntitledMultiSelectEnumSchema *out
 );
-void mcp_decode_titled_multi_select_enum_schema(
+size_t mcp_decode_titled_multi_select_enum_schema(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpTitledMultiSelectEnumSchema *out
 );
-void mcp_decode_legacy_titled_enum_schema(
+size_t mcp_decode_legacy_titled_enum_schema(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpLegacyTitledEnumSchema *out
 );
-void mcp_decode_elicit_request_url_params(
+size_t mcp_decode_elicit_request_url_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpElicitRequestURLParams *out
 );
-void mcp_decode_cancelled_notification(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpCancelledNotification *out);
-void mcp_decode_cancelled_notification_params(
+size_t mcp_decode_cancelled_notification(char *buf,
+                                         struct Arena *data,
+                                         struct Arena *scratch,
+                                         struct McpCancelledNotification *out);
+size_t mcp_decode_cancelled_notification_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpCancelledNotificationParams *out
 );
-void mcp_decode_notification_meta_object(char *buf,
-                                         size_t n,
-                                         struct Arena *data,
-                                         struct Arena *scratch,
-                                         struct McpNotificationMetaObject *out);
-void mcp_decode_client_request(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpClientRequest *out);
-void mcp_decode_discover_request(char *buf,
-                                 size_t n,
+size_t mcp_decode_notification_meta_object(
+    char *buf,
+    struct Arena *data,
+    struct Arena *scratch,
+    struct McpNotificationMetaObject *out
+);
+size_t mcp_decode_client_request(char *buf,
                                  struct Arena *data,
                                  struct Arena *scratch,
-                                 struct McpDiscoverRequest *out);
-void mcp_decode_request_params(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpRequestParams *out);
-void mcp_decode_list_resources_request(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpListResourcesRequest *out);
-void mcp_decode_paginated_request_params(char *buf,
-                                         size_t n,
+                                 struct McpClientRequest *out);
+size_t mcp_decode_discover_request(char *buf,
+                                   struct Arena *data,
+                                   struct Arena *scratch,
+                                   struct McpDiscoverRequest *out);
+size_t mcp_decode_request_params(char *buf,
+                                 struct Arena *data,
+                                 struct Arena *scratch,
+                                 struct McpRequestParams *out);
+size_t mcp_decode_list_resources_request(char *buf,
                                          struct Arena *data,
                                          struct Arena *scratch,
-                                         struct McpPaginatedRequestParams *out);
-void mcp_decode_list_resource_templates_request(
+                                         struct McpListResourcesRequest *out);
+size_t mcp_decode_paginated_request_params(
     char *buf,
-    size_t n,
+    struct Arena *data,
+    struct Arena *scratch,
+    struct McpPaginatedRequestParams *out
+);
+size_t mcp_decode_list_resource_templates_request(
+    char *buf,
     struct Arena *data,
     struct Arena *scratch,
     struct McpListResourceTemplatesRequest *out
 );
-void mcp_decode_read_resource_request(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpReadResourceRequest *out);
-void mcp_decode_read_resource_request_params(
+size_t mcp_decode_read_resource_request(char *buf,
+                                        struct Arena *data,
+                                        struct Arena *scratch,
+                                        struct McpReadResourceRequest *out);
+size_t mcp_decode_read_resource_request_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpReadResourceRequestParams *out
 );
-void mcp_decode_subscriptions_listen_request(
+size_t mcp_decode_subscriptions_listen_request(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpSubscriptionsListenRequest *out
 );
-void mcp_decode_subscriptions_listen_request_params(
+size_t mcp_decode_subscriptions_listen_request_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpSubscriptionsListenRequestParams *out
 );
-void mcp_decode_subscription_filter(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpSubscriptionFilter *out);
-void mcp_decode_list_prompts_request(char *buf,
-                                     size_t n,
+size_t mcp_decode_subscription_filter(char *buf,
+                                      struct Arena *data,
+                                      struct Arena *scratch,
+                                      struct McpSubscriptionFilter *out);
+size_t mcp_decode_list_prompts_request(char *buf,
+                                       struct Arena *data,
+                                       struct Arena *scratch,
+                                       struct McpListPromptsRequest *out);
+size_t mcp_decode_get_prompt_request(char *buf,
                                      struct Arena *data,
                                      struct Arena *scratch,
-                                     struct McpListPromptsRequest *out);
-void mcp_decode_get_prompt_request(char *buf,
-                                   size_t n,
-                                   struct Arena *data,
-                                   struct Arena *scratch,
-                                   struct McpGetPromptRequest *out);
-void mcp_decode_get_prompt_request_params(
+                                     struct McpGetPromptRequest *out);
+size_t mcp_decode_get_prompt_request_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpGetPromptRequestParams *out
 );
-void mcp_decode_list_tools_request(char *buf,
-                                   size_t n,
+size_t mcp_decode_list_tools_request(char *buf,
+                                     struct Arena *data,
+                                     struct Arena *scratch,
+                                     struct McpListToolsRequest *out);
+size_t mcp_decode_complete_request(char *buf,
                                    struct Arena *data,
                                    struct Arena *scratch,
-                                   struct McpListToolsRequest *out);
-void mcp_decode_complete_request(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpCompleteRequest *out);
-void mcp_decode_complete_request_params(char *buf,
-                                        size_t n,
-                                        struct Arena *data,
-                                        struct Arena *scratch,
-                                        struct McpCompleteRequestParams *out);
-void mcp_decode_prompt_reference(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpPromptReference *out);
-void mcp_decode_resource_template_reference(
+                                   struct McpCompleteRequest *out);
+size_t mcp_decode_complete_request_params(char *buf,
+                                          struct Arena *data,
+                                          struct Arena *scratch,
+                                          struct McpCompleteRequestParams *out);
+size_t mcp_decode_prompt_reference(char *buf,
+                                   struct Arena *data,
+                                   struct Arena *scratch,
+                                   struct McpPromptReference *out);
+size_t mcp_decode_resource_template_reference(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpResourceTemplateReference *out
 );
-void mcp_decode_result(char *buf,
-                       size_t n,
-                       struct Arena *data,
-                       struct Arena *scratch,
-                       struct McpResult *out);
-void mcp_decode_complete_result(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpCompleteResult *out);
-void mcp_decode_complete_result_response(char *buf,
-                                         size_t n,
-                                         struct Arena *data,
-                                         struct Arena *scratch,
-                                         struct McpCompleteResultResponse *out);
-void mcp_decode_discover_result(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpDiscoverResult *out);
-void mcp_decode_server_capabilities(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpServerCapabilities *out);
-void mcp_decode_discover_result_response(char *buf,
-                                         size_t n,
-                                         struct Arena *data,
-                                         struct Arena *scratch,
-                                         struct McpDiscoverResultResponse *out);
-void mcp_decode_enum_schema(char *buf,
-                            size_t n,
-                            struct Arena *data,
-                            struct Arena *scratch,
-                            struct McpEnumSchema *out);
-void mcp_decode_error(char *buf,
-                      size_t n,
-                      struct Arena *data,
-                      struct Arena *scratch,
-                      struct McpError *out);
-void mcp_decode_get_prompt_result(char *buf,
-                                  size_t n,
+size_t mcp_decode_result(
+    char *buf, struct Arena *data, struct Arena *scratch, struct McpResult *out
+);
+size_t mcp_decode_complete_result(char *buf,
                                   struct Arena *data,
                                   struct Arena *scratch,
-                                  struct McpGetPromptResult *out);
-void mcp_decode_prompt_message(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpPromptMessage *out);
-void mcp_decode_get_prompt_result_response(
+                                  struct McpCompleteResult *out);
+size_t mcp_decode_complete_result_response(
     char *buf,
-    size_t n,
+    struct Arena *data,
+    struct Arena *scratch,
+    struct McpCompleteResultResponse *out
+);
+size_t mcp_decode_discover_result(char *buf,
+                                  struct Arena *data,
+                                  struct Arena *scratch,
+                                  struct McpDiscoverResult *out);
+size_t mcp_decode_server_capabilities(char *buf,
+                                      struct Arena *data,
+                                      struct Arena *scratch,
+                                      struct McpServerCapabilities *out);
+size_t mcp_decode_discover_result_response(
+    char *buf,
+    struct Arena *data,
+    struct Arena *scratch,
+    struct McpDiscoverResultResponse *out
+);
+size_t mcp_decode_enum_schema(char *buf,
+                              struct Arena *data,
+                              struct Arena *scratch,
+                              struct McpEnumSchema *out);
+size_t mcp_decode_error(
+    char *buf, struct Arena *data, struct Arena *scratch, struct McpError *out
+);
+size_t mcp_decode_get_prompt_result(char *buf,
+                                    struct Arena *data,
+                                    struct Arena *scratch,
+                                    struct McpGetPromptResult *out);
+size_t mcp_decode_prompt_message(char *buf,
+                                 struct Arena *data,
+                                 struct Arena *scratch,
+                                 struct McpPromptMessage *out);
+size_t mcp_decode_get_prompt_result_response(
+    char *buf,
     struct Arena *data,
     struct Arena *scratch,
     struct McpGetPromptResultResponse *out
 );
-void mcp_decode_header_mismatch_error(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpHeaderMismatchError *out);
-void mcp_decode_icons(char *buf,
-                      size_t n,
-                      struct Arena *data,
-                      struct Arena *scratch,
-                      struct McpIcons *out);
-void mcp_decode_input_response_request_params(
+size_t mcp_decode_header_mismatch_error(char *buf,
+                                        struct Arena *data,
+                                        struct Arena *scratch,
+                                        struct McpHeaderMismatchError *out);
+size_t mcp_decode_icons(
+    char *buf, struct Arena *data, struct Arena *scratch, struct McpIcons *out
+);
+size_t mcp_decode_input_response_request_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpInputResponseRequestParams *out
 );
-void mcp_decode_internal_error(char *buf,
-                               size_t n,
-                               struct Arena *data,
-                               struct Arena *scratch,
-                               struct McpInternalError *out);
-void mcp_decode_invalid_params_error(char *buf,
-                                     size_t n,
-                                     struct Arena *data,
-                                     struct Arena *scratch,
-                                     struct McpInvalidParamsError *out);
-void mcp_decode_invalid_request_error(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpInvalidRequestError *out);
-void mcp_decode_jsonrpc_error_response(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpJSONRPCErrorResponse *out);
-void mcp_decode_jsonrpc_message(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpJSONRPCMessage *out);
-void mcp_decode_jsonrpc_request(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpJSONRPCRequest *out);
-void mcp_decode_jsonrpc_notification(char *buf,
-                                     size_t n,
-                                     struct Arena *data,
-                                     struct Arena *scratch,
-                                     struct McpJSONRPCNotification *out);
-void mcp_decode_jsonrpc_result_response(char *buf,
-                                        size_t n,
-                                        struct Arena *data,
-                                        struct Arena *scratch,
-                                        struct McpJSONRPCResultResponse *out);
-void mcp_decode_jsonrpc_response(char *buf,
-                                 size_t n,
+size_t mcp_decode_internal_error(char *buf,
                                  struct Arena *data,
                                  struct Arena *scratch,
-                                 struct McpJSONRPCResponse *out);
-void mcp_decode_list_prompts_result(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpListPromptsResult *out);
-void mcp_decode_prompt(char *buf,
-                       size_t n,
-                       struct Arena *data,
-                       struct Arena *scratch,
-                       struct McpPrompt *out);
-void mcp_decode_prompt_argument(char *buf,
-                                size_t n,
-                                struct Arena *data,
-                                struct Arena *scratch,
-                                struct McpPromptArgument *out);
-void mcp_decode_list_prompts_result_response(
+                                 struct McpInternalError *out);
+size_t mcp_decode_invalid_params_error(char *buf,
+                                       struct Arena *data,
+                                       struct Arena *scratch,
+                                       struct McpInvalidParamsError *out);
+size_t mcp_decode_invalid_request_error(char *buf,
+                                        struct Arena *data,
+                                        struct Arena *scratch,
+                                        struct McpInvalidRequestError *out);
+size_t mcp_decode_jsonrpc_error_response(char *buf,
+                                         struct Arena *data,
+                                         struct Arena *scratch,
+                                         struct McpJSONRPCErrorResponse *out);
+size_t mcp_decode_jsonrpc_message(char *buf,
+                                  struct Arena *data,
+                                  struct Arena *scratch,
+                                  struct McpJSONRPCMessage *out);
+size_t mcp_decode_jsonrpc_request(char *buf,
+                                  struct Arena *data,
+                                  struct Arena *scratch,
+                                  struct McpJSONRPCRequest *out);
+size_t mcp_decode_jsonrpc_notification(char *buf,
+                                       struct Arena *data,
+                                       struct Arena *scratch,
+                                       struct McpJSONRPCNotification *out);
+size_t mcp_decode_jsonrpc_result_response(char *buf,
+                                          struct Arena *data,
+                                          struct Arena *scratch,
+                                          struct McpJSONRPCResultResponse *out);
+size_t mcp_decode_jsonrpc_response(char *buf,
+                                   struct Arena *data,
+                                   struct Arena *scratch,
+                                   struct McpJSONRPCResponse *out);
+size_t mcp_decode_list_prompts_result(char *buf,
+                                      struct Arena *data,
+                                      struct Arena *scratch,
+                                      struct McpListPromptsResult *out);
+size_t mcp_decode_prompt(
+    char *buf, struct Arena *data, struct Arena *scratch, struct McpPrompt *out
+);
+size_t mcp_decode_prompt_argument(char *buf,
+                                  struct Arena *data,
+                                  struct Arena *scratch,
+                                  struct McpPromptArgument *out);
+size_t mcp_decode_list_prompts_result_response(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpListPromptsResultResponse *out
 );
-void mcp_decode_list_resource_templates_result(
+size_t mcp_decode_list_resource_templates_result(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpListResourceTemplatesResult *out
 );
-void mcp_decode_resource_template(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpResourceTemplate *out);
-void mcp_decode_list_resource_templates_result_response(
+size_t mcp_decode_resource_template(char *buf,
+                                    struct Arena *data,
+                                    struct Arena *scratch,
+                                    struct McpResourceTemplate *out);
+size_t mcp_decode_list_resource_templates_result_response(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpListResourceTemplatesResultResponse *out
 );
-void mcp_decode_list_resources_result(char *buf,
-                                      size_t n,
-                                      struct Arena *data,
-                                      struct Arena *scratch,
-                                      struct McpListResourcesResult *out);
-void mcp_decode_resource(char *buf,
-                         size_t n,
-                         struct Arena *data,
-                         struct Arena *scratch,
-                         struct McpResource *out);
-void mcp_decode_list_resources_result_response(
+size_t mcp_decode_list_resources_result(char *buf,
+                                        struct Arena *data,
+                                        struct Arena *scratch,
+                                        struct McpListResourcesResult *out);
+size_t mcp_decode_resource(char *buf,
+                           struct Arena *data,
+                           struct Arena *scratch,
+                           struct McpResource *out);
+size_t mcp_decode_list_resources_result_response(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpListResourcesResultResponse *out
 );
-void mcp_decode_list_tools_result(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpListToolsResult *out);
-void mcp_decode_list_tools_result_response(
+size_t mcp_decode_list_tools_result(char *buf,
+                                    struct Arena *data,
+                                    struct Arena *scratch,
+                                    struct McpListToolsResult *out);
+size_t mcp_decode_list_tools_result_response(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpListToolsResultResponse *out
 );
-void mcp_decode_logging_message_notification(
+size_t mcp_decode_logging_message_notification(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpLoggingMessageNotification *out
 );
-void mcp_decode_logging_message_notification_params(
+size_t mcp_decode_logging_message_notification_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpLoggingMessageNotificationParams *out
 );
-void mcp_decode_method_not_found_error(char *buf,
-                                       size_t n,
-                                       struct Arena *data,
-                                       struct Arena *scratch,
-                                       struct McpMethodNotFoundError *out);
-void mcp_decode_missing_required_client_capability_error(
+size_t mcp_decode_method_not_found_error(char *buf,
+                                         struct Arena *data,
+                                         struct Arena *scratch,
+                                         struct McpMethodNotFoundError *out);
+size_t mcp_decode_missing_required_client_capability_error(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpMissingRequiredClientCapabilityError *out
 );
-void mcp_decode_multi_select_enum_schema(char *buf,
-                                         size_t n,
-                                         struct Arena *data,
-                                         struct Arena *scratch,
-                                         struct McpMultiSelectEnumSchema *out);
-void mcp_decode_notification(char *buf,
-                             size_t n,
-                             struct Arena *data,
-                             struct Arena *scratch,
-                             struct McpNotification *out);
-void mcp_decode_notification_params(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpNotificationParams *out);
-void mcp_decode_paginated_request(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpPaginatedRequest *out);
-void mcp_decode_paginated_result(char *buf,
-                                 size_t n,
-                                 struct Arena *data,
-                                 struct Arena *scratch,
-                                 struct McpPaginatedResult *out);
-void mcp_decode_parse_error(char *buf,
-                            size_t n,
-                            struct Arena *data,
-                            struct Arena *scratch,
-                            struct McpParseError *out);
-void mcp_decode_progress_notification(char *buf,
-                                      size_t n,
+size_t mcp_decode_multi_select_enum_schema(
+    char *buf,
+    struct Arena *data,
+    struct Arena *scratch,
+    struct McpMultiSelectEnumSchema *out
+);
+size_t mcp_decode_notification(char *buf,
+                               struct Arena *data,
+                               struct Arena *scratch,
+                               struct McpNotification *out);
+size_t mcp_decode_notification_params(char *buf,
                                       struct Arena *data,
                                       struct Arena *scratch,
-                                      struct McpProgressNotification *out);
-void mcp_decode_progress_notification_params(
+                                      struct McpNotificationParams *out);
+size_t mcp_decode_paginated_request(char *buf,
+                                    struct Arena *data,
+                                    struct Arena *scratch,
+                                    struct McpPaginatedRequest *out);
+size_t mcp_decode_paginated_result(char *buf,
+                                   struct Arena *data,
+                                   struct Arena *scratch,
+                                   struct McpPaginatedResult *out);
+size_t mcp_decode_parse_error(char *buf,
+                              struct Arena *data,
+                              struct Arena *scratch,
+                              struct McpParseError *out);
+size_t mcp_decode_progress_notification(char *buf,
+                                        struct Arena *data,
+                                        struct Arena *scratch,
+                                        struct McpProgressNotification *out);
+size_t mcp_decode_progress_notification_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpProgressNotificationParams *out
 );
-void mcp_decode_prompt_list_changed_notification(
+size_t mcp_decode_prompt_list_changed_notification(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpPromptListChangedNotification *out
 );
-void mcp_decode_read_resource_result(char *buf,
-                                     size_t n,
-                                     struct Arena *data,
-                                     struct Arena *scratch,
-                                     struct McpReadResourceResult *out);
-void mcp_decode_read_resource_result_response(
+size_t mcp_decode_read_resource_result(char *buf,
+                                       struct Arena *data,
+                                       struct Arena *scratch,
+                                       struct McpReadResourceResult *out);
+size_t mcp_decode_read_resource_result_response(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpReadResourceResultResponse *out
 );
-void mcp_decode_resource_contents(char *buf,
-                                  size_t n,
-                                  struct Arena *data,
-                                  struct Arena *scratch,
-                                  struct McpResourceContents *out);
-void mcp_decode_resource_list_changed_notification(
+size_t mcp_decode_resource_contents(char *buf,
+                                    struct Arena *data,
+                                    struct Arena *scratch,
+                                    struct McpResourceContents *out);
+size_t mcp_decode_resource_list_changed_notification(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpResourceListChangedNotification *out
 );
-void mcp_decode_resource_request_params(char *buf,
-                                        size_t n,
-                                        struct Arena *data,
-                                        struct Arena *scratch,
-                                        struct McpResourceRequestParams *out);
-void mcp_decode_resource_updated_notification(
+size_t mcp_decode_resource_request_params(char *buf,
+                                          struct Arena *data,
+                                          struct Arena *scratch,
+                                          struct McpResourceRequestParams *out);
+size_t mcp_decode_resource_updated_notification(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpResourceUpdatedNotification *out
 );
-void mcp_decode_resource_updated_notification_params(
+size_t mcp_decode_resource_updated_notification_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpResourceUpdatedNotificationParams *out
 );
-void mcp_decode_server_notification(char *buf,
-                                    size_t n,
-                                    struct Arena *data,
-                                    struct Arena *scratch,
-                                    struct McpServerNotification *out);
-void mcp_decode_subscriptions_acknowledged_notification(
+size_t mcp_decode_server_notification(char *buf,
+                                      struct Arena *data,
+                                      struct Arena *scratch,
+                                      struct McpServerNotification *out);
+size_t mcp_decode_subscriptions_acknowledged_notification(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpSubscriptionsAcknowledgedNotification *out
 );
-void mcp_decode_subscriptions_acknowledged_notification_params(
+size_t mcp_decode_subscriptions_acknowledged_notification_params(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpSubscriptionsAcknowledgedNotificationParams *out
 );
-void mcp_decode_tool_list_changed_notification(
+size_t mcp_decode_tool_list_changed_notification(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpToolListChangedNotification *out
 );
-void mcp_decode_server_result(char *buf,
-                              size_t n,
-                              struct Arena *data,
-                              struct Arena *scratch,
-                              struct McpServerResult *out);
-void mcp_decode_subscriptions_listen_result(
+size_t mcp_decode_server_result(char *buf,
+                                struct Arena *data,
+                                struct Arena *scratch,
+                                struct McpServerResult *out);
+size_t mcp_decode_subscriptions_listen_result(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpSubscriptionsListenResult *out
 );
-void mcp_decode_subscriptions_listen_result_meta_object(
+size_t mcp_decode_subscriptions_listen_result_meta_object(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpSubscriptionsListenResultMetaObject *out
 );
-void mcp_decode_single_select_enum_schema(
+size_t mcp_decode_single_select_enum_schema(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpSingleSelectEnumSchema *out
 );
-void mcp_decode_subscriptions_listen_result_response(
+size_t mcp_decode_subscriptions_listen_result_response(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpSubscriptionsListenResultResponse *out
 );
-void mcp_decode_unsupported_protocol_version_error(
+size_t mcp_decode_unsupported_protocol_version_error(
     char *buf,
-    size_t n,
     struct Arena *data,
     struct Arena *scratch,
     struct McpUnsupportedProtocolVersionError *out
@@ -8597,8 +8458,8 @@ struct Schemac__Count {
 };
 
 struct Schemac__Dec {
-    char *p, *end;
-    char *base;                   // counts are offsets from here
+    char *p, *base;  // counts are offsets from the base
+    const char *end; // there is no NUL before here, as far as schemac__look has been
     struct Arena *data, *scratch; // null where the header has no use for one
 
     struct Schemac__Count *counts; // the containers scanned, in order
@@ -8613,15 +8474,14 @@ struct Schemac__Dec {
     const char *obj; // the enclosing object, for choosers
 };
 
-// buf is modified during decoding and must outlive all decoded values.
 static inline struct Schemac__Dec schemac__dec(
-    char *buf, size_t n, struct Arena *data, struct Arena *scratch
+    char *buf, struct Arena *data, struct Arena *scratch
 ) {
     struct Schemac__Dec d = {};
     d.p = d.base = buf;
-    d.end        = buf + n;
-    d.data       = data;
-    d.scratch    = scratch;
+    d.end     = buf;
+    d.data    = data;
+    d.scratch = scratch;
     return d;
 }
 
@@ -8648,8 +8508,29 @@ static inline char *schemac__ws_end(const char *p, const char *end) {
     return p < end && (unsigned char)*p <= ' ' ? schemac__ws_run(p, end) : (char *)p;
 }
 
+// Move end on, in short steps as other documents may follow this one, and return
+// whether n bytes from p precede the NUL.
+[[gnu::noinline, maybe_unused]] static bool schemac__look(
+    const char **end, const char *p, ptrdiff_t n
+) {
+    const char *nul = (const char *)memchr(p, '\0', 1024);
+    *end = nul ? nul : p + 1024;
+    return *end - p >= n;
+}
+
+static inline bool schemac__has(const char **end, const char *p, ptrdiff_t n) {
+    return *end - p >= n || schemac__look(end, p, n);
+}
+
+// Skip whitespace in text that ends with a NUL.
+static inline char *schemac__space_end(const char *p, const char **end) {
+    while ((unsigned char)*p <= ' ' &&
+           (p = schemac__ws_run(p, *end)) >= *end && schemac__has(end, p, 1));
+    return (char *)p;
+}
+
 static inline void schemac__ws(struct Schemac__Dec *d) {
-    d->p = schemac__ws_end(d->p, d->end);
+    d->p = schemac__space_end(d->p, &d->end);
 }
 
 // Whether a name picked out by its length and at most one byte is the whole of
@@ -8752,7 +8633,7 @@ static inline void *schemac__mcp_alloc(
 }
 
 static inline void schemac__mcp_byte(struct Schemac__Dec *d, char c) {
-    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+    if (SCHEMAC_VALIDATE ? *d->p != c : !*d->p)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
     d->p++;
 }
@@ -8775,7 +8656,7 @@ static inline bool schemac__mcp_more(
         schemac__mcp_byte(d, (char)(close - 2)); // [ and ], as { and }, are 2 apart
         schemac__ws(d);
     }
-    if (d->p >= d->end) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+    if (!*d->p) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
     if (*d->p == close) {
         d->p++;
         return false;
@@ -8783,7 +8664,7 @@ static inline bool schemac__mcp_more(
     if (!i) return true;
     schemac__mcp_byte(d, ',');
     schemac__ws(d);
-    if (SCHEMAC_VALIDATE && d->p < d->end && *d->p == close)
+    if (SCHEMAC_VALIDATE && *d->p == close)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
     return true;
 }
@@ -8970,7 +8851,7 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 #include <stdio.h>
 #include <float.h>
 
-// Caller guarantees four bytes.
+// Reads no further than a NUL.
 static uint32_t schemac__mcp_hex4(const char *p) {
     uint32_t v = 0;
     for (int i = 0; i < 4; i++) {
@@ -8987,18 +8868,17 @@ static uint32_t schemac__mcp_hex4(const char *p) {
 
 // Step past the non-ASCII characters at p, or fail there or at a control byte. Long
 // forms, surrogates and anything past 10FFFF show in the first two bytes.
-static char *schemac__mcp_utf8_end(char *p, char *end) {
+static char *schemac__mcp_utf8_end(char *p) {
     if (!SCHEMAC_VALIDATE) return p + 1;
     if ((unsigned char)*p < 0x20) SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
-    while (p < end && (unsigned char)*p >= 0x80) {
+    while ((unsigned char)*p >= 0x80) {
         const unsigned char *s = (const unsigned char *)p;
-        ptrdiff_t left = end - p;
-        if (left > 1 && *s >= 0xC2 && *s < 0xE0 && s[1] >> 6 == 2)
+        if (*s >= 0xC2 && *s < 0xE0 && s[1] >> 6 == 2)
             p += 2;
-        else if (left > 2 && *s >> 4 == 14 && s[1] >> 6 == 2 && s[2] >> 6 == 2 &&
+        else if (*s >> 4 == 14 && s[1] >> 6 == 2 && s[2] >> 6 == 2 &&
                  (*s != 0xE0 || s[1] >= 0xA0) && (*s != 0xED || s[1] < 0xA0))
             p += 3;
-        else if (left > 3 && *s >= 0xF0 && *s < 0xF5 && s[1] >> 6 == 2 &&
+        else if (*s >= 0xF0 && *s < 0xF5 && s[1] >> 6 == 2 &&
                  s[2] >> 6 == 2 && s[3] >> 6 == 2 &&
                  (*s != 0xF0 || s[1] >= 0x90) && (*s != 0xF4 || s[1] < 0x90))
             p += 4;
@@ -9008,27 +8888,33 @@ static char *schemac__mcp_utf8_end(char *p, char *end) {
     return p;
 }
 
+// Step past characters to copy as they are, at most to the NUL.
+static inline char *schemac__mcp_plain(char *p, const char **end) {
+    while ((p = schemac__run(p, *end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) >= *end &&
+           schemac__has(end, p, 1));
+    return p;
+}
+
 // Step past the string at p. Given d, also unescape it to w, which may be p + 1, and
 // leave its length in d->len.
 [[gnu::noinline]] static char *schemac__mcp_unescape(
-    struct Schemac__Dec *d, char *p, char *end, char *w
+    struct Schemac__Dec *d, char *p, const char **end, char *w
 ) {
     static const char from_b[] = "\b\0\0\0\f\0\0\0\0\0\0\0\n\0\0\0\r\0\t";
     char *s = w;
-    if (p >= end || *p != '"') SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
+    if (*p != '"') SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
     if (d) d->nuls = 0;
     for (p++;;) {
         char *run = p;
-        while ((p = schemac__run(p, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) < end &&
-               *p != '"' && *p != '\\')
-            p = schemac__mcp_utf8_end(p, end);
+        while (*(p = schemac__mcp_plain(p, end)) && *p != '"' && *p != '\\')
+            p = schemac__mcp_utf8_end(p);
         if (d) w = (char *)memmove(w, run, (size_t)(p - run)) + (p - run);
-        if (p < end && *p == '"') break;
+        if (*p == '"') break;
+        if (!*p || !*++p) SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
         if (!SCHEMAC_VALIDATE && !d) {
-            p += 2;
+            p++;
             continue;
         }
-        if (p >= end || ++p >= end) SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
         char c = *p >= 'b' && *p <= 't'                ? from_b[*p - 'b']
                : *p == '"' || *p == '\\' || *p == '/' ? *p : '\0';
         if (c) {
@@ -9036,10 +8922,10 @@ static char *schemac__mcp_utf8_end(char *p, char *end) {
             p++;
             continue;
         }
-        if (*p != 'u' || end - p < 5) SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
+        if (*p != 'u') SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
         uint32_t cp = schemac__mcp_hex4(p + 1);
         if (cp >= 0xD800 && cp < 0xE000) { // half of a surrogate pair
-            if (cp >= 0xDC00 || end - p < 11 || p[5] != '\\' || p[6] != 'u')
+            if (cp >= 0xDC00 || p[5] != '\\' || p[6] != 'u')
                 SCHEMAC__MCP_FAIL(p, MCP_ERR_UTF8);
             uint32_t lo = schemac__mcp_hex4(p + 7);
             if (lo < 0xDC00 || lo > 0xDFFF) SCHEMAC__MCP_FAIL(p, MCP_ERR_UTF8);
@@ -9060,53 +8946,52 @@ static char *schemac__mcp_utf8_end(char *p, char *end) {
 }
 
 // Step past a string with nothing to unescape or check, or return null.
-[[gnu::always_inline]] static inline char *schemac__mcp_plain_end(char *p, char *end) {
-    if (p >= end || *p != '"') return NULL;
-    p = schemac__run(p + 1, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE);
-    return p < end && *p == '"' ? p + 1 : NULL;
+[[gnu::always_inline]] static inline char *schemac__mcp_plain_end(char *p, const char **end) {
+    if (*p != '"') return NULL;
+    p = schemac__mcp_plain(p + 1, end);
+    return *p == '"' ? p + 1 : NULL;
 }
 
-static char *schemac__mcp_str_end(char *p, char *end) {
+static char *schemac__mcp_str_end(char *p, const char **end) {
     char *q = schemac__mcp_plain_end(p, end);
     return q ? q : schemac__mcp_unescape(NULL, p, end, NULL);
 }
 
 // Step past the digits at p, and append them to v, which holds 19.
-static inline char *schemac__mcp_digits(char *p, char *end, uint64_t *v) {
-    for (; p < end && *p >= '0' && *p <= '9'; p++) *v = *v * 10 + (uint64_t)(*p - '0');
+static inline char *schemac__mcp_digits(char *p, uint64_t *v) {
+    for (; *p >= '0' && *p <= '9'; p++) *v = *v * 10 + (uint64_t)(*p - '0');
     return p;
 }
 
 // Step past a run of digits, which must have at least one.
-static char *schemac__mcp_digits_end(char *p, char *end) {
+static char *schemac__mcp_digits_end(char *p) {
     uint64_t v = 0;
-    char    *q = schemac__mcp_digits(p, end, &v);
+    char    *q = schemac__mcp_digits(p, &v);
     if (q == p) SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
     return q;
 }
 
-static char *schemac__mcp_num_end(char *p, char *end) {
-    if (p < end && *p == '-') p++;
+static char *schemac__mcp_num_end(char *p) {
+    if (*p == '-') p++;
     if (!SCHEMAC_VALIDATE) {
-        for (; p < end; p++)
-            if ((*p < '0' || *p > '9') && *p != '.' && *p != 'e' && *p != 'E' &&
-                *p != '+' && *p != '-') break;
+        while ((*p >= '0' && *p <= '9') || *p == '.' || *p == 'e' || *p == 'E' ||
+               *p == '+' || *p == '-') p++;
         return p;
     }
-    p = p < end && *p == '0' ? p + 1 : schemac__mcp_digits_end(p, end);
-    if (p < end && *p == '.') p = schemac__mcp_digits_end(p + 1, end);
-    if (p < end && (*p == 'e' || *p == 'E')) {
+    p = *p == '0' ? p + 1 : schemac__mcp_digits_end(p);
+    if (*p == '.') p = schemac__mcp_digits_end(p + 1);
+    if (*p == 'e' || *p == 'E') {
         p++;
-        if (p < end && (*p == '+' || *p == '-')) p++;
-        p = schemac__mcp_digits_end(p, end);
+        if (*p == '+' || *p == '-') p++;
+        p = schemac__mcp_digits_end(p);
     }
     return p;
 }
 
 static char *schemac__mcp_lit_end(
-    char *p, char *end, const char *lit, size_t n
+    char *p, const char **end, const char *lit, ptrdiff_t n
 ) {
-    if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
+    if (!schemac__has(end, p, n) || (SCHEMAC_VALIDATE && memcmp(p, lit, (size_t)n) != 0))
         SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
     return p + n;
 }
@@ -9129,17 +9014,17 @@ static void schemac__mcp_grow_counts(struct Schemac__Dec *d) {
 
 // Measure the container at the cursor, and leave the cursor there.
 static struct Schemac__Count schemac__mcp_scan(struct Schemac__Dec *d) {
-    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p, *end = d->end;
+    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p;
     uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
     bool                  bare  = false; // the container just opened holds nothing yet
     struct Schemac__Count root  = {};
     uint32_t top = 0; // the innermost open one, whose end is the next one out
-    if (p >= end || (*p != '{' && *p != '[')) SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
+    if (*p != '{' && *p != '[') SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
     root.at = (uint32_t)(p - d->base);
     do {
-        p = schemac__ws_end(p, end);
+        p = schemac__space_end(p, &d->end);
         if (depth) {
-            if (p < end && *p == close[depth - 1]) {
+            if (*p == close[depth - 1]) {
                 p++;
                 depth--;
                 bare = false;
@@ -9149,17 +9034,16 @@ static struct Schemac__Count schemac__mcp_scan(struct Schemac__Dec *d) {
                 continue;
             }
             if (!bare) {
-                if (p >= end || *p != ',') SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
-                p = schemac__ws_end(p + 1, end);
+                if (*p != ',') SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
+                p = schemac__space_end(p + 1, &d->end);
             }
             if (close[depth - 1] == '}') {
-                p = schemac__ws_end(schemac__mcp_str_end(p, end), end);
-                if (p >= end || *p != ':') SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
-                p = schemac__ws_end(p + 1, end);
+                p = schemac__space_end(schemac__mcp_str_end(p, &d->end), &d->end);
+                if (*p != ':') SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
+                p = schemac__space_end(p + 1, &d->end);
             }
             root.n += depth == 1;
             d->counts[top].n++;
-            if (p >= end) SCHEMAC__MCP_FAIL(p, MCP_ERR_SYNTAX);
         }
 
         bare = false;
@@ -9175,11 +9059,11 @@ static struct Schemac__Count schemac__mcp_scan(struct Schemac__Dec *d) {
             close[depth++] = (char)(*p++ + 2); // [ and ], as { and }, are 2 apart
             bare = true;
             break;
-        case '"': p = schemac__mcp_str_end(p, end);             break;
-        case 't': p = schemac__mcp_lit_end(p, end, "true", 4);  break;
-        case 'f': p = schemac__mcp_lit_end(p, end, "false", 5); break;
-        case 'n': p = schemac__mcp_lit_end(p, end, "null", 4);  break;
-        default:  p = schemac__mcp_num_end(p, end);             break;
+        case '"': p = schemac__mcp_str_end(p, &d->end);             break;
+        case 't': p = schemac__mcp_lit_end(p, &d->end, "true", 4);  break;
+        case 'f': p = schemac__mcp_lit_end(p, &d->end, "false", 5); break;
+        case 'n': p = schemac__mcp_lit_end(p, &d->end, "null", 4);  break;
+        default:  p = schemac__mcp_num_end(p);                      break;
         }
     } while (depth);
     root.end = (uint32_t)(p - d->base);
@@ -9201,23 +9085,17 @@ static struct Schemac__Count schemac__mcp_container(struct Schemac__Dec *d) {
     return schemac__mcp_container(d).n;
 }
 
-// Reject trailing data when validation is enabled.
-[[maybe_unused]] static void schemac__mcp_dec_finish(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
-}
-
 // Read a string, and leave its length in d->len.
 [[maybe_unused]] static char *schemac__mcp_str(struct Schemac__Dec *d) {
     schemac__ws(d);
-    char *p = d->p, *s = p + 1, *end = schemac__mcp_plain_end(p, d->end);
+    char *p = d->p, *s = p + 1, *end = schemac__mcp_plain_end(p, &d->end);
     if (d->keep_depth) { // copy it to data, and leave the input be
-        size_t n = (size_t)((end ? end : schemac__mcp_str_end(p, d->end)) - s);
+        size_t n = (size_t)((end ? end : schemac__mcp_str_end(p, &d->end)) - s);
         s = SCHEMAC__MCP_NEW(d->data, char, n);
         if (end) memcpy(s, p + 1, n);
     }
     if (!end) {
-        d->p = schemac__mcp_unescape(d, p, d->end, s);
+        d->p = schemac__mcp_unescape(d, p, &d->end, s);
         return s;
     }
     d->p    = end;
@@ -9229,9 +9107,9 @@ static struct Schemac__Count schemac__mcp_container(struct Schemac__Dec *d) {
 
 static inline void schemac__mcp_number_head(struct Schemac__Dec *d) {
     if (!SCHEMAC_VALIDATE) return;
-    if (d->p >= d->end || d->p[0] < '0' || d->p[0] > '9')
+    if (d->p[0] < '0' || d->p[0] > '9')
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_TYPE);
-    if (d->p[0] == '0' && d->end - d->p >= 2 && d->p[1] >= '0' && d->p[1] <= '9')
+    if (d->p[0] == '0' && d->p[1] >= '0' && d->p[1] <= '9')
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
 }
 
@@ -9266,14 +9144,14 @@ static uint64_t schemac__mcp_integer(
     struct Schemac__Dec *d, uint64_t below, uint64_t above
 ) {
     schemac__ws(d);
-    bool neg = d->p < d->end && *d->p == '-';
+    bool neg = *d->p == '-';
     d->p += neg;
     schemac__mcp_number_head(d);
     uint64_t u   = 0;
     int      err = 0;
-    char    *p   = schemac__mcp_digits(d->p, d->end, &u);
-    if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
-        p   = schemac__mcp_num_end(d->p, d->end);
+    char    *p   = schemac__mcp_digits(d->p, &u);
+    if (p - d->p > 19 || *p == '.' || *p == 'e' || *p == 'E') {
+        p   = schemac__mcp_num_end(d->p);
         err = schemac__mcp_whole(d->p, p, 0, 0, &u);
     }
     uint64_t limit = neg ? below : above;
@@ -9307,16 +9185,16 @@ static const double schemac__mcp_pow10_exact[] = {
     enum { SCHEMAC__MCP_POW10_EXACT_MAX = 22 };
 
     schemac__ws(d);
-    bool neg = d->p < d->end && *d->p == '-';
+    bool neg = *d->p == '-';
     d->p += neg;
     schemac__mcp_number_head(d);
     uint64_t mant  = 0;
     int      exp   = 0;
     char    *start = d->p;
-    d->p = schemac__mcp_digits(start, d->end, &mant);
-    if (d->p < d->end && *d->p == '.') {
+    d->p = schemac__mcp_digits(start, &mant);
+    if (*d->p == '.') {
         char *fraction = ++d->p;
-        d->p = schemac__mcp_digits(fraction, d->end, &mant);
+        d->p = schemac__mcp_digits(fraction, &mant);
         exp  = (int)(fraction - d->p);
         if (SCHEMAC_VALIDATE && !exp) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
     }
@@ -9336,15 +9214,15 @@ static const double schemac__mcp_pow10_exact[] = {
             exp    += full - fraction;
         }
     }
-    if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
+    if (*d->p == 'e' || *d->p == 'E') {
         d->p++;
         int esign = 1;
-        if (d->p < d->end && (*d->p == '+' || *d->p == '-'))
+        if (*d->p == '+' || *d->p == '-')
             esign = (*d->p++ == '-') ? -1 : 1;
-        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
+        if (SCHEMAC_VALIDATE && (*d->p < '0' || *d->p > '9'))
             SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
         int e = 0;
-        while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
+        while (*d->p >= '0' && *d->p <= '9') {
             if (e < 100000) e = e * 10 + (*d->p - '0');
             d->p++;
         }
@@ -9382,11 +9260,12 @@ static const double schemac__mcp_pow10_exact[] = {
 
 [[maybe_unused]] static int schemac__mcp_bool(struct Schemac__Dec *d) {
     schemac__ws(d);
-    if (d->end - d->p >= 4 && memcmp(d->p, "true", 4) == 0) {
+    if (schemac__has(&d->end, d->p, 4) && memcmp(d->p, "true", 4) == 0) {
         d->p += 4;
         return 1;
     }
-    if (SCHEMAC_VALIDATE && (d->end - d->p < 5 || memcmp(d->p, "false", 5) != 0))
+    if (!schemac__has(&d->end, d->p, 5) ||
+        (SCHEMAC_VALIDATE && memcmp(d->p, "false", 5) != 0))
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_TYPE);
     d->p += 5;
     return 0;
@@ -9394,16 +9273,14 @@ static const double schemac__mcp_pow10_exact[] = {
 
 [[maybe_unused]] static void schemac__mcp_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
-    if (d->p >= d->end) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
-
     switch (*d->p) {
     case '{':
-    case '[': d->p = d->base + schemac__mcp_container(d).end;        return;
-    case '"': d->p = schemac__mcp_str_end(d->p, d->end);             return;
-    case 't': d->p = schemac__mcp_lit_end(d->p, d->end, "true", 4);  return;
-    case 'f': d->p = schemac__mcp_lit_end(d->p, d->end, "false", 5); return;
-    case 'n': d->p = schemac__mcp_lit_end(d->p, d->end, "null", 4);  return;
-    default:  d->p = schemac__mcp_num_end(d->p, d->end);             return;
+    case '[': d->p = d->base + schemac__mcp_container(d).end;         return;
+    case '"': d->p = schemac__mcp_str_end(d->p, &d->end);             return;
+    case 't': d->p = schemac__mcp_lit_end(d->p, &d->end, "true", 4);  return;
+    case 'f': d->p = schemac__mcp_lit_end(d->p, &d->end, "false", 5); return;
+    case 'n': d->p = schemac__mcp_lit_end(d->p, &d->end, "null", 4);  return;
+    default:  d->p = schemac__mcp_num_end(d->p);                      return;
     }
 }
 
@@ -9413,7 +9290,7 @@ static const double schemac__mcp_pow10_exact[] = {
 ) {
     if (!SCHEMAC_VALIDATE) {
         schemac__ws(d);
-        d->p = schemac__mcp_str_end(d->p, d->end);
+        d->p = schemac__mcp_str_end(d->p, &d->end);
         return;
     }
     const char *got = schemac__mcp_str(d);
@@ -9423,21 +9300,21 @@ static const double schemac__mcp_pow10_exact[] = {
 // Decode a string, quotes included, but leave the input be. It may lack a NUL
 // terminator, and has its length in d->len.
 static inline char *schemac__mcp_text(
-    struct Schemac__Dec *d, char *p, char *end
+    struct Schemac__Dec *d, char *p, const char *end
 ) {
     d->nuls = 0;
     d->len  = (uint32_t)(end - p - 2);
     if (schemac__run(p + 1, end, false, false) == end - 1) return p + 1;
     char *s = SCHEMAC__MCP_SPARE((uint32_t)(end - p));
     if (!s) return p + 1;
-    schemac__mcp_unescape(d, p, end, s);
+    schemac__mcp_unescape(d, p, &end, s);
     return s;
 }
 
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__mcp_key(struct Schemac__Dec *d) {
     schemac__ws(d);
-    char *start = d->p, *end = schemac__mcp_str_end(start, d->end);
+    char *start = d->p, *end = schemac__mcp_str_end(start, &d->end);
     d->p = end;
     schemac__ws(d);
     schemac__mcp_byte(d, ':');
@@ -9450,14 +9327,14 @@ static inline char *schemac__mcp_text(
     schemac__ws(d);
     schemac__mcp_byte(d, '{');
     schemac__ws(d);
-    if (d->p >= d->end || *d->p != '}') return schemac__mcp_key(d);
+    if (*d->p != '}') return schemac__mcp_key(d);
     d->p++;
     return NULL;
 }
 
 [[maybe_unused]] static char *schemac__mcp_next_key(struct Schemac__Dec *d) {
     schemac__ws(d);
-    if (d->p < d->end && *d->p == ',') {
+    if (*d->p == ',') {
         d->p++;
         return schemac__mcp_key(d);
     }
@@ -9480,7 +9357,7 @@ static inline char *schemac__mcp_text(
 [[maybe_unused]] static const char *schemac__mcp_peek_str(
     struct Schemac__Dec *d
 ) {
-    return *d->p == '"' ? schemac__mcp_text(d, d->p, schemac__mcp_str_end(d->p, d->end)) : NULL;
+    return *d->p == '"' ? schemac__mcp_text(d, d->p, schemac__mcp_str_end(d->p, &d->end)) : NULL;
 }
 
 // Read an object's string tag without modifying input or advancing the cursor.
@@ -9491,15 +9368,14 @@ static inline char *schemac__mcp_text(
     const char *tag = NULL;
     d->len = 0;
     schemac__ws(d);
-    if (d->p >= d->end || *d->p != '{') return tag;
+    if (*d->p != '{') return tag;
 
     struct Schemac__McpMark m = schemac__mcp_mark(d);
     schemac__mcp_count(d); // so that skipping scans nothing again
     for (const char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         schemac__ws(d);
-        if (d->len == key_n && memcmp(k, key, key_n) == 0 &&
-            d->p < d->end && *d->p == '"') {
-            tag = schemac__mcp_text(d, d->p, schemac__mcp_str_end(d->p, d->end));
+        if (d->len == key_n && memcmp(k, key, key_n) == 0 && *d->p == '"') {
+            tag = schemac__mcp_text(d, d->p, schemac__mcp_str_end(d->p, &d->end));
             break;
         }
         schemac__mcp_skip(d);
@@ -9515,7 +9391,7 @@ static inline char *schemac__mcp_text(
                                                         const uint32_t *lens,
                                                         uint32_t n_keys) {
     schemac__ws(d);
-    if (d->p >= d->end || *d->p != '{') return 0;
+    if (*d->p != '{') return 0;
 
     uint64_t all  = n_keys == 64 ? ~UINT64_C(0) : (UINT64_C(1) << n_keys) - 1;
     uint64_t seen = 0;
@@ -9534,15 +9410,12 @@ static inline char *schemac__mcp_text(
 }
 
 // Chooser lookups must leave the active decoder's scan tables untouched.
-static const char *schemac__mcp_span_value(const char *p, const char *end) {
-    p = schemac__ws_end((char *)p, (char *)end);
-    if (p >= end) return p;
-
+static const char *schemac__mcp_span_value(const char *p, const char **end) {
     if (*p == '{' || *p == '[') {
         int32_t depth = 0;
-        while (p < end) {
+        while (*p) {
             if (*p == '"') {
-                p = schemac__mcp_str_end((char *)p, (char *)end);
+                p = schemac__mcp_str_end((char *)p, end);
                 continue;
             }
             if (*p == '{' || *p == '[') depth++;
@@ -9555,11 +9428,11 @@ static const char *schemac__mcp_span_value(const char *p, const char *end) {
     }
 
     switch (*p) {
-    case '"': return schemac__mcp_str_end((char *)p, (char *)end);
-    case 't': return schemac__mcp_lit_end((char *)p, (char *)end, "true", 4);
-    case 'f': return schemac__mcp_lit_end((char *)p, (char *)end, "false", 5);
-    case 'n': return schemac__mcp_lit_end((char *)p, (char *)end, "null", 4);
-    default:  return schemac__mcp_num_end((char *)p, (char *)end);
+    case '"': return schemac__mcp_str_end((char *)p, end);
+    case 't': return schemac__mcp_lit_end((char *)p, end, "true", 4);
+    case 'f': return schemac__mcp_lit_end((char *)p, end, "false", 5);
+    case 'n': return schemac__mcp_lit_end((char *)p, end, "null", 4);
+    default:  return schemac__mcp_num_end((char *)p);
     }
 }
 
@@ -9571,19 +9444,17 @@ static const char *schemac__mcp_span_value(const char *p, const char *end) {
     struct Raw found = {};
     if (!d->obj) return found;
 
-    const char *p = d->obj + 1, *end = d->end;
+    const char *p = d->obj + 1, **end = &d->end;
 
-    while (p < end) {
-        p = schemac__ws_end((char *)p, (char *)end);
-        if (p >= end || *p != '"') break;
+    while (*(p = schemac__space_end(p, end)) == '"') {
 
         const char *k = p + 1;
-        p = schemac__mcp_str_end((char *)p, (char *)end);
+        p = schemac__mcp_str_end((char *)p, end);
         uint32_t kn = (uint32_t)(p - k - 1);
 
-        p = schemac__ws_end((char *)p, (char *)end);
-        if (p < end && *p == ':') p++;
-        const char *v = schemac__ws_end((char *)p, (char *)end);
+        p = schemac__space_end(p, end);
+        if (*p == ':') p++;
+        const char *v = schemac__space_end(p, end);
         p = schemac__mcp_span_value(v, end);
 
         if (kn == key_n && memcmp(k, key, key_n) == 0) {
@@ -9591,8 +9462,8 @@ static const char *schemac__mcp_span_value(const char *p, const char *end) {
             return r;
         }
 
-        p = schemac__ws_end((char *)p, (char *)end);
-        if (p < end && *p == ',') p++;
+        p = schemac__space_end(p, end);
+        if (*p == ',') p++;
     }
     return found;
 }
@@ -9611,7 +9482,7 @@ static const char *schemac__mcp_span_value(const char *p, const char *end) {
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
     schemac__ws(d);
-    if (d->p >= d->end || *d->p != '{') return false;
+    if (*d->p != '{') return false;
 
     schemac__mcp_count(d); // so that skipping scans nothing again
     for (const char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
@@ -9889,7 +9760,7 @@ static inline void schemac__mcp_raw_check(bool ok) {
     const char *p   = d->p + neg;
     uint64_t    mag;
     if (*p < '0' || *p > '9') return false;
-    int err = schemac__mcp_whole(p, schemac__mcp_num_end(d->p, d->end), 0, 0, &mag);
+    int err = schemac__mcp_whole(p, schemac__mcp_num_end(d->p), 0, 0, &mag);
     if (past & (neg ? 1 : 2)) return err != MCP_ERR_TYPE;
     return !err && mag <= (neg ? below : above);
 }
@@ -10612,7 +10483,7 @@ static void schemac__mcp_dec_RequestId(
     struct Schemac__Dec *d, struct McpRequestId *out
 ) {
     schemac__ws(d);
-    switch (d->p < d->end ? *d->p : 0) {
+    switch (*d->p) {
     case '"':
         out->kind = MCP_REQUEST_ID_STRING;
         out->string = schemac__mcp_str(d);
@@ -10643,7 +10514,7 @@ static void schemac__mcp_dec_JSONValue_Alt(
     struct Schemac__Dec *d, struct McpJSONValue_Alt *out
 ) {
     schemac__ws(d);
-    switch (d->p < d->end ? *d->p : 0) {
+    switch (*d->p) {
     case '"':
         out->kind = MCP_JSON_VALUE_ALT_STRING;
         out->string = schemac__mcp_str(d);
@@ -10665,7 +10536,7 @@ static void schemac__mcp_dec_JSONValue(
     struct Schemac__Dec *d, struct McpJSONValue *out
 ) {
     schemac__ws(d);
-    switch (d->p < d->end ? *d->p : 0) {
+    switch (*d->p) {
     case '[':
         out->kind = MCP_JSON_VALUE_JSON_ARRAY;
         schemac__mcp_dec_JSONArray(d, &out->json_array);
@@ -10807,7 +10678,7 @@ static void schemac__mcp_dec_ProgressToken(
     struct Schemac__Dec *d, struct McpProgressToken *out
 ) {
     schemac__ws(d);
-    switch (d->p < d->end ? *d->p : 0) {
+    switch (*d->p) {
     case '"':
         out->kind = MCP_PROGRESS_TOKEN_STRING;
         out->string = schemac__mcp_str(d);
@@ -11280,7 +11151,7 @@ static void schemac__mcp_dec_Content(
     struct Schemac__Dec *d, struct McpContent *out
 ) {
     schemac__ws(d);
-    switch (d->p < d->end ? *d->p : 0) {
+    switch (*d->p) {
     case '[':
         out->kind = MCP_CONTENT_ARRAY;
         {
@@ -11434,7 +11305,7 @@ static void schemac__mcp_dec_ElicitResult_Content(
     struct Schemac__Dec *d, struct McpElicitResult_Content *out
 ) {
     schemac__ws(d);
-    switch (d->p < d->end ? *d->p : 0) {
+    switch (*d->p) {
     case '[':
         out->kind = MCP_ELICIT_RESULT_CONTENT_ARRAY;
         {
@@ -19206,16 +19077,16 @@ static void schemac__mcp_enc_UnsupportedProtocolVersionError(
 }
 
 #define SCHEMAC__MCP_CODEC(T, name) \
-    void mcp_decode_##name( \
+    size_t mcp_decode_##name( \
         char *buf, \
-        size_t n, \
         struct Arena *data, \
         struct Arena *scratch, \
         struct Mcp##T *out \
     ) { \
-        struct Schemac__Dec d = schemac__dec(buf, n, data, scratch); \
+        struct Schemac__Dec d = schemac__dec(buf, data, scratch); \
         schemac__mcp_dec_##T(&d, out); \
-        schemac__mcp_dec_finish(&d); \
+        schemac__ws(&d); \
+        return (size_t)(d.p - d.base); \
     } \
  \
     size_t mcp_encode_##name(char *out, size_t cap, const struct Mcp##T *v) { \
