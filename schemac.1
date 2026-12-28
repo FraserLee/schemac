@@ -164,7 +164,8 @@ including duplicate keys.
 .It Dv SCHEMAC_PRETTY
 Enable indented output.
 .It Dv SCHEMAC_DEFAULTS
-Provide heap arenas and aborting failure hooks.
+Provide aborting failure hooks and, for decoders that take arenas, heap
+arenas.
 Requires standard I/O and allocation functions.
 .It Dv SCHEMAC_MAX_DEPTH
 Maximum nesting depth (default 512).
@@ -177,10 +178,14 @@ Neither may return.
 The decode hook receives the input position and error code.
 The encode hook receives the value name and error code.
 .Ss Decoding
-Decoders take a writable input buffer, its length, a data arena if
-anything in the schema is allocated, a scratch arena, and an output
-pointer.
-Every decoder in a header takes the same arenas.
+Decoders take a writable input buffer, its length, the arenas the schema
+needs, and an output pointer.
+A data arena holds arrays, maps and other values stored apart from the
+result.
+A scratch arena, free to reuse after decoding, is for validating
+subschemas, checking uniqueness and decoding nested arrays of allocated
+values.
+Every decoder in a header takes the same arenas, and many take none.
 They modify the input while unescaping strings and decoding base64.
 Both
 .Ql \eu0000
@@ -190,7 +195,7 @@ decode to the six literal characters
 .Ql \eu0000
 and encode as
 .Ql \eu0000 .
-Keep the input and the data arena alive while using decoded values.
+Keep the input and any data arena alive while using decoded values.
 For objects retained as raw JSON, the decoder copies strings and bytes
 into the data arena to preserve the input.
 .Ss Encoding
@@ -239,11 +244,9 @@ schemac -p Ex -o src examples/shape.json
 #define SCHEMAC_VALIDATE 1
 #include "ex.h"
 
-struct Arena scratch = heap();
 struct ExShape shape;
-ex_decode_shape(json, len, &scratch, &shape);
+ex_decode_shape(json, len, &shape);
 size_t n = ex_encode_shape(out, sizeof out, &shape);
-heap_free(&scratch);
 .Ed
 .Pp
 Load two external schemas.

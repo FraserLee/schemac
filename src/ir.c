@@ -88,7 +88,7 @@ void ir_add_alias(Ir *ir, TypeId id, Str name, const char *at)
 
 // --- graph -------------------------------------------------------------------
 
-static int32_t child_count(Ir *ir, TypeId id)
+int32_t ir_child_count(Ir *ir, TypeId id)
 {
     Type *t = ir_at(ir, id);
     switch (t->kind) {
@@ -101,7 +101,7 @@ static int32_t child_count(Ir *ir, TypeId id)
     }
 }
 
-static TypeId child_at(Ir *ir, TypeId id, int32_t i)
+TypeId ir_child(Ir *ir, TypeId id, int32_t i)
 {
     Type *t = ir_at(ir, id);
     switch (t->kind) {
@@ -159,9 +159,9 @@ static void find_cycles(Ir *ir, bool by_value, int32_t *of)
         while (depth >= 0) {
             TypeId v = call[depth];
 
-            if (cursor[depth] < child_count(ir, v)) {
+            if (cursor[depth] < ir_child_count(ir, v)) {
                 int32_t i = cursor[depth]++;
-                TypeId  w = child_at(ir, v, i);
+                TypeId  w = ir_child(ir, v, i);
                 if (w == NO_TYPE || (by_value && child_is_apart(ir, v, i))) continue;
                 if (index[w] == -1) {
                     index[w] = lowlink[w] = next++;
@@ -182,8 +182,8 @@ static void find_cycles(Ir *ir, bool by_value, int32_t *of)
                 // Multiple members or a self-edge make a component cyclic.
                 bool cyclic = members > 1;
                 if (!cyclic) {
-                    for (int32_t i = 0; i < child_count(ir, v); i++)
-                        if (child_at(ir, v, i) == v &&
+                    for (int32_t i = 0; i < ir_child_count(ir, v); i++)
+                        if (ir_child(ir, v, i) == v &&
                             !(by_value && child_is_apart(ir, v, i))) cyclic = true;
                 }
                 n_cycles += cyclic;
@@ -214,7 +214,7 @@ void ir_mark_cycles(Ir *ir)
         for (TypeId id = 1; id < (TypeId)ir->n; id++) {
             Type *t = &ir->types[id];
             if (!t->cap || !value[id]) continue;
-            TypeId elem = child_at(ir, id, 0);
+            TypeId elem = ir_child(ir, id, 0);
             t->boxed = value[elem] == value[id] && (pass || !ir->types[elem].cap);
         }
         memset(value, 0, (size_t)ir->n * sizeof *value);

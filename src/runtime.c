@@ -146,6 +146,7 @@ static uint32_t schemac__hex4(const char *p) {
     return v;
 }
 
+//#opt schemac__esc_end
 // p follows the backslash. Consume both halves of a surrogate pair.
 static char *schemac__esc_end(char *p, char *end) {
     if (p >= end) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
@@ -171,6 +172,7 @@ static char *schemac__esc_end(char *p, char *end) {
         SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
     }
 }
+//#end
 
 static char *schemac__utf8_end(char *p, char *end) {
     if (!SCHEMAC_VALIDATE) return p + 1;
@@ -195,6 +197,7 @@ static char *schemac__utf8_end(char *p, char *end) {
     return p + extra + 1;
 }
 
+//#opt schemac__str_end
 static char *schemac__str_end(char *p, char *end) {
     if (p >= end || *p != '"') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
     p++;
@@ -206,7 +209,9 @@ static char *schemac__str_end(char *p, char *end) {
     }
     SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
 }
+//#end
 
+//#opt schemac__num_end
 // Step past a run of digits, which must have at least one.
 static char *schemac__digits_end(char *p, char *end) {
     if (p >= end || *p < '0' || *p > '9') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
@@ -231,83 +236,91 @@ static char *schemac__num_end(char *p, char *end) {
     }
     return p;
 }
+//#end
 
+//#opt schemac__lit_end
 static char *schemac__lit_end(char *p, char *end, const char *lit, size_t n) {
     if (SCHEMAC_VALIDATE && ((size_t)(end - p) < n || memcmp(p, lit, n) != 0))
         SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
     return p + n;
 }
+//#end
 
-// Only the last allocation can grow in place. Reload table pointers
-// from d after growth.
-static void *schemac__grow_table(
-    struct Arena *a, void *old, uint32_t *cap, size_t size, size_t align
-) {
-    uint32_t n    = *cap ? *cap * 2 : 16;
-    size_t   have = (size_t)*cap * size;
+//#opt schemac__container
+//#opt d->counts
+// Only the last allocation can grow in place.
+static void schemac__grow_counts(struct Schemac__Dec *d) {
+    struct Arena *a    = d->scratch;
+    uint32_t      n    = d->count_cap ? d->count_cap * 2 : 16;
+    size_t        have = d->count_cap * sizeof *d->counts;
 
-    if (have && (char *)old + have == a->beg
-        && have <= (size_t)(a->end - a->beg)) {
+    if (have && (char *)d->counts + have == a->beg && have <= (size_t)(a->end - a->beg)) {
         a->beg += have;
-        *cap = n;
-        return old;
+    } else {
+        struct Schemac__Count *v = SCHEMAC__NEW(a, struct Schemac__Count, n);
+        if (have) memcpy(v, d->counts, have);
+        d->counts = v;
     }
-
-    void *p = schemac__alloc(a, size, align, n);
-    if (have) memcpy(p, old, have);
-    *cap = n;
-    return p;
+    d->count_cap = n;
 }
+//#end
 
-#define SCHEMAC__GROW_TABLE(d, T, v, cap) \
-    ((T *)schemac__grow_table((d)->scratch, (v), &(cap), sizeof(T), alignof(T)))
-
-// Record bounds and counts for all nested containers without moving the cursor.
-static void schemac__scan(struct Schemac__Dec *d) {
-    char *p = d->p, *end = d->end;
-    int   depth = 0;
+// Measure the container at the cursor, and leave the cursor there.
+static struct Schemac__Count schemac__scan(struct Schemac__Dec *d) {
+    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p, *end = d->end;
+    uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
+    bool                  bare  = false; // the container just opened holds nothing yet
+    struct Schemac__Count root  = {};
+//#opt d->counts
+    uint32_t top = 0; // the innermost open one, whose end is the next one out
+//#end
+    if (p >= end || (*p != '{' && *p != '[')) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+    root.at = (uint32_t)(p - d->base);
     do {
         p = schemac__ws_end(p, end);
-        if (depth > 0) {
-            struct Schemac__Open *top = &d->open[depth - 1];
-            if (p < end && *p == (top->obj ? '}' : ']')) {
+        if (depth) {
+            if (p < end && *p == close[depth - 1]) {
                 p++;
-                d->counts[top->slot].end = (uint32_t)(p - d->base);
-                d->counts[top->slot].n   = top->len;
                 depth--;
+                bare = false;
+//#opt d->counts
+                uint32_t out = d->counts[top].end;
+                d->counts[top].end = (uint32_t)(p - d->base);
+                top = out;
+//#end
                 continue;
             }
-            if (top->len > 0) {
+            if (!bare) {
                 if (p >= end || *p != ',') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            if (top->obj) {
+            if (close[depth - 1] == '}') {
                 p = schemac__ws_end(schemac__str_end(p, end), end);
                 if (p >= end || *p != ':') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
                 p = schemac__ws_end(p + 1, end);
             }
-            top->len++;
+            root.n += depth == 1;
+//#opt d->counts
+            d->counts[top].n++;
+//#end
+            if (p >= end) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
         }
-        if (p >= end) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
 
+        bare = false;
         switch (*p) {
         case '{':
-        case '[': {
-            if (depth >= SCHEMAC_MAX_DEPTH) SCHEMAC__FAIL(p, SCHEMAC_ERR_DEPTH);
-            if (d->count_n == d->count_cap)
-                d->counts = SCHEMAC__GROW_TABLE(
-                    d, struct Schemac__Count, d->counts, d->count_cap);
-            if ((uint32_t)depth == d->open_cap)
-                d->open = SCHEMAC__GROW_TABLE(
-                    d, struct Schemac__Open, d->open, d->open_cap);
-            d->counts[d->count_n].at = (uint32_t)(p - d->base);
-            struct Schemac__Open open = {};
-            open.slot = d->count_n++;
-            open.obj  = *p == '{';
-            d->open[depth++] = open;
-            p++;
+        case '[':
+            if (depth >= max) SCHEMAC__FAIL(p, SCHEMAC_ERR_DEPTH);
+//#opt d->counts
+            if (d->count_n == d->count_cap) schemac__grow_counts(d);
+            d->counts[d->count_n].at  = (uint32_t)(p - d->base);
+            d->counts[d->count_n].end = top;
+            d->counts[d->count_n].n   = 0;
+            top = d->count_n++;
+//#end
+            close[depth++] = (char)(*p++ + 2); // [ and ], as { and }, are 2 apart
+            bare = true;
             break;
-        }
         case '"': p = schemac__str_end(p, end);             break;
         case 't': p = schemac__lit_end(p, end, "true", 4);  break;
         case 'f': p = schemac__lit_end(p, end, "false", 5); break;
@@ -315,24 +328,30 @@ static void schemac__scan(struct Schemac__Dec *d) {
         default:  p = schemac__num_end(p, end);             break;
         }
     } while (depth);
+    root.end = (uint32_t)(p - d->base);
+    return root;
 }
 
-static struct Schemac__Count *schemac__container(struct Schemac__Dec *d) {
+static struct Schemac__Count schemac__container(struct Schemac__Dec *d) {
+//#opt d->counts
     uint32_t want = (uint32_t)(d->p - d->base);
     while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
     if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
-        return &d->counts[d->count_at];
-
+        return d->counts[d->count_at];
     uint32_t slot = d->count_at = d->count_n;
-    schemac__scan(d);
-    if (slot == d->count_n) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX); // a scalar
-    return &d->counts[slot];
+//#end
+    struct Schemac__Count c = schemac__scan(d);
+//#opt d->counts
+    c = d->counts[slot]; // so that the scan's own count can be optimised out
+//#end
+    return c;
 }
+//#end
 
 //#opt schemac__count
 SCHEMAC__API uint32_t schemac__count(struct Schemac__Dec *d) {
     schemac__ws(d);
-    return schemac__container(d)->n;
+    return schemac__container(d).n;
 }
 //#end
 
@@ -646,14 +665,14 @@ SCHEMAC__API void schemac__null(struct Schemac__Dec *d) {
 }
 //#end
 
-// Advance the count cursor along with the input.
+//#opt schemac__skip
 SCHEMAC__API void schemac__skip(struct Schemac__Dec *d) {
     schemac__ws(d);
     if (d->p >= d->end) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
 
     switch (*d->p) {
     case '{':
-    case '[': d->p = d->base + schemac__container(d)->end; return;
+    case '[': d->p = d->base + schemac__container(d).end;        return;
     case '"': d->p = schemac__str_end(d->p, d->end);             return;
     case 't': d->p = schemac__lit_end(d->p, d->end, "true", 4);  return;
     case 'f': d->p = schemac__lit_end(d->p, d->end, "false", 5); return;
@@ -661,12 +680,14 @@ SCHEMAC__API void schemac__skip(struct Schemac__Dec *d) {
     default:  d->p = schemac__num_end(d->p, d->end);             return;
     }
 }
+//#end
 
 //#opt schemac__const
 // Read a string that can only be s, or skip it when validation is off.
 SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t n) {
     if (!SCHEMAC_VALIDATE) {
-        schemac__skip(d);
+        schemac__ws(d);
+        d->p = schemac__str_end(d->p, d->end);
         return;
     }
     const char *got = schemac__str(d);
@@ -674,6 +695,7 @@ SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t
 }
 //#end
 
+//#opt schemac__text
 // Decode a string, quotes included, but leave the input be. It may lack a NUL
 // terminator, and has its length in d->len.
 static inline char *schemac__text(struct Schemac__Dec *d, char *p, const char *end) {
@@ -681,14 +703,18 @@ static inline char *schemac__text(struct Schemac__Dec *d, char *p, const char *e
     d->len = n - 2;
     if (!memchr(p, '\\', n)) return p + 1;
 
+    char *copy = SCHEMAC__SPARE(n);
+    if (!copy) return p + 1;
     struct Schemac__Dec tmp = *d;
-    tmp.p   = (char *)memcpy(SCHEMAC__NEW(d->scratch, char, n), p, n);
+    tmp.p   = (char *)memcpy(copy, p, n);
     tmp.end = tmp.p + n;
     p       = schemac__str(&tmp);
     d->len  = tmp.len;
     return p;
 }
+//#end
 
+//#opt schemac__key
 // Read a key and its colon.
 SCHEMAC__API char *schemac__key(struct Schemac__Dec *d) {
     schemac__ws(d);
@@ -698,6 +724,7 @@ SCHEMAC__API char *schemac__key(struct Schemac__Dec *d) {
     schemac__byte(d, ':');
     return schemac__text(d, start, end);
 }
+//#end
 
 //#opt schemac__first_key
 // Walk an object by its keys, each leaving the cursor at the member's value.
@@ -754,7 +781,9 @@ SCHEMAC__API const char *schemac__peek_tag(
     if (d->p >= d->end || *d->p != '{') return tag;
 
     struct Schemac__Mark m = schemac__mark(d);
+//#opt d->counts
     schemac__count(d); // so that skipping scans nothing again
+//#end
     for (const char *k = schemac__first_key(d); k; k = schemac__next_key(d)) {
         schemac__ws(d);
         if (d->len == key_n && memcmp(k, key, key_n) == 0 &&
@@ -783,7 +812,9 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
     uint64_t seen = 0;
 
     struct Schemac__Mark m = schemac__mark(d);
+//#opt d->counts
     schemac__count(d); // so that skipping scans nothing again
+//#end
     for (const char *k = schemac__first_key(d); k; k = schemac__next_key(d)) {
         for (uint32_t j = 0; j < n_keys; j++)
             if (d->len == lens[j] && memcmp(k, keys[j], lens[j]) == 0)
@@ -801,8 +832,8 @@ SCHEMAC__API uint64_t schemac__peek_keys(struct Schemac__Dec *d,
 SCHEMAC__API struct Raw schemac__extent(struct Schemac__Dec *d)
 {
     schemac__ws(d);
-    struct Schemac__Count *c = schemac__container(d);
-    struct Raw r = {d->base + c->at, c->end - c->at};
+    struct Schemac__Count c = schemac__container(d);
+    struct Raw r = {d->base + c.at, c.end - c.at};
     return r;
 }
 //#end
@@ -845,12 +876,9 @@ SCHEMAC__API struct Raw schemac_member(struct Schemac__Dec *d,
                                        const char *key, uint32_t key_n)
 {
     struct Raw found = {};
-    if (!d->obj.n) return found;
+    if (!d->obj) return found;
 
-    const char *p = d->obj.p, *end = d->obj.p + d->obj.n;
-    p = schemac__ws_end((char *)p, (char *)end);
-    if (p >= end || *p != '{') return found;
-    p++;
+    const char *p = d->obj + 1, *end = d->end;
 
     while (p < end) {
         p = schemac__ws_end((char *)p, (char *)end);
@@ -1335,7 +1363,9 @@ SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
     schemac__ws(d);
     if (d->p >= d->end || *d->p != '{') return false;
 
+//#opt d->counts
     schemac__count(d); // so that skipping scans nothing again
+//#end
     for (const char *k = schemac__first_key(d); k; k = schemac__next_key(d)) {
         if (d->len == key_n && memcmp(k, key, key_n) == 0) return true;
         schemac__skip(d);
@@ -1645,6 +1675,7 @@ SCHEMAC__API void schemac__enc_raw(
 //# they take its syntax and that of everything inside as read.
 
 //#opt schemac__vet
+//# What follows walks the value again and again, which takes d->counts.
 SCHEMAC__API void schemac__vet(struct Schemac__Dec *d) {
     schemac__ws(d);
     struct Schemac__Mark m = schemac__mark(d);
@@ -1799,7 +1830,8 @@ SCHEMAC__API bool schemac__names_are(struct Schemac__Dec *d,
 SCHEMAC__API bool schemac__once(struct Schemac__Dec *d, uint32_t i, uint32_t n,
                                 bool (*is)(struct Schemac__Dec *)) {
     if (*d->p != '{' && *d->p != '[') return is(d);
-    size_t at = (size_t)(schemac__container(d) - d->counts);
+    schemac__container(d);
+    size_t at = d->count_at;
     if (at >= d->verdict_cap) {
         size_t   have = (size_t)d->verdict_cap * n, all = (size_t)d->count_cap * n;
         uint8_t *v    = SCHEMAC__NEW(d->scratch, uint8_t, all);

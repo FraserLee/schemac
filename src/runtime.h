@@ -10,6 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+//# Where to unescape n bytes of text and leave the input be, or null if they are too
+//# many for any name looked for. src/emit.c picks the place for each header.
+#define SCHEMAC__SPARE(n) SCHEMAC__NEW(d->scratch, char, (n))
+
 //#part values -----------------------------------------------------------------
 //# Guard each type separately so generated headers can share it.
 //#opt Bytes
@@ -128,28 +132,21 @@ struct Schemac__Count {
     uint32_t n;
 };
 
-struct Schemac__Open {
-    uint32_t slot; // count table index
-    uint32_t len : 31; // members read
-    uint32_t obj : 1; // 1 for object, 0 for array
-};
-
 struct Schemac__Dec {
     char *p, *end;
     char *base; // counts are offsets from here
     struct Arena *data, *scratch; // null where the header has no use for one
 
-    struct Schemac__Count *counts;
-    uint32_t count_n, count_cap, count_at;
-    struct Schemac__Open *open;
-    uint32_t open_cap, verdict_cap;
+    struct Schemac__Count *counts; // the containers scanned, in order
+    uint32_t count_n, count_cap, count_at, verdict_cap;
     uint8_t *verdicts; // by container, then recursive type: 0 unknown, 1 no, 2 yes
 
+    uint32_t depth; // recursive values open
     uint32_t keep_depth; // preserve input while nonzero
     uint32_t len, nuls; // of the last string or key: bytes, and \u0000 kept
 
-    // Only decoders with choosers track the enclosing object.
-    struct Raw obj;
+    char *peek; // room to unescape a name, without an arena
+    const char *obj; // the enclosing object, for choosers
 };
 
 // buf is modified during decoding and must outlive all decoded values.
@@ -236,6 +233,7 @@ SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s);
 //#end
 
 //#opt SCHEMAC__NEW
+//#opt SCHEMAC__NEW
 //# No bytes still get an address: a null pointer means absent.
 static inline void *schemac__alloc(
     struct Arena *a, size_t size, size_t align, size_t n
@@ -258,6 +256,26 @@ static inline void *schemac__alloc(
 
 #define SCHEMAC__NEW(a, T, n) \
     ((T *)schemac__alloc((a), sizeof(T), alignof(T), (n)))
+//#end
+
+//#opt SCHEMAC__PUSH
+// Room for v[n], where v is the last thing allocated in a.
+static inline void *schemac__push(
+    struct Arena *a, void *v, size_t n, size_t size, size_t align
+) {
+    if ((size_t)(a->end - a->beg) < size) {
+        void *old = v;
+        v = schemac__alloc(a, size, align, 2 * n + 1);
+        if (n) memcpy(v, old, n * size);
+        a->beg = (char *)v + n * size;
+    }
+    a->beg += size;
+    return v;
+}
+
+#define SCHEMAC__PUSH(a, v, n) \
+    ((__typeof__(v))schemac__push((a), (v), (n), sizeof *(v), alignof(__typeof__(*(v)))))
+//#end
 //#end
 
 //#opt schemac__is
@@ -300,6 +318,29 @@ static inline void schemac__byte(struct Schemac__Dec *d, char c) {
         SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
     d->p++;
 }
+
+//#opt schemac__more
+// Step to element or member i and return true, or past the closing bracket and
+// return false.
+static inline bool schemac__more(struct Schemac__Dec *d, uint32_t i, char close) {
+    schemac__ws(d);
+    if (!i) {
+        schemac__byte(d, (char)(close - 2)); // [ and ], as { and }, are 2 apart
+        schemac__ws(d);
+    }
+    if (d->p >= d->end) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
+    if (*d->p == close) {
+        d->p++;
+        return false;
+    }
+    if (!i) return true;
+    schemac__byte(d, ',');
+    schemac__ws(d);
+    if (SCHEMAC_VALIDATE && d->p < d->end && *d->p == close)
+        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
+    return true;
+}
+//#end
 
 SCHEMAC__API char *schemac__str(struct Schemac__Dec *d);
 //#opt schemac__str_into
@@ -352,12 +393,16 @@ SCHEMAC__API uint32_t schemac__bytes_into(
 //#opt schemac__raw
 SCHEMAC__API struct Raw schemac__raw(struct Schemac__Dec *d);
 //#end
+//#opt schemac__skip
 SCHEMAC__API void schemac__skip(struct Schemac__Dec *d);
+//#end
 //#opt schemac__const
 SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t n);
 //#end
 
+//#opt schemac__key
 SCHEMAC__API char *schemac__key(struct Schemac__Dec *d);
+//#end
 
 //#opt schemac__first_key
 SCHEMAC__API char *schemac__first_key(struct Schemac__Dec *d);
@@ -390,7 +435,7 @@ static inline void schemac__keep_end(struct Schemac__Dec *d) {
 //#end
 
 //#opt schemac__key_cstr
-// Keys may point into scratch or preserved input. Copy them to data.
+// A key lasts until the next one, and may lack a NUL. Copy it to data.
 static inline const char *schemac__key_cstr(
     struct Schemac__Dec *d, const char *k
 ) {

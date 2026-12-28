@@ -421,6 +421,10 @@ Type   *ir_at       (Ir *ir, TypeId id);
 TypeId  ir_lookup   (Ir *ir, Str canonical);
 void    ir_intern   (Ir *ir, Str canonical, TypeId id);
 
+// The types a type refers to, NO_TYPE for a discarded member.
+int32_t ir_child_count (Ir *ir, TypeId id);
+TypeId  ir_child       (Ir *ir, TypeId id, int32_t i);
+
 // Mark cycles and box the members that close them.
 void    ir_mark_cycles (Ir *ir);
 

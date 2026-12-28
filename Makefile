@@ -181,7 +181,7 @@ rx_diff_big: build/test_rx
 	done
 
 # Check nested enum compatibility in C++17 and C++20.
-build/cxx%: tests/cxx.cpp $(MCP) build/gen.h
+build/cxx%: tests/cxx.cpp $(MCP) examples/monster.h build/gen.h
 	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -I$(dir $(MCP)) -Ibuild -Itests -o $@ $<
 
 # The compiler embeds the runtime.

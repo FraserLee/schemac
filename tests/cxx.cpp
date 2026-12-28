@@ -5,6 +5,8 @@
 #include "mcp.h"
 #define GEN_IMPLEMENTATION
 #include "gen.h"
+#define MONSTER_IMPLEMENTATION
+#include "../examples/monster.h"
 
 #include <cstdio>
 #include <cstring>
@@ -48,6 +50,14 @@ int main()
     GenEntity en = {};
     gen_decode_entity(entity, sizeof entity - 1, &data, &scratch, &en);
     CHECK(strcmp(en.name, "n") == 0 && en.position[2] == 3 && en.path.v[0][1] == 5);
+
+    // Nothing to allocate, so no arenas, even to read names spelled with escapes.
+    char king[] = "{\"n\\u0061me\":\"King\",\"health\":5,\"position\":[1,2,3],"
+                  "\"species\":{\"weapon\":\"bow\",\"kind\":\"\\u0073keleton\"}}";
+    Monster monster = {};
+    decode_Monster(king, sizeof king - 1, &monster);
+    CHECK(strcmp(monster.name, "King") == 0 && monster.position[1] == 2);
+    CHECK(monster.species.skeleton.weapon == SKELETON_WEAPON_BOW);
 
     heap_free(&data);
     heap_free(&scratch);

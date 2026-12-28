@@ -646,22 +646,31 @@ static void test_scratch_is_sized_by_containers(void)
     CHECK(scan_scratch(dense) > scan_scratch(padded));
 }
 
-static void test_scratch_is_sized_by_nesting(void)
+static int small_blocks(struct Arena *a, size_t need)
 {
-    // Scanner stack allocation must scale with nesting depth.
-    static char flat[512], nested[512];
-    int         n = 0;
+    static char block[8][256];
+    int        *used = a->grow_ctx;
+    if (need > sizeof *block || *used == 8) return 0;
+    a->beg = block[(*used)++];
+    a->end = a->beg + sizeof *block;
+    return 1;
+}
 
-    flat[n++] = '[';
-    for (int i = 0; i < 99; i++) { flat[n++] = '['; flat[n++] = ']'; flat[n++] = ','; }
-    flat[n - 1] = ']'; // 100 containers, two deep
-
-    n = 0;
-    for (int i = 0; i < 100; i++) nested[n++] = '[';
-    for (int i = 0; i < 100; i++) nested[n++] = ']'; // 100 containers, 100 deep
-
-    CHECK(scan_scratch(flat) < scan_scratch(nested));
-    CHECK(scan_scratch(flat) < SCHEMAC_MAX_DEPTH * sizeof(struct Schemac__Open));
+static void test_push_moves_to_a_new_block(void)
+{
+    int          used = 0;
+    struct Arena a    = {.grow = small_blocks, .grow_ctx = &used};
+    uint32_t    *v    = SCHEMAC__NEW(&a, uint32_t, 0);
+    SCHEMAC__NEW(&a, char, 200);
+    v = SCHEMAC__NEW(&a, uint32_t, 0);
+    for (uint32_t i = 0; i < 25; i++) {
+        v    = SCHEMAC__PUSH(&a, v, i);
+        v[i] = i;
+    }
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < 25; i++) sum += v[i];
+    CHECK(sum == 300 && used == 2);
+    CHECK(a.beg == (char *)(v + 25)); // and keeps no more than it needs
 }
 
 static void test_accepts_just_under_the_depth_limit(void)
@@ -918,7 +927,7 @@ int main(void)
     test_keep_covers_base64();
     test_retained_keys_outlive_scratch();
     test_scratch_is_sized_by_containers();
-    test_scratch_is_sized_by_nesting();
+    test_push_moves_to_a_new_block();
     test_accepts_just_under_the_depth_limit();
     test_the_typed_readers_check_what_they_read();
     test_rejects();

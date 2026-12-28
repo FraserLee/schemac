@@ -267,6 +267,13 @@ static void test_recursion_is_bounded(void)
     REJECTS(DECODE(nest, nested("[", "null", "]", SCHEMAC_MAX_DEPTH + 1), &nest),
             GEN_ERR_DEPTH);
 
+    struct GenPairs pairs;
+    REJECTS(DECODE(pairs, nested("[", "", "]", SCHEMAC_MAX_DEPTH + 1), &pairs),
+            GEN_ERR_DEPTH);
+    struct GenTwigs twigs;
+    REJECTS(DECODE(twigs, nested("{\"k\":", "{}", "}", SCHEMAC_MAX_DEPTH), &twigs),
+            GEN_ERR_DEPTH);
+
     // A caller can build what no document decodes to.
     struct GenChain loop = {.next = &loop};
     REJECTS(gen_encode_chain(out, sizeof out, &loop), GEN_ERR_DEPTH);

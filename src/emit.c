@@ -1637,6 +1637,7 @@ typedef struct {
     // The types whose decoding can call a CHOOSE hook on behalf of the object around
     // them, or for objects, of themselves.
     bool    *hooked;
+    bool     keeps, bags; // whether any object is kept raw, or has a bag
     // Number labels per function because a function can inline the same type twice.
     int32_t label;
     int32_t loops; // open loops over elements, whose indices must differ
@@ -1968,89 +1969,164 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
 
 // --- decoding: containers ----------------------------------------------------
 
-// Reject what storage in place cannot hold, even in trusted input: it would be
-// written past the end.
-static void check_capacity(D *d, const Type *t, const char *ind)
-{
-    if (t->cap)
-        sb_fmt(d->b, "%sif (n > %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind, t->cap,
-               d->mac, d->screaming);
-}
-
 // Hold the count n to the schema's bounds, hi < 0 for none, less what the
 // capacity has checked.
-static void check_bounds(D *d, int64_t lo, int64_t hi, int64_t cap, const char *ind)
+static void check_bounds(D *d, Str n, int64_t lo, int64_t hi, int64_t cap, const char *ind)
 {
     if (cap && hi == cap) hi = -1;
     if (lo <= 0 && hi < 0) return;
     Sb c = sb_new(d->a);
     if (lo == hi) {
-        sb_fmt(&c, "n != %l", lo);
+        sb_fmt(&c, "%S != %l", n, lo);
     } else if (hi >= 0 && lo > hi) {
         sb_cstr(&c, "true");
     } else {
-        if (lo > 0)            sb_fmt(&c, "n < %l", lo);
+        if (lo > 0)            sb_fmt(&c, "%S < %l", n, lo);
         if (lo > 0 && hi >= 0) sb_cstr(&c, " || ");
-        if (hi >= 0)           sb_fmt(&c, "n > %l", hi);
+        if (hi >= 0)           sb_fmt(&c, "%S > %l", n, hi);
     }
     check(d, ind, sb_done(&c, d->a), S("d->p"), "RANGE");
 }
 
-// Compare the raw elements, before any of them is unescaped.
-static void check_unique(D *d, const Type *t, const char *ind)
+// Whether decoding a value may allocate from the data arena.
+static bool allocates(D *d, TypeId id)
 {
-    if (t->arr.unique)
+    Type *t = ir_at(d->ir, id);
+    if (t->in_cycle) return true;
+    switch (t->kind) {
+    case T_STR: case T_BYTES: case T_ENUM:
+        return d->keeps;
+    case T_ARRAY:
+        return !t->cap || t->boxed || allocates(d, t->arr.elem);
+    case T_MAP:
+        return !t->cap || t->boxed || d->keeps || allocates(d, t->map.val);
+    case T_TUPLE:
+        for (int32_t i = 0; i < t->tup.n; i++)
+            if (t->tup.fields[i].boxed || allocates(d, t->tup.fields[i].type)) return true;
+        return t->tup.rest != NO_TYPE;
+    case T_STRUCT: // with bags, their arena is also where keys are unescaped
+        for (int32_t i = 0; i < t->st.n; i++) {
+            Field *f = &t->st.fields[i];
+            if (!f->discard && (f->boxed || allocates(d, f->type))) return true;
+        }
+        return d->keeps || d->bags;
+    case T_UNION:
+        for (int32_t i = 0; i < t->un.n; i++)
+            if (t->un.variants[i].boxed || allocates(d, t->un.variants[i].type)) return true;
+        return d->keeps || d->bags;
+    default:
+        return false;
+    }
+}
+
+// Whether to count a container's elements before decoding them. Those stored in
+// place, and those nothing else is allocated between, need no count.
+static bool counted(D *d, const Type *t)
+{
+    if (t->cap) return false;
+    switch (t->kind) {
+    case T_ARRAY: return t->boxed || allocates(d, t->arr.elem);
+    case T_MAP:   return t->boxed || d->keeps || allocates(d, t->map.val);
+    case T_TUPLE: return t->tup.rest != NO_TYPE && allocates(d, t->tup.rest);
+    default:      return false;
+    }
+}
+
+// Whether decoding a value reads what is inside it ahead of time.
+static bool scans(D *d, const Type *t)
+{
+    switch (t->kind) {
+    case T_ARRAY:  return counted(d, t) || t->arr.unique;
+    case T_TUPLE:  return counted(d, t) || t->tup.unique;
+    case T_MAP:    return counted(d, t);
+    case T_STRUCT: return t->st.keep_raw || t->st.n_routes || t->st.extra != NO_TYPE;
+    case T_UNION: {
+        int32_t objs = 0;
+        for (int32_t i = 0; i < t->un.n; i++) objs += t->un.variants[i].tokens == (1u << 0);
+        return objs > 1 || t->un.disc == DISC_RANK;
+    }
+    default:       return false;
+    }
+}
+
+// Limit recursion as deep as the input goes, unless something here has scanned it.
+static void depth_open(D *d, const Type *t, const char *ind)
+{
+    if (t->in_cycle && !scans(d, t))
+        sb_fmt(d->b, "%sif (d->depth++ == SCHEMAC_MAX_DEPTH) %S_FAIL(d->p, %S_ERR_DEPTH);\n",
+               ind, d->mac, d->screaming);
+}
+
+static void depth_close(D *d, const Type *t, const char *ind)
+{
+    if (t->in_cycle && !scans(d, t)) sb_fmt(d->b, "%sd->depth--;\n", ind);
+}
+
+// Compare the raw elements, before any of them is unescaped.
+static void check_unique(D *d, bool unique, const char *ind)
+{
+    if (unique)
         check(d, ind, fmt(d, "!$_unique_items(d)", d->fn, (Str){0}), S("d->p"),
               "DUPLICATE");
 }
 
-// The elements, once their count is known and there is room for them.
-static void decode_elements(D *d, const Type *t, Str v, Str count, const char *ind)
+// Make room in the slice v for element i. The count holds even trusted input to the
+// room there is, as a capacity does.
+static void make_room(D *d, const Type *t, Str v, Str i, const char *ind)
 {
-    Str i    = loop_index(d);
-    Str deep = fmt(d, "$    ", str_from(ind), (Str){0});
-    sb_fmt(d->b, "%s%S_byte(d, '[');\n", ind, d->fn);
-    sb_fmt(d->b, "%sfor (uint32_t %S = 0; %S < %S; %S++) {\n", ind, i, i, count, i);
-    sb_fmt(d->b, "%s    if (%S) %S_byte(d, ',');\n", ind, i, d->fn);
-    d->loops++;
-    decode_member(d, t->arr.elem, t->boxed, fmt(d, "$[@]", v, i), deep.p, true);
-    d->loops--;
-    sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%s}\n", ind);
-    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%s%S_byte(d, ']');\n", ind, d->fn);
+    if (t->cap)
+        sb_fmt(d->b, "%sif (%S == %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind, i, t->cap,
+               d->mac, d->screaming);
+    else if (counted(d, t))
+        sb_fmt(d->b, "%sif (%S == n) %S_FAIL(d->p, %S_ERR_SYNTAX);\n", ind, i, d->mac,
+               d->screaming);
+    else
+        sb_fmt(d->b, "%s%S = %S_PUSH(d->data, %S, %S);\n", ind, v, d->mac, v, i);
 }
 
 static void decode_array(D *d, TypeId id, Str lv, const char *ind)
 {
-    Type *t = ir_at(d->ir, id);
-    Str   m = dot(d, lv);
+    Type *t    = ir_at(d->ir, id);
+    Str   m    = dot(d, lv), i = loop_index(d);
+    Str   v    = schemac_c_array(t) ? lv : fmt(d, "$v", m, (Str){0});
+    Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
+    bool  many = counted(d, t);
 
-    if (t->exact) {
-        Sb n = sb_new(d->a);
-        sb_i64(&n, t->cap);
-        sb_fmt(d->b, "%sif (%S_count(d) != %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
-               d->fn, t->cap, d->mac, d->screaming);
-        check_unique(d, t, ind);
-        decode_elements(d, t, schemac_c_array(t) ? lv : fmt(d, "$v", m, (Str){0}),
-                        sb_done(&n, d->a), ind);
-        return;
+    if (many) {
+        sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
+        check_bounds(d, S("n"), t->arr.min_items, t->arr.max_items, 0, ind);
     }
-
-    sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
-    check_capacity(d, t, ind);
-    check_bounds(d, t->arr.min_items, t->arr.max_items, t->cap, ind);
-    check_unique(d, t, ind);
-    sb_fmt(d->b, "%s%Sn = n;\n", ind, m);
+    check_unique(d, t->arr.unique, ind);
+    depth_open(d, t, ind);
     // Allocate even empty arrays to distinguish [] from absence.
     if (!t->cap) {
         Type *e = ir_at(d->ir, t->arr.elem);
-        sb_fmt(d->b, "%s%Sv = %S_NEW(d->data, ", ind, m, d->mac);
-        if (schemac_c_array(e)) sb_fmt(d->b, "__typeof__(*%Sv)", m);
+        sb_fmt(d->b, "%s%S = %S_NEW(d->data, ", ind, v, d->mac);
+        if (schemac_c_array(e)) sb_fmt(d->b, "__typeof__(*%S)", v);
         else schemac_emit_ref(d->ir, d->b, t->arr.elem, ind);
-        sb_cstr(d->b, ", n);\n");
+        sb_cstr(d->b, many ? ", n);\n" : ", 0);\n");
     }
-    decode_elements(d, t, fmt(d, "$v", m, (Str){0}), S("n"), ind);
+    if (t->exact) {
+        sb_fmt(d->b, "%sfor (uint32_t %S = 0; %S < %l; %S++) {\n", ind, i, i, t->cap, i);
+        sb_fmt(d->b, "%sif (!%S_more(d, %S, ']'))\n%s    %S_FAIL(d->p, %S_ERR_RANGE);\n",
+               deep.p, d->fn, i, deep.p, d->mac, d->screaming);
+    } else {
+        sb_fmt(d->b, "%suint32_t %S = 0;\n", ind, i);
+        sb_fmt(d->b, "%sfor (; %S_more(d, %S, ']'); %S++) {\n", ind, d->fn, i, i);
+        make_room(d, t, v, i, deep.p);
+    }
+    d->loops++;
+    decode_member(d, t->arr.elem, t->boxed, fmt(d, "$[@]", v, i), deep.p, true);
+    d->loops--;
+    sb_fmt(d->b, "%s}\n", ind);
+    depth_close(d, t, ind);
+    if (t->exact) {
+        sb_fmt(d->b, "%sif (%S_more(d, %l, ']'))\n%s    %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
+               d->fn, t->cap, ind, d->mac, d->screaming);
+        return;
+    }
+    if (!many) check_bounds(d, i, t->arr.min_items, t->arr.max_items, t->cap, ind);
+    sb_fmt(d->b, "%s%Sn = %S;\n", ind, m, i);
 }
 
 // Decode prefixItems positionally and remaining items into the permitted tail.
@@ -2058,68 +2134,74 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
     Str   m    = dot(d, lv);
-    Str   p    = schemac_deref(lv);
+    Str   p    = schemac_deref(lv), i = loop_index(d);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
-    // Without validation, only the tail and a short prefix need the count, and a
-    // recursive tuple the scan's limit on depth.
-    bool rest = t->tup.rest != NO_TYPE, brief = schemac_short(t);
+    bool    rest = t->tup.rest != NO_TYPE, brief = schemac_short(t), many = counted(d, t);
+    int32_t must = t->tup.min_items < t->tup.n ? (int32_t)t->tup.min_items : t->tup.n;
+    int64_t lo   = t->tup.min_items > t->tup.n ? t->tup.min_items : 0;
+    int64_t hi   = t->tup.has_max_items ? t->tup.max_items : -1;
+    if (must < 0) must = 0;
+    if (t->tup.closed && hi >= t->tup.n) hi = -1;
+
     if (brief) sb_fmt(d->b, "%smemset(%S, 0, sizeof *%S);\n", ind, p, p);
-    sb_fmt(d->b, rest || brief || t->in_cycle
-                               ? "%suint32_t n = %S_count(d);\n"
-                               : "%suint32_t n = SCHEMAC_VALIDATE ? %S_count(d) : 0;\n",
-           ind, d->fn);
-    int64_t lo = t->tup.min_items == t->tup.n ? 0 : t->tup.min_items;
-    int64_t hi = t->tup.has_max_items ? t->tup.max_items : -1;
-    if (t->tup.closed && (hi < 0 || hi > t->tup.n)) hi = t->tup.n;
-    if (!brief) {
-        Sb c = sb_new(d->a);
-        sb_fmt(&c, "n < %d", (int)t->tup.n);
-        check(d, ind, sb_done(&c, d->a), S("d->p"), "MISSING");
-    }
-    check_bounds(d, lo, hi, 0, ind);
-    if (t->tup.unique)
-        check(d, ind, fmt(d, "!$_unique_items(d)", d->fn, (Str){0}), S("d->p"),
-              "DUPLICATE");
-    if (brief && t->tup.closed)
-        sb_fmt(d->b, "%s%Sn = n;\n", ind, m);
-    else if (brief)
-        sb_fmt(d->b, "%s%Sn = n < %d ? n : %d;\n", ind, m, (int)t->tup.n, (int)t->tup.n);
-    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%s%S_byte(d, '[');\n", ind, d->fn);
-    if (t->tup.min_items <= 0) sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
+    if (many) sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
+    check_unique(d, t->tup.unique, ind);
+    depth_open(d, t, ind);
 
-    for (int32_t i = 0; i < t->tup.n; i++) {
-        bool        maybe = i >= t->tup.min_items;
-        const char *in    = maybe ? deep.p : ind;
-        if (maybe) sb_fmt(d->b, "%sif (n > %d) {\n", ind, (int)i);
-        if (i) sb_fmt(d->b, "%s%S_byte(d, ',');\n", in, d->fn);
-        Field *f = &t->tup.fields[i];
-        decode_member(d, f->type, f->boxed, fmt(d, "$@", m, f->cname), in, maybe);
-        sb_fmt(d->b, "%sschemac__ws(d);\n", in);
-        if (maybe) sb_fmt(d->b, "%s}\n", ind);
+    for (int32_t j = 0; j < must; j++) {
+        Field *f = &t->tup.fields[j];
+        sb_fmt(d->b, "%sif (!%S_more(d, %d, ']'))\n%s    %S_FAIL(d->p, %S_ERR_%s);\n", ind,
+               d->fn, (int)j, ind, d->mac, d->screaming, brief ? "RANGE" : "MISSING");
+        decode_member(d, f->type, f->boxed, fmt(d, "$@", m, f->cname), ind, false);
     }
-
-    if (rest) {
-        if (brief) sb_fmt(d->b, "%s%Srest.n = n > %d ? n - %d : 0;\n", ind, m,
-                          (int)t->tup.n, (int)t->tup.n);
-        else       sb_fmt(d->b, "%s%Srest.n = n - %d;\n", ind, m, (int)t->tup.n);
-        sb_fmt(d->b, "%s%Srest.v = %S_NEW(d->data, __typeof__(*%Srest.v), %Srest.n);\n",
-               ind, m, d->mac, m, m);
-        sb_fmt(d->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
-        sb_fmt(d->b, "%s    %S_byte(d, ',');\n", ind, d->fn);
+    // i counts the elements, and stops short of n where the tuple does.
+    if (brief || !t->tup.closed || lo || hi >= 0)
+        sb_fmt(d->b, "%suint32_t %S = %d;\n", ind, i, (int)must);
+    for (int32_t j = must; j < t->tup.n; j++) {
+        Field *f = &t->tup.fields[j];
+        if (j == must) sb_fmt(d->b, "%sif (", ind);
+        else           sb_fmt(d->b, "%sif (%S == %d && ", ind, i, (int)j);
+        sb_fmt(d->b, "%S_more(d, %d, ']')) {\n", d->fn, (int)j);
         d->loops++;
-        decode_into(d, t->tup.rest, fmt(d, "$rest.v[i]", m, (Str){0}), deep.p, true);
+        decode_member(d, f->type, f->boxed, fmt(d, "$@", m, f->cname), deep.p, true);
         d->loops--;
-        sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
-        sb_fmt(d->b, "%s}\n", ind);
-    } else if (!t->tup.closed) { // with no items, anything may follow
-        sb_fmt(d->b, "%swhile (d->p < d->end && *d->p == ',') {\n", ind);
-        sb_fmt(d->b, "%s    d->p++;\n%s    %S_skip(d);\n%s    schemac__ws(d);\n%s}\n",
-               ind, ind, d->fn, ind, ind);
+        sb_fmt(d->b, "%s    %S++;\n%s}\n", ind, i, ind);
     }
 
-    sb_fmt(d->b, "%s%S_byte(d, ']');\n", ind, d->fn);
+    Str full = !brief ? S("") : str_fmt(d->a, "%S >= %d && ", i, (int)t->tup.n);
+    if (t->tup.closed) {
+        sb_fmt(d->b, "%sif (%S%S_more(d, %d, ']'))\n%s    %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
+               full, d->fn, (int)t->tup.n, ind, d->mac, d->screaming);
+    } else {
+        Str v = fmt(d, "$rest.v", m, (Str){0});
+        if (rest)
+            sb_fmt(d->b, "%s%S = %S_NEW(d->data, __typeof__(*%S), ", ind, v, d->mac, v);
+        if (many) sb_fmt(d->b, "n > %d ? n - %d : 0);\n", (int)t->tup.n, (int)t->tup.n);
+        else if (rest) sb_cstr(d->b, "0);\n");
+        sb_fmt(d->b, "%sfor (; %S%S_more(d, %S, ']'); %S++) {\n", ind, full, d->fn, i, i);
+        if (rest) {
+            Str at = str_fmt(d->a, "%S - %d", i, (int)t->tup.n);
+            make_room(d, t, v, many ? i : at, deep.p);
+            d->loops++;
+            decode_into(d, t->tup.rest, fmt(d, "$[@]", v, at), deep.p, true);
+            d->loops--;
+        } else { // with no items, anything may follow
+            sb_fmt(d->b, "%s    %S_skip(d);\n", ind, d->fn);
+        }
+        sb_fmt(d->b, "%s}\n", ind);
+        if (rest)
+            sb_fmt(d->b, brief ? "%s%Srest.n = %S > %d ? %S - %d : 0;\n"
+                               : "%s%Srest.n = %S - %d;\n",
+                   ind, m, i, (int)t->tup.n, i, (int)t->tup.n);
+    }
+    check_bounds(d, i, lo, hi, 0, ind);
+    if (brief && t->tup.closed)
+        sb_fmt(d->b, "%s%Sn = %S;\n", ind, m, i);
+    else if (brief)
+        sb_fmt(d->b, "%s%Sn = %S < %d ? %S : %d;\n", ind, m, i, (int)t->tup.n, i,
+               (int)t->tup.n);
+    depth_close(d, t, ind);
 }
 
 // Open maps skip unmatched keys, so count only matches.
@@ -2127,53 +2209,53 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t     = ir_at(d->ir, id);
     Str   m     = dot(d, lv);
+    Str   v     = fmt(d, "$v", m, (Str){0});
     Str   deep  = fmt(d, "$    ", str_from(ind), (Str){0});
-    bool  sieve = t->map.key.n && !t->map.closed;
+    bool  sieve = t->map.key.n && !t->map.closed, many = counted(d, t);
     Str   i     = loop_index(d);
-    Str   at    = fmt(d, sieve ? "$v[@n]" : "$v[@]", m, sieve ? m : i);
+    Str   to    = sieve ? fmt(d, "$n", m, (Str){0}) : i;
+    Str   at    = fmt(d, "$[@]", v, to);
 
-    sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
-    if (!sieve) check_capacity(d, t, ind);
-    check_bounds(d, t->map.min_props, t->map.max_props, sieve ? 0 : t->cap, ind);
-    sb_fmt(d->b, "%s%Sn = %s;\n", ind, m, sieve ? "0" : "n");
+    if (many) {
+        sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
+        check_bounds(d, S("n"), t->map.min_props, t->map.max_props, 0, ind);
+    }
+    depth_open(d, t, ind);
+    if (sieve) sb_fmt(d->b, "%s%S = 0;\n", ind, to);
     if (!t->cap)
-        sb_fmt(d->b, "%s%Sv = %S_NEW(d->data, __typeof__(*%Sv), n);\n",
-               ind, m, d->mac, m);
-    sb_fmt(d->b, "%s%S_byte(d, '{');\n", ind, d->fn);
-    sb_fmt(d->b, "%sfor (uint32_t %S = 0; %S < n; %S++) {\n", ind, i, i, i);
-    sb_fmt(d->b, "%s    if (%S) %S_byte(d, ',');\n", ind, i, d->fn);
+        sb_fmt(d->b, "%s%S = %S_NEW(d->data, __typeof__(*%S), %s);\n", ind, v, d->mac, v,
+               many ? "n" : "0");
+    sb_fmt(d->b, "%suint32_t %S = 0;\n", ind, i);
+    sb_fmt(d->b, "%sfor (; %S_more(d, %S, '}'); %S++) {\n", ind, d->fn, i, i);
     if (!t->map.key.n) {
+        make_room(d, t, v, to, deep.p);
         sb_fmt(d->b, "%s    %S.k = %S_str(d);\n", ind, at, d->fn);
     } else {
         Str re = schemac_matcher(d->rx, t->map.key);
         sb_fmt(d->b, "%s    char *k = %S_str(d);\n", ind, d->fn);
         if (sieve) {
-            sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
-            sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
             sb_fmt(d->b, "%s    if (!%S(k, d->len)) {\n", ind, re);
-            sb_fmt(d->b, "%s        %S_skip(d);\n", ind, d->fn);
             sb_fmt(d->b, "%s        schemac__ws(d);\n", ind);
+            sb_fmt(d->b, "%s        %S_byte(d, ':');\n", ind, d->fn);
+            sb_fmt(d->b, "%s        %S_skip(d);\n", ind, d->fn);
             sb_fmt(d->b, "%s        continue;\n%s    }\n", ind, ind);
-            if (t->cap)
-                sb_fmt(d->b, "%s    if (%Sn == %l) %S_FAIL(k, %S_ERR_RANGE);\n", ind, m,
-                       t->cap, d->mac, d->screaming);
         } else {
             check(d, deep.p, fmt(d, "!$(k, d->len)", re, (Str){0}), S("k"), "UNKNOWN");
         }
+        make_room(d, t, v, to, deep.p);
         sb_fmt(d->b, "%s    %S.k = k;\n", ind, at);
     }
-    if (!sieve) {
-        sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
-        sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
-    }
+    sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
+    sb_fmt(d->b, "%s    %S_byte(d, ':');\n", ind, d->fn);
     d->loops++;
     decode_member(d, t->map.val, t->boxed, fmt(d, "$.v", at, (Str){0}), deep.p, true);
     d->loops--;
-    if (sieve) sb_fmt(d->b, "%s    %Sn++;\n", ind, m);
-    sb_fmt(d->b, "%s    schemac__ws(d);\n", ind);
+    if (sieve) sb_fmt(d->b, "%s    %S++;\n", ind, to);
     sb_fmt(d->b, "%s}\n", ind);
-    sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
-    sb_fmt(d->b, "%s%S_byte(d, '}');\n", ind, d->fn);
+    depth_close(d, t, ind);
+    if (!many)
+        check_bounds(d, i, t->map.min_props, t->map.max_props, sieve ? 0 : t->cap, ind);
+    if (!sieve) sb_fmt(d->b, "%s%Sn = %S;\n", ind, m, i);
 }
 
 // --- decoding: objects -------------------------------------------------------
@@ -2376,11 +2458,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // The input's member count bounds every bag.
     for (int32_t i = 0; i < t->st.n_routes; i++) bag_new(d, m, t->st.routes[i].cname, ind);
     if (t->st.extra != NO_TYPE) bag_new(d, m, S("extra"), ind);
-    // A chain of objects recurses as deep as its input goes, unless something
-    // here has scanned it.
-    if (t->in_cycle && !t->st.keep_raw && !t->st.n_routes && t->st.extra == NO_TYPE &&
-        !d->hooked[id])
-        sb_fmt(d->b, "%s%S_count(d); // no deeper than SCHEMAC_MAX_DEPTH\n", ind, d->fn);
+    depth_open(d, t, ind);
     if (t->st.n)
         sb_fmt(d->b, seen_words > 1 ? "%suint64_t seen[%d] = {0};\n"
                                     : "%suint64_t seen = 0;\n", ind, seen_words);
@@ -2391,8 +2469,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%suint32_t n_props = 0;\n", ind);
     // Save the enclosing object for union choosers.
     if (d->hooked[id]) {
-        sb_fmt(d->b, "%sstruct Raw outer = d->obj;\n", ind);
-        sb_fmt(d->b, "%sd->obj = %S_extent(d);\n", ind, d->fn);
+        sb_fmt(d->b, "%sconst char *outer = d->obj;\n", ind);
+        sb_fmt(d->b, "%sschemac__ws(d);\n%sd->obj = d->p;\n", ind, ind);
     }
     sb_fmt(d->b, "%sfor (char *k = %S_first_key(d); k; k = %S_next_key(d)) {\n",
            ind, d->fn, d->fn);
@@ -2556,6 +2634,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 
     if (t->st.keep_raw) sb_fmt(d->b, "%s%S_keep_end(d);\n", ind, d->fn);
     if (d->hooked[id]) sb_fmt(d->b, "%sd->obj = outer;\n", ind);
+    depth_close(d, t, ind);
 }
 
 // --- decoding: unions --------------------------------------------------------
@@ -3112,7 +3191,39 @@ static bool calls_hook(const D *d, TypeId id)
     }
 }
 
-static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
+// Whether one container read ahead of time may be inside another. Reading either
+// again would take time quadratic in their depth, so what is inside is recorded.
+static bool scans_nest(D *d)
+{
+    Ir   *ir   = d->ir;
+    bool *scan = New(d->a, bool, ir->n), *below = New(d->a, bool, ir->n);
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) scan[id] = scans(d, &ir->types[id]);
+    for (bool again = true; again; ) {
+        again = false;
+        for (TypeId id = 1; id < (TypeId)ir->n; id++)
+            for (int32_t i = 0; i < ir_child_count(ir, id) && !below[id]; i++) {
+                TypeId kid = ir_child(ir, id, i);
+                if (kid == NO_TYPE || !(scan[kid] || below[kid])) continue;
+                if (scan[id]) return true;
+                below[id] = again = true;
+            }
+    }
+    return false;
+}
+
+static ptrdiff_t longest(ptrdiff_t n, const Str *s, int32_t n_s)
+{
+    for (int32_t i = 0; i < n_s; i++) n = s[i].n > n ? s[i].n : n;
+    return n;
+}
+
+typedef struct {
+    bool      nest; // what they scan may be scanned again
+    bool      bags; // they keep names the schema does not have
+    ptrdiff_t name; // the longest name or tag they look for
+} Reads;
+
+static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
 {
     Names nm = schemac_names(ir, a);
     D     d  = {
@@ -3126,6 +3237,25 @@ static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
         more = false;
         for (TypeId id = 1; id < (TypeId)ir->n; id++)
             if (!d.hooked[id] && calls_hook(&d, id)) more = d.hooked[id] = true;
+    }
+
+    ptrdiff_t name = 0;
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        const Type *t = &ir->types[id];
+        d.keeps |= t->kind == T_STRUCT && t->st.keep_raw;
+        d.bags  |= t->kind == T_STRUCT && (t->st.n_routes || t->st.extra != NO_TYPE);
+        if (t->kind == T_STRUCT) {
+            Str    *names = NULL;
+            int32_t n     = schemac_watched(a, t, &names);
+            name = longest(name, names, n);
+            for (int32_t i = 0; i < t->st.n; i++) name = longest(name, &t->st.fields[i].json, 1);
+        } else if (t->kind == T_UNION) {
+            name = longest(name, t->un.keys, t->un.n_keys);
+            name = longest(name, &t->un.nest_key, 1);
+            name = longest(name, &t->un.disc_prop, 1);
+            for (int32_t i = 0; i < t->un.n; i++)
+                name = longest(name, t->un.variants[i].disc_values, t->un.variants[i].n_disc);
+        }
     }
 
     CodecOrder o = schemac_codec_order(ir, a);
@@ -3148,6 +3278,7 @@ static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
         decode_body(&d, id, S("(*out)"), "    ");
         sb_cstr(b, "}\n\n");
     }
+    return (Reads){scans_nest(&d), d.bags, name};
 }
 
 // --- encoding ----------------------------------------------------------------
@@ -3744,15 +3875,16 @@ static void encode_proto(Sb *b, Str fn, Str type)
 }
 
 static void define_pair(Sb *b, Names nm, Str decode, Str encode, Str type, Str codec,
-                        Arenas use, bool tall)
+                        Arenas use, ptrdiff_t peek, bool tall)
 {
     decode_proto(b, decode, type, use, tall);
     sb_fmt(b, " {\n"
-              "    struct Schemac__Dec d = schemac__dec(buf, n, %s, %s);\n"
-              "    %S_dec_%S(&d, out);\n"
+              "    struct Schemac__Dec d = schemac__dec(buf, n, %s, %s);\n",
+           use.data ? "data" : "NULL", use.scratch ? "scratch" : "NULL");
+    if (peek) sb_fmt(b, "    char peek[%d];\n    d.peek = peek;\n", (int)peek);
+    sb_fmt(b, "    %S_dec_%S(&d, out);\n"
               "    %S_dec_finish(&d);\n"
-              "}\n\n", use.data ? "data" : "NULL", use.scratch ? "scratch" : "NULL",
-           nm.fn, codec, nm.fn);
+              "}\n\n", nm.fn, codec, nm.fn);
     encode_proto(b, encode, type);
     sb_fmt(b, " {\n"
               "    struct Schemac__Enc e = schemac__enc(out, cap);\n"
@@ -3767,7 +3899,7 @@ static bool is_entry(const Type *t)
 }
 
 // One macro defines the functions of every type, if there are several.
-static void emit_entries(Ir *ir, Arena *a, Sb *b, Arenas use)
+static void emit_entries(Ir *ir, Arena *a, Sb *b, Arenas use, ptrdiff_t peek)
 {
     Names   nm    = schemac_names(ir, a);
     int32_t pairs = 0;
@@ -3776,10 +3908,11 @@ static void emit_entries(Ir *ir, Arena *a, Sb *b, Arenas use)
     if (pairs > 1) {
         Str name = ir->prefix.n ? S("##name") : S("##T");
         Str type = ir->prefix.n ? str_cat(a, ir->prefix, S("##T")) : S("T");
-        Sb  body = sb_new(a);
-        define_pair(&body, nm, entry_name(ir, a, "decode", name),
-                    entry_name(ir, a, "encode", name), type, S("##T"), use,
-                    use.data || use.scratch);
+        Str fn   = entry_name(ir, a, "decode", name);
+        Sb  line = sb_new(a), body = sb_new(a);
+        decode_proto(&line, fn, type, use, false);
+        define_pair(&body, nm, fn, entry_name(ir, a, "encode", name), type, S("##T"), use,
+                    peek, line.len > 72); // with its indent, brace and backslash, 80
         sb_fmt(b, "#define %S_CODEC(T%s) \\\n    ", nm.mac, ir->prefix.n ? ", name" : "");
         for (ptrdiff_t i = 0; i < body.len; i++)
             if (body.p[i] == '\n') sb_cstr(b, body.p[i + 1] == '\n' ? " \\\n" : " \\\n    ");
@@ -3792,7 +3925,8 @@ static void emit_entries(Ir *ir, Arena *a, Sb *b, Arenas use)
         Str bare = schemac_bare(ir, t->name);
         if (pairs == 1)
             define_pair(b, nm, schemac_entry(ir, a, "decode", t->name),
-                        schemac_entry(ir, a, "encode", t->name), t->name, bare, use, false);
+                        schemac_entry(ir, a, "encode", t->name), t->name, bare, use, peek,
+                        false);
         else if (ir->prefix.n)
             sb_fmt(b, "%S_CODEC(%S, %S)\n", nm.mac, bare, schemac_snake(a, bare));
         else
@@ -4365,6 +4499,25 @@ static Str align_comments(Arena *a, Str text)
 
 // --- header ------------------------------------------------------------------
 
+static bool kept(const Opt *opts, int32_t n, Str sym)
+{
+    for (int32_t i = 0; i < n; i++)
+        if (opts[i].want && str_eq(opts[i].sym, sym)) return true;
+    return false;
+}
+
+// Decoders take the arenas that anything they may call allocates from.
+static Arenas arenas_used(Arena *a, Str decoders, const char *runtime_h, const char *runtime_c,
+                          const Spell *sp, const Opt *opts, int32_t n)
+{
+    Sb b = sb_new(a);
+    sb_str(&b, decoders);
+    emit_runtime(&b, runtime_h, sp, opts, n);
+    emit_runtime(&b, runtime_c, sp, opts, n);
+    Str s = sb_done(&b, a);
+    return (Arenas){find(s.p, s.p + s.n, S("d->data")), find(s.p, s.p + s.n, S("d->scratch"))};
+}
+
 // Only external-linkage prototypes need C linkage.
 #define EXTERN_C_BEGIN "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
 #define EXTERN_C_END   "#ifdef __cplusplus\n}\n#endif\n"
@@ -4451,7 +4604,7 @@ Str emit_header(Ir *ir, Arena *a)
     }
     Checks *checks = checks_new(ir, a, rx);
     Sb      dec    = sb_new(a);
-    emit_decoders(ir, a, &dec, rx, checks);
+    Reads    reads = emit_decoders(ir, a, &dec, rx, checks);
     checks_emit(checks, &gen);
     sb_str(&gen, sb_done(&dec, a));
     Str decoders = sb_done(&gen, a);
@@ -4470,20 +4623,29 @@ Str emit_header(Ir *ir, Arena *a)
     n_opt = runtime_opts(defaults_enc_c, opts, n_opt);
     const char *srcs[] = {values_h,   arena_h,   shared_h, shared_c, runtime_h,  includes_c,
                           runtime_c,  err_h,     hooks_h,  defaults_h, defaults_c, defaults_enc_c};
+    if (reads.nest) code = str_cat(a, code, S(" d->counts"));
     runtime_keep(a, opts, n_opt, code, &sp, srcs, 12);
-    bool enc_fails = false;
-    for (int32_t i = 0; i < n_opt; i++)
-        enc_fails |= opts[i].want && str_eq(opts[i].sym, S("SCHEMAC__ENC_FAIL"));
+    Arenas use = arenas_used(a, decoders, runtime_h, runtime_c, &sp, opts, n_opt);
 
-    // Decoders take the arenas that anything they may call allocates from.
-    Sb rt = sb_new(a);
-    sb_str(&rt, decoders);
-    emit_runtime(&rt, runtime_h, &sp, opts, n_opt);
-    emit_runtime(&rt, runtime_c, &sp, opts, n_opt);
-    Str    all    = sb_done(&rt, a);
-    Arenas use    = {find(all.p, all.p + all.n, S("d->data")),
-                     find(all.p, all.p + all.n, S("d->scratch"))};
-    bool   arenas = use.data || use.scratch;
+    // Where names spelled with escapes are read. A name to keep may have any length, but
+    // one to look for has six bytes for each of its own at most, and its quotes.
+    ptrdiff_t peek  = 0;
+    Str       spare = {0};
+    if (kept(opts, n_opt, S("schemac__text"))) {
+        const char *arena = use.scratch || kept(opts, n_opt, S("schemac__peek_str")) ? "scratch"
+                          : reads.bags                                               ? "data"
+                                                                                     : NULL;
+        if (!arena) peek = 6 * reads.name + 2;
+        spare = arena ? str_fmt(a, "#define %S_SPARE(n) %S_NEW(d->%s, char, (n))\n", nm.mac,
+                                nm.mac, arena)
+                      : str_fmt(a, "// No longer text spells a name looked for.\n"
+                                   "#define %S_SPARE(n) ((n) <= %d ? d->peek : NULL)\n", nm.mac,
+                                (int)peek);
+        runtime_keep(a, opts, n_opt, str_cat(a, code, spare), &sp, srcs, 12);
+        use = arenas_used(a, str_cat(a, decoders, spare), runtime_h, runtime_c, &sp, opts, n_opt);
+    }
+    bool enc_fails = kept(opts, n_opt, S("SCHEMAC__ENC_FAIL"));
+    bool arenas    = use.data || use.scratch;
 
     Sb cmd = sb_new(a);
     schemac_comment(&cmd, ir->command);
@@ -4597,7 +4759,7 @@ Str emit_header(Ir *ir, Arena *a)
     emit_runtime(&e.b, shared_h, &sp, opts, n_opt);
     sb_cstr(&e.b, "\n#include <stdlib.h>\n\n");
     emit_runtime(&e.b, runtime_h, &sp, opts, n_opt);
-    sb_ch(&e.b, '\n');
+    sb_fmt(&e.b, "\n%S\n", spare);
     emit_runtime(&e.b, shared_c, &sp, opts, n_opt);
     sb_ch(&e.b, '\n');
     emit_runtime(&e.b, includes_c, &sp, opts, n_opt);
@@ -4609,8 +4771,9 @@ Str emit_header(Ir *ir, Arena *a)
     if (enc_fails) emit_runtime(&e.b, defaults_enc_c, &sp, opts, n_opt);
     sb_cstr(&e.b, "#endif\n\n");
 
-    sb_str(&e.b, code);
-    emit_entries(ir, a, &e.b, use);
+    sb_str(&e.b, decoders);
+    sb_str(&e.b, encoders);
+    emit_entries(ir, a, &e.b, use, peek);
     sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTATION\n", e.screaming);
 
     sb_cstr(&e.b,

@@ -850,6 +850,14 @@
                 }
             }
         },
+        "Pairs": {
+            "type": "array", "items": {"$ref": "#/$defs/Pairs"}, "maxItems": 2,
+            "schemac-inline": true
+        },
+        "Twigs": {
+            "type": "object", "additionalProperties": {"$ref": "#/$defs/Twigs"},
+            "maxProperties": 2, "schemac-inline": true
+        },
         "Nests": {
             "type": "array", "items": {"$ref": "#/$defs/Nests", "maxItems": 1}
         },

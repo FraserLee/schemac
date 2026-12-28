@@ -20,10 +20,8 @@ Save this as main.c and run cc -std=c23 main.c && ./a.out.
     int main(void)
     {
         char json[] = "{\"state\":\"pending\"}";
-        struct Arena scratch = heap();
         struct Task task;
-        decode_Task(json, sizeof json - 1, &scratch, &task);
-        heap_free(&scratch);
+        decode_Task(json, sizeof json - 1, &task);
 
         task.state = STATE_RUNNING;
         task.priority = PRIORITY_HIGH;
@@ -35,12 +33,14 @@ Save this as main.c and run cc -std=c23 main.c && ./a.out.
     }
 
 Define TASK_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS
-provides heap arenas and aborts on errors. For untrusted input, set
+aborts on errors, and provides heap arenas. For untrusted input, set
 SCHEMAC_VALIDATE to 1 explicitly. NDEBUG disables validation by default.
 
-Decoding overwrites the input. Keep the buffer and data arena alive
-while using the result. Encoding works like snprintf: it writes at most
-the given size, NUL included, and returns the full length without it.
+Decoding overwrites the input. Keep the buffer alive while using the
+result. Decoders take arenas if the schema needs them: keep data, as
+decode_Nested does for examples/nested.json, and reuse scratch freely.
+Encoding works like snprintf: it writes at most the given size, NUL
+included, and returns the full length without it.
 
 Optional pointers use NULL for absence. Other optional fields use has
 bits. In this example, setting priority alone leaves it out of the JSON.
@@ -140,8 +140,7 @@ Output:
         struct { bool position : 1; bool resistances : 1; } has;
     };
 
-    void   decode_Monster(char *buf, size_t n, struct Arena *scratch,
-                          struct Monster *out);
+    void   decode_Monster(char *buf, size_t n, struct Monster *out);
     size_t encode_Monster(char *out, size_t cap, const struct Monster *v);
 
 Examples and tests
