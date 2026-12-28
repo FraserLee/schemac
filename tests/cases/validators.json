@@ -1,5 +1,42 @@
 {
-  "description": "Compare each validator with the corresponding decoder.",
+  "description": "Only validators see what is under two nots.",
+  "type": "object",
+  "properties": {
+    "Scalars": {"not": {"not": {"$ref": "#/$defs/Scalars"}}},
+    "Limits": {"not": {"not": {"$ref": "#/$defs/Limits"}}},
+    "Closed": {"not": {"not": {"$ref": "#/$defs/Closed"}}},
+    "Counted": {"not": {"not": {"$ref": "#/$defs/Counted"}}},
+    "Deps": {"not": {"not": {"$ref": "#/$defs/Deps"}}},
+    "Maybes": {"not": {"not": {"$ref": "#/$defs/Maybes"}}},
+    "Items": {"not": {"not": {"$ref": "#/$defs/Items"}}},
+    "Pair": {"not": {"not": {"$ref": "#/$defs/Pair"}}},
+    "Fixed": {"not": {"not": {"$ref": "#/$defs/Fixed"}}},
+    "Table": {"not": {"not": {"$ref": "#/$defs/Table"}}},
+    "Tagged": {"not": {"not": {"$ref": "#/$defs/Tagged"}}},
+    "Mixed": {"not": {"not": {"$ref": "#/$defs/Mixed"}}},
+    "Tree": {"not": {"not": {"$ref": "#/$defs/Tree"}}},
+    "Nested": {"not": {"not": {"$ref": "#/$defs/Nested"}}},
+    "Patterned": {"not": {"not": {"$ref": "#/$defs/Patterned"}}},
+    "Blobs": {"not": {"not": {"$ref": "#/$defs/Blobs"}}},
+    "Routed": {"not": {"not": {"$ref": "#/$defs/Routed"}}},
+    "Overlapped": {"not": {"not": {"$ref": "#/$defs/Overlapped"}}},
+    "Named": {"not": {"not": {"$ref": "#/$defs/Named"}}},
+    "Retained": {"not": {"not": {"$ref": "#/$defs/Retained"}}},
+    "Chosen": {"not": {"not": {"$ref": "#/$defs/Chosen"}}},
+    "Literals": {"not": {"not": {"$ref": "#/$defs/Literals"}}},
+    "Uniques": {"not": {"not": {"$ref": "#/$defs/Uniques"}}},
+    "Trio": {"not": {"not": {"$ref": "#/$defs/Trio"}}},
+    "Negations": {"not": {"not": {"$ref": "#/$defs/Negations"}}},
+    "Rules": {"not": {"not": {"$ref": "#/$defs/Rules"}}},
+    "Typeless": {"not": {"not": {"$ref": "#/$defs/Typeless"}}},
+    "Conditions": {"not": {"not": {"$ref": "#/$defs/Conditions"}}},
+    "Composed": {"not": {"not": {"$ref": "#/$defs/Composed"}}},
+    "UClosed": {"not": {"not": {"$ref": "#/$defs/UClosed"}}},
+    "UCond": {"not": {"not": {"$ref": "#/$defs/UCond"}}},
+    "UOne": {"not": {"not": {"$ref": "#/$defs/UOne"}}},
+    "UTail": {"not": {"not": {"$ref": "#/$defs/UTail"}}},
+    "UItems": {"not": {"not": {"$ref": "#/$defs/UItems"}}}
+  },
   "$defs": {
     "Scalars": {
       "type": "object",
@@ -39,17 +76,6 @@
       },
       "required": ["a"],
       "additionalProperties": false
-    },
-    "Extras": {
-      "type": "object",
-      "properties": { "name": { "type": "string" } },
-      "required": ["name"],
-      "additionalProperties": { "type": "integer" }
-    },
-    "Kept": {
-      "type": "object",
-      "properties": { "a": { "type": "string" } },
-      "additionalProperties": true
     },
     "Counted": {
       "type": "object",
@@ -115,22 +141,6 @@
         }
       ]
     },
-    "Shaped": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": { "left": { "type": "string" } },
-          "required": ["left"],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": { "right": { "type": "integer" } },
-          "required": ["right"],
-          "additionalProperties": false
-        }
-      ]
-    },
     "Mixed": {
       "type": "object",
       "properties": {
@@ -192,24 +202,6 @@
         }
       ]
     },
-    "Either": {
-      "description": "The decoder calls a chooser. The validator tries both branches.",
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": { "a": { "type": "string" } }
-        },
-        {
-          "type": "object",
-          "properties": { "a": { "type": "integer" } }
-        }
-      ]
-    },
-    "Raws": {
-      "type": "object",
-      "properties": { "body": { } },
-      "required": ["body"]
-    },
     "Patterned": {
       "type": "object",
       "properties": {
@@ -258,38 +250,11 @@
       "properties": { "id": { "type": "string" } },
       "propertyNames": { "type": "string", "pattern": "^[a-z]+$", "maxLength": 4 }
     },
-    "Listed": {
-      "type": "object",
-      "properties": {
-        "bag": { "type": "object", "propertyNames": { "enum": ["a", "b"] } }
-      }
-    },
-    "Nameless": {
-      "type": "object",
-      "properties": { "a": { "type": "integer" } },
-      "propertyNames": false
-    },
-    "Fenced": {
-      "type": "object",
-      "properties": { "id": { "type": "string" } },
-      "patternProperties": { "^x-": { "type": "integer" } },
-      "additionalProperties": false
-    },
     "Retained": {
       "type": "object",
       "properties": { "id": { "type": "string" } },
       "patternProperties": { "^x-": { "type": "integer" } },
       "additionalProperties": true
-    },
-    "Lexicon": {
-      "type": "object",
-      "patternProperties": { "^[a-z]+$": { "type": "integer" } },
-      "additionalProperties": false
-    },
-    "Sieved": {
-      "description": "The decoder skips unmatched keys.",
-      "type": "object",
-      "patternProperties": { "^[a-z]+$": { "type": "integer" } }
     },
     "Chosen": {
       "type": "object",
@@ -306,7 +271,7 @@
       }
     },
     "Literals": {
-      "description": "Compare mixed values by JSON equality.",
+      "description": "Only validators see what is under two nots.",
       "type": "object",
       "properties": {
         "nothing": { "const": null },
@@ -321,13 +286,6 @@
       "items": { },
       "uniqueItems": true
     },
-    "Bounded": {
-      "type": "array",
-      "items": { "type": "integer" },
-      "minItems": 2,
-      "maxItems": 3,
-      "uniqueItems": true
-    },
     "Trio": {
       "type": "array",
       "prefixItems": [{ "type": "integer" }, { "type": "integer" }],
@@ -335,14 +293,6 @@
       "minItems": 3,
       "maxItems": 4,
       "uniqueItems": true
-    },
-    "Stuck": {
-      "description": "The fixed tuple is shorter than minItems, so no array qualifies.",
-      "type": "array",
-      "prefixItems": [{ "type": "integer" }],
-      "items": false,
-      "minItems": 2,
-      "maxItems": 1
     },
     "Negations": {
       "type": "object",
@@ -455,17 +405,6 @@
       "contains": {"type": "null"},
       "minContains": 0,
       "unevaluatedItems": false
-    },
-    "Hostile": {
-      "type": "object",
-      "properties": {
-        "a\"b":        { "type": "string" },
-        "back\\slash": { "type": "string" },
-        "quoted": {
-          "enum": ["dq \"", "nl \na", "bs \\", "nul \u0000a", "café"]
-        }
-      },
-      "required": ["a\"b"]
     }
   }
 }

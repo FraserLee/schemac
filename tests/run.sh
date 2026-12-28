@@ -32,6 +32,10 @@ cat > "$work/head.c" <<'C'
 static jmp_buf trap;
 static char    out[1 << 16];
 
+// Names a caller may already have.
+struct Str { int hex4, scan_ws; };
+typedef struct Str Count, Arena;
+
 [[noreturn]] static void fail(const char *err, const char *what)
 {
     snprintf(out, sizeof out, *what ? "!%s %s" : "!%s", err, what);
@@ -92,8 +96,11 @@ C
 # Define c$id_$def, which reads $def (the root when empty) and writes it to out. Each
 # call passes, for every parameter in the prototype, the variable of that name.
 codec() {
-    local type=${def:-[A-Za-z0-9_]*} dec enc
-    dec=$(grep -m1 "_decode_.*struct C$id$type \*out" "$work/c$id.calls") || return
+    local type dec enc
+    if [ -n "$def" ]; then dec=$(grep -m1 "_decode_.*struct C$id$def \*out" "$work/c$id.calls")
+    else dec=$(grep -m1 "_decode_${name//-/_}(" "$work/c$id.calls" ||
+               grep -m1 "_decode_" "$work/c$id.calls")
+    fi || return
     type=${dec##*struct } type=${type% \**}
     enc=${dec%%(*}
     enc=$(grep -m1 "^${enc/decode/encode}(" "$work/c$id.calls")
@@ -154,6 +161,8 @@ while read -r want name detail; do
     case $want in
     clean)   ;; # compiled with the rest
     nodec)   ! grep -q "^void c${id}_decode_" "$work/c$id.h" || bad "$row" "it has a decoder now";;
+    says)    grep -qF -- "$detail" "$work/c$id.msg" ||
+                 bad "$row" "schemac did not say so" "$(cat "$work/c$id.msg")";;
     ident)   declares "$detail" || bad "$row" "the types do not declare it";;
     noident) ! declares "$detail" || bad "$row" "the types declare it";;
     rt)
@@ -174,7 +183,8 @@ done
 cat "$work/head.c" "$work/tail.c" > "$work/rt.c"
 sed -E 's/\\\\x([0-9a-f]{2})/\\x\1""/g' "$work/rows" > "$work/rows.inc"
 for v in 0 1; do
-    $CC $STD -Werror -g $SAN -DSCHEMAC_VALIDATE=$v -o "$work/rt$v" "$work/rt.c" 2> "$work/cc$v" &
+    { $CC $STD -Werror -g -O0 $SAN -DSCHEMAC_VALIDATE=$v -c -o "$work/rt$v.o" "$work/rt.c" &&
+          $CC $SAN -o "$work/rt$v" "$work/rt$v.o"; } 2> "$work/cc$v" &
 done
 wait
 for v in 0 1; do
@@ -185,6 +195,10 @@ for v in 0 1; do
             "$(awk '/^(bug:)?rt / { s = "" } { s = s $0 "\n" } END { printf "%s", s }' "$work/log" | head -20)"
     while IFS=$'\t' read -r row got; do bad "$row" "$mode it produced $got"; done < "$work/wrong"
 done
+
+leaks=$(nm -g "$work/rt1.o" | awk '$2 == "T" { print $3 }' |
+        grep -vE '^_?(c[0-9]+_(de|en)code_.*|schemac_c[0-9]+_(enc_)?fail_hook|main)$')
+[ -z "$leaks" ] || bad "names" "the headers export more than their functions" "$leaks"
 
 # --- the examples -------------------------------------------------------------
 

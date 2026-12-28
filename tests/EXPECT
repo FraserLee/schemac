@@ -3,6 +3,7 @@
 # refuse    Generator fails with the given diagnostic substring.
 # clean     Header compiles without diagnostics, as every one must.
 # nodec     Header compiles without a public decoder.
+# says      Generator succeeds with the given diagnostic substring.
 # ident     Identifier appears in the type declarations. SC_ stands for the prefix.
 # noident   Identifier is absent from the type declarations.
 # rt        Input -> encoded output, or !ERR on rejection.
@@ -38,10 +39,6 @@ refuse      inline-in-allof                   schemac-inline: an allOf branch se
 
 # Compilation
 
-clean       null-required-in-inline-object
-clean       int32-format-vs-maximum
-clean       inline-bag
-clean       empty-struct
 
 # Public entry points
 
@@ -49,7 +46,6 @@ bug:nodec   scalar-root-no-decoder
 
 # Round trips
 
-clean       has-macro-collision
 rt          has-macro-collision           {"pod":{"metadata":"x"},"podSet":{"metadata":7}} -> {"pod":{"metadata":"x"},"podSet":{"metadata":7}}
 rt          key-with-newline                  {"foo\nbar":1} -> {"foo\nbar":1}
 rt          ref-empty-pointer-segment         {"a":"x"} -> {"a":"x"}
@@ -57,10 +53,8 @@ rt          empty-struct                      {"a":{}} -> {"a":{}}
 rt          empty-struct                      {"a":{"b":1}} -> !UNKNOWN
 rt          over-256-properties               {"p256":1} -> {"p256":1}
 rt          objects-nested-by-ref             {"d1":{"d2":{}}} -> {"d1":{"d2":{}}}
-clean       only-constants
 rt          only-constants                    {"k":"x"} -> {"k":"x"}
 rt          only-constants                    {"k":"y"} -> !ENUM
-clean       only-constants-in-tuples
 rt          only-constants-in-tuples          {"t":["a",{"k":"x"}],"l":[{"k":"x"}]} -> {"t":["a",{"k":"x"}],"l":[{"k":"x"}]}
 rt          only-constants-in-tuples          {"t":["b",{"k":"x"}]} -> !ENUM
 rt          addlprops-array-uninitialised     {"a":[1],"b":[2,3]} -> {"a":[1],"b":[2,3]}
@@ -309,9 +303,10 @@ rt          anyof-ranked-by-declared-keys     {"kind":"a","extra":"b"} -> {"kind
 rt          anyof-ranked-by-declared-keys     {"kind":"a"} -> {"kind":"a"}
 rt          anyof-tag-escaped                 {"u":{"k":"a\/b"}} -> {"u":{"k":"a/b"}}
 rt          anyof-tag-escaped                 {"u":{"k":"\u0062","x":1}} -> {"u":{"k":"b","x":1}}
+rt          anyof-alike-branches              {"k":"s"} -> {"k":"s"}
+rt          anyof-alike-branches              {"k":1} -> {"k":1}
 rt          oneof-one-pattern                 {"u":{"b":"a"}} -> {"u":{"b":"a"}}
 rt          oneof-one-pattern                 {"u":{"a":"x"}} -> !SCHEMA
-clean       anyof-alike-branches
 rt          patternprops-overlap              {"fxo":[1,2]} -> {"fxo":[1,2]}
 rt          patternprops-overlap              {"foo":[1]} -> !SCHEMA
 rt          patternprops-all-apply            {"id":"a"} -> !SCHEMA
@@ -328,21 +323,15 @@ bug:rt      keywords-beside-union             {"o":{"id":1,"x":"q"}} -> {"o":{"x
 # C identifiers and enum values
 
 refuse      defs-alias-collides-with-def      both answer to
-clean       discriminator-key-not-an-identifier
 ident       discriminator-key-not-an-identifier  kind_
 ident       discriminator-key-not-an-identifier  n1_0
 ident       discriminator-key-not-an-identifier  empty
-clean       property-named-typeof-unqual
 ident       property-named-typeof-unqual      typeof_unqual_
 ident       property-named-typeof-unqual      requires_
-clean       comment-markers
 rt          comment-markers                   {"accept":"*/*","glob":"src/**/*.c"} -> {"accept":"*/*","glob":"src/**/*.c"}
-clean       enum-value-holds-nul
 rt          enum-value-holds-nul              {"e":"a\u0000b"} -> {"e":"a\u0000b"}
-clean       enumerators-collide
 ident       enumerators-collide               SC_FOO_BAR_X_2
 rt          enumerators-collide               "s" -> "s"
-clean       members-named-as-macros
 ident       members-named-as-macros           DBL_MAX_
 ident       members-named-as-macros           linux_
 ident       members-named-as-macros           UINT_FAST16_MAX_
@@ -352,7 +341,6 @@ ident       members-named-as-macros           _1_0
 
 # Anonymous branches take their names from distinguishing required keys.
 
-clean       anon-union-branch
 ident       anon-union-branch                 radius
 ident       anon-union-branch                 width_height
 noident     anon-union-branch                 struct_1
@@ -398,3 +386,241 @@ refuse      discard-on-required               a required member must be kept
 refuse      discard-on-branch                 only a property can say this
 refuse      discard-with-identifier           nothing is stored
 refuse      discard-with-inline               nothing is stored
+
+# Names, references and the ways to tell the branches of a union apart
+
+ident       shapes                            \*next
+ident       shapes                            a_b_serverInfo
+ident       shapes                            enum_
+ident       shapes                            _2fa
+ident       shapes                            pattern_2
+ident       shapes                            SC_ALTS_ALT_3_C
+ident       shapes                            SC_HTTP_SERVER_ON_ITEM_A
+rt          shapes:Node                       {"next":{"kids":[{}]},"named":{"k":{}}} -> {"next":{"kids":[{}]},"named":{"k":{}}}
+rt          shapes:Tree                       [1,[2,"x"]] -> [1,[2,"x"]]
+rt          shapes:Keys                       {"enum":"e","2fa":"f","port":"p","pattern":[1],"x-y":"z"} -> {"enum":"e","2fa":"f","port":"p","pattern":[1],"x-y":"z"}
+rt          shapes:Keys                       {"port":8} -> {"port":8}
+rt          shapes:Pointed                    {"x":"s","y":2,"z":"b"} -> {"x":"s","y":2,"z":"b"}
+rt          shapes:Mapped                     {"s":"second","n":"x"} -> {"s":"second","n":"x"}
+rt          shapes:Mapped                     {"s":"other"} -> !AMBIGUOUS
+rt          shapes:Items                      {"items":{"anyOf":2},"t":"array"} -> {"t":"array","items":{"anyOf":2}}
+rt          shapes:Items                      {"items":{},"t":"array"} -> !AMBIGUOUS
+rt          shapes:Tagged                     {"max":1,"t":"number"} -> {"t":"number","max":1}
+rt          shapes:Tagged                     {"max":"m","t":"string"} -> {"t":"string","max":"m"}
+rt          shapes:Tagged                     {"max":1} -> !AMBIGUOUS
+rt          shapes:Rpc                        {"id":1,"method":"m"} -> {"id":1,"method":"m"}
+rt          shapes:Rpc                        {"method":"m"} -> {"method":"m"}
+rt          shapes:Rpc                        {"result":"r","id":1} -> {"id":1,"result":"r"}
+rt          shapes:Rpc                        {"id":1} -> !AMBIGUOUS
+rt          shapes:HTTPServer                 {"on":["a","a"],"at":[ 1 , "x" ] } -> {"on":["a","a"],"at":[1,"x"]}
+rt          shapes:HTTPServer                 {"on":["b"]} -> !ENUM
+says        allof-closure                     warning: additionalProperties rejects id
+
+# A type for each feature, decoded into its struct
+
+rt          generated:Labelled                {"name":"n","vendor":"x","other":"y"} -> {"name":"n","vendor":"x","other":"y"}
+rt          generated:Bounded                 {"score":5,"tags":["a","b"],"small":7,"when":1700000000} -> {"score":5,"tags":["a","b"],"small":7,"when":1700000000}
+rt          generated:Bounded                 {"score":11} -> !RANGE
+rt          generated:NullPositions           {"member":null,"items":["a",null],"vals":{"k":null}} -> {"member":null,"items":["a",null],"vals":{"k":null}}
+rt          generated:NullPositions           {"narrow":4294967297} -> !RANGE
+rt          generated:Maybe                   "here" -> "here"
+rt          generated:MaybeItems              [1,null,3] -> [1,null,3]
+rt          generated:Tuple                   ["head",7,true,false] -> ["head",7,true,false]
+rt          generated:Tuple                   [] -> !RANGE
+rt          generated:Pinned                  {"kind":"pin","code":-7,"ratio":0.5,"one":"only","none":null,"nested":{"v":1},"maybe":"here","name":"n"} -> {"kind":"pin","code":-7,"ratio":0.5,"one":"only","none":null,"nested":{"v":1},"maybe":"here","name":"n"}
+rt          generated:Pinned                  {"kind":"pun","code":-7,"ratio":0.5,"one":"only","none":null,"nested":{"v":1},"name":"n"} -> !ENUM
+rt          generated:Pinned                  {"kind":"pin","code":-8,"ratio":0.5,"one":"only","none":null,"nested":{"v":1},"name":"n"} -> !RANGE
+rt          generated:Beast                   {"kind":"slime","size":3} -> {"kind":"slime","size":3}
+rt          generated:Hostile                 {"a\"b":"one","back\\slash":"two","a*/ int injected; /*b":"three","quoted":"nl \na","tied":"q'x"} -> {"a\"b":"one","back\\slash":"two","a*/ int injected; /*b":"three","quoted":"nl \na","tied":"q'x"}
+rt          generated:Patterns                {"id":"a","x-trace":"t","other":1} -> {"id":"a","x-trace":"t"}
+rt          generated:Routes                  {"id":"a","x-trace":"t","n":5,"x-b":"u","\u0078-c":"w"} -> {"id":"a","x-trace":"t","x-b":"u","x-c":"w","n":5}
+rt          generated:Routes                  {"x-a":1} -> !SYNTAX
+rt          generated:Routes                  {"xa":"s"} -> !TYPE
+rt          generated:Overlap                 {"ab":1,"cb":5,"a":-2} -> {"ab":1,"a":-2,"cb":5}
+rt          generated:Overlap                 {"ab":-1} -> !SCHEMA
+rt          generated:Overlap                 {"a":"s"} -> !TYPE
+rt          generated:Claimed                 {"x-id":"abc","x-n":"ab"} -> {"x-id":"abc","x-n":"ab"}
+rt          generated:Claimed                 {"x-n":"a"} -> !SCHEMA
+rt          generated:Claimed                 {"x-n":"abcd"} -> !RANGE
+rt          generated:Echoed                  {"a":"1","xy":"2","\u0078z":"3","q":[1]} -> {"a":"1","xy":"2","xz":"3","q":[1]}
+rt          generated:Words                   {"ab":1,"cd":2} -> {"ab":1,"cd":2}
+rt          generated:Words                   {"ab":1,"AB":2} -> !UNKNOWN
+rt          generated:Sifted                  {"ab":1,"CD":"x","ef":3} -> {"ab":1,"ef":3}
+rt          generated:Terse                   {"id":"a","abcde":1,"\u0061bcde":2,"tally":{"ab":3}} -> {"id":"a","tally":{"ab":3}}
+rt          generated:Terse                   {"abcdef":1} -> !SCHEMA
+rt          generated:Counted                 {"a":"x","b":"y"} -> {"a":"x"}
+rt          generated:Counted                 {"a":"x"} -> !RANGE
+rt          generated:DepReq                  {"a":"x","b":"y"} -> {"a":"x","b":"y"}
+rt          generated:DepReq                  {"a":"x"} -> !MISSING
+rt          generated:Rules                   {"dict":{"k":1,"j":2},"held":{"x":1,"y":2}} -> {"dict":{"k":1,"j":2},"held":{"x":1}}
+rt          generated:Rules                   {"dict":{"j":2}} -> !MISSING
+rt          generated:Limits                  {"half":0.5,"even":4,"name":"\u00e9\u00e9\u00e9\u00e9\u00e9"} -> {"half":0.5,"even":4,"name":"ééééé"}
+rt          generated:Limits                  {"half":0,"even":4,"name":"ab"} -> !RANGE
+rt          generated:Limits                  {"half":0.5,"even":4,"name":"ab","tag":"y-a"} -> !PATTERN
+rt          generated:Coded                   {"b":"ZGk="} -> {"b":"ZGk="}
+rt          generated:Coded                   {"b":"aGk="} -> !PATTERN
+rt          generated:Coded                   {"b":"aGkhaGkhaGk="} -> !RANGE
+rt          generated:Picked                  {"grade":2,"ratio":1.5,"flag":true} -> {"grade":2,"ratio":1.5,"flag":true}
+rt          generated:Picked                  {"grade":4,"ratio":1.5,"flag":true} -> !ENUM
+rt          generated:Unique                  {"pair":[1,2]} -> {"pair":[1,2]}
+rt          generated:Unique                  {"pair":[1,1]} -> !DUPLICATE
+rt          generated:Fixed                   {"shape":{ "a" : 1 , "b" : [ 2 , 3 ] },"any":true} -> {"shape":{"a":1,"b":[2,3]},"any":true}
+rt          generated:Fixed                   {"shape":{"a":1,"b":[3,2]},"any":"a"} -> !ENUM
+rt          generated:Cond                    {"kind":"x","xdata":"here"} -> {"xdata":"here","kind":"x"}
+rt          generated:Cond                    {} -> !SCHEMA
+rt          generated:Conditions              {"pet":{"kind":"cat","purr":3},"only":3,"deps":{"billing":"b"},"none":[],"maybe":[1]} -> {"pet":{"kind":"cat","purr":3},"only":3,"deps":{"billing":"b"},"none":[],"maybe":[1]}
+rt          generated:Conditions              {"only":12} -> !SCHEMA
+rt          generated:Negations               {"notx":"y","neither":3,"nota":"bc","deep":[1]} -> {"notx":"y","neither":3,"nota":"bc","deep":[1]}
+rt          generated:Negations               {"never":1} -> !SCHEMA
+rt          generated:Typeless                {"min":5,"pat":"ab","len":"ab","both":0,"cfg":{},"need":{"a":1},"count":{"a":1,"b":2},"list":[1,2]} -> {"min":5,"pat":"ab","len":"ab","both":0,"cfg":{},"need":{"a":1},"count":{"a":1,"b":2},"list":[1,2]}
+rt          generated:Typeless                {"min":1} -> !SCHEMA
+rt          generated:Typeless                {"cfg":1} -> !TYPE
+rt          generated:Composed                {"short2":"ab","capped":4,"nmin":3} -> {"short2":"ab","capped":4,"nmin":3}
+rt          generated:Composed                {"both":0} -> !SCHEMA
+rt          generated:Composed                {"short":1} -> !SYNTAX
+rt          generated:Closed                  {"abd":["q"],"bbc":3,"abc":"s"} -> {"abc":"s","bbc":3,"abd":["q"]}
+rt          generated:Closed                  {"zbc":1} -> !UNKNOWN
+rt          generated:Lengths                 {"x":{"y":[1]},"zc":"t","bz":[1],"a":"s","bb":3,"bc":["q"]} -> {"a":"s","bb":3,"bc":["q"]}
+rt          generated:Open                    {"abz":{"x":[1]},"zzz":[true],"abc":"s","bbc":3,"abd":["q"],"acc":null} -> {"abc":"s","bbc":3,"abd":["q"]}
+rt          generated:Bag                     {"x":"t","a":"s","zb":"u"} -> {"a":"s","x":"t","zb":"u"}
+rt          generated:Routed                  {"zbc":"t","abc":"s"} -> {"abc":"s","zbc":"t"}
+rt          generated:Numbers                 {"i":-9007199254740993.0,"u":1844674407370955161.5E+1,"w":4e2,"c":7.0} -> {"i":-9007199254740993,"u":18446744073709551615,"w":400,"c":7}
+rt          generated:Prefix                  ["a",2,"k",4,5] -> ["a",2,"k",4,5]
+rt          generated:Repeats                 {"n":1,"far":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac"} -> {"n":1,"far":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac"}
+rt          generated:Nested                  {"fives":1,"in":{"tag":"gamma"}} -> {"in":{"tag":"gamma"}}
+rt          generated:Nested                  {"fives":1} -> !AMBIGUOUS
+rt          generated:Entity                  {"name":"n","position":[1,2,3],"sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=","unpadded":"AAECAwQFBg"} -> {"name":"n","position":[1,2,3],"sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=","unpadded":"AAECAwQFBg=="}
+rt          generated:Entity                  {"position":[]} -> !RANGE
+rt          generated:Labels                  {"a":"1234567"} -> {"a":"1234567"}
+rt          generated:Labels                  {"a":"12345678"} -> !RANGE
+rt          generated:Tree                    {"both":[{"both":[{},{}]},{}]} -> {"both":[{"both":[{},{}]},{}]}
+rt          generated:Either                  [3,4] -> [3,4]
+rt          generated:Either                  "123456" -> !RANGE
+rt          generated:Kept                    {"name":"\u0041","text":"\t","t_1":"\u0041","z":0} -> {"name":"A","text":"\t","t_1":"A","z":0}
+rt          generated:Mixed                   {"code":"hé","text":"a\"\n","set":[1,3],"pair":[1,2],"named":"Ann","s_a":"abc","a_":[4],"z":"b"} -> {"code":"hé","text":"a\"\n","set":[1,3],"pair":[1,2],"named":"Ann","s_a":"abc","a_":[4],"z":"b"}
+rt          generated:Mixed                   {"code":"a"} -> !RANGE
+rt          generated:Mixed                   {"code":"a1"} -> !PATTERN
+rt          generated:Sieve                   {"a":0,"x1":1,"b":0,"x2":2,"c":0} -> {"x1":1,"x2":2}
+rt          generated:Sieve                   {"x1":1,"x2":2,"x3":3} -> !RANGE
+rt          generated:Narrowed                {"few":[1,2],"positive":[3],"tag":"xy","number":5,"pair":[1,"b"],"warm":"red","nest":[[[]]]} -> {"few":[1,2],"positive":[3],"tag":"xy","number":5,"pair":[1,"b"],"warm":"red","nest":[[[]]]}
+rt          generated:Narrowed                {"number":4} -> !SCHEMA
+rt          generated:Narrowed                {"few":[1,2,3]} -> !RANGE
+rt          generated:Boxed                   {"it":{"code":"hé","text":"a\"\n","set":[1,3],"pair":[1,2],"named":"Ann","s_a":"abc","a_":[4],"z":"b"}} -> {"it":{"code":"hé","text":"a\"\n","set":[1,3],"pair":[1,2],"named":"Ann","s_a":"abc","a_":[4],"z":"b"}}
+rt          generated:Boxed                   {"it":{"z":1}} -> !SCHEMA
+rt          generated:Discards                {"a_text":"\u0041","a_null":null,"a":1,"a_number":9,"a_const":"k","a_list":[{"of":"x"},{"of":2},{}],"any":[1,{"b":2}],"itself":{"a_number":3,"itself":{}},"z":2} -> {"a":1,"z":2}
+rt          generated:Discards                {"a_text":1} -> !SCHEMA
+rt          generated:Discards                {"a_text":"\ud800"} -> !UTF8
+rt          generated:OpenDiscards            {"a":1,"b":"\u0041","c":[]} -> {"a":1,"b":"\u0041","c":[]}
+rt          generated:Sorted                  {"x-a":"y","x-b":1,"c":2} -> {"x-b":1,"x-a":"y","c":2}
+rt          generated:Nothing                 {"in":{"b":1},"x":2} -> {"in":{},"x":2}
+rt          generated:Nothing                 {"in":{"b":""}} -> !SCHEMA
+rt          generated:Widths                  {"i8":127,"i16":32767,"u8":255,"u16":65535,"volume":100,"bytes":[0,128,255]} -> {"i8":127,"i16":32767,"u8":255,"u16":65535,"volume":100,"bytes":[0,128,255]}
+rt          generated:Widths                  {"i8":128} -> !RANGE
+rt          generated:Named                   {"class":"c","aria-label":"l","from":{"line":1},"to":{"line":2},"size":[3,4],"steps":[{"by":5}],"where":{"x":6,"y":7}} -> {"class":"c","aria-label":"l","from":{"line":1},"to":{"line":2},"size":[3,4],"steps":[{"by":5}],"where":{"x":6,"y":7}}
+rt          generated:Unions                  {"word":"a","number":-7,"listed":3,"integerTag":{"k":1,"a":"x"},"booleanTag":{"k":true},"nullTag":{"k":null,"a":1},"someTags":{"k":"s","x":1},"tagOrMap":{"k":"x"},"nested":"s","items":[1,null,{"k":[]}],"pet":{"pet":"c","name":"x"}} -> {"word":"a","number":-7,"listed":3,"integerTag":{"k":1,"a":"x"},"booleanTag":{"k":true},"nullTag":{"k":null,"a":1},"someTags":{"k":"s","x":1},"tagOrMap":{"k":"x"},"nested":"s","items":[1,null,{"k":[]}],"pet":{"pet":"c","name":"x"}}
+rt          generated:Unions                  {"word":"b","number":1.5,"listed":0.5,"integerTag":{"k":2,"a":3},"booleanTag":{"k":false},"nullTag":{"k":"y"},"someTags":{"k":"n","x":"a"},"tagOrMap":{"k":3,"j":4},"nested":{"pet":"x","name":"y"},"items":[],"pet":{"pet":"Dog","bark":"x"}} -> {"word":"b","number":1.5,"listed":0.5,"integerTag":{"k":2,"a":3},"booleanTag":{"k":false},"nullTag":{"k":"y"},"someTags":{"k":"n","x":"a"},"tagOrMap":{"k":3,"j":4},"nested":{"pet":"x","name":"y"},"items":[],"pet":{"pet":"Dog","bark":"x"}}
+rt          generated:Unions                  {"number":1e+19,"nullTag":{"k":"x","a":1},"someTags":{"k":"s","x":true},"tagOrMap":{},"nested":{"pet":"x","bark":"y"},"alike":{"k":"s","c":{"k":1,"c":{"k":"s","c":{"k":0}}}}} -> {"number":1e+19,"nullTag":{"k":"x","a":1},"someTags":{"k":"s","x":true},"tagOrMap":{},"nested":{"pet":"x","bark":"y"},"alike":{"k":"s","c":{"k":1,"c":{"k":"s","c":{"k":0}}}}}
+
+# Values kept raw, which only the validators see
+
+rt          validators                        {"Scalars":{"flag":true,"unknown":[1,{"a":null}]}} -> {"Scalars":{"flag":true,"unknown":[1,{"a":null}]}}
+rt          validators                        {"Scalars":{"flag":1}} -> !SCHEMA
+rt          validators                        {"Scalars":{"flag":"true"}} -> !SCHEMA
+rt          validators                        {"Limits":{"score":5,"label":"\u00e9\u00e9"}} -> {"Limits":{"score":5,"label":"\u00e9\u00e9"}}
+rt          validators                        {"Limits":{"score":0}} -> !SCHEMA
+rt          validators                        {"Limits":{"score":5,"half":10}} -> !SCHEMA
+rt          validators                        {"Limits":{"score":5,"label":"a"}} -> !SCHEMA
+rt          validators                        {"Limits":{"score":5,"label":"abcdef"}} -> !SCHEMA
+rt          validators                        {"Closed":{"a":"x","a":"y"}} -> {"Closed":{"a":"x","a":"y"}}
+rt          validators                        {"Closed":{"a":1}} -> !SCHEMA
+rt          validators                        {"Retained":{"x-a":1,"other":[1,{"b":null}]}} -> {"Retained":{"x-a":1,"other":[1,{"b":null}]}}
+rt          validators                        {"Retained":{"id":"a","\u0078-q":"s"}} -> !SCHEMA
+rt          validators                        {"Counted":{"a":"x","b":1,"c":2}} -> {"Counted":{"a":"x","b":1,"c":2}}
+rt          validators                        {"Counted":{"a":"x"}} -> !SCHEMA
+rt          validators                        {"Deps":{"card":"x","expiry":"y","holder":"z"}} -> {"Deps":{"card":"x","expiry":"y","holder":"z"}}
+rt          validators                        {"Deps":{"card":"x","expiry":"y"}} -> !SCHEMA
+rt          validators                        {"Maybes":{"member":null,"needed":1}} -> {"Maybes":{"member":null,"needed":1}}
+rt          validators                        {"Maybes":{"member":null}} -> !SCHEMA
+rt          validators                        {"Items": [ 1 , 2 ] } -> {"Items":[1,2]}
+rt          validators                        {"Items":[1,"2"]} -> !SCHEMA
+rt          validators                        {"Pair":["a",1,true,false]} -> {"Pair":["a",1,true,false]}
+rt          validators                        {"Pair":["a",1,1]} -> !SCHEMA
+rt          validators                        {"Fixed":["a",1]} -> {"Fixed":["a",1]}
+rt          validators                        {"Fixed":["a",1,true]} -> !SCHEMA
+rt          validators                        {"Table":{"a":1,"b":2}} -> {"Table":{"a":1,"b":2}}
+rt          validators                        {"Table":{"a":"1"}} -> !SCHEMA
+rt          validators                        {"Tagged":{"kind":"te\u0078t","text":"x"}} -> {"Tagged":{"kind":"te\u0078t","text":"x"}}
+rt          validators                        {"Tagged":{"kind":1,"text":"x"}} -> !SCHEMA
+rt          validators                        {"Mixed":{"one":{"boxed":"x"}}} -> {"Mixed":{"one":{"boxed":"x"}}}
+rt          validators                        {"Mixed":{"one":[]}} -> !SCHEMA
+rt          validators                        {"Tree":{"name":"root","children":[{"name":"a","children":[{"name":"b"}]}]}} -> {"Tree":{"name":"root","children":[{"name":"a","children":[{"name":"b"}]}]}}
+rt          validators                        {"Tree":{"name":"root","children":[{"children":[]}]}} -> !SCHEMA
+rt          validators                        {"Patterned":{"again":"abc","slug":"abc"}} -> {"Patterned":{"again":"abc","slug":"abc"}}
+rt          validators                        {"Patterned":{"within":""}} -> !SCHEMA
+rt          validators                        {"Patterned":{"within":"fo"}} -> !SCHEMA
+rt          validators                        {"Patterned":{"coded":"Z?k="}} -> !SCHEMA
+rt          validators                        {"Patterned":{"slug":"caf\u00e9"}} -> !SCHEMA
+rt          validators                        {"Blobs":{"small":"\u0041GU="}} -> {"Blobs":{"small":"\u0041GU="}}
+rt          validators                        {"Blobs":{"least":"a"}} -> !SCHEMA
+rt          validators                        {"Blobs":{"small":"====="}} -> !SCHEMA
+rt          validators                        {"Blobs":{"small":"aGkhaGkhY"}} -> !SCHEMA
+rt          validators                        {"Routed":{"id":"a","x-a":"b","z":false,"q-n":3}} -> {"Routed":{"id":"a","x-a":"b","z":false,"q-n":3}}
+rt          validators                        {"Routed":{"x-n1":1}} -> !SCHEMA
+rt          validators                        {"Routed":{"x-\u006e":2}} -> !SCHEMA
+rt          validators                        {"Overlapped":{"id":"ab","ixd":"cd","zd":"ef","q":false}} -> {"Overlapped":{"id":"ab","ixd":"cd","zd":"ef","q":false}}
+rt          validators                        {"Overlapped":{"id":"a"}} -> !SCHEMA
+rt          validators                        {"Overlapped":{"\u0069xd":"a"}} -> !SCHEMA
+rt          validators                        {"Named":{"id":"x","abcd":1}} -> {"Named":{"id":"x","abcd":1}}
+rt          validators                        {"Named":{"":1}} -> !SCHEMA
+rt          validators                        {"Named":{"\u0041b":[1]}} -> !SCHEMA
+rt          validators                        {"Chosen":{"grade":0.3e1,"fixed":7.0}} -> {"Chosen":{"grade":0.3e1,"fixed":7.0}}
+rt          validators                        {"Chosen":{"rate":0}} -> !SCHEMA
+rt          validators                        {"Chosen":{"narrow":0}} -> !SCHEMA
+rt          validators                        {"Chosen":{"off":true}} -> !SCHEMA
+rt          validators                        {"Chosen":{"either":null}} -> !SCHEMA
+rt          validators                        {"Literals":{"shape":{"a":1.0,"b":2e0}}} -> {"Literals":{"shape":{"a":1.0,"b":2e0}}}
+rt          validators                        {"Literals":{"list":[2,1]}} -> !SCHEMA
+rt          validators                        {"Literals":{"tricky":"dq"}} -> !SCHEMA
+rt          validators                        {"Literals":{"nothing":"null"}} -> !SCHEMA
+rt          validators                        {"Uniques":[10000000000000000001,10000000000000000002]} -> {"Uniques":[10000000000000000001,10000000000000000002]}
+rt          validators                        {"Uniques":[1,1e0]} -> !SCHEMA
+rt          validators                        {"Uniques":[0,0.0e10]} -> !SCHEMA
+rt          validators                        {"Uniques":["A","\u0041"]} -> !SCHEMA
+rt          validators                        {"Uniques":[{"\u0041":1},{"A":1}]} -> !SCHEMA
+rt          validators                        {"Trio":[1,2,3,4]} -> {"Trio":[1,2,3,4]}
+rt          validators                        {"Trio":[1]} -> !SCHEMA
+rt          validators                        {"Trio":["a",2,3]} -> !SCHEMA
+rt          validators                        {"UClosed":{"id":1,"name":"n"}} -> {"UClosed":{"id":1,"name":"n"}}
+rt          validators                        {"UClosed":{"id":1,"other":2}} -> !SCHEMA
+rt          validators                        {"UCond":{"kind":"b","y":1,"zed":[]}} -> {"UCond":{"kind":"b","y":1,"zed":[]}}
+rt          validators                        {"UCond":{"kind":"a","w":{}}} -> !SCHEMA
+rt          validators                        {"UOne":{"b":"s"}} -> {"UOne":{"b":"s"}}
+rt          validators                        {"UOne":{"a":1,"b":"s"}} -> !SCHEMA
+rt          validators                        {"UTail":[1,"a","b"]} -> {"UTail":[1,"a","b"]}
+rt          validators                        {"UTail":[1,2]} -> !SCHEMA
+rt          validators                        {"UItems":["y",null,null]} -> {"UItems":["y",null,null]}
+rt          validators                        {"UItems":["x",1,null,2]} -> !SCHEMA
+rt          validators                        {"Nested":{"id":1,"params":{"op":"add","x":2},"more":1}} -> {"Nested":{"id":1,"params":{"op":"add","x":2},"more":1}}
+rt          validators                        {"Nested":{"params":{"op":"add","x":2}}} -> !SCHEMA
+rt          validators                        {"Negations":{"nota":"b\u0061"}} -> {"Negations":{"nota":"b\u0061"}}
+rt          validators                        {"Negations":{"deep":[]}} -> !SCHEMA
+rt          validators                        {"Negations":{"deep":["a"]}} -> !SCHEMA
+rt          validators                        {"Rules":{"held":{"x":1,"y":"any"}}} -> {"Rules":{"held":{"x":1,"y":"any"}}}
+rt          validators                        {"Rules":{"held":{"y":2}}} -> !SCHEMA
+rt          validators                        {"Typeless":{"count":{"a":1,"b":2}}} -> {"Typeless":{"count":{"a":1,"b":2}}}
+rt          validators                        {"Typeless":{"cfg":[]}} -> !SCHEMA
+rt          validators                        {"Typeless":{"pat":"bc"}} -> !SCHEMA
+rt          validators                        {"Typeless":{"need":{"b":1}}} -> !SCHEMA
+rt          validators                        {"Conditions":{"pet":{"kind":"\u0064og","bark":"b"}}} -> {"Conditions":{"pet":{"kind":"\u0064og","bark":"b"}}}
+rt          validators                        {"Conditions":{"some":[]}} -> !SCHEMA
+rt          validators                        {"Conditions":{"maybe":["s"]}} -> !SCHEMA
+rt          validators                        {"Conditions":{"deps":{"\u0063ard":"c"}}} -> !SCHEMA
+rt          validators                        {"Composed":{"branch":{"kind":"s","v":"x"}}} -> {"Composed":{"branch":{"kind":"s","v":"x"}}}
+rt          validators                        {"Composed":{"nope":7}} -> !SCHEMA
+rt          validators                        {"Composed":{"short2":1}} -> !SCHEMA
+rt          validators                        {"Composed":{"short2":"abc"}} -> !SCHEMA
+rt          validators                        {"Composed":{"merged":{"name":"n"}}} -> !SCHEMA
+
+# What tests/generated.c calls
+
+clean       api

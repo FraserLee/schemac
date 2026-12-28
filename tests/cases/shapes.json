@@ -1,0 +1,39 @@
+{
+  "$defs": {
+    "Node": {"type": "object", "properties": {
+      "next": {"$ref": "#/$defs/Node"},
+      "kids": {"type": "array", "items": {"$ref": "#/$defs/Node"}},
+      "named": {"type": "object", "additionalProperties": {"$ref": "#/$defs/Node"}}}},
+    "Tree": {"anyOf": [{"type": "array", "prefixItems": [{"type": "integer"}, {"$ref": "#/$defs/Tree"}]}, {"type": "string"}]},
+    "Alias": {"$ref": "#/$defs/Keys"},
+    "Keys": {"type": "object", "properties": {
+      "a.b/serverInfo": {"type": "string"}, "enum": {"type": "string"}, "2fa": {"type": "string"},
+      "old": {"type": "string", "deprecated": true, "default": "basic"},
+      "port": {"x-kubernetes-int-or-string": true}, "pattern": {}},
+      "patternProperties": {"^x-": {"type": "string"}}},
+    "a/b": {"type": "string"},
+    "c~d": {"type": "integer"},
+    "Pointed": {"type": "object", "properties": {"x": {"$ref": "#/$defs/a~1b"}, "y": {"$ref": "#/$defs/c~0d"},
+      "z": {"$ref": "#/$defs/Alts/anyOf/1"}}},
+    "Alts": {"anyOf": [{"enum": ["a", "x"]}, {"enum": ["b", "y"]}, {"enum": ["c", "z"]}]},
+    "Dir": {"type": "object", "properties": {"s": {"type": "string"}, "n": {"type": "integer"}}},
+    "File": {"type": "object", "properties": {"s": {"type": "string"}, "n": {"type": "string"}}},
+    "Mapped": {"oneOf": [{"$ref": "#/$defs/Dir"}, {"$ref": "#/$defs/File"}],
+      "discriminator": {"propertyName": "s", "mapping": {"first": "#/$defs/Dir", "second": "#/$defs/File"}}},
+    "Items": {"anyOf": [
+      {"type": "object", "required": ["t", "items"], "properties": {"t": {"const": "array"},
+        "items": {"type": "object", "required": ["enum"], "properties": {"enum": {"type": "integer"}}}}},
+      {"type": "object", "required": ["t", "items"], "properties": {"t": {"const": "array"},
+        "items": {"type": "object", "required": ["anyOf"], "properties": {"anyOf": {"type": "integer"}}}}}]},
+    "Tagged": {"anyOf": [
+      {"type": "object", "required": ["t"], "properties": {"t": {"enum": ["integer", "number"]}, "max": {"type": "integer"}}},
+      {"type": "object", "required": ["t"], "properties": {"t": {"const": "string"}, "max": {"type": "string"}}},
+      {"type": "array", "items": {"type": "string"}}]},
+    "Rpc": {"anyOf": [
+      {"type": "object", "required": ["id", "method"], "properties": {"id": {"type": "integer"}, "method": {"type": "string"}}},
+      {"type": "object", "required": ["method"], "properties": {"method": {"type": "string"}}},
+      {"type": "object", "required": ["id", "result"], "properties": {"id": {"type": "integer"}, "result": {"type": "string"}}}]},
+    "HTTPServer": {"type": "object", "properties": {"on": {"type": "array", "items": {"const": "a"}},
+      "at": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "string"}], "minItems": 1}}}
+  }
+}

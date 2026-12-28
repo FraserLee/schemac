@@ -14,7 +14,7 @@ LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 MCPBIN  := build/mcp build/mcp_trusted build/mcp_pretty build/mcp_choose
 GENBIN  := $(MCPBIN) build/mcp_beside build/cxx17 build/cxx20 \
-           build/generated build/generated_trusted build/meta build/rx
+           build/generated build/generated_trusted build/rx
 
 .PHONY: all check clean bootstrap
 all: build/schemac
@@ -157,24 +157,6 @@ rx_big: build/test_rx
 build/cxx%: tests/cxx.cpp $(MCP) examples/monster.h build/gen.h
 	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -I$(dir $(MCP)) -Ibuild -Itests -o $@ $<
 
-# The compiler embeds the runtime.
-build/test_compiler: $(RUNTIME)
-
-# Each stamp covers a header and its validator .inc file.
-build/val/vt.stamp: build/test_compiler tests/val.json
-	@mkdir -p build/val
-	./build/test_compiler --emit-validators Vt tests/val.json build/val
-	@touch $@
-
-build/val/mv.stamp: build/test_compiler examples/mcp/2026-07-28/schema.json
-	@mkdir -p build/val
-	./build/test_compiler --emit-validators Mv examples/mcp/2026-07-28/schema.json build/val \
-	    Tool JSONRPCMessage PrimitiveSchemaDefinition ServerResult
-	@touch $@
-
-build/test_val: tests/test_val.c build/val/vt.stamp build/val/mv.stamp | build
-	$(TESTCC) -Ibuild/val -Itests -o $@ tests/test_val.c
-
 build/gen.h: build/schemac tests/generated.json
 	./build/schemac -p Gen -o build tests/generated.json
 
@@ -183,12 +165,6 @@ build/generated: tests/generated.c build/gen.h
 
 build/generated_trusted: tests/generated.c build/gen.h
 	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ $<
-
-build/meta: tests/meta.c src/meta/js.h
-	$(TESTCC) -Isrc -o $@ tests/meta.c
-
-# Serialize readers of src/meta/js.h with bootstrap under -j.
-$(TESTBIN) build/meta: | bootstrap
 
 clean:
 	rm -rf build

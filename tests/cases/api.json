@@ -1,0 +1,77 @@
+{
+  "description": "What tests/generated.c calls.",
+  "$defs": {
+    "Vec2": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}}, "required": ["x", "y"]},
+    "Entity": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string", "schemac-inline-size": 31},
+        "nick": {"type": "string", "maxLength": 3, "schemac-inline": true},
+        "position": {"type": "array", "items": {"type": "number", "format": "float"}, "minItems": 3, "maxItems": 3, "schemac-inline": true},
+        "scores": {"type": "array", "items": {"type": "integer"}, "maxItems": 4, "schemac-inline": true},
+        "wide": {"type": "array", "items": {"type": "boolean"}, "maxItems": 256, "schemac-inline": true},
+        "digest": {"type": "string", "format": "byte", "maxLength": 8, "schemac-inline": true},
+        "stats": {"type": "object", "maxProperties": 2, "additionalProperties": {"type": "integer"}, "schemac-inline": true},
+        "kids": {"type": "array", "items": {"$ref": "#/$defs/Entity"}},
+        "tone": {"enum": ["warm", "cold"]},
+        "slug": {"type": "string", "pattern": "^[a-z]+$"},
+        "label": {"type": "string", "pattern": "^\\p{L}.{0,40}$"}
+      },
+      "required": ["name", "position"],
+      "additionalProperties": false
+    },
+    "Message": {
+      "anyOf": [
+        {"$ref": "#/$defs/Ping"},
+        {"type": "object", "properties": {"kind": {"const": "text"}, "text": {"type": ["string", "null"]}, "blob": {"type": "string", "format": "byte"}}, "required": ["kind"]}
+      ]
+    },
+    "Ping": {"type": "object", "properties": {"kind": {"const": "ping"}, "id": {"type": "integer"}}, "required": ["kind"]},
+    "Reply": {
+      "anyOf": [
+        {"type": "object", "properties": {"n": {"type": "integer"}}},
+        {"type": "object", "properties": {"n": {"type": "number"}}}
+      ]
+    },
+    "Call": {
+      "type": "object",
+      "properties": {
+        "kids": {"type": "array", "items": {"$ref": "#/$defs/Call"}},
+        "replies": {"type": "array", "items": {"$ref": "#/$defs/Reply"}},
+        "whole": {"type": "boolean"}
+      }
+    },
+    "Open": {"type": "object", "properties": {"a": {"type": "string"}, "tool": {"type": "string", "schemac-discard": true}}, "additionalProperties": true},
+    "Bag": {"type": "object", "properties": {"a": {"type": "string"}, "bb": {"type": "integer"}}, "additionalProperties": {"type": "string"}},
+    "Chain": {"type": "object", "properties": {"next": {"$ref": "#/$defs/Chain"}}},
+    "Pointers": {
+      "type": "object",
+      "properties": {
+        "need": {"$ref": "#/$defs/Vec2", "schemac-indirect": true},
+        "may": {"$ref": "#/$defs/Vec2", "schemac-indirect": true},
+        "held": {"$ref": "#/$defs/Vec2", "schemac-identifier": "in_place"}
+      },
+      "required": ["need"]
+    },
+    "Defaults": {
+      "type": "object",
+      "properties": {
+        "count": {"type": "integer", "default": -3, "schemac-apply-default": true},
+        "title": {"type": "string", "default": "a \"b\"\n\u00e9", "schemac-apply-default": true},
+        "unit": {"enum": ["px", "em"], "default": "em", "schemac-apply-default": true},
+        "limit": {"type": ["integer", "null"], "default": null, "schemac-apply-default": true},
+        "short": {"type": "string", "maxLength": 7, "schemac-inline": true, "default": "seven!!", "schemac-apply-default": true},
+        "plain": {"type": "integer", "default": 5}
+      }
+    },
+    "Widths": {
+      "type": "object",
+      "properties": {
+        "i8": {"type": "integer", "format": "int8"},
+        "u16": {"type": "integer", "format": "uint16"},
+        "u32": {"type": "integer", "format": "uint32"},
+        "gone": {"type": "integer", "schemac-discard": true}
+      }
+    }
+  }
+}
