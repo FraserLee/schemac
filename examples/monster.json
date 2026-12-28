@@ -20,6 +20,7 @@
             {"$ref": "#/$defs/Goblin"},
             {"$ref": "#/$defs/Skeleton"}
         ]},
+        "despawn_timer": {"type": "number", "format": "float"},
         "target": {
             "type": "integer", "format": "uint32",
             "description": "Id of the entity it is chasing."

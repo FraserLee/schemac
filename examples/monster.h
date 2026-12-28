@@ -41,6 +41,7 @@
             {"$ref": "#/$defs/Goblin"},
             {"$ref": "#/$defs/Skeleton"}
         ]},
+        "despawn_timer": {"type": "number", "format": "float"},
         "target": {
             "type": "integer", "format": "uint32",
             "description": "Id of the entity it is chasing."
@@ -111,10 +112,12 @@ struct Monster {
         };
     } species;
 
+    float despawn_timer;
+
     // Id of the entity it is chasing.
     uint32_t target;
 
-    struct { bool target : 1; } has;
+    struct { bool despawn_timer : 1; bool target : 1; } has;
 };
 
 // Expose nested types for C++.
@@ -420,7 +423,7 @@ static inline void schemac__monster_release(
 }
 
 // No longer text spells a name looked for.
-#define SCHEMAC__MONSTER_SPARE(n) ((n) <= 68 ? d->peek : NULL)
+#define SCHEMAC__MONSTER_SPARE(n) ((n) <= 80 ? d->peek : NULL)
 
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
@@ -1240,7 +1243,7 @@ static void schemac__monster_dec_Monster(
                 out->health = schemac__monster_u32(d);
                 break;
             }
-            if (!schemac__monster_is(k, "target", 6, &seen, 6)) goto unknown;
+            if (!schemac__monster_is(k, "target", 6, &seen, 7)) goto unknown;
             out->target = schemac__monster_u32(d);
             out->has.target = true;
             break;
@@ -1275,6 +1278,11 @@ static void schemac__monster_dec_Monster(
         case 7:
             if (!schemac__monster_is(k, "species", 7, &seen, 5)) goto unknown;
             schemac__monster_dec_Species(d, &out->species);
+            break;
+        case 13:
+            if (!schemac__monster_is(k, "despawn_timer", 13, &seen, 6)) goto unknown;
+            out->despawn_timer = (float)schemac__monster_real(d, 32);
+            out->has.despawn_timer = true;
             break;
         default:
         unknown:
@@ -1350,6 +1358,10 @@ static void schemac__monster_enc_Monster(
     }
     schemac__json(e, "},\"species\":", 12);
     schemac__monster_enc_Species(e, &v->species);
+    if (v->has.despawn_timer) {
+        schemac__json(e, ",\"despawn_timer\":", 17);
+        schemac__monster_enc_real(e, v->despawn_timer, 32);
+    }
     if (v->has.target) {
         schemac__json(e, ",\"target\":", 10);
         schemac__monster_enc_u64(e, v->target);
@@ -1360,7 +1372,7 @@ static void schemac__monster_enc_Monster(
 #define SCHEMAC__MONSTER_CODEC(T) \
     size_t decode_##T(char *buf, struct T *out) { \
         struct Schemac__Dec d = schemac__dec(buf, NULL, NULL); \
-        char peek[68]; \
+        char peek[80]; \
         d.peek = peek; \
         schemac__monster_dec_##T(&d, out); \
         schemac__ws(&d); \

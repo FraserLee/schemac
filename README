@@ -30,6 +30,7 @@ info about the intended C layout.
                 {"$ref": "#/$defs/Goblin"},
                 {"$ref": "#/$defs/Skeleton"}
             ]},
+            "despawn_timer": {"type": "number", "format": "float"},
             "target": {
                 "type": "integer", "format": "uint32",
                 "description": "Id of the entity it is chasing."
@@ -95,10 +96,12 @@ Output:
             };
         } species;
 
+        float despawn_timer;
+
         // Id of the entity it is chasing.
         uint32_t target;
 
-        struct { bool target : 1; } has;
+        struct { bool despawn_timer : 1; bool target : 1; } has;
     };
 
     size_t decode_Monster(char *buf, struct Monster *out);
