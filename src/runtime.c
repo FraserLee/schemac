@@ -1456,12 +1456,46 @@ SCHEMAC__API void schemac__enc_i64(struct Schemac__Enc *e, int64_t v) {
 //#end
 
 //#opt schemac__enc_real
+#ifdef __SIZEOF_INT128__
+__extension__ typedef unsigned __int128 Schemac__U128;
+
+// Find the least k, and m, for which m / 10^k reads back as v, from 1e-4 to 1e15.
+static int schemac__decimal(double v, int bits, uint64_t *m) {
+    uint64_t c;
+    memcpy(&c, &v, sizeof c);
+    int s = 1075 - (int)(c >> 52 & 0x7FF);
+    Schemac__U128 one = (Schemac__U128)1 << s; // v is n / one, and ulp / one apart from others
+    Schemac__U128 n   = (c & ((UINT64_C(1) << 52) - 1)) | UINT64_C(1) << 52;
+    Schemac__U128 ulp = bits == 32 ? 1 << 29 : 1;
+    for (int k = 0;; k++, n *= 10, ulp *= 10) {
+        *m = (uint64_t)((n + one / 2 - !(n & one)) >> s); // half to even
+        Schemac__U128 near = *m * one;
+        if (2 * (near > n ? near - n : n - near) < ulp) return k;
+    }
+}
+#endif
+
 // The shortest text that reads back as the same double, or float for 32 bits.
 SCHEMAC__API void schemac__enc_real(struct Schemac__Enc *e, double v, int bits) {
     if (!(v >= -DBL_MAX && v <= DBL_MAX))
         SCHEMAC__ENC_FAIL("an infinity or a NaN", SCHEMAC_ERR_RANGE);
     char buf[32];
-    int  n = 0;
+#ifdef __SIZEOF_INT128__
+    double a = __builtin_fabs(v);
+    if (a == 0 || (a >= 1e-4 && a < (bits == 32 ? 1e6 : 1e15))) {
+        uint64_t m = 0;
+        int      k = a > 0 ? schemac__decimal(a, bits, &m) : 0;
+        char    *p = buf + sizeof buf;
+        for (int i = 0; m || i <= k; i++, m /= 10) {
+            if (i && i == k) *--p = '.';
+            *--p = (char)('0' + m % 10);
+        }
+        if (__builtin_signbit(v)) *--p = '-';
+        schemac__put(e, p, (size_t)(buf + sizeof buf - p));
+        return;
+    }
+#endif
+    int n = 0;
     for (int digits = bits == 32 ? 6 : 15; digits <= 17; digits++) {
         n = snprintf(buf, sizeof buf, "%.*g", digits, v);
         double back = strtod(buf, NULL);
