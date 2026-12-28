@@ -405,7 +405,7 @@ typedef struct {
     Str         command; // what produced it, for the header
     Str         source;  // the schema text, if the header is to show it
 
-    // Extra validators requested by tests/val_emit.c, indexed by TypeId.
+    // Extra validators requested by tests/test_compiler.c, indexed by TypeId.
     bool       *validate;
 } Ir;
 

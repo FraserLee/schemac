@@ -186,17 +186,14 @@ build/cxx%: tests/cxx.cpp $(MCP) build/in.h
 	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -I$(dir $(MCP)) -Ibuild -Itests -o $@ $<
 
 # Each stamp covers a header and its validator .inc file.
-build/val_emit: tests/val_emit.c $(LIB) $(RUNTIME) | build
-	$(CC) $(STD) -g -O1 -Isrc -o $@ tests/val_emit.c $(LIB)
-
-build/val/vt.stamp: build/val_emit tests/val.json
+build/val/vt.stamp: build/test_compiler tests/val.json
 	@mkdir -p build/val
-	./build/val_emit Vt tests/val.json build/val
+	./build/test_compiler --emit-validators Vt tests/val.json build/val
 	@touch $@
 
-build/val/mv.stamp: build/val_emit examples/mcp/2026-07-28/schema.json
+build/val/mv.stamp: build/test_compiler examples/mcp/2026-07-28/schema.json
 	@mkdir -p build/val
-	./build/val_emit Mv examples/mcp/2026-07-28/schema.json build/val \
+	./build/test_compiler --emit-validators Mv examples/mcp/2026-07-28/schema.json build/val \
 	    Tool JSONRPCMessage PrimitiveSchemaDefinition ServerResult
 	@touch $@
 
@@ -241,7 +238,7 @@ build/meta: tests/meta.c src/meta/js.h
 	$(TESTCC) -Isrc -o $@ tests/meta.c
 
 # Serialize readers of src/meta/js.h with bootstrap under -j.
-$(TESTBIN) build/meta build/val_emit: | bootstrap
+$(TESTBIN) build/meta: | bootstrap
 
 build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)
 	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Isrc $<
