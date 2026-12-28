@@ -37,10 +37,10 @@ aborts on errors, and provides heap arenas. For untrusted input, set
 SCHEMAC_VALIDATE to 1 explicitly. NDEBUG disables validation by default.
 
 Decoding overwrites the input. Keep the buffer alive while using the
-result. Decoders take arenas if the schema needs them: keep data, as
-decode_Nested does for examples/nested.json, and reuse scratch freely.
-Encoding works like snprintf: it writes at most the given size, NUL
-included, and returns the full length without it.
+result. Decoders take arenas only if the schema needs them: data holds
+part of the result, so keep it too; scratch can be reused. Encoding works
+like snprintf: it writes at most the given size, NUL included, and
+returns the full length without it.
 
 Optional pointers use NULL for absence. Other optional fields use has
 bits. In this example, setting priority alone leaves it out of the JSON.
