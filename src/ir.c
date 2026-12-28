@@ -676,6 +676,33 @@ static bool same_ctype(Ir *ir, const Type *t, const Type *u)
     }
 }
 
+// Declare an enum in the one member that uses it. C++ names it through the struct, which
+// needs a name for that, and a member that does not hide the enum's.
+static void nest_enums(Ir *ir, const bool *laid_out)
+{
+    int32_t *refs = New(ir->a, int32_t, ir->n);
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        for (int32_t i = 0; laid_out[id] && i < ir_child_count(ir, id); i++) {
+            TypeId c = ir_child(ir, id, i);
+            while (ir->types[c].like) c = ir->types[c].like;
+            refs[c]++;
+        }
+    }
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        const Type *t = &ir->types[id];
+        if (!t->name.n || (t->kind != T_STRUCT && t->kind != T_TUPLE)) continue;
+        const Field *f = t->kind == T_STRUCT ? t->st.fields : t->tup.fields;
+        int32_t      n = t->kind == T_STRUCT ? t->st.n : t->tup.n;
+        for (int32_t i = 0; i < n; i++) {
+            TypeId c = ir_child(ir, id, i);
+            Type  *u = &ir->types[c];
+            if (u->kind == T_ENUM && u->name.n && !name_is_fixed(u) && refs[c] == 1 &&
+                !str_eq(u->name, f[i].cname)) u->nested_in = id;
+        }
+    }
+}
+
 void ir_assign_names(Ir *ir)
 {
     bool *held = New(ir->a, bool, ir->n);
@@ -811,6 +838,7 @@ void ir_assign_names(Ir *ir)
         else
             t->name = like->name;
     }
+    nest_enums(ir, laid_out);
 }
 
 // --- dispatch ----------------------------------------------------------------

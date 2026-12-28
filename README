@@ -65,14 +65,12 @@ Output:
         struct { bool splits_into : 1; } has;
     };
 
-    enum Skeleton_Weapon : uint8_t {
-        SKELETON_WEAPON_SWORD = 1, // "sword"
-        SKELETON_WEAPON_BOW,       // "bow"
-        SKELETON_WEAPON_STAFF,     // "staff"
-    };
-
     struct Skeleton {
-        enum Skeleton_Weapon weapon;
+        enum Skeleton_Weapon : uint8_t {
+            SKELETON_WEAPON_SWORD = 1, // "sword"
+            SKELETON_WEAPON_BOW,       // "bow"
+            SKELETON_WEAPON_STAFF,     // "staff"
+        } weapon;
     };
 
     struct Species {

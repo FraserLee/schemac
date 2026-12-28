@@ -466,6 +466,43 @@ static void emit_bag(E *e, Str entry, TypeId type, Str name)
     sb_fmt(&e->b, " uint32_t n; } %S;\n", name);
 }
 
+// Define an enum, up to its closing brace.
+static void emit_enum(E *e, const Type *t, const char *indent)
+{
+    Str up = to_screaming(e->a, bare_name(e->ir, t->name));
+
+    // Choose a tag width that fits all values, reserving zero.
+    sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name,
+           t->en.n + 1 <= 256 ? 8 : t->en.n + 1 <= 65536 ? 16 : 32);
+    for (int32_t i = 0; i < t->en.n; i++) {
+        sb_fmt(&e->b, "%s    %S%S_%S%s, // \"", indent, e->tag, up, t->en.names[i],
+               i ? "" : " = 1");
+        emit_comment(&e->b, t->en.values[i]);
+        sb_cstr(&e->b, "\"\n");
+    }
+    sb_fmt(&e->b, "%s}", indent);
+}
+
+typedef enum { NOT_YET, LINE, BLOCK } Emitted;
+
+// Declare a member. Blank lines set one that defines its enum apart.
+static void emit_field(E *e, const Field *f, Emitted *last)
+{
+    const Type *t   = ir_at(e->ir, f->type);
+    Str         doc = f->doc.n || !t->nested_in ? f->doc : t->doc;
+    if (doc.n || *last == BLOCK || (*last && t->nested_in)) sb_ch(&e->b, '\n');
+    emit_doc(e, doc, "    ");
+    sb_cstr(&e->b, "    ");
+    if (t->nested_in) {
+        emit_enum(e, t, "    ");
+        sb_fmt(&e->b, " %S;", f->cname);
+    } else {
+        emit_member(e, f->type, f->boxed, f->cname, "    ");
+        sb_ch(&e->b, ';');
+    }
+    *last = t->nested_in ? BLOCK : LINE;
+}
+
 // C has no empty struct.
 #define NOTHING "    char none; // holds only constants\n"
 
@@ -477,15 +514,11 @@ static void emit_struct(E *e, TypeId id)
     emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
 
-    bool any = false;
+    Emitted last = NOT_YET;
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
         if (f->discard || !ir_stores(e->ir, f->type)) continue;
-        any = true;
-        if (f->doc.n) { sb_ch(&e->b, '\n'); emit_doc(e, f->doc, "    "); }
-        sb_cstr(&e->b, "    ");
-        emit_member(e, f->type, f->boxed, f->cname, "    ");
-        sb_ch(&e->b, ';');
+        emit_field(e, f, &last);
         if (f->deprecated)       sb_cstr(&e->b, " // deprecated");
         if (f->read_only)        sb_cstr(&e->b, " // readOnly");
         if (f->write_only)       sb_cstr(&e->b, " // writeOnly");
@@ -496,7 +529,7 @@ static void emit_struct(E *e, TypeId id)
         }
         sb_ch(&e->b, '\n');
     }
-    if (any && (t->st.n_routes || t->st.extra != NO_TYPE)) sb_ch(&e->b, '\n');
+    if (last && (t->st.n_routes || t->st.extra != NO_TYPE)) sb_ch(&e->b, '\n');
     for (int32_t i = 0; i < t->st.n_routes; i++) {
         sb_cstr(&e->b, "    // ");
         emit_comment(&e->b, t->st.routes[i].pattern);
@@ -562,42 +595,42 @@ static bool declares(const Type *t, TypeKind kind)
 // C++17 needs individual constants. C++20 supports using enum.
 static void emit_cxx_tags(E *e)
 {
-    Ir     *ir = e->ir;
-    int32_t n  = 0;
-    for (TypeId id = 1; id < (TypeId)ir->n; id++)
-        n += declares(&ir->types[id], T_UNION);
+    Ir *ir = e->ir;
+    struct Nested { Str in, name; const Type *t; } *at = New(e->a, struct Nested, ir->n);
+    int32_t n = 0;
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        const Type *t = &ir->types[id];
+        if (declares(t, T_UNION))
+            at[n++] = (struct Nested){t->name, str_cat(e->a, t->name, S("Kind")), t};
+        else if (t->nested_in)
+            at[n++] = (struct Nested){ir->types[t->nested_in].name, t->name, t};
+    }
     if (!n) return;
 
     sb_cstr(&e->b,
         "\n// Expose nested enum tags for C++.\n"
         "#ifdef __cplusplus\n"
         "#  if 202002L <= __cplusplus\n");
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        Type *t = &ir->types[id];
-        if (!declares(t, T_UNION)) continue;
-        sb_fmt(&e->b, "using enum %S::%SKind;\n", t->name, t->name);
-    }
+    for (int32_t i = 0; i < n; i++)
+        sb_fmt(&e->b, "using enum %S::%S;\n", at[i].in, at[i].name);
 
     sb_cstr(&e->b, "#  else\n");
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        Type *t = &ir->types[id];
-        if (!declares(t, T_UNION)) continue;
-        Str up = to_screaming(e->a, bare_name(ir, t->name));
-        sb_fmt(&e->b, "static constexpr %S::%SKind\n", t->name, t->name);
-        for (int32_t i = 0; i < t->un.n; i++) {
-            Str v = to_screaming(e->a, t->un.variants[i].cname);
+    for (int32_t i = 0; i < n; i++) {
+        const Type *t = at[i].t;
+        Str     up    = to_screaming(e->a, bare_name(ir, t->name));
+        int32_t count = t->kind == T_ENUM ? t->en.n : t->un.n;
+        sb_fmt(&e->b, "static constexpr %S::%S\n", at[i].in, at[i].name);
+        for (int32_t k = 0; k < count; k++) {
+            Str v = t->kind == T_ENUM ? t->en.names[k]
+                                      : to_screaming(e->a, t->un.variants[k].cname);
             sb_fmt(&e->b, "    %S%S_%S = %S::%S%S_%S%s\n",
-                   e->tag, up, v, t->name, e->tag, up, v,
-                   i + 1 < t->un.n ? "," : ";");
+                   e->tag, up, v, at[i].in, e->tag, up, v, k + 1 < count ? "," : ";");
         }
     }
     sb_cstr(&e->b, "#  endif\n");
 
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        Type *t = &ir->types[id];
-        if (!declares(t, T_UNION)) continue;
-        sb_fmt(&e->b, "using %SKind = %S::%SKind;\n", t->name, t->name, t->name);
-    }
+    for (int32_t i = 0; i < n; i++)
+        sb_fmt(&e->b, "using %S = %S::%S;\n", at[i].name, at[i].in, at[i].name);
     sb_cstr(&e->b, "#endif\n");
 }
 
@@ -658,41 +691,18 @@ static void settle_enumerators(E *e)
     }
 }
 
-static void emit_enum(E *e, TypeId id)
-{
-    Type *t  = ir_at(e->ir, id);
-    Str   up = to_screaming(e->a, bare_name(e->ir, t->name));
-
-    emit_doc(e, t->doc, "");
-    emit_aliases(e, t);
-    // Choose a tag width that fits all values, reserving zero.
-    sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name,
-           t->en.n + 1 <= 256 ? 8 : t->en.n + 1 <= 65536 ? 16 : 32);
-    for (int32_t i = 0; i < t->en.n; i++) {
-        sb_fmt(&e->b, "    %S%S_%S%s, // \"", e->tag, up, t->en.names[i],
-               i ? "" : " = 1");
-        emit_comment(&e->b, t->en.values[i]);
-        sb_cstr(&e->b, "\"\n");
-    }
-    sb_cstr(&e->b, "};\n\n");
-}
-
 static void emit_tuple(E *e, TypeId id)
 {
     Type *t = ir_at(e->ir, id);
     emit_doc(e, t->doc, "");
     emit_aliases(e, t);
     sb_fmt(&e->b, "struct %S {\n", t->name);
+    Emitted last = NOT_YET;
     for (int32_t i = 0; i < t->tup.n; i++) {
         Field *f = &t->tup.fields[i];
         if (!ir_stores(e->ir, f->type)) continue;
-        if (f->doc.n) {
-            sb_ch(&e->b, '\n');
-            emit_doc(e, f->doc, "    ");
-        }
-        sb_cstr(&e->b, "    ");
-        emit_member(e, f->type, f->boxed, f->cname, "    ");
-        sb_cstr(&e->b, ";\n");
+        emit_field(e, f, &last);
+        sb_ch(&e->b, '\n');
     }
     if (t->tup.rest != NO_TYPE) {
         sb_cstr(&e->b, "\n    // items after prefixItems\n    struct { ");
@@ -779,7 +789,7 @@ static void emit_def(E *e, TypeId id)
 {
     if (id == NO_TYPE || e->done[id]) return;
     Type *t = ir_at(e->ir, id);
-    if (t->name.n == 0) return;
+    if (t->name.n == 0 || t->nested_in) return;
     e->done[id] = true;
     if (t->like) {
         emit_def(e, t->like);
@@ -788,7 +798,12 @@ static void emit_def(E *e, TypeId id)
     emit_deps(e, id);
 
     switch (t->kind) {
-    case T_ENUM:   emit_enum(e, id);   return;
+    case T_ENUM:
+        emit_doc(e, t->doc, "");
+        emit_aliases(e, t);
+        emit_enum(e, t, "");
+        sb_cstr(&e->b, ";\n\n");
+        return;
     case T_STRUCT: emit_struct(e, id); return;
     case T_UNION:  emit_union(e, id);  return;
     case T_TUPLE:  emit_tuple(e, id);  return;

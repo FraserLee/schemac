@@ -130,6 +130,7 @@ rt          map-counted                       {"a":1,"b":2} -> {"a":1,"b":2}
 rt          map-counted                       {} -> !RANGE
 rt          map-counted                       {"a":1,"b":2,"c":3} -> !RANGE
 ident       nullable-enum                     SC_E_A
+ident       nullable-enum                     \} e
 rt          nullable-enum                     {"e":null,"f":"a","l":["x",null]} -> {"e":null,"f":"a","l":["x",null]}
 rt          nullable-enum                     {"e":"c"} -> !ENUM
 rt          allof-closure                     {"id":1,"extra":2} -> {"id":1,"extra":2}
