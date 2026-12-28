@@ -2563,7 +2563,6 @@ enum Mcp20250618Role : uint8_t {
 // Optional annotations for the client. The client can use annotations to inform
 // how objects are used or displayed
 struct Mcp20250618Annotations {
-
     // Describes who the intended customer of this object or data is.
     //
     // It can include multiple entries to indicate content useful for multiple audiences
@@ -2590,7 +2589,6 @@ struct Mcp20250618Annotations {
 
 // Audio provided to or from an LLM.
 struct Mcp20250618AudioContent {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -2611,7 +2609,6 @@ struct Mcp20250618AudioContent {
 // Base interface for metadata with name (identifier) and title (display name)
 // properties.
 struct Mcp20250618BaseMetadata {
-
     // Intended for programmatic or logical use, but used as a display name in past
     // specs or fallback (if title isn't present).
     const char *name;
@@ -2627,7 +2624,6 @@ struct Mcp20250618BaseMetadata {
 };
 
 struct Mcp20250618BlobResourceContents {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -2660,7 +2656,6 @@ struct Mcp20250618CallToolRequest {
 
 // Text provided to or from an LLM.
 struct Mcp20250618TextContent {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -2676,7 +2671,6 @@ struct Mcp20250618TextContent {
 
 // An image provided to or from an LLM.
 struct Mcp20250618ImageContent {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -2700,7 +2694,6 @@ struct Mcp20250618ImageContent {
 // Note: resource links returned by tools are not guaranteed to appear in the
 // results of `resources/list` requests.
 struct Mcp20250618ResourceLink {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -2744,7 +2737,6 @@ struct Mcp20250618ResourceLink {
 };
 
 struct Mcp20250618TextResourceContents {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -2777,7 +2769,6 @@ struct Mcp20250618EmbeddedResource_Resource {
 // It is up to the client how best to render embedded resources for the benefit
 // of the LLM and/or the user.
 struct Mcp20250618EmbeddedResource {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -2809,7 +2800,6 @@ struct Mcp20250618ContentBlock {
 
 // The server's response to a tool call.
 struct Mcp20250618CallToolResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -2865,7 +2855,6 @@ struct Mcp20250618RequestId {
 // A client MUST NOT attempt to cancel its `initialize` request.
 struct Mcp20250618CancelledNotification {
     struct Mcp20250618CancelledNotification_Params {
-
         // An optional string describing the reason for the cancellation. This MAY be
         // logged or presented to the user.
         const char *reason;
@@ -2882,7 +2871,6 @@ struct Mcp20250618CancelledNotification {
 // this schema, but this is not a closed set: any client can define its own,
 // additional capabilities.
 struct Mcp20250618ClientCapabilities {
-
     // Present if the client supports elicitation from the server.
     struct Raw elicitation;
 
@@ -2891,7 +2879,6 @@ struct Mcp20250618ClientCapabilities {
 
     // Present if the client supports listing roots.
     struct Mcp20250618ClientCapabilities_Roots {
-
         // Whether the client supports notifications for changes to the roots list.
         bool listChanged;
 
@@ -2906,7 +2893,6 @@ struct Mcp20250618ClientCapabilities {
 
 // Mcp20250618Result: $defs alias.
 struct Mcp20250618EmptyResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -2941,7 +2927,6 @@ struct Mcp20250618ProgressToken {
 // for a long-running request.
 struct Mcp20250618ProgressNotification {
     struct Mcp20250618ProgressNotification_Params {
-
         // An optional message describing the current progress.
         const char *message;
 
@@ -2990,7 +2975,6 @@ struct Mcp20250618ClientNotification {
 // Describes the name and version of an MCP implementation, with an optional
 // title for UI representation.
 struct Mcp20250618Implementation {
-
     // Intended for programmatic or logical use, but used as a display name in past
     // specs or fallback (if title isn't present).
     const char *name;
@@ -3017,11 +3001,9 @@ struct Mcp20250618InitializeRequest {
 };
 
 struct Mcp20250618PingRequest_Params {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Mcp20250618PingRequest_ParamsMeta {
-
         // If specified, the caller is requesting out-of-band progress notifications
         // for this request (as represented by notifications/progress). The value of
         // this parameter is an opaque token that will be attached to any subsequent
@@ -3049,7 +3031,6 @@ struct Mcp20250618PingRequest {
 };
 
 struct Mcp20250618Params {
-
     // An opaque token representing the current pagination position.
     // If provided, the server should return results starting after this cursor.
     const char *cursor;
@@ -3103,7 +3084,6 @@ struct Mcp20250618ListPromptsRequest {
 // Used by the client to get a prompt provided by the server.
 struct Mcp20250618GetPromptRequest {
     struct Mcp20250618GetPromptRequest_Params {
-
         // Arguments to use for templating the prompt.
         struct { struct { const char *k; const char *v; } *v; uint32_t n; } arguments;
 
@@ -3143,7 +3123,6 @@ struct Mcp20250618SetLevelRequest {
 
 // Identifies a prompt.
 struct Mcp20250618PromptReference {
-
     // Intended for programmatic or logical use, but used as a display name in past
     // specs or fallback (if title isn't present).
     const char *name;
@@ -3160,7 +3139,6 @@ struct Mcp20250618PromptReference {
 
 // A reference to a resource or resource template definition.
 struct Mcp20250618ResourceTemplateReference {
-
     // The URI or URI template of the resource.
     const char *uri;
 };
@@ -3168,7 +3146,6 @@ struct Mcp20250618ResourceTemplateReference {
 // A request from the client to the server, to ask for completion options.
 struct Mcp20250618CompleteRequest {
     struct Mcp20250618CompleteRequest_Params {
-
         // The argument's information
         struct {
             const char *name;
@@ -3177,7 +3154,6 @@ struct Mcp20250618CompleteRequest {
 
         // Additional, optional context for completions
         struct Mcp20250618CompleteRequest_ParamsContext {
-
             // Previously-resolved variables in a URI template or prompt.
             struct { struct { const char *k; const char *v; } *v; uint32_t n; } arguments;
         } context;
@@ -3251,7 +3227,6 @@ struct Mcp20250618Content {
 // allow them to inspect the response (human in the loop) and decide whether
 // to allow the server to see it.
 struct Mcp20250618CreateMessageResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3267,7 +3242,6 @@ struct Mcp20250618CreateMessageResult {
 
 // Represents a root directory or file that the server can operate on.
 struct Mcp20250618Root {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3287,7 +3261,6 @@ struct Mcp20250618Root {
 // This result contains an array of Root objects, each representing a root directory
 // or file that the server can operate on.
 struct Mcp20250618ListRootsResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3310,7 +3283,6 @@ struct Mcp20250618ElicitResult_Content {
 
 // The client's response to an elicitation request.
 struct Mcp20250618ElicitResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3348,13 +3320,11 @@ struct Mcp20250618ClientResult {
 
 // The server's response to a completion/complete request
 struct Mcp20250618CompleteResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
 
     struct Mcp20250618CompleteResult_Completion {
-
         // Indicates whether there are additional completion options beyond those provided
         // in the current response, even if the exact total is unknown.
         bool hasMore;
@@ -3382,7 +3352,6 @@ struct Mcp20250618SamplingMessage {
 // up
 // to the client to interpret.
 struct Mcp20250618ModelHint {
-
     // A hint for a model name.
     //
     // The client SHOULD treat this as a substring of a model name; for example:
@@ -3412,7 +3381,6 @@ struct Mcp20250618ModelHint {
 // up to the client to decide how to interpret these preferences and how to
 // balance them against other considerations.
 struct Mcp20250618ModelPreferences {
-
     // How much to prioritize cost when selecting a model. A value of 0 means cost
     // is not important, while a value of 1 means cost is the most important
     // factor.
@@ -3448,7 +3416,6 @@ struct Mcp20250618ModelPreferences {
 // in the loop) and decide whether to approve it.
 struct Mcp20250618CreateMessageRequest {
     struct Mcp20250618CreateMessageRequest_Params {
-
         // A request to include context from one or more MCP servers (including the caller),
         // to be attached to the prompt. The client MAY ignore this request.
         enum Mcp20250618CreateMessageRequest_ParamsIncludeContext : uint8_t {
@@ -3567,7 +3534,6 @@ struct Mcp20250618PromptMessage {
 
 // The server's response to a prompts/get request from the client.
 struct Mcp20250618GetPromptResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3581,7 +3547,6 @@ struct Mcp20250618GetPromptResult {
 // in this schema, but this is not a closed set: any server can define its own,
 // additional capabilities.
 struct Mcp20250618ServerCapabilities {
-
     // Present if the server supports argument autocompletion suggestions.
     struct Raw completions;
 
@@ -3593,7 +3558,6 @@ struct Mcp20250618ServerCapabilities {
 
     // Present if the server offers any prompt templates.
     struct Mcp20250618ServerCapabilities_Prompts {
-
         // Whether this server supports notifications for changes to the prompt list.
         bool listChanged;
 
@@ -3602,7 +3566,6 @@ struct Mcp20250618ServerCapabilities {
 
     // Present if the server offers any resources to read.
     struct Mcp20250618ServerCapabilities_Resources {
-
         // Whether this server supports notifications for changes to the resource list.
         bool listChanged;
 
@@ -3614,7 +3577,6 @@ struct Mcp20250618ServerCapabilities {
 
     // Present if the server offers any tools to call.
     struct Mcp20250618ServerCapabilities_Tools {
-
         // Whether this server supports notifications for changes to the tool list.
         bool listChanged;
 
@@ -3627,7 +3589,6 @@ struct Mcp20250618ServerCapabilities {
 // After receiving an initialize request from the client, the server sends this
 // response.
 struct Mcp20250618InitializeResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3650,7 +3611,6 @@ struct Mcp20250618InitializeResult {
 // A response to a request that indicates an error occurred.
 struct Mcp20250618JSONRPCError {
     struct Mcp20250618JSONRPCError_Error {
-
         // The error type that occurred.
         int64_t code;
 
@@ -3709,7 +3669,6 @@ struct Mcp20250618JSONRPCMessage {
 
 // Describes an argument that a prompt can accept.
 struct Mcp20250618PromptArgument {
-
     // A human-readable description of the argument.
     const char *description;
 
@@ -3734,7 +3693,6 @@ struct Mcp20250618PromptArgument {
 
 // A prompt or prompt template that the server offers.
 struct Mcp20250618Prompt {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3761,7 +3719,6 @@ struct Mcp20250618Prompt {
 
 // The server's response to a prompts/list request from the client.
 struct Mcp20250618ListPromptsResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3775,7 +3732,6 @@ struct Mcp20250618ListPromptsResult {
 
 // A template description for resources available on the server.
 struct Mcp20250618ResourceTemplate {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3815,7 +3771,6 @@ struct Mcp20250618ResourceTemplate {
 
 // The server's response to a resources/templates/list request from the client.
 struct Mcp20250618ListResourceTemplatesResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3829,7 +3784,6 @@ struct Mcp20250618ListResourceTemplatesResult {
 
 // A known resource that the server is capable of reading.
 struct Mcp20250618Resource {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3874,7 +3828,6 @@ struct Mcp20250618Resource {
 
 // The server's response to a resources/list request from the client.
 struct Mcp20250618ListResourcesResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3912,7 +3865,6 @@ struct Mcp20250618ListRootsRequest {
 // Clients should never make tool use decisions based on ToolAnnotations
 // received from untrusted servers.
 struct Mcp20250618ToolAnnotations {
-
     // If true, the tool may perform destructive updates to its environment.
     // If false, the tool performs only additive updates.
     //
@@ -3951,7 +3903,6 @@ struct Mcp20250618ToolAnnotations {
 
 // Definition for a tool the client can call.
 struct Mcp20250618Tool {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -3999,7 +3950,6 @@ struct Mcp20250618Tool {
 
 // The server's response to a tools/list request from the client.
 struct Mcp20250618ListToolsResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -4016,7 +3966,6 @@ struct Mcp20250618ListToolsResult {
 // to send automatically.
 struct Mcp20250618LoggingMessageNotification {
     struct Mcp20250618LoggingMessageNotification_Params {
-
         // The data to be logged, such as a string message or an object. Any JSON serializable
         // type is allowed here.
         struct Raw data;
@@ -4044,7 +3993,6 @@ struct Mcp20250618PaginatedRequest {
 };
 
 struct Mcp20250618PaginatedResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -4066,7 +4014,6 @@ struct Mcp20250618PromptListChangedNotification {
 
 // The server's response to a resources/read request from the client.
 struct Mcp20250618ReadResourceResult {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
@@ -4082,7 +4029,6 @@ struct Mcp20250618Request {
 
 // The contents of a specific resource or sub-resource.
 struct Mcp20250618ResourceContents {
-
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;

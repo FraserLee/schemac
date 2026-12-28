@@ -2121,7 +2121,6 @@ enum Mcp20241105Role : uint8_t {
 };
 
 struct Mcp20241105Annotations {
-
     // Describes who the intended customer of this object or data is.
     //
     // It can include multiple entries to indicate content useful for multiple audiences
@@ -2147,7 +2146,6 @@ struct Mcp20241105Annotated {
 };
 
 struct Mcp20241105BlobResourceContents {
-
     // A base64-encoded string representing the binary data of the item.
     struct Bytes blob;
 
@@ -2191,7 +2189,6 @@ struct Mcp20241105ImageContent {
 };
 
 struct Mcp20241105TextResourceContents {
-
     // The MIME type of this resource, if known.
     const char *mimeType;
 
@@ -2251,7 +2248,6 @@ struct Mcp20241105CallToolResult_Content_Item {
 // server does not support tool calls, or any other exceptional conditions,
 // should be reported as an MCP error response.
 struct Mcp20241105CallToolResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -2291,7 +2287,6 @@ struct Mcp20241105RequestId {
 // A client MUST NOT attempt to cancel its `initialize` request.
 struct Mcp20241105CancelledNotification {
     struct Mcp20241105CancelledNotification_Params {
-
         // An optional string describing the reason for the cancellation. This MAY be
         // logged or presented to the user.
         const char *reason;
@@ -2308,13 +2303,11 @@ struct Mcp20241105CancelledNotification {
 // this schema, but this is not a closed set: any client can define its own,
 // additional capabilities.
 struct Mcp20241105ClientCapabilities {
-
     // Experimental, non-standard capabilities that the client supports.
     struct { struct { const char *k; struct Raw v; } *v; uint32_t n; } experimental;
 
     // Present if the client supports listing roots.
     struct Mcp20241105ClientCapabilities_Roots {
-
         // Whether the client supports notifications for changes to the roots list.
         bool listChanged;
 
@@ -2328,7 +2321,6 @@ struct Mcp20241105ClientCapabilities {
 };
 
 struct Mcp20241105InitializedNotification_Params {
-
     // This parameter name is reserved by MCP to allow clients and servers to attach
     // additional metadata to their notifications.
     struct Raw _meta;
@@ -2363,7 +2355,6 @@ struct Mcp20241105ProgressToken {
 // for a long-running request.
 struct Mcp20241105ProgressNotification {
     struct Mcp20241105ProgressNotification_Params {
-
         // The progress thus far. This should increase every time progress is made, even
         // if the total is unknown.
         double progress;
@@ -2424,7 +2415,6 @@ struct Mcp20241105InitializeRequest {
 
 struct Mcp20241105PingRequest_Params {
     struct Mcp20241105PingRequest_ParamsMeta {
-
         // If specified, the caller is requesting out-of-band progress notifications
         // for this request (as represented by notifications/progress). The value of
         // this parameter is an opaque token that will be attached to any subsequent
@@ -2449,7 +2439,6 @@ struct Mcp20241105PingRequest {
 };
 
 struct Mcp20241105Params {
-
     // An opaque token representing the current pagination position.
     // If provided, the server should return results starting after this cursor.
     const char *cursor;
@@ -2503,7 +2492,6 @@ struct Mcp20241105ListPromptsRequest {
 // Used by the client to get a prompt provided by the server.
 struct Mcp20241105GetPromptRequest {
     struct Mcp20241105GetPromptRequest_Params {
-
         // Arguments to use for templating the prompt.
         struct { struct { const char *k; const char *v; } *v; uint32_t n; } arguments;
 
@@ -2543,14 +2531,12 @@ struct Mcp20241105SetLevelRequest {
 
 // Identifies a prompt.
 struct Mcp20241105PromptReference {
-
     // The name of the prompt or prompt template
     const char *name;
 };
 
 // A reference to a resource or resource template definition.
 struct Mcp20241105ResourceReference {
-
     // The URI or URI template of the resource.
     const char *uri;
 };
@@ -2614,7 +2600,6 @@ struct Mcp20241105ClientRequest {
 
 // Mcp20241105EmptyResult: $defs alias.
 struct Mcp20241105Result {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -2640,7 +2625,6 @@ struct Mcp20241105Content {
 // allow them to inspect the response (human in the loop) and decide whether
 // to allow the server to see it.
 struct Mcp20241105CreateMessageResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -2656,7 +2640,6 @@ struct Mcp20241105CreateMessageResult {
 
 // Represents a root directory or file that the server can operate on.
 struct Mcp20241105Root {
-
     // An optional name for the root. This can be used to provide a human-readable
     // identifier for the root, which may be useful for display purposes or for
     // referencing the root in other parts of the application.
@@ -2672,7 +2655,6 @@ struct Mcp20241105Root {
 // This result contains an array of Root objects, each representing a root directory
 // or file that the server can operate on.
 struct Mcp20241105ListRootsResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -2695,13 +2677,11 @@ struct Mcp20241105ClientResult {
 
 // The server's response to a completion/complete request
 struct Mcp20241105CompleteResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
 
     struct Mcp20241105CompleteResult_Completion {
-
         // Indicates whether there are additional completion options beyond those provided
         // in the current response, even if the exact total is unknown.
         bool hasMore;
@@ -2729,7 +2709,6 @@ struct Mcp20241105SamplingMessage {
 // up
 // to the client to interpret.
 struct Mcp20241105ModelHint {
-
     // A hint for a model name.
     //
     // The client SHOULD treat this as a substring of a model name; for example:
@@ -2759,7 +2738,6 @@ struct Mcp20241105ModelHint {
 // up to the client to decide how to interpret these preferences and how to
 // balance them against other considerations.
 struct Mcp20241105ModelPreferences {
-
     // How much to prioritize cost when selecting a model. A value of 0 means cost
     // is not important, while a value of 1 means cost is the most important
     // factor.
@@ -2795,7 +2773,6 @@ struct Mcp20241105ModelPreferences {
 // in the loop) and decide whether to approve it.
 struct Mcp20241105CreateMessageRequest {
     struct Mcp20241105CreateMessageRequest_Params {
-
         // A request to include context from one or more MCP servers (including the caller),
         // to be attached to the prompt. The client MAY ignore this request.
         enum Mcp20241105CreateMessageRequest_ParamsIncludeContext : uint8_t {
@@ -2841,7 +2818,6 @@ struct Mcp20241105PromptMessage {
 
 // The server's response to a prompts/get request from the client.
 struct Mcp20241105GetPromptResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -2855,7 +2831,6 @@ struct Mcp20241105GetPromptResult {
 // in this schema, but this is not a closed set: any server can define its own,
 // additional capabilities.
 struct Mcp20241105ServerCapabilities {
-
     // Experimental, non-standard capabilities that the server supports.
     struct { struct { const char *k; struct Raw v; } *v; uint32_t n; } experimental;
 
@@ -2864,7 +2839,6 @@ struct Mcp20241105ServerCapabilities {
 
     // Present if the server offers any prompt templates.
     struct Mcp20241105ServerCapabilities_Prompts {
-
         // Whether this server supports notifications for changes to the prompt list.
         bool listChanged;
 
@@ -2873,7 +2847,6 @@ struct Mcp20241105ServerCapabilities {
 
     // Present if the server offers any resources to read.
     struct Mcp20241105ServerCapabilities_Resources {
-
         // Whether this server supports notifications for changes to the resource list.
         bool listChanged;
 
@@ -2885,7 +2858,6 @@ struct Mcp20241105ServerCapabilities {
 
     // Present if the server offers any tools to call.
     struct Mcp20241105ServerCapabilities_Tools {
-
         // Whether this server supports notifications for changes to the tool list.
         bool listChanged;
 
@@ -2898,7 +2870,6 @@ struct Mcp20241105ServerCapabilities {
 // After receiving an initialize request from the client, the server sends this
 // response.
 struct Mcp20241105InitializeResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -2921,7 +2892,6 @@ struct Mcp20241105InitializeResult {
 // A response to a request that indicates an error occurred.
 struct Mcp20241105JSONRPCError {
     struct Mcp20241105JSONRPCError_Error {
-
         // The error type that occurred.
         int64_t code;
 
@@ -2978,7 +2948,6 @@ struct Mcp20241105JSONRPCMessage {
 
 // Describes an argument that a prompt can accept.
 struct Mcp20241105PromptArgument {
-
     // A human-readable description of the argument.
     const char *description;
 
@@ -2993,7 +2962,6 @@ struct Mcp20241105PromptArgument {
 
 // A prompt or prompt template that the server offers.
 struct Mcp20241105Prompt {
-
     // A list of arguments to use for templating the prompt.
     struct { struct Mcp20241105PromptArgument *v; uint32_t n; } arguments;
 
@@ -3006,7 +2974,6 @@ struct Mcp20241105Prompt {
 
 // The server's response to a prompts/list request from the client.
 struct Mcp20241105ListPromptsResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -3046,7 +3013,6 @@ struct Mcp20241105ResourceTemplate {
 
 // The server's response to a resources/templates/list request from the client.
 struct Mcp20241105ListResourceTemplatesResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -3091,7 +3057,6 @@ struct Mcp20241105Resource {
 
 // The server's response to a resources/list request from the client.
 struct Mcp20241105ListResourcesResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -3122,7 +3087,6 @@ struct Mcp20241105ListRootsRequest {
 
 // Definition for a tool the client can call.
 struct Mcp20241105Tool {
-
     // A human-readable description of the tool.
     const char *description;
 
@@ -3138,7 +3102,6 @@ struct Mcp20241105Tool {
 
 // The server's response to a tools/list request from the client.
 struct Mcp20241105ListToolsResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -3155,7 +3118,6 @@ struct Mcp20241105ListToolsResult {
 // to send automatically.
 struct Mcp20241105LoggingMessageNotification {
     struct Mcp20241105LoggingMessageNotification_Params {
-
         // The data to be logged, such as a string message or an object. Any JSON serializable
         // type is allowed here.
         struct Raw data;
@@ -3183,7 +3145,6 @@ struct Mcp20241105PaginatedRequest {
 };
 
 struct Mcp20241105PaginatedResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -3205,7 +3166,6 @@ struct Mcp20241105PromptListChangedNotification {
 
 // The server's response to a resources/read request from the client.
 struct Mcp20241105ReadResourceResult {
-
     // This result property is reserved by the protocol to allow clients and servers
     // to attach additional metadata to their responses.
     struct Raw _meta;
@@ -3221,7 +3181,6 @@ struct Mcp20241105Request {
 
 // The contents of a specific resource or sub-resource.
 struct Mcp20241105ResourceContents {
-
     // The MIME type of this resource, if known.
     const char *mimeType;
 

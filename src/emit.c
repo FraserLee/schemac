@@ -484,7 +484,7 @@ static void emit_field(E *e, const Field *f, Emitted *last, const char *in)
 {
     const Type *t   = ir_at(e->ir, f->type);
     Str         doc = f->doc.n || !t->nested_in ? f->doc : t->doc;
-    if (doc.n || *last == BLOCK || (*last && t->nested_in)) sb_ch(&e->b, '\n');
+    if (*last && (doc.n || *last == BLOCK || t->nested_in)) sb_ch(&e->b, '\n');
     emit_doc(e, doc, in);
     sb_cstr(&e->b, in);
     if (t->nested_in) {

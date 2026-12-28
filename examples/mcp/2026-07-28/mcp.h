@@ -4009,7 +4009,6 @@ enum McpRole : uint8_t {
 // Optional annotations for the client. The client can use annotations to inform
 // how objects are used or displayed
 struct McpAnnotations {
-
     // Describes who the intended audience of this object or data is.
     //
     // It can include multiple entries to indicate content useful for multiple audiences
@@ -4081,7 +4080,6 @@ struct McpAudioContent {
 // Base interface for metadata with name (identifier) and title (display name)
 // properties.
 struct McpBaseMetadata {
-
     // Intended for programmatic or logical use, but used as a display name in past
     // specs or fallback (if title isn't present).
     const char *name;
@@ -4119,7 +4117,6 @@ struct McpBooleanSchema {
 
 // An optionally-sized icon that can be displayed in a user interface.
 struct McpIcon {
-
     // Optional MIME type override if the source MIME type is missing or generic.
     // For example: `"image/png"`, `"image/jpeg"`, or `"image/svg+xml"`.
     const char *mimeType;
@@ -4158,7 +4155,6 @@ struct McpIcon {
 
 // Describes the MCP implementation.
 struct McpImplementation {
-
     // An optional human-readable description of what this implementation does.
     //
     // This can be used by clients or servers to provide context about their purpose
@@ -4201,7 +4197,6 @@ struct McpImplementation {
 // Extends {@link MetaObject} with additional result-specific fields. All key
 // naming rules from `MetaObject` apply.
 struct McpResultMetaObject {
-
     // Identifies the server software producing the response. Servers SHOULD
     // include this field on every response unless specifically configured not
     // to do so.
@@ -4293,7 +4288,6 @@ struct McpJSONObject {
 // this schema, but this is not a closed set: any client can define its own,
 // additional capabilities.
 struct McpClientCapabilities {
-
     // Present if the client supports elicitation from the server.
     struct McpClientCapabilities_Elicitation {
         struct McpJSONObject form;
@@ -4317,7 +4311,6 @@ struct McpClientCapabilities {
 
     // Present if the client supports sampling from an LLM.
     struct McpClientCapabilities_Sampling {
-
         // Whether the client supports context inclusion via `includeContext` parameter.
         // If not declared, servers SHOULD only use `includeContext: "none"` (or omit
         // it).
@@ -4362,7 +4355,6 @@ struct McpProgressToken {
 // Extends {@link MetaObject} with additional request-specific fields. All key
 // naming rules from `MetaObject` apply.
 struct McpRequestMetaObject {
-
     // The client's capabilities for this specific request. Required.
     //
     // Capabilities are declared per-request rather than once at initialization;
@@ -4441,7 +4433,6 @@ struct McpImageContent {
 
 // A request from the assistant to call a tool.
 struct McpToolUseContent {
-
     // Optional metadata about the tool use. Clients SHOULD preserve this field when
     // including tool uses in subsequent sampling requests to enable caching optimizations.
     struct Raw _meta;
@@ -4576,7 +4567,6 @@ struct McpContentBlock {
 
 // The result of a tool use, provided by the user back to the assistant.
 struct McpToolResultContent {
-
     // Optional metadata about the tool result. Clients SHOULD preserve this field
     // when
     // including tool results in subsequent sampling requests to enable caching optimizations.
@@ -4727,7 +4717,6 @@ struct McpElicitResult_Content {
 // The result returned by the client for an {@link ElicitRequestelicitation/create}
 // request.
 struct McpElicitResult {
-
     // The user action in response to the elicitation.
     // - `"accept"`: User submitted the form/confirmed the action
     // - `"decline"`: User explicitly declined the action
@@ -4864,7 +4853,6 @@ struct McpSamplingMessage {
 // up
 // to the client to interpret.
 struct McpModelHint {
-
     // A hint for a model name.
     //
     // The client SHOULD treat this as a substring of a model name; for example:
@@ -4894,7 +4882,6 @@ struct McpModelHint {
 // up to the client to decide how to interpret these preferences and how to
 // balance them against other considerations.
 struct McpModelPreferences {
-
     // How much to prioritize cost when selecting a model. A value of 0 means cost
     // is not important, while a value of 1 means cost is the most important
     // factor.
@@ -4926,7 +4913,6 @@ struct McpModelPreferences {
 
 // Controls tool selection behavior for sampling requests.
 struct McpToolChoice {
-
     // Controls the tool use ability of the model:
     // - `"auto"`: Model decides whether to use tools (default)
     // - `"required"`: Model MUST use at least one tool before completing
@@ -4949,7 +4935,6 @@ struct McpToolChoice {
 // Clients should never make tool use decisions based on `ToolAnnotations`
 // received from untrusted servers.
 struct McpToolAnnotations {
-
     // If true, the tool may perform destructive updates to its environment.
     // If false, the tool performs only additive updates.
     //
@@ -5076,7 +5061,6 @@ struct McpTool {
 
 // Parameters for a `sampling/createMessage` request.
 struct McpCreateMessageRequestParams {
-
     // A request to include context from one or more MCP servers (including the caller),
     // to be attached to the prompt.
     // The client MAY ignore this request.
@@ -5189,7 +5173,6 @@ struct McpNumberSchema {
 
 // Schema for single-selection enumeration without display titles for options.
 struct McpUntitledSingleSelectEnumSchema {
-
     // Optional default value.
     const char *default_;
 
@@ -5204,7 +5187,6 @@ struct McpUntitledSingleSelectEnumSchema {
 };
 
 struct McpTitledSingleSelectEnumSchema_OneOf_Item {
-
     // The enum value.
     const char *const_;
 
@@ -5214,7 +5196,6 @@ struct McpTitledSingleSelectEnumSchema_OneOf_Item {
 
 // Schema for single-selection enumeration with display titles for each option.
 struct McpTitledSingleSelectEnumSchema {
-
     // Optional default value.
     const char *default_;
 
@@ -5230,7 +5211,6 @@ struct McpTitledSingleSelectEnumSchema {
 
 // Schema for multiple-selection enumeration without display titles for options.
 struct McpUntitledMultiSelectEnumSchema {
-
     // Optional default value.
     struct { const char **v; uint32_t n; } default_;
 
@@ -5255,7 +5235,6 @@ struct McpUntitledMultiSelectEnumSchema {
 };
 
 struct McpTitledMultiSelectEnumSchema_ItemsAnyOf_Item {
-
     // The constant enum value.
     const char *const_;
 
@@ -5265,7 +5244,6 @@ struct McpTitledMultiSelectEnumSchema_ItemsAnyOf_Item {
 
 // Schema for multiple-selection enumeration with display titles for each option.
 struct McpTitledMultiSelectEnumSchema {
-
     // Optional default value.
     struct { const char **v; uint32_t n; } default_;
 
@@ -5331,7 +5309,6 @@ struct McpPrimitiveSchemaDefinition {
 // The parameters for a request to elicit non-sensitive information from the
 // user via a form in the client.
 struct McpElicitRequestFormParams {
-
     // The message to present to the user describing what information is being requested.
     const char *message;
 
@@ -5349,7 +5326,6 @@ struct McpElicitRequestFormParams {
 // The parameters for a request to elicit information from the user via a URL
 // in the client.
 struct McpElicitRequestURLParams {
-
     // The message to present to the user explaining why the interaction is needed.
     const char *message;
 
@@ -5441,7 +5417,6 @@ struct McpCallToolResultResponse {
 // Extends {@link MetaObject} with additional notification-specific fields. All
 // key naming rules from `MetaObject` apply.
 struct McpNotificationMetaObject {
-
     // Identifies the subscription stream a notification was delivered on. The
     // server MUST include this key on every notification delivered via a
     // {@link SubscriptionsListenRequestsubscriptions/listen} stream, so the
@@ -5550,7 +5525,6 @@ struct McpReadResourceRequest {
 // Each notification type is **opt-in**; the server **MUST NOT** send
 // notification types the client has not explicitly requested here.
 struct McpSubscriptionFilter {
-
     // If true, receive {@link PromptListChangedNotificationnotifications/prompts/list_changed}.
     bool promptsListChanged;
 
@@ -5621,7 +5595,6 @@ struct McpListToolsRequest {
 
 // Identifies a prompt.
 struct McpPromptReference {
-
     // Intended for programmatic or logical use, but used as a display name in past
     // specs or fallback (if title isn't present).
     const char *name;
@@ -5638,7 +5611,6 @@ struct McpPromptReference {
 
 // A reference to a resource or resource template definition.
 struct McpResourceTemplateReference {
-
     // The URI or URI template of the resource.
     const char *uri;
 };
@@ -5655,7 +5627,6 @@ struct McpCompleteRequestParams {
 
     // Additional, optional context for completions
     struct McpCompleteRequestParams_Context {
-
         // Previously-resolved variables in a URI template or prompt.
         struct { struct { const char *k; const char *v; } *v; uint32_t n; } arguments;
     } context;
@@ -5736,7 +5707,6 @@ struct McpCompleteResult {
     struct McpResultMetaObject _meta;
 
     struct McpCompleteResult_Completion {
-
         // Indicates whether there are additional completion options beyond those provided
         // in the current response, even if the exact total is unknown.
         bool hasMore;
@@ -5776,7 +5746,6 @@ struct McpCompleteResultResponse {
 // in this schema, but this is not a closed set: any server can define its own,
 // additional capabilities.
 struct McpServerCapabilities {
-
     // Present if the server supports argument autocompletion suggestions.
     struct McpJSONObject completions;
 
@@ -5796,7 +5765,6 @@ struct McpServerCapabilities {
 
     // Present if the server offers any prompt templates.
     struct McpServerCapabilities_Prompts {
-
         // Whether this server supports notifications for changes to the prompt list.
         bool listChanged;
 
@@ -5805,7 +5773,6 @@ struct McpServerCapabilities {
 
     // Present if the server offers any resources to read.
     struct McpServerCapabilities_Resources {
-
         // Whether this server supports notifications for changes to the resource list.
         bool listChanged;
 
@@ -5817,7 +5784,6 @@ struct McpServerCapabilities {
 
     // Present if the server offers any tools to call.
     struct McpServerCapabilities_Tools {
-
         // Whether this server supports notifications for changes to the tool list.
         bool listChanged;
 
@@ -5907,7 +5873,6 @@ struct McpEnumSchema {
 };
 
 struct McpError {
-
     // The error type that occurred.
     int64_t code;
 
@@ -5975,7 +5940,6 @@ struct McpGetPromptResultResponse {
 // status code MUST be `400 Bad Request`.
 struct McpHeaderMismatchError {
     struct McpHeaderMismatchError_Error {
-
         // Additional information about the error. The value of this member is defined
         // by the sender (e.g. detailed error information, nested errors etc.).
         struct Raw data;
@@ -5992,7 +5956,6 @@ struct McpHeaderMismatchError {
 
 // Base interface to add `icons` property.
 struct McpIcons {
-
     // Optional set of sized icons that the client can display in a user interface.
     //
     // Clients that support rendering icons MUST support at least the following MIME
@@ -6016,7 +5979,6 @@ struct McpInputResponseRequestParams {
 // This error is returned when the receiver encounters an unexpected condition
 // that prevents it from fulfilling the request.
 struct McpInternalError {
-
     // Additional information about the error. The value of this member is defined
     // by the sender (e.g. detailed error information, nested errors etc.).
     struct Raw data;
@@ -6040,7 +6002,6 @@ struct McpInternalError {
 // - **Sampling** (deprecated): Missing tool result or tool results mixed with
 // other content
 struct McpInvalidParamsError {
-
     // Additional information about the error. The value of this member is defined
     // by the sender (e.g. detailed error information, nested errors etc.).
     struct Raw data;
@@ -6055,7 +6016,6 @@ struct McpInvalidParamsError {
 // JSON-RPC 2.0 specification requirements for a request (e.g., missing required
 // fields like `jsonrpc` or `method`, or using invalid types for these fields).
 struct McpInvalidRequestError {
-
     // Additional information about the error. The value of this member is defined
     // by the sender (e.g. detailed error information, nested errors etc.).
     struct Raw data;
@@ -6125,7 +6085,6 @@ struct McpJSONRPCResponse {
 
 // Describes an argument that a prompt can accept.
 struct McpPromptArgument {
-
     // A human-readable description of the argument.
     const char *description;
 
@@ -6529,7 +6488,6 @@ struct McpLoggingMessageNotification {
 // A request that requires a client capability the client did not declare is
 // signalled instead by {@link MissingRequiredClientCapabilityError} (`-32021`).
 struct McpMethodNotFoundError {
-
     // Additional information about the error. The value of this member is defined
     // by the sender (e.g. detailed error information, nested errors etc.).
     struct Raw data;
@@ -6608,7 +6566,6 @@ struct McpPaginatedResult {
 // A JSON-RPC error indicating that invalid JSON was received by the server.
 // This error is returned when the server cannot parse the JSON text of a message.
 struct McpParseError {
-
     // Additional information about the error. The value of this member is defined
     // by the sender (e.g. detailed error information, nested errors etc.).
     struct Raw data;
@@ -6839,7 +6796,6 @@ struct McpServerNotification {
 // {@link SubscriptionsListenResult}. All key naming rules from `MetaObject`
 // apply.
 struct McpSubscriptionsListenResultMetaObject {
-
     // Identifies the server software producing the response. Servers SHOULD
     // include this field on every response unless specifically configured not
     // to do so.
