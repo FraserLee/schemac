@@ -158,12 +158,8 @@ build/rx_cxx%: build/rx_cases.c
 # RX_DIFF sets the pattern seed, pattern count and subjects per pattern.
 RX_DIFF ?= 1 400 300
 
-build/rx_diff_gen: tests/rx_diff.c tests/rx_backtrack.c src/rx.c src/schemac.h src/ucd.bin \
-                   src/base.c | build
-	$(TESTCC) -Isrc -o $@ tests/rx_diff.c src/base.c
-
-build/rx_diff.c: build/rx_diff_gen
-	./build/rx_diff_gen $(RX_DIFF) $@
+build/rx_diff.c: build/test_rx
+	./build/test_rx --diff $(RX_DIFF) $@
 
 build/rx_diff: build/rx_diff.c
 	$(TESTCC) -O0 -Itests -o $@ $<
@@ -174,9 +170,9 @@ RX_DIFF_SEEDS ?= 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
 .PHONY: rx_diff_big
 rx_diff_big: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
 rx_diff_big: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
-rx_diff_big: build/rx_diff_gen
+rx_diff_big: build/test_rx
 	@for s in $(RX_DIFF_SEEDS); do \
-	    ./build/rx_diff_gen $$s $(RX_DIFF_BIG) build/rx_diff_big.c && \
+	    ./build/test_rx --diff $$s $(RX_DIFF_BIG) build/rx_diff_big.c && \
 	    $(TESTCC) -Itests -o build/rx_diff_big build/rx_diff_big.c && \
 	    printf 'seed %-4s' $$s && ./build/rx_diff_big $$s || exit 1; \
 	done
