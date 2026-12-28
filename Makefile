@@ -30,7 +30,7 @@ bootstrap: build/schemac
 	@cmp -s build/js.h.prev src/meta/js.h \
 		&& echo "bootstrap: src/meta/js.h reproduces" \
 		|| { echo "bootstrap: src/meta/js.h was stale, and has been regenerated" >&2; \
-		     exit 1; }
+		     rm build/schemac; exit 1; }
 
 # Only the Unicode update downloads data.
 UNICODE := 18.0.0
