@@ -33,7 +33,9 @@ counts those present and the others are zero.
 .Ic anyOf
 and
 .Ic oneOf
-become tagged unions.
+become tagged unions, or, where every branch is a literal, what an
+.Ic enum
+of them becomes.
 Strings become
 .Vt const char *
 or enums.

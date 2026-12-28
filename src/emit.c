@@ -592,6 +592,10 @@ static void emit_enum(E *e, const Type *t, const char *in)
 {
     Str up = to_screaming(e->a, bare_name(e->ir, t->name));
     for (int32_t i = 0; i < t->en.n; i++) {
+        if (t->en.docs) {
+            if (i && t->en.docs[i].n) sb_ch(&e->b, '\n');
+            emit_doc(e, t->en.docs[i], in);
+        }
         sb_fmt(&e->b, "%s%S%S_%S%s, // \"", in, e->tag, up, t->en.names[i],
                i ? "" : " = 1");
         emit_comment(&e->b, t->en.values[i]);

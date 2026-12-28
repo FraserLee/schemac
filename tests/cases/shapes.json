@@ -15,7 +15,7 @@
     "c~d": {"type": "integer"},
     "Pointed": {"type": "object", "properties": {"x": {"$ref": "#/$defs/a~1b"}, "y": {"$ref": "#/$defs/c~0d"},
       "z": {"$ref": "#/$defs/Alts/anyOf/1"}}},
-    "Alts": {"anyOf": [{"enum": ["a", "x"]}, {"enum": ["b", "y"]}, {"enum": ["c", "z"]}]},
+    "Alts": {"anyOf": [{"enum": ["a", "x"]}, {"enum": ["b", "y"]}, {"enum": ["c", "z"]}, {"type": "integer"}]},
     "Dir": {"type": "object", "properties": {"s": {"type": "string"}, "n": {"type": "integer"}}},
     "File": {"type": "object", "properties": {"s": {"type": "string"}, "n": {"type": "string"}}},
     "Mapped": {"oneOf": [{"$ref": "#/$defs/Dir"}, {"$ref": "#/$defs/File"}],

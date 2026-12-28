@@ -2340,8 +2340,9 @@ static bool is_number(struct Raw v) { return *v.p == '-' || (*v.p >= '0' && *v.p
 static bool same_scalar(Arena *a, struct Raw x, struct Raw y)
 {
     if (*x.p == '"' && *y.p == '"') return str_eq(unquote(a, x), unquote(a, y));
-    if (is_number(x) && is_number(y)) return strtod(x.p, nullptr) == strtod(y.p, nullptr);
-    return *x.p == *y.p;
+    if (!is_number(x) || !is_number(y)) return *x.p == *y.p;
+    Decimal n = decimal(x.p), m = decimal(y.p);
+    return n.digits == m.digits && n.exp == m.exp;
 }
 
 // Distance to the nearest integer. Doubles past 2^53 have no fraction.
@@ -3615,6 +3616,80 @@ enum { MAX_NEST = 2000 };
     diag_die(diag_at(ref.p), &m, (Str){0});
 }
 
+static unsigned literal_kind(struct Raw v)
+{
+    switch (*v.p) {
+    case '{':           return TOK_OBJ;
+    case '[':           return TOK_ARR;
+    case '"':           return TOK_STR;
+    case 't': case 'f': return TOK_BOOL;
+    case 'n':           return TOK_NULL;
+    default:            return TOK_NUM;
+    }
+}
+
+// The enum that a union of literals spells out, or null. *docs gets what the branches
+// say of each value, if they say anything.
+static struct JsSchema *as_enum(L *l, const struct JsObject *o, Str base, Str **docs)
+{
+    static const struct Raw null = {"null", 4};
+    bool             one  = !o->anyOf.v;
+    struct JsSchema *alts = one ? o->oneOf.v : o->anyOf.v;
+    uint32_t         n    = one ? o->oneOf.n : o->anyOf.n, room = 1, kept = 0;
+    if (!n || (!one && o->oneOf.v) || o->const_.p || o->enum_.v || describes_object(o))
+        return nullptr;
+    for (uint32_t i = 0; i < n; i++) room += 1 + keywords(&alts[i])->enum_.n;
+
+    struct Raw *all  = New(l->a, struct Raw, room);
+    Str        *says = New(l->a, Str, room);
+    bool        told = false;
+    unsigned    may  = type_kinds(o) | (o->nullable ? TOK_NULL : 0), kinds = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const struct JsObject *b    = keywords(&alts[i]);
+        struct JsObject        rest = *b;
+        rest.const_ = (struct Raw){0};
+        CLEAR(rest.enum_);
+        CLEAR(rest.type);
+        if (constrains(&rest) || b->_ref || b->_dynamicRef || has_storage(b) || is_marked(b))
+            return nullptr;
+
+        const struct Raw *v   = b->const_.p ? &b->const_ : b->enum_.v;
+        uint32_t          m   = b->const_.p ? 1 : b->enum_.n;
+        Str               doc = str_of(b->description ? b->description : b->title);
+        if (!v && type_kinds(b) == TOK_NULL) v = &null, m = 1;
+        if (!m) return nullptr;
+        for (uint32_t k = 0; k < m; k++) {
+            unsigned kind = literal_kind(v[k]);
+            Wide     w;
+            if (kind & (TOK_OBJ | TOK_ARR) || !admits(l, &alts[i], base, v[k], 0) ||
+                (kind == TOK_STR && tells_nul(unquote(l->a, v[k]))) ||
+                (kind == TOK_NUM && whole(v[k], &w) && (w > 1ll << 53 || w < -(1ll << 53))))
+                return nullptr;
+            bool seen = kind & kinds & TOK_NULL;
+            for (uint32_t j = 0; j < kept; j++) seen |= same_scalar(l->a, all[j], v[k]);
+            if (seen && one) return nullptr;
+            if (seen || !(kind & may)) continue;
+            kinds |= kind;
+            if (kind == TOK_NULL) continue;
+            told        |= doc.n;
+            says[kept]   = doc;
+            all[kept++]  = v[k];
+            doc          = (Str){0};
+        }
+    }
+    if (kinds != TOK_STR && kinds != (TOK_STR | TOK_NULL) && kinds != TOK_NUM &&
+        kinds != TOK_BOOL) return nullptr;
+    if (kinds & TOK_NULL) all[kept++] = null; // last, so that says lines up without it
+
+    struct JsSchema *s = object_schema(l->a, o);
+    if (one) CLEAR(s->object->oneOf);
+    else     CLEAR(s->object->anyOf);
+    s->object->enum_.v = all;
+    s->object->enum_.n = kept;
+    if (told) *docs = says;
+    return s;
+}
+
 static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
 {
     if (node->kind == JS_SCHEMA_BOOLEAN) {
@@ -3664,6 +3739,10 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
         }
     }
 
+    Str             *docs = nullptr;
+    struct JsSchema *flat = as_enum(l, o, base, &docs);
+    if (flat) o = (node = flat)->object;
+
     const struct JsObject *outer = l->node;
     bool                   props = l->took_props, items = l->took_items;
     bool                   names = l->took_names, own = l->took_own;
@@ -3671,6 +3750,11 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
     l->took_props = l->took_items = l->took_names = l->took_own = false;
     bool merged   = lower_shape(l, id, node, path, base);
     if (merged) keep_hidden(l, id, node, base);
+    if (docs) {
+        Type *t = ir_at(l->ir, id);
+        if (t->kind == T_UNION) t = ir_at(l->ir, t->un.variants[0].type);
+        if (t->kind == T_ENUM) t->en.docs = docs;
+    }
     if (!l->took_own) {
         lower_beside(l, id, node, path, base);
         lower_members(l, id, node, path, base, merged);
@@ -3727,6 +3811,8 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
             t->boo.only     = o->const_.p[0] == 't';
             return false;
         case 'n':
+            t->kind = T_NULL;
+            return false;
         case '{':
         case '[':
             t->kind = T_RAW;
@@ -3804,6 +3890,10 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
             t->un.n        = 2;
             return false;
         }
+    }
+    if (nulls && nulls == o->enum_.n) {
+        ir_at(l->ir, id)->kind = T_NULL;
+        return false;
     }
     // A mixed enum has no common C type: keep the bytes and test membership.
     if (o->enum_.n > 0) {

@@ -1,0 +1,11 @@
+{"$defs":{"Ref":{"const":"r"}},"type":"object","properties":{
+  "tone":{"type":"string","oneOf":[{"const":"low","title":"Low"},{"enum":["mid","high"],"description":"*/ Loud"},
+    {"type":"null"}]},
+  "maybe":{"anyOf":[{"const":"a"},{"const":"a"},{"type":"string","enum":["b"]},{"const":null}]},
+  "size":{"anyOf":[{"const":1},{"type":"integer","enum":[2,1]}]},
+  "flag":{"oneOf":[{"const":true},{"const":false}]},
+  "count":{"anyOf":[{"type":"integer"},{"const":null}]},
+  "twice":{"oneOf":[{"const":"a"},{"const":"b"},{"const":"a"}]},
+  "far":{"anyOf":[{"const":9007199254740993},{"const":9007199254740992}]},
+  "ref":{"oneOf":[{"const":"a"},{"$ref":"#/$defs/Ref"}]},
+  "mix":{"oneOf":[{"const":"a"},{"const":1}]}}}

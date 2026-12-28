@@ -181,6 +181,16 @@ rt          union-only-asserts                {"one":{"kind":"a","n":1,"pos":{"x
 rt          union-only-asserts                {"one":{"kind":"b","pos":{"y":2}}} -> {"one":{"kind":"b","pos":{"y":2}}}
 rt          union-only-asserts                {"one":{"kind":"b","n":1,"pos":{"y":2}}} -> !SCHEMA
 rt          union-only-asserts                {"typed":{"v":1,"w":[]}} -> {"typed":{"v":1,"w":[]}}
+ident       union-of-literals                 SC_TONE_HIGH
+noident     union-of-literals                 SC_MAYBE_NULL
+ident       union-of-literals                 int64_t size
+ident       union-of-literals                 bool flag
+ident       union-of-literals                 int64_t count
+rt          union-of-literals                 {"tone":"high","maybe":"b","size":2.0,"flag":true,"count":null,"twice":"b","ref":"r","mix":1} -> {"tone":"high","maybe":"b","size":2,"flag":true,"count":null,"twice":"b","ref":"r","mix":1}
+rt          union-of-literals                 {"tone":null} -> !SYNTAX
+rt          union-of-literals                 {"maybe":null,"far":9007199254740993} -> {"maybe":null,"far":9007199254740993}
+rt          union-of-literals                 {"far":9007199254740994} -> !RANGE
+rt          union-of-literals                 {"twice":"a"} -> !SCHEMA
 rt          members-beside-union              {"own":{"id":1,"note":"n","a":"x"}} -> {"own":{"id":1,"note":"n","a":"x"}}
 rt          members-beside-union              {"own":{"b":2,"id":1}} -> {"own":{"id":1,"b":2}}
 rt          members-beside-union              {"own":{"a":"x"}} -> !AMBIGUOUS

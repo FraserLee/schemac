@@ -353,6 +353,7 @@ typedef struct {
         struct { // T_ENUM
             Str     *names; // C identifier per member
             Str     *values; // the JSON string each stands for
+            Str     *docs; // null if there are none
             int32_t  n;
         } en;
 
