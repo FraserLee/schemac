@@ -544,12 +544,7 @@ static Str variant_cname(Ir *ir, Str cname)
     if (cname.p[i] >= '0' && cname.p[i] <= '9')
         cname = str_cat(ir->a, S("N"), cname); // nor can a digit lead one
 
-    // Reserve kind and undecided before dispatch planning determines which are needed.
-    static const char *mine[] = {"kind", "undecided"};
-    for (size_t k = 0; k < sizeof mine / sizeof *mine; k++)
-        if (same_ident(cname, str_from(mine[k])))
-            return str_cat(ir->a, cname, S("_"));
-    return cname;
+    return same_ident(cname, S("kind")) ? str_cat(ir->a, cname, S("_")) : cname;
 }
 
 static void name_variants(Ir *ir)
@@ -834,15 +829,6 @@ static unsigned tokens_of(Ir *ir, TypeId id, int depth)
     return TOK_ANY;
 }
 
-static bool declares(Ir *ir, TypeId id, Str key)
-{
-    Type *t = ir_at(ir, id);
-    if (t->kind != T_STRUCT) return false;
-    for (int32_t i = 0; i < t->st.n; i++)
-        if (str_eq(t->st.fields[i].json, key)) return true;
-    return false;
-}
-
 static Str *const_values(Ir *ir, TypeId id, Str key, int32_t *n)
 {
     *n = 0;
@@ -850,7 +836,7 @@ static Str *const_values(Ir *ir, TypeId id, Str key, int32_t *n)
     if (t->kind != T_STRUCT) return NULL;
     for (int32_t i = 0; i < t->st.n; i++) {
         if (!str_eq(t->st.fields[i].json, key)) continue;
-        if (!t->st.fields[i].required) return NULL;
+        if (!t->st.fields[i].required || t->st.fields[i].nullable) return NULL;
         Type *f = ir_at(ir, t->st.fields[i].type);
         if (f->kind != T_ENUM) return NULL;
         *n = f->en.n;
@@ -859,88 +845,146 @@ static Str *const_values(Ir *ir, TypeId id, Str key, int32_t *n)
     return NULL;
 }
 
-// Every branch in `group` carries values at `key` that no sibling shares.
-static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n,
-                          Str key)
+static bool share(const Str *a, int32_t na, const Str *b, int32_t nb)
 {
-    const Variant *vs = u->un.variants;
-    for (int32_t i = 0; i < n; i++) {
-        int32_t ni;
-        Str    *vi = const_values(ir, vs[group[i]].type, key, &ni);
-        if (ni == 0) return false;
-        for (int32_t j = i + 1; j < n; j++) {
-            int32_t nj;
-            Str    *vj = const_values(ir, vs[group[j]].type, key, &nj);
-            for (int32_t a = 0; a < ni; a++)
-                for (int32_t b = 0; b < nj; b++)
-                    if (str_eq(vi[a], vj[b])) return false;
-        }
-    }
+    for (int32_t i = 0; i < na; i++)
+        for (int32_t j = 0; j < nb; j++)
+            if (str_eq(a[i], b[j])) return true;
+    return false;
+}
+
+// Whether both types require key, with constants that have none in common.
+static bool tags_differ(Ir *ir, TypeId a, TypeId b, Str key)
+{
+    int32_t na, nb;
+    Str    *va = const_values(ir, a, key, &na), *vb = const_values(ir, b, key, &nb);
+    return na && nb && !share(va, na, vb, nb);
+}
+
+static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n, Str key)
+{
+    for (int32_t i = 0; i < n; i++)
+        for (int32_t j = i + 1; j < n; j++)
+            if (!tags_differ(ir, u->un.variants[group[i]].type, u->un.variants[group[j]].type,
+                             key)) return false;
     return true;
 }
 
-static bool key_masks(Ir *ir, Type *u, const int32_t *group, int32_t n)
+static const Field *field_of(const Type *t, Str key)
 {
-    Str    *keys   = New(ir->a, Str, 64);
-    int32_t n_keys = 0;
-    for (int32_t g = 0; g < n; g++) {
-        Type *b = ir_at(ir, u->un.variants[group[g]].type);
-        for (int32_t f = 0; f < b->st.n; f++) {
-            bool seen = false;
-            for (int32_t k = 0; k < n_keys; k++)
-                if (str_eq(keys[k], b->st.fields[f].json)) seen = true;
-            if (seen) continue;
-            if (n_keys == 64) return false;
-            keys[n_keys++] = b->st.fields[f].json;
-        }
-    }
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (str_eq(t->st.fields[i].json, key)) return &t->st.fields[i];
+    return NULL;
+}
 
-    for (int32_t g = 0; g < n; g++) {
-        Variant *v = &u->un.variants[group[g]];
-        v->need = v->deny = 0;
-        for (int32_t k = 0; k < n_keys; k++) {
-            if (!declares(ir, v->type, keys[k])) {
-                v->deny |= 1ull << k;
-                continue;
-            }
-            Type *b = ir_at(ir, v->type);
-            for (int32_t f = 0; f < b->st.n; f++) {
-                Field *fd = &b->st.fields[f];
-                if (str_eq(fd->json, keys[k]) && fd->required)
-                    v->need |= 1ull << k;
-            }
-        }
-    }
-
-    u->un.keys   = keys;
-    u->un.n_keys = n_keys;
+static bool denies(Ir *ir, const Type *t, Str key)
+{
+    if (t->kind != T_STRUCT || !t->st.closed || t->st.extra != NO_TYPE || field_of(t, key))
+        return false;
+    for (int32_t i = 0; i < t->st.n_routes; i++)
+        if (rx_matches(ir->a, t->st.routes[i].pattern, key)) return false;
     return true;
+}
+
+static uint64_t key_bit(Type *u, Str key)
+{
+    int32_t k = 0;
+    while (k < u->un.n_keys && !str_eq(u->un.keys[k], key)) k++;
+    if (k == 64) return 0;
+    if (k == u->un.n_keys) u->un.keys[u->un.n_keys++] = key;
+    return UINT64_C(1) << k;
+}
+
+// Whether the type has a schema for the member key.
+static bool declares(Ir *ir, TypeId id, Str key, int depth)
+{
+    const Type *t = ir_at(ir, id);
+    if (t->kind == T_UNION && depth < 4)
+        for (int32_t i = 0; i < t->un.n; i++)
+            if (declares(ir, t->un.variants[i].type, key, depth + 1)) return true;
+    if (t->kind == T_MAP)
+        return !ir_accepts_any(ir, t->map.val) &&
+               (!t->map.key.n || rx_matches(ir->a, t->map.key, key));
+    if (t->kind != T_STRUCT) return false;
+    for (int32_t i = 0; i < t->st.n_routes; i++)
+        if (rx_matches(ir->a, t->st.routes[i].pattern, key)) return true;
+    return field_of(t, key) || (t->st.extra != NO_TYPE && !ir_accepts_any(ir, t->st.extra));
+}
+
+// The keys a branch requires, of the first 64 the union has.
+static uint64_t requires(Ir *ir, Type *u, TypeId id, int depth)
+{
+    const Type *t = ir_at(ir, id);
+    uint64_t    need = 0;
+    if (t->kind == T_UNION && depth < 4) {
+        need = ~UINT64_C(0);
+        for (int32_t i = 0; i < t->un.n; i++)
+            need &= requires(ir, u, t->un.variants[i].type, depth + 1);
+    }
+    if (t->kind != T_STRUCT) return need;
+    for (int32_t i = 0; i < t->st.n; i++) {
+        uint64_t bit = key_bit(u, t->st.fields[i].json);
+        if (t->st.fields[i].required) need |= bit;
+    }
+    for (int32_t i = 0; i < t->st.n_need; i++) need |= key_bit(u, t->st.need[i]);
+    return need;
+}
+
+static void plan_keys(Ir *ir, Type *u, const int32_t *group, int32_t n)
+{
+    u->un.keys   = New(ir->a, Str, 64);
+    u->un.n_keys = 0;
+    for (int32_t i = 0; i < n; i++) {
+        Variant *v = &u->un.variants[group[i]];
+        v->need = requires(ir, u, v->type, 0);
+    }
+    for (int32_t i = 0; i < n; i++) {
+        Variant *v = &u->un.variants[group[i]];
+        v->deny = 0;
+        v->decl = v->need;
+        for (int32_t k = 0; k < u->un.n_keys; k++) {
+            if (declares(ir, v->type, u->un.keys[k], 0)) v->decl |= UINT64_C(1) << k;
+            if (denies(ir, ir_at(ir, v->type), u->un.keys[k])) v->deny |= UINT64_C(1) << k;
+        }
+    }
 }
 
 static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
 {
-    if (!key_masks(ir, u, group, n)) return false;
-
+    plan_keys(ir, u, group, n);
     for (int32_t i = 0; i < n; i++)
         for (int32_t j = i + 1; j < n; j++) {
             Variant *a = &u->un.variants[group[i]];
             Variant *b = &u->un.variants[group[j]];
-            if (!(a->need & b->deny) && !(b->need & a->deny)) return false;
+            if (!(a->need & ~b->decl) && !(b->need & ~a->decl)) return false;
         }
     return true;
 }
 
-// For open branches, rank candidates by matching keys.
-static bool best_separates(Type *u, const int32_t *group, int32_t n)
+// The more demanding of two branches: it requires a key that the other does not declare, or
+// what the other does and more.
+static bool stricter(const Variant *a, const Variant *b)
 {
-    if (u->un.n_keys == 0) return false;
-    for (int32_t i = 0; i < n; i++)
-        for (int32_t j = i + 1; j < n; j++) {
-            Variant *a = &u->un.variants[group[i]];
-            Variant *b = &u->un.variants[group[j]];
-            if (a->need != b->need || a->deny != b->deny) return true;
+    return !(b->need & ~a->decl) &&
+           (a->need & ~b->decl || (a->need != b->need && !(b->need & ~a->need)));
+}
+
+// Put stricter branches first, otherwise in the schema's order.
+static void order_keys(Type *u, int32_t *group, int32_t n)
+{
+    u->un.order = group;
+    for (int32_t at = 0; at < n; at++) {
+        int32_t pick = at;
+        for (int32_t i = at; i < n; i++) {
+            bool top = true;
+            for (int32_t j = at; j < n; j++)
+                if (stricter(&u->un.variants[group[j]], &u->un.variants[group[i]])) top = false;
+            if (top) { pick = i; break; }
         }
-    return false;
+        int32_t got = group[pick];
+        memmove(group + at + 1, group + at, (size_t)(pick - at) * sizeof *group);
+        group[at] = got;
+    }
 }
 
 static TypeId member_type(Ir *ir, TypeId id, Str key)
@@ -954,7 +998,7 @@ static TypeId member_type(Ir *ir, TypeId id, Str key)
 }
 
 // Look for a discriminator inside a shared required member.
-static bool plan_nested(Ir *ir, Type *u, const int32_t *group, int32_t n,
+static bool plan_nested(Ir *ir, Type *u, int32_t *group, int32_t n,
                         Str key)
 {
     Type shadow = {.kind = T_UNION};
@@ -988,14 +1032,93 @@ static bool plan_nested(Ir *ir, Type *u, const int32_t *group, int32_t n,
         for (int32_t i = 0; i < n; i++) {
             u->un.variants[group[i]].need = shadow.un.variants[i].need;
             u->un.variants[group[i]].deny = shadow.un.variants[i].deny;
+            u->un.variants[group[i]].decl = shadow.un.variants[i].decl;
         }
         u->un.keys     = shadow.un.keys;
         u->un.n_keys   = shadow.un.n_keys;
         u->un.nest_key = key;
         u->un.disc     = DISC_KEYS;
+        order_keys(u, group, n);
         return true;
     }
     return false;
+}
+
+// Whether the layouts prove that b accepts whatever a does. Unless own, only values
+// without a key that a does not declare count.
+static bool within(Ir *ir, TypeId a, TypeId b, bool own, int depth)
+{
+    if (a == b || ir_accepts_any(ir, b)) return true;
+    if (ir_any_string(ir, b)) return tokens_of(ir, a, 0) == TOK_STR;
+    const Type *x = ir_at(ir, a), *y = ir_at(ir, b);
+    if (depth == 4 || x->kind != y->kind || y->n_asserts) return false;
+    if (y->kind == T_BOOL) return !y->boo.has_only;
+    if (y->kind == T_INT || y->kind == T_NUM)
+        return x->num.repr == y->num.repr && !y->num.has_min && !y->num.has_max &&
+               !y->num.has_emin && !y->num.has_emax && !y->num.mult && !y->num.n_allowed;
+    if (y->kind == T_ARRAY)
+        return y->arr.min_items <= 0 && y->arr.max_items < 0 && !y->arr.unique &&
+               within(ir, x->arr.elem, y->arr.elem, true, depth + 1);
+    if (y->kind != T_STRUCT || y->st.n_routes || y->st.n_deps ||
+        y->st.n_need || y->st.has_min_props || y->st.has_max_props ||
+        (y->st.extra != NO_TYPE && !ir_accepts_any(ir, y->st.extra))) return false;
+    if (y->st.closed) {
+        if (!x->st.closed || x->st.extra != NO_TYPE || x->st.n_routes) return false;
+        // A branch is not tried on a value with a key that it refuses, of the first 64.
+        for (int32_t i = 0; i < x->st.n && (depth || x->st.n + y->st.n > 64); i++)
+            if (!field_of(y, x->st.fields[i].json)) return false;
+    }
+    for (int32_t i = 0; i < y->st.n; i++) {
+        const Field *g = &y->st.fields[i], *f = field_of(x, g->json);
+        if (g->required && !(f && f->required)) return false;
+        if (f ? (f->nullable && !g->nullable) || !within(ir, f->type, g->type, true, depth + 1)
+              : (own || declares(ir, a, g->json, 0)) && !denies(ir, x, g->json) &&
+                !ir_accepts_any(ir, g->type)) return false;
+    }
+    return true;
+}
+
+// Whether b might accept a value that a, ranked before it, refuses. A key that only one of
+// them declares speaks for that one, if it requires anything at all.
+static bool doubtful(Ir *ir, const Variant *a, const Variant *b)
+{
+    if (a->of_type && b->of_type && !(a->tokens & b->tokens)) return false;
+    if (a->of_tag && b->of_tag && !share(a->disc_values, a->n_disc, b->disc_values, b->n_disc))
+        return false;
+    if (a->need & ~b->decl || b->need & ~a->decl) return false;
+    return !within(ir, b->type, a->type, !a->need, 0);
+}
+
+// Rank by the declared keys, and by what else tells some branches apart, which takes a bit
+// above the keys: the JSON type, and the constants of one key. Return how much stays unclear.
+static int32_t plan_rank(Ir *ir, Type *u, Str tag)
+{
+    u->un.disc      = DISC_RANK;
+    u->un.disc_prop = tag;
+
+    unsigned common = TOK_ANY;
+    for (int32_t i = 0; i < u->un.n; i++) common &= u->un.variants[i].tokens;
+
+    int32_t bit = u->un.n_keys, n = 0;
+    for (int32_t i = 0; i < u->un.n; i++) {
+        Variant *v = &u->un.variants[i];
+        v->of_type = v->of_tag = 0;
+        v->disc_values = const_values(ir, v->type, tag, &v->n_disc);
+        for (int32_t j = 0; j < i; j++) {
+            const Variant *w = &u->un.variants[j];
+            if (w->tokens == v->tokens)           v->of_type = w->of_type;
+            if (w->disc_values == v->disc_values) v->of_tag  = w->of_tag;
+        }
+        if (v->tokens != common && !v->of_type && bit < 64) v->of_type = UINT64_C(1) << bit++;
+        if (v->n_disc && !v->of_tag && bit < 64)            v->of_tag  = UINT64_C(1) << bit++;
+    }
+    for (int32_t i = 0; i < u->un.n; i++) {
+        Variant *v = &u->un.variants[i];
+        v->doubt = false;
+        for (int32_t j = 0; j < u->un.n; j++)
+            if (j != i && doubtful(ir, v, &u->un.variants[j])) v->doubt = true, n++;
+    }
+    return n;
 }
 
 static void plan_union(Ir *ir, Type *u)
@@ -1038,30 +1161,41 @@ static void plan_union(Ir *ir, Type *u)
             others |= tk;
         }
     }
-    if (others_clash || n_objs < 2) { u->un.disc = DISC_NONE; return; }
-
-    Type *first = ir_at(ir, u->un.variants[objs[0]].type);
-    for (int32_t f = 0; f < first->st.n; f++) {
-        Str key = first->st.fields[f].json;
-        if (!tag_separates(ir, u, objs, n_objs, key)) continue;
-        u->un.disc_prop = key;
-        for (int32_t i = 0; i < n_objs; i++) {
-            Variant *v = &u->un.variants[objs[i]];
-            v->disc_values = const_values(ir, v->type, key, &v->n_disc);
+    if (!others_clash) {
+        Type *first = ir_at(ir, u->un.variants[objs[0]].type);
+        for (int32_t f = 0; f < first->st.n; f++) {
+            Str key = first->st.fields[f].json;
+            if (!tag_separates(ir, u, objs, n_objs, key)) continue;
+            u->un.disc_prop = key;
+            for (int32_t i = 0; i < n_objs; i++) {
+                Variant *v = &u->un.variants[objs[i]];
+                v->disc_values = const_values(ir, v->type, key, &v->n_disc);
+            }
+            u->un.disc = DISC_TAG;
+            return;
         }
-        u->un.disc = DISC_TAG;
-        return;
+        if (keys_separate(ir, u, objs, n_objs)) {
+            order_keys(u, objs, n_objs);
+            u->un.disc = DISC_KEYS;
+            return;
+        }
+
+        // Alike at this level: look through each member they all require.
+        for (int32_t f = 0; f < first->st.n; f++)
+            if (plan_nested(ir, u, objs, n_objs, first->st.fields[f].json)) return;
     }
-    if (keys_separate(ir, u, objs, n_objs)) { u->un.disc = DISC_KEYS; return; }
 
-    // Alike at this level: look through each member they all require.
-    for (int32_t f = 0; f < first->st.n; f++)
-        if (plan_nested(ir, u, objs, n_objs, first->st.fields[f].json)) return;
-
-    // keys_separate left the masks behind; rank the branches with them.
-    if (best_separates(u, objs, n_objs)) { u->un.disc = DISC_BEST; return; }
-
-    u->un.disc = DISC_NONE;
+    int32_t *all = New(ir->a, int32_t, u->un.n);
+    for (int32_t i = 0; i < u->un.n; i++) all[i] = i;
+    plan_keys(ir, u, all, u->un.n);
+    order_keys(u, all, u->un.n);
+    Str     tag  = {0};
+    int32_t best = plan_rank(ir, u, tag);
+    for (int32_t k = 0; k < u->un.n_keys && best; k++) {
+        int32_t n = plan_rank(ir, u, u->un.keys[k]);
+        if (n < best) best = n, tag = u->un.keys[k];
+    }
+    plan_rank(ir, u, tag);
 }
 
 void ir_plan_dispatch(Ir *ir)
@@ -1073,21 +1207,6 @@ void ir_plan_dispatch(Ir *ir)
 }
 
 // --- exclusivity -------------------------------------------------------------
-
-static const Field *field_of(const Type *t, Str key)
-{
-    for (int32_t i = 0; i < t->st.n; i++)
-        if (str_eq(t->st.fields[i].json, key)) return &t->st.fields[i];
-    return NULL;
-}
-
-static bool denies(Ir *ir, const Type *t, Str key)
-{
-    if (!t->st.closed || t->st.extra != NO_TYPE || field_of(t, key)) return false;
-    for (int32_t i = 0; i < t->st.n_routes; i++)
-        if (rx_matches(ir->a, t->st.routes[i].pattern, key)) return false;
-    return true;
-}
 
 static bool exclusive(Ir *ir, TypeId a, TypeId b, int depth);
 
@@ -1194,7 +1313,7 @@ void ir_dump(Ir *ir, Sb *b)
             if (t->st.closed)   sb_cstr(b, "      <closed>\n");
             break;
         case T_UNION: {
-            static const char *how[] = {"token", "tag", "keys", "best", "NONE"};
+            static const char *how[] = {"token", "tag", "keys", "rank"};
             sb_fmt(b, "      <by %s", how[t->un.disc]);
             if (t->un.nest_key.n) sb_fmt(b, " in %S", t->un.nest_key);
             if (t->un.disc_prop.n) sb_fmt(b, " %S", t->un.disc_prop);
@@ -1204,13 +1323,14 @@ void ir_dump(Ir *ir, Sb *b)
                 dump_ref(ir, b, t->un.variants[i].type);
                 for (int32_t v = 0; v < t->un.variants[i].n_disc; v++)
                     sb_fmt(b, "  \"%S\"", t->un.variants[i].disc_values[v]);
-                if (t->un.disc == DISC_KEYS || t->un.disc == DISC_BEST)
+                if (t->un.disc == DISC_KEYS || t->un.disc == DISC_RANK)
                     for (int32_t k = 0; k < t->un.n_keys; k++) {
                         if (t->un.variants[i].need & (1ull << k))
                             sb_fmt(b, " +%S", t->un.keys[k]);
-                        else if (!(t->un.variants[i].deny & (1ull << k)))
+                        else if (t->un.variants[i].decl & (1ull << k))
                             sb_fmt(b, " ?%S", t->un.keys[k]);
                     }
+                if (t->un.variants[i].doubt) sb_cstr(b, " <checked>");
                 sb_ch(b, '\n');
             }
             break;

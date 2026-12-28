@@ -917,6 +917,7 @@ typedef struct {
     State state;
     bool  loops;   // asked for while open
     bool  written; // INLINE, but some caller needs a pointer to it
+    bool  held;    // the same for checks_held
     Test  test;    // INLINE
     Str   fn;
 } Known;
@@ -930,7 +931,6 @@ struct Checks {
     Known   *of; // by TypeId
     TypeId  *loops;
     int32_t  n_loops;
-    bool     chooser; // writing code that is compiled only with a chooser
 };
 
 enum { WRAP = 92, LONG = 72 }; // where to break lines, and an expression to name
@@ -1028,8 +1028,8 @@ static Str name_of(Checks *c, const char *what, TypeId id)
 
 static void define(Checks *c, Str fn, Str body, Test t)
 {
-    sb_fmt(&c->b, "%sstatic bool %S(struct Schemac__Dec *d)\n{\n%S    return %S;\n}\n\n",
-           c->chooser ? "[[maybe_unused]] " : "", fn, body, wrap(c, t.s, 11, "    "));
+    sb_fmt(&c->b, "static bool %S(struct Schemac__Dec *d)\n{\n%S    return %S;\n}\n\n",
+           fn, body, wrap(c, t.s, 11, "    "));
 }
 
 // --- validating: scalars -----------------------------------------------------
@@ -1534,6 +1534,20 @@ static Test fits(Checks *c, TypeId id)
     return TEST(c, ATOM, "%S(d)", k->fn);
 }
 
+// Each reader checks its type's range, so only tighter bounds need code.
+static const struct { const char *call; Wide min, max; } num_reader[] = {
+    [NUM_I8]  = {"i8(d)",  INT8_MIN,  INT8_MAX},
+    [NUM_I16] = {"i16(d)", INT16_MIN, INT16_MAX},
+    [NUM_I32] = {"i32(d)", INT32_MIN, INT32_MAX},
+    [NUM_I64] = {"i64(d)", INT64_MIN, INT64_MAX},
+    [NUM_U8]  = {"u8(d)",  0,         UINT8_MAX},
+    [NUM_U16] = {"u16(d)", 0,         UINT16_MAX},
+    [NUM_U32] = {"u32(d)", 0,         UINT32_MAX},
+    [NUM_U64] = {"u64(d)", 0,         UINT64_MAX},
+    [NUM_F32] = {"real(d, 32)", 0, 0},
+    [NUM_F64] = {"real(d, 64)", 0, 0},
+};
+
 // a function of the decoder
 static Str checks_fn(Checks *c, TypeId id)
 {
@@ -1557,6 +1571,23 @@ static Checks *checks_new(Ir *ir, Arena *a, Patterns rx)
 }
 
 // C for: the value is not of type id
+// As checks_fn, but an integer must also fit its C type.
+static Str checks_held(Checks *c, TypeId id)
+{
+    Type   t = *ir_at(c->ir, id);
+    Known *k = &c->of[id];
+    if (t.kind != T_INT) return checks_fn(c, id);
+    Wide min = num_reader[t.num.repr].min, max = num_reader[t.num.repr].max;
+    if (t.num.lo >= min && t.num.hi <= max) return checks_fn(c, id);
+    if (t.num.lo < min) t.num.lo = min;
+    if (t.num.hi > max) t.num.hi = max;
+    Str  fn  = name_of(c, "held", id);
+    Test all = fits_number(c, &t);
+    if (!k->held) define(c, fn, (Str){0}, t.n_asserts ? both(c, all, fits(c, id)) : all);
+    k->held = true;
+    return fn;
+}
+
 static Str checks_unfit(Checks *c, TypeId id)
 {
     return negate(c, fits(c, id)).s;
@@ -1582,8 +1613,7 @@ static Str checks_broken(Checks *c, TypeId id, int32_t nth)
 static void checks_emit(Checks *c, Sb *b)
 {
     for (int32_t i = 0; i < c->n_loops; i++)
-        sb_fmt(b, "[[maybe_unused]] static bool %S(struct Schemac__Dec *d);\n",
-               c->of[c->loops[i]].fn);
+        sb_fmt(b, "static bool %S(struct Schemac__Dec *d);\n", c->of[c->loops[i]].fn);
     if (c->n_loops) sb_ch(b, '\n');
     sb_str(b, sb_done(&c->b, c->a));
     for (int32_t i = 0; i < c->n_loops; i++)
@@ -1698,20 +1728,6 @@ static void check(D *d, const char *ind, Str bad, Str at, const char *err)
 }
 
 // --- decoding: scalars -------------------------------------------------------
-
-// Each reader checks its type's range, so only tighter bounds need code.
-static const struct { const char *call; Wide min, max; } num_reader[] = {
-    [NUM_I8]  = {"i8(d)",  INT8_MIN,  INT8_MAX},
-    [NUM_I16] = {"i16(d)", INT16_MIN, INT16_MAX},
-    [NUM_I32] = {"i32(d)", INT32_MIN, INT32_MAX},
-    [NUM_I64] = {"i64(d)", INT64_MIN, INT64_MAX},
-    [NUM_U8]  = {"u8(d)",  0,         UINT8_MAX},
-    [NUM_U16] = {"u16(d)", 0,         UINT16_MAX},
-    [NUM_U32] = {"u32(d)", 0,         UINT32_MAX},
-    [NUM_U64] = {"u64(d)", 0,         UINT64_MAX},
-    [NUM_F32] = {"real(d, 32)", 0, 0},
-    [NUM_F64] = {"real(d, 64)", 0, 0},
-};
 
 // Keep the string s, whose text lies in the input, NUL-terminated.
 static void store_text(D *d, const Type *t, Str lv, Str s, const char *ind)
@@ -2604,55 +2620,6 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind,
                   fmt(d, "$@", m, schemac_branch(d->a, v)), ind, fresh);
 }
 
-// Among branches with all required keys, choose the unique one with the most
-// matching declared keys.
-static void emit_best_dispatch(D *d, TypeId id, Str lv, const char *ind,
-                               const char *deep)
-{
-    Type *t = ir_at(d->ir, id);
-
-    int32_t n_objs = 0;
-    for (int32_t i = 0; i < t->un.n; i++)
-        if (t->un.variants[i].tokens == (1u << 0)) n_objs++;
-
-    for (int32_t pass = 0; pass < 2; pass++) {
-        sb_fmt(d->b, "%sstatic const uint64_t %s[] = {", ind,
-               pass ? "decl" : "need");
-        int32_t at = 0;
-        for (int32_t i = 0; i < t->un.n; i++) {
-            Variant *v = &t->un.variants[i];
-            if (v->tokens != (1u << 0)) continue;
-            uint64_t all  = t->un.n_keys == 64 ? ~UINT64_C(0)
-                                               : (UINT64_C(1) << t->un.n_keys) - 1;
-            uint64_t mask = pass ? ~v->deny & all : v->need;
-            sb_fmt(d->b, "%sUINT64_C(%l)", at++ ? ", " : "", (int64_t)mask);
-        }
-        sb_cstr(d->b, "};\n");
-    }
-
-    sb_fmt(d->b, "%suint32_t best = %d, score = 0, ties = 0;\n", ind, n_objs);
-    sb_fmt(d->b, "%sfor (uint32_t i = 0; i < %d; i++) {\n", ind, n_objs);
-    sb_fmt(d->b, "%s    if ((need[i] & ~have) != 0) continue;\n", ind);
-    sb_fmt(d->b, "%s    uint32_t s = %S_bits(have & decl[i]);\n", ind, d->fn);
-    sb_fmt(d->b, "%s    if (best == %d || s > score) {\n"
-                 "%s        best = i, score = s, ties = 0;\n"
-                 "%s    } else if (s == score) ties++;\n%s}\n",
-           ind, n_objs, ind, ind, ind);
-
-    sb_fmt(d->b, "%sif (ties) %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac,
-           d->screaming);
-    sb_fmt(d->b, "%sswitch (best) {\n", ind);
-    int32_t at = 0;
-    for (int32_t i = 0; i < t->un.n; i++) {
-        if (t->un.variants[i].tokens != (1u << 0)) continue;
-        sb_fmt(d->b, "%scase %d:\n", ind, at++);
-        decode_branch(d, id, i, lv, deep, false);
-        sb_fmt(d->b, "%s    break;\n", ind);
-    }
-    sb_fmt(d->b, "%sdefault: %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n%s}\n", ind,
-           d->mac, d->screaming, ind);
-}
-
 // The branch the opening token alone settles, or -1 when objects need evidence.
 static int32_t only_object(Type *t)
 {
@@ -2663,6 +2630,17 @@ static int32_t only_object(Type *t)
             n_objs++;
         }
     return n_objs == 1 ? only : -1;
+}
+
+static void key_tables(D *d, const Type *t, const char *ind)
+{
+    sb_fmt(d->b, "%sstatic const char *const keys[] = {", ind);
+    for (int32_t k = 0; k < t->un.n_keys; k++)
+        sb_fmt(d->b, "%s\"%Q\"", k ? ", " : "", t->un.keys[k]);
+    sb_fmt(d->b, "};\n%sstatic const uint32_t lens[] = {", ind);
+    for (int32_t k = 0; k < t->un.n_keys; k++)
+        sb_fmt(d->b, "%s%d", k ? ", " : "", (int)t->un.keys[k].n);
+    sb_cstr(d->b, "};\n");
 }
 
 static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
@@ -2712,15 +2690,8 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
         return;
     }
 
-    // Required and forbidden keys are disjoint, so one mask tests both.
-    sb_fmt(d->b, "%sstatic const char *const keys[] = {", ind);
-    for (int32_t k = 0; k < t->un.n_keys; k++)
-        sb_fmt(d->b, "%s\"%Q\"", k ? ", " : "", t->un.keys[k]);
-    sb_cstr(d->b, "};\n");
-    sb_fmt(d->b, "%sstatic const uint32_t lens[] = {", ind);
-    for (int32_t k = 0; k < t->un.n_keys; k++)
-        sb_fmt(d->b, "%s%d", k ? ", " : "", (int)t->un.keys[k].n);
-    sb_cstr(d->b, "};\n");
+    // Required and refused keys are disjoint, so one mask tests both.
+    key_tables(d, t, ind);
     if (t->un.nest_key.n) {
         sb_fmt(d->b, "%suint64_t have = 0;\n%s{\n", ind, ind);
         sb_fmt(d->b, "%s    struct %SMark here = %S_mark(d);\n", ind, d->ty,
@@ -2735,14 +2706,11 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
                d->fn, (int)t->un.n_keys);
     }
 
-    if (t->un.disc == DISC_BEST) {
-        emit_best_dispatch(d, id, lv, ind, deep.p);
-        return;
-    }
-
-    for (int32_t i = 0; i < t->un.n; i++) {
+    int32_t n_objs = 0;
+    for (int32_t i = 0; i < t->un.n; i++) n_objs += t->un.variants[i].tokens == (1u << 0);
+    for (int32_t at = 0; at < n_objs; at++) {
+        int32_t  i = t->un.order[at];
         Variant *v = &t->un.variants[i];
-        if (v->tokens != (1u << 0)) continue;
         sb_fmt(d->b, "%sif ((have & %S) == %S) {\n", ind,
                hex64(d, v->need | v->deny), hex64(d, v->need));
         decode_branch(d, id, i, lv, deep.p, true);
@@ -2751,77 +2719,85 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s%S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac, d->screaming);
 }
 
-static Str chooser_name(D *d, const Type *t)
-{
-    return fmt(d, "$_CHOOSE_@", d->screaming,
-               schemac_screaming(d->a, schemac_bare(d->ir, t->name)));
-}
-
-// Rewind after probing so the chosen decoder can reread the value.
-static void emit_chooser(D *d, TypeId id, Str lv, const char *ind, Str chooser)
+static void decode_ranked(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t    = ir_at(d->ir, id);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
+    Str   up   = schemac_screaming(d->a, schemac_bare(d->ir, t->name));
+    Str   hook = fmt(d, "$_CHOOSE_@", d->screaming, up);
 
-    // Keep the helper name in the generated comment. Runtime pruning depends on
-    // it.
-    sb_fmt(d->b, "%s// %S(span, d) selects a branch from the raw value.\n"
-                 "%s// %S_member(d, \"k\", 1) reads sibling k.\n",
-           ind, chooser, ind, d->lower);
-    sb_fmt(d->b, "%sstruct %SMark here = %S_mark(d);\n", ind, d->ty, d->fn);
-    sb_fmt(d->b, "%sstruct Raw span = %S_raw(d);\n", ind, d->fn);
-    sb_fmt(d->b, "%s(void)span;\n", ind);
-    sb_fmt(d->b, "%s%S_release(d, here);\n", ind, d->fn);
-    sb_fmt(d->b, "%sswitch (%S(span, d)) {\n", ind, chooser);
+    // Of those that declare equally much of a value, the first goes first.
+    sb_fmt(d->b, "%sstatic const struct %SBranch of[] = {", ind, d->ty);
+    ptrdiff_t col = WRAP;
+    for (int32_t at = 0; at < t->un.n; at++) {
+        int32_t        i = t->un.order[at];
+        const Variant *v = &t->un.variants[i];
+        Str row = str_fmt(d->a, " {%d, %S, %S, %S, %S},", (int)i + 1,
+                          hex64(d, v->need | v->of_tag | v->of_type), hex64(d, v->deny),
+                          hex64(d, v->decl),
+                          v->doubt ? checks_held(d->checks, v->type) : S("NULL"));
+        if (col + row.n > WRAP) {
+            sb_fmt(d->b, "\n%s   ", ind);
+            col = (ptrdiff_t)strlen(ind) + 3;
+        }
+        sb_str(d->b, row);
+        col += row.n;
+    }
+    sb_fmt(d->b, "\n%s};\n", ind);
+
+    // Keep the helper name in the generated comment. Runtime pruning depends on it.
+    sb_fmt(d->b, "#ifdef %S\n"
+                 "%s// %S(span, d) selects a branch from the raw value.\n"
+                 "%s// %S_member(d, \"k\", 1) reads sibling k.\n"
+                 "%sstruct Raw span = %S_peek_raw(d);\n"
+                 "%s(void)span; (void)of;\n"
+                 "%sint pick = %S(span, d);\n#else\n",
+           hook, ind, hook, ind, d->lower, ind, d->fn, ind, ind, hook);
+    if (t->un.n_keys) {
+        key_tables(d, t, ind);
+        sb_fmt(d->b, "%suint64_t have = %S_peek_keys(d, keys, lens, %d);\n", ind, d->fn,
+               (int)t->un.n_keys);
+    } else {
+        sb_fmt(d->b, "%sschemac__ws(d);\n%suint64_t have = 0;\n", ind, ind);
+    }
+    if (t->un.disc_prop.n)
+        sb_fmt(d->b, "%sconst char *tag = %S_peek_tag(d, \"%Q\", %d);\n", ind, d->fn,
+               t->un.disc_prop, (int)t->un.disc_prop.n);
+    uint64_t done = 0;
     for (int32_t i = 0; i < t->un.n; i++) {
-        sb_fmt(d->b, "%scase %S%S_%S:\n", ind, d->tag,
-               schemac_screaming(d->a, schemac_bare(d->ir, t->name)),
+        const Variant *v = &t->un.variants[i];
+        if (v->of_type & ~done)
+            sb_fmt(d->b, "%sif (d->p < d->end && (%S)) have |= %S;\n", ind,
+                   opens(d->checks, v->tokens).s, hex64(d, v->of_type));
+        if (v->of_tag & ~done) {
+            sb_fmt(d->b, "%sif (tag && (", ind);
+            spells(d, "tag", v->disc_values, v->n_disc, -2, ind);
+            sb_fmt(d->b, ") have |= %S;\n", hex64(d, v->of_tag));
+        }
+        done |= v->of_type | v->of_tag;
+    }
+    sb_fmt(d->b, "%sint pick = %S_choose(d, of, %d, have);\n#endif\n", ind, d->fn,
+           (int)t->un.n);
+
+    sb_fmt(d->b, "%sswitch (pick) {\n", ind);
+    for (int32_t i = 0; i < t->un.n; i++) {
+        sb_fmt(d->b, "%scase %S%S_%S:\n", ind, d->tag, up,
                schemac_screaming(d->a, t->un.variants[i].cname));
         decode_branch(d, id, i, lv, deep.p, false);
-        sb_fmt(d->b, "%s    return;\n", ind);
+        sb_fmt(d->b, "%s    break;\n", ind);
     }
-    sb_fmt(d->b, "%s}\n", ind);
+    sb_fmt(d->b, "%sdefault: %S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n%s}\n", ind, d->mac,
+           d->screaming, ind);
 }
-
-static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind);
 
 // Unions are always named, so this is the whole body of their decoder.
 static void decode_union(D *d, TypeId id, Str lv, const char *ind)
 {
-    Type *t = ir_at(d->ir, id);
-
-    // Allow callers to override heuristic choices.
-    if (t->un.disc == DISC_BEST) {
-        Str chooser = chooser_name(d, t);
-        sb_fmt(d->b, "#ifdef %S\n", chooser);
-        emit_chooser(d, id, lv, ind, chooser);
-        sb_fmt(d->b, "%s%S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac, d->screaming);
-        sb_cstr(d->b, "#else\n");
-        decode_union_dispatch(d, id, lv, ind);
-        sb_cstr(d->b, "#endif\n");
-        return;
-    }
-
-    decode_union_dispatch(d, id, lv, ind);
-}
-
-static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
-{
     Type *t    = ir_at(d->ir, id);
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
 
-    if (t->un.disc == DISC_NONE) {
-        // Identical key sets require a caller-supplied chooser.
-        Str chooser = chooser_name(d, t);
-        sb_fmt(d->b, "#ifdef %S\n", chooser);
-        d->checks->chooser = true;
-        emit_chooser(d, id, lv, ind, chooser);
-        d->checks->chooser = false;
-        sb_fmt(d->b, "%s%S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac, d->screaming);
-        sb_cstr(d->b, "#else\n");
-        sb_fmt(d->b, "%s(void)d; (void)%S;\n", ind, addr(d, lv));
-        sb_fmt(d->b, "%s%S_undecided();\n", ind, d->fn);
-        sb_cstr(d->b, "#endif\n");
+    if (t->un.disc == DISC_RANK) {
+        decode_ranked(d, id, lv, ind);
         return;
     }
 
@@ -3022,18 +2998,16 @@ static void decode_member(D *d, TypeId id, bool boxed, Str lv, const char *ind,
 
 enum { UNSEEN, OPEN, DONE };
 
-// Callees first. proto marks forward declarations and chosen marks decoders
-// reachable only through a union chooser.
+// Callees first. proto marks forward declarations.
 typedef struct {
     TypeId *ids;
     int32_t n;
-    bool   *proto, *chosen;
+    bool   *proto;
 } CodecOrder;
 
 typedef struct {
     CodecOrder o;
     uint8_t   *st;
-    bool      *called; // by a codec other than an undecided union's
 } Walk;
 
 static void order_visit(Ir *ir, TypeId id, Walk *w);
@@ -3043,12 +3017,10 @@ static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w);
 
 static void order_edge(Ir *ir, TypeId from, TypeId to, Walk *w)
 {
-    Type *f = ir_at(ir, from);
     if (!schemac_has_fn(ir_at(ir, to)) || !ir_stores(ir, to)) {
         order_kids(ir, from, to, w);
         return;
     }
-    if (f->kind != T_UNION || f->un.disc != DISC_NONE) w->called[to] = true;
     if (w->st[to] == UNSEEN)                  order_visit(ir, to, w);
     else if (w->st[to] == OPEN && to != from) w->o.proto[to] = true;
 }
@@ -3096,20 +3068,13 @@ static void order_visit(Ir *ir, TypeId id, Walk *w)
 static CodecOrder schemac_codec_order(Ir *ir, Arena *a)
 {
     Walk w = {
-        .o      = {.ids    = New(a, TypeId, ir->n),
-                   .proto  = New(a, bool, ir->n),
-                   .chosen = New(a, bool, ir->n)},
-        .st     = New(a, uint8_t, ir->n),
-        .called = New(a, bool, ir->n),
+        .o  = {.ids = New(a, TypeId, ir->n), .proto = New(a, bool, ir->n)},
+        .st = New(a, uint8_t, ir->n),
     };
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (t->is_def && schemac_has_fn(t) && w.st[id] == UNSEEN)
             order_visit(ir, id, &w);
-    }
-    for (int32_t i = 0; i < w.o.n; i++) {
-        TypeId id = w.o.ids[i];
-        w.o.chosen[id] = !ir->types[id].is_def && !w.called[id];
     }
     return w.o;
 }
@@ -3139,7 +3104,7 @@ static bool calls_hook(const D *d, TypeId id)
             if (passes_hook(d, t->st.routes[i].type)) return true;
         return t->st.extra != NO_TYPE && passes_hook(d, t->st.extra);
     case T_UNION:
-        if (t->un.disc == DISC_BEST || t->un.disc == DISC_NONE) return true;
+        if (t->un.disc == DISC_RANK) return true;
         for (int32_t i = 0; i < t->un.n; i++)
             if (passes_hook(d, t->un.variants[i].type)) return true;
         return false;
@@ -3168,9 +3133,7 @@ static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
         TypeId id = o.ids[i];
         Type  *t  = &ir->types[id];
         if (!o.proto[id]) continue;
-        sb_fmt(b, "%sstatic void %S(struct Schemac__Dec *d, "
-                  "struct %S *out);\n",
-               o.chosen[id] ? "[[maybe_unused]] " : "",
+        sb_fmt(b, "static void %S(struct Schemac__Dec *d, struct %S *out);\n",
                dec_fn(&d, id), t->name);
     }
     sb_ch(b, '\n');
@@ -3179,9 +3142,7 @@ static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
         TypeId id = o.ids[i];
         Type  *t  = &ir->types[id];
         d.label = 0;
-        sb_fmt(b, "%sstatic void %S(struct Schemac__Dec *d, "
-                  "struct %S *out)\n{\n",
-               o.chosen[id] ? "[[maybe_unused]] " : "",
+        sb_fmt(b, "static void %S(struct Schemac__Dec *d, struct %S *out)\n{\n",
                dec_fn(&d, id), t->name);
         if (t->kind == T_TUPLE && !ir_stores(ir, id)) sb_cstr(b, "    (void)out;\n");
         decode_body(&d, id, S("(*out)"), "    ");

@@ -243,8 +243,7 @@ typedef enum : uint8_t {
     DISC_TOKEN, // by the JSON token that opens the value
     DISC_TAG, // by a property holding a constant
     DISC_KEYS, // by which keys are present
-    DISC_BEST, // by which branch declares most of the keys present
-    DISC_NONE, // not separable: the caller must dispatch
+    DISC_RANK, // by which branch declares most of the keys present, checked where in doubt
 } DiscKind;
 
 typedef struct {
@@ -258,8 +257,11 @@ typedef struct {
     Str     *disc_values;
     int32_t  n_disc;
     unsigned tokens; // JSON tokens this branch can open with
-    // DISC_KEYS masks over Type.un.keys: required keys present, undeclared keys absent.
-    uint64_t need, deny;
+    // Masks over Type.un.keys: which it requires, refuses, and has a schema for.
+    uint64_t need, deny, decl;
+    // DISC_RANK: bits above the keys, for its constants and its JSON type.
+    uint64_t of_tag, of_type;
+    bool     doubt; // a later branch might accept what this one refuses
 } Variant;
 
 typedef struct {
@@ -315,6 +317,7 @@ typedef struct {
             DiscKind disc;
             Str     *keys; // the branches' combined key universe
             int32_t  n_keys;
+            int32_t *order; // of the branches told apart by keys, stricter ones first
             // Empty for a top-level discriminator.
             Str      nest_key;
         } un;
@@ -430,7 +433,7 @@ void    ir_add_alias (Ir *ir, TypeId id, Str name, const char *at);
 bool    ir_stores   (Ir *ir, TypeId id);
 bool    ir_reserved (Str bare); // is this the name of a runtime type?
 
-// Plan union dispatch; report inseparable unions.
+// Plan union dispatch.
 void    ir_plan_dispatch (Ir *ir);
 
 // Whether a oneOf's branch j may also accept what branch i does.

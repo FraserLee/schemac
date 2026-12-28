@@ -417,9 +417,6 @@ SCHEMAC__API struct Raw schemac__extent(struct Schemac__Dec *d);
 SCHEMAC__API struct Raw schemac_member(struct Schemac__Dec *d,
                                        const char *key, uint32_t key_n);
 //#end
-//#opt schemac__undecided
-[[noreturn]] SCHEMAC__API void schemac__undecided(void);
-//#end
 //#opt schemac__cp_count
 SCHEMAC__API uint32_t schemac__cp_count(const struct Schemac__Dec *d, const char *s,
                                         uint32_t cap);

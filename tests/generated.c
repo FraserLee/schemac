@@ -864,6 +864,31 @@ static void test_nested_tag_is_absent(void)
 static void test_branches_alike(void)
 {
     static const char *const same[] = {
+        "{\"word\":\"a\"}",
+        "{\"word\":\"b\"}",
+        "{\"number\":-7}",
+        "{\"number\":1.5}",
+        "{\"listed\":3}",
+        "{\"listed\":0.5}",
+        "{\"integerTag\":{\"k\":1,\"a\":\"x\"}}",
+        "{\"integerTag\":{\"k\":2,\"a\":3}}",
+        "{\"booleanTag\":{\"k\":true}}",
+        "{\"booleanTag\":{\"k\":false}}",
+        "{\"nullTag\":{\"k\":\"x\",\"a\":1}}",
+        "{\"nullTag\":{\"k\":null,\"a\":1}}",
+        "{\"nullTag\":{\"k\":\"y\"}}",
+        "{\"someTags\":{\"k\":\"s\",\"x\":1}}",
+        "{\"someTags\":{\"k\":\"n\",\"x\":\"a\"}}",
+        "{\"someTags\":{\"k\":\"s\",\"x\":true}}",
+        "{\"someTags\":null}",
+        "{\"tagOrMap\":{\"k\":\"x\"}}",
+        "{\"tagOrMap\":{\"k\":3,\"j\":4}}",
+        "{\"tagOrMap\":{}}",
+        "{\"nested\":\"s\"}",
+        "{\"nested\":true}",
+        "{\"nested\":{\"pet\":\"x\",\"name\":\"y\"}}",
+        "{\"nested\":{\"pet\":\"x\",\"bark\":\"y\"}}",
+        "{\"items\":[1,null,{\"k\":[]}]}",
         "{\"pet\":{\"pet\":\"c\",\"name\":\"x\"}}",
         "{\"pet\":{\"pet\":\"Dog\",\"bark\":\"x\"}}",
     };
@@ -872,6 +897,23 @@ static void test_branches_alike(void)
         DECODE(unions, same[i], &v);
         ENCODES(unions, &v, same[i]);
     }
+
+    DECODE(unions, "{\"number\":1e19}", &v); // more than an int64_t holds
+    CHECK(v.number.kind == GEN_UNIONS_NUMBER_NUMBER && v.number.number == 1e19);
+}
+
+// Every level is chosen by one below it that is chosen the same way.
+static void test_alike_all_the_way_down(void)
+{
+    static char text[4096];
+    size_t      n = 0;
+    for (int i = 0; i < 100; i++)
+        n += (size_t)snprintf(text + n, sizeof text - n, "{\"k\":\"s\",\"c\":{\"k\":1,\"c\":");
+    n += (size_t)snprintf(text + n, sizeof text - n, "{\"k\":0}");
+    memset(text + n, '}', 200);
+    struct GenAlike v;
+    DECODE(alike, text, &v);
+    ENCODES(alike, &v, text);
 }
 
 // --- values in place ---------------------------------------------------------
@@ -1431,6 +1473,7 @@ int main(void)
 #endif
 
     test_branches_alike();
+    test_alike_all_the_way_down();
 
     test_inline_round_trip();
     test_inline_absent();

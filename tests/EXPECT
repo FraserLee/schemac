@@ -303,13 +303,15 @@ bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x"
 # Union selection and overlapping patterns
 
 rt          anyof-discriminable-by-required   {"bar":2} -> {"bar":2}
+rt          anyof-discriminable-by-required   {"foo":"y","bar":2} -> {"bar":2}
+bug:rt      anyof-discriminable-by-required   {"foo":"y","bar":"x"} -> !TYPE
 rt          anyof-ranked-by-declared-keys     {"kind":"a","extra":"b"} -> {"kind":"a","extra":"b"}
-rt          anyof-ranked-by-declared-keys     {"kind":"a"} -> !AMBIGUOUS
+rt          anyof-ranked-by-declared-keys     {"kind":"a"} -> {"kind":"a"}
 rt          anyof-tag-escaped                 {"u":{"k":"a\/b"}} -> {"u":{"k":"a/b"}}
 rt          anyof-tag-escaped                 {"u":{"k":"\u0062","x":1}} -> {"u":{"k":"b","x":1}}
-# Identical key sets always tie.
+rt          oneof-one-pattern                 {"u":{"b":"a"}} -> {"u":{"b":"a"}}
+rt          oneof-one-pattern                 {"u":{"a":"x"}} -> !SCHEMA
 clean       anyof-alike-branches
-noident     anyof-alike-branches              undecided
 rt          patternprops-overlap              {"fxo":[1,2]} -> {"fxo":[1,2]}
 rt          patternprops-overlap              {"foo":[1]} -> !SCHEMA
 rt          patternprops-all-apply            {"id":"a"} -> !SCHEMA

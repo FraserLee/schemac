@@ -1076,10 +1076,53 @@
         "Unions": {
             "type": "object",
             "properties": {
+                "word": {"anyOf": [{"enum": ["a"]}, {"type": "string"}]},
+                "number": {"anyOf": [{"type": "integer"}, {"type": "number"}]},
+                "listed": {"type": ["integer", "number"]},
+                "integerTag": {
+                    "oneOf": [
+                        {"properties": {"k": {"const": 1}, "a": {"type": "string"}}, "required": ["k"]},
+                        {"properties": {"k": {"const": 2}, "a": {"type": "integer"}}, "required": ["k"]}
+                    ]
+                },
+                "booleanTag": {
+                    "oneOf": [
+                        {"properties": {"k": {"const": true}}, "required": ["k"]},
+                        {"properties": {"k": {"const": false}}, "required": ["k"]}
+                    ]
+                },
+                "nullTag": {
+                    "anyOf": [
+                        {"properties": {"k": {"enum": ["x", null]}, "a": {"type": "integer"}}, "required": ["k"]},
+                        {"properties": {"k": {"const": "y"}}, "required": ["k"]}
+                    ]
+                },
+                "someTags": {
+                    "anyOf": [
+                        {"properties": {"k": {"const": "s"}, "x": {"type": "integer"}}, "required": ["k"]},
+                        {"properties": {"k": {"const": "n"}, "x": {"type": "string"}}, "required": ["k"]},
+                        {"properties": {"k": {"const": "s"}, "x": {"type": "boolean"}}, "required": ["k"]},
+                        {"type": "null"}
+                    ]
+                },
+                "tagOrMap": {
+                    "anyOf": [
+                        {"type": "object", "properties": {"k": {"const": "x"}}, "required": ["k"]},
+                        {"type": "object", "additionalProperties": {"type": "integer"}}
+                    ]
+                },
+                "nested": {
+                    "anyOf": [
+                        {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/Cat"}]},
+                        {"anyOf": [{"type": "boolean"}, {"$ref": "#/$defs/Dog"}]}
+                    ]
+                },
+                "items": {"type": "array", "items": {"anyOf": [true, {"type": "null"}]}},
                 "pet": {
                     "oneOf": [{"$ref": "#/$defs/Cat"}, {"$ref": "#/$defs/Dog"}],
                     "discriminator": {"propertyName": "pet", "mapping": {"c": "Cat"}}
-                }
+                },
+                "alike": {"$ref": "#/$defs/Alike"}
             }
         },
         "Cat": {
@@ -1091,6 +1134,12 @@
             "type": "object",
             "properties": {"pet": {"type": "string"}, "bark": {"type": "string"}},
             "required": ["pet"]
+        },
+        "Alike": {
+            "anyOf": [
+                {"properties": {"k": {"type": "string"}, "c": {"$ref": "#/$defs/Alike"}}, "required": ["k"]},
+                {"properties": {"k": {"type": "integer"}, "c": {"$ref": "#/$defs/Alike"}}, "required": ["k"]}
+            ]
         }
     }
 }

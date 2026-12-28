@@ -1,0 +1,1 @@
+{"properties":{"u":{"type":"object","additionalProperties":true,"allOf":[{"oneOf":[{"required":["a"]},{"patternProperties":{"c$":{"minLength":1}}}]}]}}}

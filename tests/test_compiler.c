@@ -618,7 +618,7 @@ static void test_enum_tag(Arena *a)
 
 static void test_keys_with_subset_branch(Arena *a)
 {
-    // Only requests require id. Notifications forbid it.
+    // Only requests require id, which notifications do not know.
     Ir ir = lower_text(a,
         "{\"$defs\":{"
         "  \"Req\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},"
@@ -636,45 +636,53 @@ static void test_keys_with_subset_branch(Arena *a)
     for (int32_t i = 0; i < u->un.n; i++)
         for (int32_t j = i + 1; j < u->un.n; j++) {
             Variant *x = &u->un.variants[i], *y = &u->un.variants[j];
-            CHECK((x->need & y->deny) || (y->need & x->deny));
+            CHECK(x->need & ~y->decl || y->need & ~x->decl);
         }
 
     int32_t id_bit = -1;
     for (int32_t k = 0; k < u->un.n_keys; k++)
         if (str_eq(u->un.keys[k], S("id"))) id_bit = k;
     CHECK(id_bit >= 0);
-    CHECK(variant(u, "Note")->deny & (1ull << id_bit));
+    CHECK(!(variant(u, "Note")->decl & (1ull << id_bit)));
     CHECK(variant(u, "Req")->need & (1ull << id_bit));
 }
 
-static void test_ambiguous(Arena *a)
+static Type *union_of(Arena *a, const char *one, const char *two)
 {
-    // The extra key favors More. Without it the branches tie.
-    Ir ir = lower_text(a,
-        "{\"$defs\":{"
-        "  \"Base\":{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\"}},"
-        "          \"required\":[\"kind\"],\"additionalProperties\":{}},"
-        "  \"More\":{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\"},"
-        "          \"extra\":{\"type\":\"string\"}},\"required\":[\"kind\"]},"
-        "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/Base\"},{\"$ref\":\"#/$defs/More\"}]}"
-        "}}");
-    Type *u = type_at(&ir, "TU");
-    CHECK(u->un.disc == DISC_BEST);
-    CHECK(variant(u, "Base")->deny != variant(u, "More")->deny);
+    Sb b = sb_new(a);
+    sb_fmt(&b, "{\"$defs\":{\"U\":{\"anyOf\":[%s,%s]}}}", one, two);
+    static Ir ir;
+    ir = lower_text(a, sb_done(&b, a).p);
+    return type_at(&ir, "TU");
 }
 
-static void test_all_alike_is_undecidable(Arena *a)
+// Which branches need a check before they are taken.
+static void test_doubt(Arena *a)
 {
-    // Identical key sets tie on every input.
-    Ir ir = lower_text(a,
-        "{\"$defs\":{"
-        "  \"P\":{\"type\":\"object\",\"properties\":{\"k\":{\"type\":\"string\"}},"
-        "       \"required\":[\"k\"]},"
-        "  \"Q\":{\"type\":\"object\",\"properties\":{\"k\":{\"type\":\"integer\"}},"
-        "       \"required\":[\"k\"]},"
-        "  \"U\":{\"anyOf\":[{\"$ref\":\"#/$defs/P\"},{\"$ref\":\"#/$defs/Q\"}]}"
-        "}}");
-    CHECK(type_at(&ir, "TU")->un.disc == DISC_NONE);
+    static const struct { const char *one, *two; bool doubt[2]; } rows[] = {
+        // One of them takes whatever the other does.
+        {"{\"properties\":{\"k\":{\"type\":\"string\"}},\"required\":[\"k\"]}",
+         "{\"properties\":{\"k\":{\"type\":\"string\"},\"x\":{\"type\":\"string\"}},\"required\":[\"k\"]}",
+         {false, false}},
+        {"{\"properties\":{\"k\":{\"type\":\"string\"}},\"required\":[\"k\"]}",
+         "{\"properties\":{\"k\":{\"type\":\"integer\"}},\"required\":[\"k\"]}", {true, true}},
+        {"{\"enum\":[\"a\"]}", "{\"type\":\"string\"}", {true, false}},
+        // Nothing required, nothing shown by the key.
+        {"{\"properties\":{\"b\":{\"type\":\"integer\"}}}", "{\"type\":\"object\",\"properties\":{\"c\":{}}}",
+         {true, false}},
+        // Refused keys rule a branch out before it is tried.
+        {"{\"type\":\"object\",\"properties\":{\"k\":{}},\"additionalProperties\":false}",
+         "{\"type\":\"object\",\"properties\":{\"k\":{},\"x\":{}},\"additionalProperties\":false}",
+         {false, false}},
+        // A map declares every key.
+        {"{\"type\":\"object\",\"properties\":{\"k\":{\"const\":\"x\"}},\"required\":[\"k\"]}",
+         "{\"type\":\"object\",\"additionalProperties\":{\"type\":\"integer\"}}", {true, true}},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        Type *u = union_of(a, rows[i].one, rows[i].two);
+        CHECK(u->un.disc == DISC_RANK);
+        for (int k = 0; k < 2; k++) CHECK(u->un.variants[k].doubt == rows[i].doubt[k]);
+    }
 }
 
 static void test_explicit_discriminator_wins(Arena *a)
@@ -868,8 +876,7 @@ int main(int argc, char **argv)
     test_nested_keys(&a);
     test_nesting_needs_a_required_member(&a);
     test_keys_with_subset_branch(&a);
-    test_ambiguous(&a);
-    test_all_alike_is_undecidable(&a);
+    test_doubt(&a);
     test_explicit_discriminator_wins(&a);
     test_one_of(a);
     test_key_split();

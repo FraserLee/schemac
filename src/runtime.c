@@ -877,19 +877,6 @@ SCHEMAC__API struct Raw schemac_member(struct Schemac__Dec *d,
 }
 //#end
 
-//#opt schemac__undecided
-// A missing CHOOSE macro is a programming error. Trap even if the
-// caller handles decode errors.
-[[noreturn]] SCHEMAC__API void schemac__undecided(void)
-{
-#if defined(__GNUC__) || defined(__clang__)
-    __builtin_trap();
-#else
-    *(volatile int *)0 = 0; // fallback trap
-#endif
-}
-//#end
-
 //#opt schemac__bits
 SCHEMAC__API uint32_t schemac__bits(uint64_t v)
 {
@@ -1827,6 +1814,33 @@ SCHEMAC__API bool schemac__once(struct Schemac__Dec *d, uint32_t i, uint32_t n,
         d->verdicts[at] = ok ? 2 : 1;
     }
     return d->verdicts[at] == 2;
+}
+//#end
+
+//#opt schemac__choose
+struct Schemac__Branch {
+    int      kind;
+    uint64_t need, deny, decl; // what the value must have, must not have, and may have
+    bool (*is)(struct Schemac__Dec *); // set where a lower branch might take what it refuses
+};
+
+// Of the branches the value may be, pick the one that declares most of what it has. If its
+// check fails, go on with the next.
+SCHEMAC__API int schemac__choose(struct Schemac__Dec *d, const struct Schemac__Branch *of,
+                                 int n, uint64_t have) {
+    int left = 0;
+    for (int i = 0; i < n; i++) left += (have & (of[i].need | of[i].deny)) == of[i].need;
+    bool any = left, vetted = false;
+    for (uint32_t score = schemac__bits(have);; score--)
+        for (int i = 0; i < n; i++) {
+            if (any && (have & (of[i].need | of[i].deny)) != of[i].need) continue;
+            if (schemac__bits(have & of[i].decl) != score) continue;
+            if (left < 2 || !of[i].is) return of[i].kind;
+            if (!vetted) schemac__vet(d);
+            vetted = true;
+            if (of[i].is(d)) return of[i].kind;
+            left--;
+        }
 }
 //#end
 

@@ -155,12 +155,6 @@ static const struct { const char *type, *json; } wider[] = {
     {"VtScalars", "{\"flag\":true,\"flag\":false}"},
     {"VtClosed", "{\"a\":\"x\",\"a\":\"y\"}"},
     {"VtRouted", "{\"id\":\"a\",\"id\":\"b\"}"},
-    {"MvPrimitiveSchemaDefinition", "{\"type\":\"string\"}"},
-    {"MvPrimitiveSchemaDefinition", "{\"type\":\"number\"}"},
-    {"MvPrimitiveSchemaDefinition", "{\"type\":\"boolean\"}"},
-    {"MvPrimitiveSchemaDefinition", "{\"type\":\"string\",\"enum\":[\"a\"]}"},
-    {"MvJSONRPCMessage", "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{},"
-                         "\"error\":{\"code\":1,\"message\":\"x\"}}"},
 };
 
 static const struct { const char *type, *json; } corpus[] = {

@@ -204,8 +204,17 @@ The decoder selects a branch by the first token, a constant property
 or the set of keys present.
 It can repeat these tests one level inside a shared required member.
 .Pp
-If those tests fail, the decoder can rank branches by the number of
-input keys each declares.
+Failing that, it ranks the branches whose required keys are present by the
+number of input keys each declares.
+Of equals, a branch that requires more goes first, then the schema's order decides.
+A branch is validated, and the next one tried if it fails, only where a later
+one might accept what it refuses.
+.Pp
+A key that only one branch declares counts for that branch, even if its value
+then fails.
+Of two branches that require an integer p and an integer q, {"p":"x","q":2} is
+taken for the first, and refused.
+.Pp
 To override this ranking, define
 .Fn <MODULE>_CHOOSE_<UNION> span d
 before including the implementation.
@@ -216,10 +225,6 @@ Copy it before trying a decoder that modifies its input.
 Use
 .Fn <module>_member d key len
 to read a sibling field, such as a JSON-RPC request ID, regardless of key order.
-A tie for the highest score calls the failure hook with an ambiguity error.
-If the generator finds no way to distinguish branches, you must supply
-a selector.
-Decoding that union without one traps before the failure hook can run.
 .Sh EXIT STATUS
 .Ex -std
 .Sh EXAMPLES
