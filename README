@@ -134,6 +134,9 @@ more complete case communicating over JSON-RPC.
 
     man ./schemac.1
 
+    make                                # build schemac
+    ./build/schemac examples/task.json  # write task.h
+
 Save this as main.c and run cc -std=c23 main.c && ./a.out.
 
     #define TASK_IMPLEMENTATION
