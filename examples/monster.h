@@ -37,7 +37,10 @@
             {"$ref": "#/$defs/Goblin"},
             {"$ref": "#/$defs/Skeleton"}
         ]},
-        "despawn_timer": {"type": "number", "format": "float"},
+        "despawn_timer": {
+            "type": "number", "format": "float",
+            "description": "Seconds until it despawns."
+        },
         "target": {
             "type": "integer", "format": "uint32",
             "description": "Id of the entity it is chasing."
@@ -107,6 +110,7 @@ struct Monster {
         };
     } species;
 
+    // Seconds until it despawns.
     float despawn_timer;
 
     // Id of the entity it is chasing.
