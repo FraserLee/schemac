@@ -3,33 +3,8 @@ schemac -- JSON Schema to C23
 schemac compiles a JSON Schema into a C header with types, encoders, and
 decoders.
 
-Build with GNU make and a C23 compiler:
-
-    make
-    ./build/schemac examples/task.json
-
-Performance
------------
-
-Measured on an Apple M4 Pro. Parse times include validation and decoding (CPU
-time). Load covers startup, schema loading, one 60 KB decode and exit (wall
-time). Peak is measured excluding the input buffer (think: streaming).
-
-                     load time  222B parse  60KB parse  peak             output
-    schemac             1.6 ms    140 ns       34 us    24 KB  schema-typed | C structs
-    datamodel-codegen   110 ms   1800 ns      170 us   320 KB  schema-typed | pydantic models
-    go-jsonschema       4.6 ms   7600 ns     2200 us  1100 KB  schema-typed | Go structs
-    quicktype           1.7 ms   2000 ns      180 us   190 KB       partial | C (cJSON data)
-    Ajv (Node)           53 ms    650 ns      110 us    84 KB       generic | JS objects
-    jsonschema (Rust)   3.0 ms    670 ns      130 us   400 KB       generic | serde DOM
-    valijson            2.8 ms   2400 ns      260 us   140 KB       generic | RapidJSON DOM
-    fastjsonschema       26 ms   3300 ns      270 us   230 KB       generic | Python dicts
-    jsonschema (Python)  52 ms  48000 ns     2700 us   230 KB       generic | Python dicts
-    RapidJSON SAX       6.1 ms   2300 ns      550 us   2.7 KB  n/a (validates only)
-
-
-Example Schema to C
--------------------
+Example schema -> .h
+--------------------
 
 examples/monster.json, abbreviated. The 'schemac-' keywords are optional extra
 info about the intended C layout.
@@ -127,6 +102,27 @@ Output:
     void   decode_Monster(char *buf, size_t n, struct Monster *out);
     size_t encode_Monster(char *out, size_t cap, const struct Monster *v);
 
+Performance
+-----------
+
+Measured on an Apple M4 Pro. Parse times include validation and decoding (CPU
+time). "Load time" covers startup, initial json schema loading, one 60 KB
+decode, and exit (wall time). "Peak" is measured, minus the input buffer
+(think: streaming).
+
+                     load time  222B parse  60KB parse  peak             output
+    schemac             1.6 ms    140 ns       34 us    24 KB  schema-typed | C structs
+    datamodel-codegen   110 ms   1800 ns      170 us   320 KB  schema-typed | pydantic models
+    go-jsonschema       4.6 ms   7600 ns     2200 us  1100 KB  schema-typed | Go structs
+    quicktype           1.7 ms   2000 ns      180 us   190 KB       partial | C (cJSON data)
+    Ajv (Node)           53 ms    650 ns      110 us    84 KB       generic | JS objects
+    jsonschema (Rust)   3.0 ms    670 ns      130 us   400 KB       generic | serde DOM
+    valijson            2.8 ms   2400 ns      260 us   140 KB       generic | RapidJSON DOM
+    fastjsonschema       26 ms   3300 ns      270 us   230 KB       generic | Python dicts
+    jsonschema (Python)  52 ms  48000 ns     2700 us   230 KB       generic | Python dicts
+    RapidJSON SAX       6.1 ms   2300 ns      550 us   2.7 KB  n/a (validates only)
+
+
 Examples and tests
 ------------------
 
@@ -137,7 +133,6 @@ See examples/monster.json for tagged unions and maps, examples/recursive.json
 for recursive types and examples/mcp/client.c for JSON-RPC.
 
     man ./schemac.1
-
 
 Save this as main.c and run cc -std=c23 main.c && ./a.out.
 
