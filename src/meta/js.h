@@ -1965,7 +1965,7 @@ static void schemac__js_dec_Object_Dependencies(
 ) {
     schemac__ws(d);
     switch (*d->p) {
-    case 't': case 'f':
+    case '{': case 't': case 'f':
         out->kind = JS_OBJECT_DEPENDENCIES_SCHEMA;
         schemac__js_dec_Schema(d, &out->schema);
         break;

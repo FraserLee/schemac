@@ -270,10 +270,24 @@ static inline bool is_marked(const struct JsObject *o)
            o->has.schemac_apply_default || o->has.schemac_discard;
 }
 
+[[noreturn]] static void keyword_die(const struct JsSchema *node, Str key, Sb *msg,
+                                     Str note);
+
 static void index_node(Refs *r, struct JsSchema *node, Str base, Str in)
 {
     if (node->kind != JS_SCHEMA_OBJECT) return;
     struct JsObject *o = node->object;
+
+    for (uint32_t i = 0; i < o->dependencies.n; i++) {
+        const struct JsObject_Dependencies *d = &o->dependencies.v[i].v;
+        if (d->kind != JS_OBJECT_DEPENDENCIES_SCHEMA || d->schema.kind != JS_SCHEMA_OBJECT)
+            continue;
+        Sb m = diag_msg();
+        sb_cstr(&m, "this dialect does not take a schema here");
+        keyword_die(node, S("dependencies"), &m,
+                    S("dependencies lists property names; dependentSchemas is the one "
+                      "that takes a schema"));
+    }
 
     // Drop unknown keywords, which would affect deduplication, but not refs_bounds'.
     typeof(o->extra) kept = {0};
@@ -808,9 +822,6 @@ static Str older_draft(Where w)
                  str_eq(w.key, S("exclusiveMinimum"))))
         return S("draft-04 made it a flag beside maximum; 2020-12 makes it the "
                  "bound itself");
-    if (str_eq(w.parent, S("dependencies")) && w.found == '{')
-        return S("dependencies lists property names; dependentSchemas is the "
-                 "one that takes a schema");
     return (Str){0};
 }
 

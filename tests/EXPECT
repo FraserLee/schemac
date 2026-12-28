@@ -228,6 +228,7 @@ ident       union-in-union                    SC_ALIKE_ALT_INTEGER
 rt          union-in-union                    {"value":{"k":1},"folds":null,"words":"b","alike":"x","typed":null} -> {"value":{"k":1},"folds":null,"words":"b","alike":"x","typed":null}
 rt          union-in-union                    {"value":null,"words":"abc","alike":2,"typed":"abc"} -> {"value":null,"words":"abc","alike":2,"typed":"abc"}
 rt          union-in-union                    {"value":false,"words":null,"alike":"abc","typed":"b"} -> {"value":false,"words":null,"alike":"abc","typed":"b"}
+rt          union-in-union                    {"loose":{"x":1}} -> {"loose":{"x":1}}
 rt          union-in-union                    {"words":"c"} -> !RANGE
 rt          union-in-union                    {"alike":"xy"} -> !RANGE
 rt          union-in-union                    {"typed":"c"} -> !RANGE

@@ -3016,7 +3016,7 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
         if (v->tokens == (1u << 0)) continue;
-        token_cases(d, v->tokens & ~(unsigned)(1u << 0), ind);
+        token_cases(d, objs ? v->tokens & ~(unsigned)(1u << 0) : v->tokens, ind);
         decode_branch(d, id, i, lv, deep.p, false);
         sb_fmt(d->b, "%s    break;\n", ind);
     }
