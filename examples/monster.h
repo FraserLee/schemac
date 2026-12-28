@@ -331,6 +331,14 @@ static inline void schemac__monster_byte(struct Schemac__Dec *d, char c) {
     d->p++;
 }
 
+// At the end of an object, all of want, its required members, must have been seen.
+static inline void schemac__monster_need(
+    struct Schemac__Dec *d, uint64_t seen, uint64_t want
+) {
+    if (SCHEMAC_VALIDATE && (seen & want) != want)
+        SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
+}
+
 // Step to element or member i and return true, or past the closing bracket and
 // return false.
 static inline bool schemac__monster_more(
@@ -455,8 +463,9 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 ) {
     bool quoted = false;
     for (const char *end = s + n; s < end; s++) {
-        bool empty = schemac__opens(e->last);
+        bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
+        if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
         if (*s == '"') quoted = !quoted;
         if (*s == '\\') schemac__putc(e, *s++);
         switch (quoted ? '"' : *s) {
@@ -468,14 +477,14 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
         case '}':
         case ']':
             e->depth--;
-            if (!empty) schemac__newline(e, e->depth);
+            if (!first) schemac__newline(e, e->depth);
             break;
         case ',':
-            if (empty) continue;
+            if (first) continue;
             schemac__newline(e, e->depth - 1);
         }
         schemac__putc(e, *s);
-        if (!quoted && strchr("{[,:", *s)) schemac__putc(e, ' ');
+        if (!quoted && strchr(",:", *s)) schemac__putc(e, ' ');
     }
 }
 #endif
@@ -1081,8 +1090,7 @@ static void schemac__monster_dec_Slime(
         }
     }
     // kind
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
+    schemac__monster_need(d, seen, 0x1);
 }
 
 static void schemac__monster_dec_Skeleton(
@@ -1116,8 +1124,7 @@ static void schemac__monster_dec_Skeleton(
         }
     }
     // kind weapon
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
+    schemac__monster_need(d, seen, 0x3);
 }
 
 static void schemac__monster_dec_Species(
@@ -1148,8 +1155,7 @@ static void schemac__monster_dec_Species(
                 }
             }
             // kind
-            if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-                SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
+            schemac__monster_need(d, seen, 0x1);
         }
         return;
     }
@@ -1217,8 +1223,7 @@ static void schemac__monster_dec_Monster(
         }
     }
     // name health species
-    if (SCHEMAC_VALIDATE && (seen & 0x23) != 0x23)
-        SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_MISSING);
+    schemac__monster_need(d, seen, 0x23);
 }
 
 static void schemac__monster_enc_Slime(

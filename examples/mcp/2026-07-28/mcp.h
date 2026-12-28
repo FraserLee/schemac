@@ -4011,21 +4011,21 @@ enum McpRole : uint8_t {
 struct McpAnnotations {
 
     // Describes who the intended audience of this object or data is.
-    // 
+    //
     // It can include multiple entries to indicate content useful for multiple audiences
     // (e.g., `["user", "assistant"]`).
     struct { enum McpRole *v; uint32_t n; } audience;
 
     // The moment the resource was last modified, as an ISO 8601 formatted string.
-    // 
+    //
     // Should be an ISO 8601 formatted string (e.g., "2025-01-12T15:00:58Z").
-    // 
+    //
     // Examples: last activity timestamp in an open file, timestamp when the resource
     // was attached, etc.
     const char *lastModified;
 
     // Describes how important this data is for operating the server.
-    // 
+    //
     // A value of 1 means "most important," and indicates that the data is
     // effectively required, while 0 means "least important," and indicates that
     // the data is entirely optional.
@@ -4037,14 +4037,14 @@ struct McpAnnotations {
 // McpMetaObject is struct Raw.
 // Represents the contents of a `_meta` field, which clients and servers use
 // to attach additional metadata to their interactions.
-// 
+//
 // Certain key names are reserved by MCP for protocol-level metadata; implementations
 // MUST NOT make assumptions about values at these keys. Additionally, specific
 // schema definitions may reserve particular names for purpose-specific metadata,
 // as declared in those definitions.
-// 
+//
 // Valid keys have two segments:
-// 
+//
 // **Prefix:**
 // - Optional — if specified, MUST be a series of _labels_ separated by dots
 // (`.`), followed by a slash (`/`).
@@ -4056,7 +4056,7 @@ struct McpAnnotations {
 // **reserved** for MCP use. For example: `io.modelcontextprotocol/`, `dev.mcp/`,
 // `org.modelcontextprotocol.api/`, and `com.mcp.tools/` are all reserved. However,
 // `com.example.mcp/` is NOT reserved, as the second label is `example`.
-// 
+//
 // **Name:**
 // - Unless empty, MUST start and end with an alphanumeric character (`[a-z0-9A-Z]`).
 // - Interior characters may be alphanumeric, hyphens (`-`), underscores (`_`),
@@ -4089,7 +4089,7 @@ struct McpBaseMetadata {
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
     // even by those unfamiliar with domain-specific terminology.
-    // 
+    //
     // If not provided, the name should be used for display (except for {@link Tool},
     // where `annotations.title` should be given precedence over using `name`,
     // if present).
@@ -4120,7 +4120,7 @@ struct McpBooleanSchema {
 // Optional specifier for the theme this icon is designed for. `"light"` indicates
 // the icon is designed to be used with a light background, and `"dark"` indicates
 // the icon is designed to be used with a dark background.
-// 
+//
 // If not provided, the client should assume the icon can be used with any theme.
 enum McpIcon_Theme : uint8_t {
     MCP_ICON_THEME_DARK = 1, // "dark"
@@ -4137,17 +4137,17 @@ struct McpIcon {
     // Optional array of strings that specify sizes at which the icon can be used.
     // Each string should be in WxH format (e.g., `"48x48"`, `"96x96"`) or `"any"`
     // for scalable formats like SVG.
-    // 
+    //
     // If not provided, the client should assume that the icon can be used at any
     // size.
     struct { const char **v; uint32_t n; } sizes;
 
     // A standard URI pointing to an icon resource. May be an HTTP/HTTPS URL or a
     // `data:` URI with Base64-encoded image data.
-    // 
+    //
     // Consumers SHOULD take steps to ensure URLs serving icons are from the
     // same domain as the client/server or a trusted domain.
-    // 
+    //
     // Consumers SHOULD take appropriate precautions when consuming SVGs as they
     // can contain
     // executable JavaScript.
@@ -4156,7 +4156,7 @@ struct McpIcon {
     // Optional specifier for the theme this icon is designed for. `"light"` indicates
     // the icon is designed to be used with a light background, and `"dark"` indicates
     // the icon is designed to be used with a dark background.
-    // 
+    //
     // If not provided, the client should assume the icon can be used with any theme.
     enum McpIcon_Theme theme;
 
@@ -4167,19 +4167,19 @@ struct McpIcon {
 struct McpImplementation {
 
     // An optional human-readable description of what this implementation does.
-    // 
+    //
     // This can be used by clients or servers to provide context about their purpose
     // and capabilities. For example, a server might describe the types of resources
     // or tools it provides, while a client might describe its intended use case.
     const char *description;
 
     // Optional set of sized icons that the client can display in a user interface.
-    // 
+    //
     // Clients that support rendering icons MUST support at least the following MIME
     // types:
     // - `image/png` - PNG images (safe, universal compatibility)
     // - `image/jpeg` (and `image/jpg`) - JPEG images (safe, universal compatibility)
-    // 
+    //
     // Clients that support rendering icons SHOULD also support:
     // - `image/svg+xml` - SVG images (scalable but requires security precautions)
     // - `image/webp` - WebP images (modern, efficient format)
@@ -4192,7 +4192,7 @@ struct McpImplementation {
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
     // even by those unfamiliar with domain-specific terminology.
-    // 
+    //
     // If not provided, the name should be used for display (except for {@link Tool},
     // where `annotations.title` should be given precedence over using `name`,
     // if present).
@@ -4212,10 +4212,10 @@ struct McpResultMetaObject {
     // Identifies the server software producing the response. Servers SHOULD
     // include this field on every response unless specifically configured not
     // to do so.
-    // 
+    //
     // The {@link Implementation} schema requires `name` and `version`; other
     // fields are optional.
-    // 
+    //
     // The value is self-reported by the server and is not verified by the
     // protocol. It is intended for display, logging, and debugging. Clients
     // SHOULD NOT use it to change their behavior, and SHOULD NOT rely on it for
@@ -4227,7 +4227,7 @@ struct McpResultMetaObject {
 
 // Indicates the intended scope of the cached response, analogous to HTTP
 // `Cache-Control: public` vs `Cache-Control: private`.
-// 
+//
 // - `"public"`: The response does not contain user-specific data. Any
 //   client or intermediary (e.g., shared gateway, caching proxy) MAY cache
 //   the response and serve it across authorization contexts.
@@ -4246,7 +4246,7 @@ struct McpCacheableResult {
 
     // Indicates the intended scope of the cached response, analogous to HTTP
     // `Cache-Control: public` vs `Cache-Control: private`.
-    // 
+    //
     // - `"public"`: The response does not contain user-specific data. Any
     //   client or intermediary (e.g., shared gateway, caching proxy) MAY cache
     //   the response and serve it across authorization contexts.
@@ -4258,7 +4258,7 @@ struct McpCacheableResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -4268,7 +4268,7 @@ struct McpCacheableResult {
     // A hint from the server indicating how long (in milliseconds) the
     // client MAY cache this response before re-fetching. Semantics are
     // analogous to HTTP Cache-Control max-age.
-    // 
+    //
     // - If 0, The response SHOULD be considered immediately stale,
     //   The client MAY re-fetch every time the result is needed.
     // - If positive, the client SHOULD consider the result fresh for this many
@@ -4329,7 +4329,7 @@ struct McpClientCapabilities {
     // (e.g., "io.modelcontextprotocol/oauth-client-credentials"), and values are
     // per-extension settings objects. An empty object indicates support with no
     // settings.
-    // 
+    //
     // Keys MUST follow the {@link MetaObject`_meta` key naming rules}, with a
     // mandatory prefix.
     struct { struct { const char *k; struct McpJSONObject v; } *v; uint32_t n; } extensions;
@@ -4344,7 +4344,7 @@ struct McpClientCapabilities {
 };
 
 // The severity of a log message.
-// 
+//
 // These map to syslog message severities, as specified in RFC-5424:
 // https://datatracker.ietf.org/doc/html/rfc5424#section-6.2.1
 enum McpLoggingLevel : uint8_t {
@@ -4377,7 +4377,7 @@ struct McpProgressToken {
 struct McpRequestMetaObject {
 
     // The client's capabilities for this specific request. Required.
-    // 
+    //
     // Capabilities are declared per-request rather than once at initialization;
     // an empty object means the client supports no optional capabilities.
     // Servers MUST NOT infer capabilities from prior requests.
@@ -4386,10 +4386,10 @@ struct McpRequestMetaObject {
     // Identifies the client software making the request. Clients SHOULD
     // include this field on every request unless specifically configured not
     // to do so.
-    // 
+    //
     // The {@link Implementation} schema requires `name` and `version`; other
     // fields are optional.
-    // 
+    //
     // The value is self-reported by the client and is not verified by the
     // protocol. It is intended for display, logging, and debugging. Servers
     // SHOULD NOT use it to change their behavior, and SHOULD NOT rely on it for
@@ -4397,14 +4397,14 @@ struct McpRequestMetaObject {
     struct McpImplementation io_modelcontextprotocol_clientInfo;
 
     // The desired log level for this request. Optional.
-    // 
+    //
     // If absent, the server MUST NOT send any {@link LoggingMessageNotificationnotifications/message}
     // notifications for this request. The client opts in to log messages by
     // explicitly setting a level. Replaces the former `logging/setLevel` RPC.
     enum McpLoggingLevel io_modelcontextprotocol_logLevel;
 
     // The MCP Protocol Version being used for this request. Required.
-    // 
+    //
     // For the HTTP transport, this value MUST match the `MCP-Protocol-Version`
     // header; otherwise the server MUST return a `400 Bad Request`. If the
     // server does not support the requested version, it MUST return an
@@ -4460,7 +4460,7 @@ struct McpToolUseContent {
     struct Raw _meta;
 
     // A unique identifier for this tool use.
-    // 
+    //
     // This ID is used to match tool results to their corresponding tool uses.
     const char *id;
 
@@ -4473,7 +4473,7 @@ struct McpToolUseContent {
 
 // A resource that the server is capable of reading, included in a prompt or
 // tool call result.
-// 
+//
 // Note: resource links returned by tools are not guaranteed to appear in the
 // results of {@link ListResourcesRequestresources/list} requests.
 struct McpResourceLink {
@@ -4483,18 +4483,18 @@ struct McpResourceLink {
     struct McpAnnotations annotations;
 
     // A description of what this resource represents.
-    // 
+    //
     // This can be used by clients to improve the LLM's understanding of available
     // resources. It can be thought of like a "hint" to the model.
     const char *description;
 
     // Optional set of sized icons that the client can display in a user interface.
-    // 
+    //
     // Clients that support rendering icons MUST support at least the following MIME
     // types:
     // - `image/png` - PNG images (safe, universal compatibility)
     // - `image/jpeg` (and `image/jpg`) - JPEG images (safe, universal compatibility)
-    // 
+    //
     // Clients that support rendering icons SHOULD also support:
     // - `image/svg+xml` - SVG images (scalable but requires security precautions)
     // - `image/webp` - WebP images (modern, efficient format)
@@ -4509,7 +4509,7 @@ struct McpResourceLink {
 
     // The size of the raw resource content, in bytes (i.e., before base64 encoding
     // or any tokenization), if known.
-    // 
+    //
     // This can be used by Hosts to display file sizes and estimate context window
     // usage.
     int64_t size;
@@ -4517,7 +4517,7 @@ struct McpResourceLink {
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
     // even by those unfamiliar with domain-specific terminology.
-    // 
+    //
     // If not provided, the name should be used for display (except for {@link Tool},
     // where `annotations.title` should be given precedence over using `name`,
     // if present).
@@ -4556,7 +4556,7 @@ struct McpEmbeddedResource_Resource {
 };
 
 // The contents of a resource, embedded into a prompt or tool call result.
-// 
+//
 // It is up to the client how best to render embedded resources for the benefit
 // of the LLM and/or the user.
 struct McpEmbeddedResource {
@@ -4596,27 +4596,27 @@ struct McpToolResultContent {
     struct Raw _meta;
 
     // The unstructured result content of the tool use.
-    // 
+    //
     // This has the same format as {@link CallToolResult.content} and can include
     // text, images,
     // audio, resource links, and embedded resources.
     struct { struct McpContentBlock *v; uint32_t n; } content;
 
     // Whether the tool use resulted in an error.
-    // 
+    //
     // If true, the content typically describes the error that occurred.
     // Default: false
     bool isError;
 
     // An optional structured result value.
-    // 
+    //
     // This can be any JSON value (object, array, string, number, boolean, or null).
     // If the tool defined an {@link Tool.outputSchema}, this SHOULD conform to that
     // schema.
     struct Raw structuredContent;
 
     // The ID of the tool use this result corresponds to.
-    // 
+    //
     // This MUST match the ID from a previous {@link ToolUseContent}.
     const char *toolUseId;
 
@@ -4676,13 +4676,13 @@ struct McpCreateMessageResult {
     enum McpRole role;
 
     // The reason why sampling stopped, if known.
-    // 
+    //
     // Standard values:
     // - `"endTurn"`: Natural end of the assistant's turn
     // - `"stopSequence"`: A stop sequence was encountered
     // - `"maxTokens"`: Maximum token limit was reached
     // - `"toolUse"`: The model wants to use one or more tools
-    // 
+    //
     // This field is an open string to allow for provider-specific stop reasons.
     const char *stopReason;
 };
@@ -4839,14 +4839,14 @@ struct McpCallToolResult {
     struct { struct McpContentBlock *v; uint32_t n; } content;
 
     // Whether the tool call ended in an error.
-    // 
+    //
     // If not set, this is assumed to be false (the call was successful).
-    // 
+    //
     // Any errors that originate from the tool SHOULD be reported inside the result
     // object, with `isError` set to true, _not_ as an MCP protocol-level error
     // response. Otherwise, the LLM would not be able to see that an error occurred
     // and self-correct.
-    // 
+    //
     // However, any errors in _finding_ the tool, an error indicating that the
     // server does not support tool calls, or any other exceptional conditions,
     // should be reported as an MCP error response.
@@ -4854,7 +4854,7 @@ struct McpCallToolResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -4862,7 +4862,7 @@ struct McpCallToolResult {
     const char *resultType;
 
     // An optional JSON value that represents the structured result of the tool call.
-    // 
+    //
     // This can be any JSON value (object, array, string, number, boolean, or null)
     // that conforms to the tool's outputSchema if one is defined.
     struct Raw structuredContent;
@@ -4873,7 +4873,7 @@ struct McpCallToolResult {
 // A request to include context from one or more MCP servers (including the caller),
 // to be attached to the prompt.
 // The client MAY ignore this request.
-// 
+//
 // Default is `"none"`. The values `"thisServer"` and `"allServers"` are deprecated
 // (SEP-2596): servers SHOULD
 // omit this field or use `"none"`, and SHOULD only use the deprecated values
@@ -4893,20 +4893,20 @@ struct McpSamplingMessage {
 };
 
 // Hints to use for model selection.
-// 
+//
 // Keys not declared here are currently left unspecified by the spec and are
 // up
 // to the client to interpret.
 struct McpModelHint {
 
     // A hint for a model name.
-    // 
+    //
     // The client SHOULD treat this as a substring of a model name; for example:
     //  - `claude-3-5-sonnet` should match `claude-3-5-sonnet-20241022`
     //  - `sonnet` should match `claude-3-5-sonnet-20241022`, `claude-3-sonnet-20240229`,
     // etc.
     //  - `claude` should match any Claude model
-    // 
+    //
     // The client MAY also map the string to a different provider's model name or
     // a different model family, as long as it fills a similar niche; for example:
     //  - `gemini-1.5-flash` could match `claude-3-haiku-20240307`
@@ -4915,7 +4915,7 @@ struct McpModelHint {
 
 // The server's preferences for model selection, requested of the client during
 // sampling.
-// 
+//
 // Because LLMs can vary along multiple dimensions, choosing the "best" model
 // is
 // rarely straightforward.  Different models excel in different areas—some
@@ -4923,7 +4923,7 @@ struct McpModelHint {
 // faster but less capable, others are more capable but more expensive, and so
 // on. This interface allows servers to express their priorities across multiple
 // dimensions to help clients make an appropriate selection for their use case.
-// 
+//
 // These preferences are always advisory. The client MAY ignore them. It is also
 // up to the client to decide how to interpret these preferences and how to
 // balance them against other considerations.
@@ -4935,10 +4935,10 @@ struct McpModelPreferences {
     double costPriority;
 
     // Optional hints to use for model selection.
-    // 
+    //
     // If multiple hints are specified, the client MUST evaluate them in order
     // (such that the first match is taken).
-    // 
+    //
     // The client SHOULD prioritize these hints over the numeric priorities, but
     // MAY still use the priorities to select from ambiguous matches.
     struct { struct McpModelHint *v; uint32_t n; } hints;
@@ -4981,28 +4981,28 @@ struct McpToolChoice {
 };
 
 // Additional properties describing a {@link Tool} to clients.
-// 
+//
 // NOTE: all properties in `ToolAnnotations` are **hints**.
 // They are not guaranteed to provide a faithful description of
 // tool behavior (including descriptive properties like `title`).
-// 
+//
 // Clients should never make tool use decisions based on `ToolAnnotations`
 // received from untrusted servers.
 struct McpToolAnnotations {
 
     // If true, the tool may perform destructive updates to its environment.
     // If false, the tool performs only additive updates.
-    // 
+    //
     // (This property is meaningful only when `readOnlyHint == false`)
-    // 
+    //
     // Default: true
     bool destructiveHint;
 
     // If true, calling the tool repeatedly with the same arguments
     // will have no additional effect on its environment.
-    // 
+    //
     // (This property is meaningful only when `readOnlyHint == false`)
-    // 
+    //
     // Default: false
     bool idempotentHint;
 
@@ -5010,12 +5010,12 @@ struct McpToolAnnotations {
     // entities. If false, the tool's domain of interaction is closed.
     // For example, the world of a web search tool is open, whereas that
     // of a memory tool is not.
-    // 
+    //
     // Default: true
     bool openWorldHint;
 
     // If true, the tool does not modify its environment.
-    // 
+    //
     // Default: false
     bool readOnlyHint;
 
@@ -5027,7 +5027,7 @@ struct McpToolAnnotations {
 };
 
 // A JSON Schema object defining the expected parameters for the tool.
-// 
+//
 // Tool arguments are always JSON objects, so `type: "object"` is required at
 // the root.
 // Beyond that, any JSON Schema 2020-12 keyword may appear alongside `type` —
@@ -5036,7 +5036,7 @@ struct McpToolAnnotations {
 // (`if`/`then`/`else`), reference keywords (`$ref`, `$defs`, `$anchor`), and
 // any other
 // standard validation or annotation keywords.
-// 
+//
 // When using composition keywords, declare `properties` at the schema root and
 // keep the
 // branches to presence assertions such as `required`. A subschema that fails
@@ -5044,12 +5044,12 @@ struct McpToolAnnotations {
 // error is indistinguishable from one that does not apply, so type constraints
 // placed
 // inside `oneOf` branches are not enforced for whichever branch does not match.
-// 
+//
 // Property schemas may carry an `x-mcp-header` annotation to mirror the
 // argument value into an HTTP header on the Streamable HTTP transport. See
 // the Streamable HTTP transport specification for the validity and
 // extraction rules.
-// 
+//
 // Defaults to JSON Schema 2020-12 when no explicit `$schema` is provided.
 struct McpTool_InputSchema {
     const char *_schema;
@@ -5062,7 +5062,7 @@ struct McpTool_InputSchema {
 // returned in
 // the structuredContent field of a {@link CallToolResult}. This can be any valid
 // JSON Schema 2020-12.
-// 
+//
 // Defaults to JSON Schema 2020-12 when no explicit `$schema` is provided.
 struct McpTool_OutputSchema {
     const char *_schema;
@@ -5076,30 +5076,30 @@ struct McpTool {
     struct Raw _meta;
 
     // Optional additional tool information.
-    // 
+    //
     // Display name precedence order is: `title`, `annotations.title`, then `name`.
     struct McpToolAnnotations annotations;
 
     // A human-readable description of the tool.
-    // 
+    //
     // This can be used by clients to improve the LLM's understanding of available
     // tools. It can be thought of like a "hint" to the model.
     const char *description;
 
     // Optional set of sized icons that the client can display in a user interface.
-    // 
+    //
     // Clients that support rendering icons MUST support at least the following MIME
     // types:
     // - `image/png` - PNG images (safe, universal compatibility)
     // - `image/jpeg` (and `image/jpg`) - JPEG images (safe, universal compatibility)
-    // 
+    //
     // Clients that support rendering icons SHOULD also support:
     // - `image/svg+xml` - SVG images (scalable but requires security precautions)
     // - `image/webp` - WebP images (modern, efficient format)
     struct { struct McpIcon *v; uint32_t n; } icons;
 
     // A JSON Schema object defining the expected parameters for the tool.
-    // 
+    //
     // Tool arguments are always JSON objects, so `type: "object"` is required at
     // the root.
     // Beyond that, any JSON Schema 2020-12 keyword may appear alongside `type` —
@@ -5108,7 +5108,7 @@ struct McpTool {
     // (`if`/`then`/`else`), reference keywords (`$ref`, `$defs`, `$anchor`), and
     // any other
     // standard validation or annotation keywords.
-    // 
+    //
     // When using composition keywords, declare `properties` at the schema root and
     // keep the
     // branches to presence assertions such as `required`. A subschema that fails
@@ -5116,12 +5116,12 @@ struct McpTool {
     // error is indistinguishable from one that does not apply, so type constraints
     // placed
     // inside `oneOf` branches are not enforced for whichever branch does not match.
-    // 
+    //
     // Property schemas may carry an `x-mcp-header` annotation to mirror the
     // argument value into an HTTP header on the Streamable HTTP transport. See
     // the Streamable HTTP transport specification for the validity and
     // extraction rules.
-    // 
+    //
     // Defaults to JSON Schema 2020-12 when no explicit `$schema` is provided.
     struct McpTool_InputSchema inputSchema;
 
@@ -5133,14 +5133,14 @@ struct McpTool {
     // returned in
     // the structuredContent field of a {@link CallToolResult}. This can be any valid
     // JSON Schema 2020-12.
-    // 
+    //
     // Defaults to JSON Schema 2020-12 when no explicit `$schema` is provided.
     struct McpTool_OutputSchema outputSchema;
 
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
     // even by those unfamiliar with domain-specific terminology.
-    // 
+    //
     // If not provided, the name should be used for display (except for {@link Tool},
     // where `annotations.title` should be given precedence over using `name`,
     // if present).
@@ -5155,7 +5155,7 @@ struct McpCreateMessageRequestParams {
     // A request to include context from one or more MCP servers (including the caller),
     // to be attached to the prompt.
     // The client MAY ignore this request.
-    // 
+    //
     // Default is `"none"`. The values `"thisServer"` and `"allServers"` are deprecated
     // (SEP-2596): servers SHOULD
     // omit this field or use `"none"`, and SHOULD only use the deprecated values
@@ -5164,7 +5164,7 @@ struct McpCreateMessageRequestParams {
     enum McpCreateMessageRequestParams_IncludeContext includeContext;
 
     // The requested maximum number of tokens to sample (to prevent runaway completions).
-    // 
+    //
     // The client MAY choose to sample fewer tokens than the requested maximum.
     int64_t maxTokens;
     struct { struct McpSamplingMessage *v; uint32_t n; } messages;
@@ -5216,7 +5216,7 @@ struct McpListRootsRequest_Params {
 // for roots is providing a set of repositories or directories a server should
 // operate
 // on.
-// 
+//
 // This request is typically used when the server needs to understand the file
 // system
 // structure or access specific locations that the client has permission to read
@@ -5479,7 +5479,7 @@ struct McpInputRequests {
 // An InputRequiredResult sent by the server to indicate that additional input
 // is needed
 // before the request can be completed.
-// 
+//
 // At least one of `inputRequests` or `requestState` MUST be present.
 struct McpInputRequiredResult {
     struct McpResultMetaObject _meta;
@@ -5488,7 +5488,7 @@ struct McpInputRequiredResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -5528,7 +5528,7 @@ struct McpNotificationMetaObject {
     // The key is absent on notifications not delivered via a subscription
     // stream (e.g. progress notifications for an in-flight request), which is
     // why it is optional here.
-    // 
+    //
     // The value is the JSON-RPC ID of the `subscriptions/listen` request that
     // opened the stream.
     struct McpRequestId io_modelcontextprotocol_subscriptionId;
@@ -5545,7 +5545,7 @@ struct McpCancelledNotificationParams {
     const char *reason;
 
     // The ID of the request to cancel.
-    // 
+    //
     // This MUST correspond to the ID of a request the client previously issued.
     struct McpRequestId requestId;
 
@@ -5554,16 +5554,16 @@ struct McpCancelledNotificationParams {
 
 // This notification is sent by the client to indicate that it is cancelling
 // a request it previously issued.
-// 
+//
 // On stdio, the server also sends this notification, solely to terminate a {@link
 // SubscriptionsListenRequestsubscriptions/listen} stream: it references the
 // ID of the `subscriptions/listen` request that opened the stream. Servers MUST
 // NOT use this notification to cancel any other request.
-// 
+//
 // The request SHOULD still be in-flight, but due to communication latency, it
 // is always possible that this notification MAY arrive after the request has
 // already finished.
-// 
+//
 // This notification indicates that the result will be unused, so any associated
 // processing SHOULD cease.
 // McpClientNotification: $defs alias.
@@ -5625,7 +5625,7 @@ struct McpReadResourceRequest {
 
 // The set of notification types a client may opt in to on a
 // {@link SubscriptionsListenRequestsubscriptions/listen} request.
-// 
+//
 // Each notification type is **opt-in**; the server **MUST NOT** send
 // notification types the client has not explicitly requested here.
 struct McpSubscriptionFilter {
@@ -5715,7 +5715,7 @@ struct McpPromptReference {
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
     // even by those unfamiliar with domain-specific terminology.
-    // 
+    //
     // If not provided, the name should be used for display (except for {@link Tool},
     // where `annotations.title` should be given precedence over using `name`,
     // if present).
@@ -5800,7 +5800,7 @@ struct McpResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -5837,7 +5837,7 @@ struct McpCompleteResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -5900,7 +5900,7 @@ struct McpServerCapabilities {
     // Optional MCP extensions that the server supports. Keys are extension identifiers
     // (e.g., "io.modelcontextprotocol/tasks"), and values are per-extension settings
     // objects. An empty object indicates support with no settings.
-    // 
+    //
     // Keys MUST follow the {@link MetaObject`_meta` key naming rules}, with a
     // mandatory prefix.
     struct { struct { const char *k; struct McpJSONObject v; } *v; uint32_t n; } extensions;
@@ -5927,7 +5927,7 @@ struct McpDiscoverResult {
 
     // Indicates the intended scope of the cached response, analogous to HTTP
     // `Cache-Control: public` vs `Cache-Control: private`.
-    // 
+    //
     // - `"public"`: The response does not contain user-specific data. Any
     //   client or intermediary (e.g., shared gateway, caching proxy) MAY cache
     //   the response and serve it across authorization contexts.
@@ -5941,7 +5941,7 @@ struct McpDiscoverResult {
     struct McpServerCapabilities capabilities;
 
     // Natural-language guidance describing the server and its features.
-    // 
+    //
     // This can be used by clients to improve an LLM's understanding of
     // available tools (e.g., by including it in a system prompt). It should
     // focus on information that helps the model use the server effectively
@@ -5950,7 +5950,7 @@ struct McpDiscoverResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -5964,7 +5964,7 @@ struct McpDiscoverResult {
     // A hint from the server indicating how long (in milliseconds) the
     // client MAY cache this response before re-fetching. Semantics are
     // analogous to HTTP Cache-Control max-age.
-    // 
+    //
     // - If 0, The response SHOULD be considered immediately stale,
     //   The client MAY re-fetch every time the result is needed.
     // - If positive, the client SHOULD consider the result fresh for this many
@@ -6014,7 +6014,7 @@ struct McpError {
 };
 
 // Describes a message returned as part of a prompt.
-// 
+//
 // This is similar to {@link SamplingMessage}, but also supports the embedding
 // of
 // resources from the MCP server.
@@ -6034,7 +6034,7 @@ struct McpGetPromptResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -6089,12 +6089,12 @@ struct McpHeaderMismatchError {
 struct McpIcons {
 
     // Optional set of sized icons that the client can display in a user interface.
-    // 
+    //
     // Clients that support rendering icons MUST support at least the following MIME
     // types:
     // - `image/png` - PNG images (safe, universal compatibility)
     // - `image/jpeg` (and `image/jpg`) - JPEG images (safe, universal compatibility)
-    // 
+    //
     // Clients that support rendering icons SHOULD also support:
     // - `image/svg+xml` - SVG images (scalable but requires security precautions)
     // - `image/webp` - WebP images (modern, efficient format)
@@ -6122,10 +6122,10 @@ struct McpInternalError {
 };
 
 // A JSON-RPC error indicating that the method parameters are invalid or malformed.
-// 
+//
 // In MCP, this error is returned in various contexts when request parameters
 // fail validation:
-// 
+//
 // - **Tools**: Unknown tool name, or a request that does not satisfy the `CallToolRequest`
 // schema. Invalid tool arguments are instead reported as tool execution errors,
 // with `isError` set to true
@@ -6234,7 +6234,7 @@ struct McpPromptArgument {
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
     // even by those unfamiliar with domain-specific terminology.
-    // 
+    //
     // If not provided, the name should be used for display (except for {@link Tool},
     // where `annotations.title` should be given precedence over using `name`,
     // if present).
@@ -6254,12 +6254,12 @@ struct McpPrompt {
     const char *description;
 
     // Optional set of sized icons that the client can display in a user interface.
-    // 
+    //
     // Clients that support rendering icons MUST support at least the following MIME
     // types:
     // - `image/png` - PNG images (safe, universal compatibility)
     // - `image/jpeg` (and `image/jpg`) - JPEG images (safe, universal compatibility)
-    // 
+    //
     // Clients that support rendering icons SHOULD also support:
     // - `image/svg+xml` - SVG images (scalable but requires security precautions)
     // - `image/webp` - WebP images (modern, efficient format)
@@ -6272,7 +6272,7 @@ struct McpPrompt {
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
     // even by those unfamiliar with domain-specific terminology.
-    // 
+    //
     // If not provided, the name should be used for display (except for {@link Tool},
     // where `annotations.title` should be given precedence over using `name`,
     // if present).
@@ -6286,7 +6286,7 @@ struct McpListPromptsResult {
 
     // Indicates the intended scope of the cached response, analogous to HTTP
     // `Cache-Control: public` vs `Cache-Control: private`.
-    // 
+    //
     // - `"public"`: The response does not contain user-specific data. Any
     //   client or intermediary (e.g., shared gateway, caching proxy) MAY cache
     //   the response and serve it across authorization contexts.
@@ -6304,7 +6304,7 @@ struct McpListPromptsResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -6314,7 +6314,7 @@ struct McpListPromptsResult {
     // A hint from the server indicating how long (in milliseconds) the
     // client MAY cache this response before re-fetching. Semantics are
     // analogous to HTTP Cache-Control max-age.
-    // 
+    //
     // - If 0, The response SHOULD be considered immediately stale,
     //   The client MAY re-fetch every time the result is needed.
     // - If positive, the client SHOULD consider the result fresh for this many
@@ -6339,18 +6339,18 @@ struct McpResourceTemplate {
     struct McpAnnotations annotations;
 
     // A description of what this template is for.
-    // 
+    //
     // This can be used by clients to improve the LLM's understanding of available
     // resources. It can be thought of like a "hint" to the model.
     const char *description;
 
     // Optional set of sized icons that the client can display in a user interface.
-    // 
+    //
     // Clients that support rendering icons MUST support at least the following MIME
     // types:
     // - `image/png` - PNG images (safe, universal compatibility)
     // - `image/jpeg` (and `image/jpg`) - JPEG images (safe, universal compatibility)
-    // 
+    //
     // Clients that support rendering icons SHOULD also support:
     // - `image/svg+xml` - SVG images (scalable but requires security precautions)
     // - `image/webp` - WebP images (modern, efficient format)
@@ -6367,7 +6367,7 @@ struct McpResourceTemplate {
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
     // even by those unfamiliar with domain-specific terminology.
-    // 
+    //
     // If not provided, the name should be used for display (except for {@link Tool},
     // where `annotations.title` should be given precedence over using `name`,
     // if present).
@@ -6387,7 +6387,7 @@ struct McpListResourceTemplatesResult {
 
     // Indicates the intended scope of the cached response, analogous to HTTP
     // `Cache-Control: public` vs `Cache-Control: private`.
-    // 
+    //
     // - `"public"`: The response does not contain user-specific data. Any
     //   client or intermediary (e.g., shared gateway, caching proxy) MAY cache
     //   the response and serve it across authorization contexts.
@@ -6405,7 +6405,7 @@ struct McpListResourceTemplatesResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -6415,7 +6415,7 @@ struct McpListResourceTemplatesResult {
     // A hint from the server indicating how long (in milliseconds) the
     // client MAY cache this response before re-fetching. Semantics are
     // analogous to HTTP Cache-Control max-age.
-    // 
+    //
     // - If 0, The response SHOULD be considered immediately stale,
     //   The client MAY re-fetch every time the result is needed.
     // - If positive, the client SHOULD consider the result fresh for this many
@@ -6440,18 +6440,18 @@ struct McpResource {
     struct McpAnnotations annotations;
 
     // A description of what this resource represents.
-    // 
+    //
     // This can be used by clients to improve the LLM's understanding of available
     // resources. It can be thought of like a "hint" to the model.
     const char *description;
 
     // Optional set of sized icons that the client can display in a user interface.
-    // 
+    //
     // Clients that support rendering icons MUST support at least the following MIME
     // types:
     // - `image/png` - PNG images (safe, universal compatibility)
     // - `image/jpeg` (and `image/jpg`) - JPEG images (safe, universal compatibility)
-    // 
+    //
     // Clients that support rendering icons SHOULD also support:
     // - `image/svg+xml` - SVG images (scalable but requires security precautions)
     // - `image/webp` - WebP images (modern, efficient format)
@@ -6466,7 +6466,7 @@ struct McpResource {
 
     // The size of the raw resource content, in bytes (i.e., before base64 encoding
     // or any tokenization), if known.
-    // 
+    //
     // This can be used by Hosts to display file sizes and estimate context window
     // usage.
     int64_t size;
@@ -6474,7 +6474,7 @@ struct McpResource {
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
     // even by those unfamiliar with domain-specific terminology.
-    // 
+    //
     // If not provided, the name should be used for display (except for {@link Tool},
     // where `annotations.title` should be given precedence over using `name`,
     // if present).
@@ -6493,7 +6493,7 @@ struct McpListResourcesResult {
 
     // Indicates the intended scope of the cached response, analogous to HTTP
     // `Cache-Control: public` vs `Cache-Control: private`.
-    // 
+    //
     // - `"public"`: The response does not contain user-specific data. Any
     //   client or intermediary (e.g., shared gateway, caching proxy) MAY cache
     //   the response and serve it across authorization contexts.
@@ -6511,7 +6511,7 @@ struct McpListResourcesResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -6521,7 +6521,7 @@ struct McpListResourcesResult {
     // A hint from the server indicating how long (in milliseconds) the
     // client MAY cache this response before re-fetching. Semantics are
     // analogous to HTTP Cache-Control max-age.
-    // 
+    //
     // - If 0, The response SHOULD be considered immediately stale,
     //   The client MAY re-fetch every time the result is needed.
     // - If positive, the client SHOULD consider the result fresh for this many
@@ -6545,7 +6545,7 @@ struct McpListToolsResult {
 
     // Indicates the intended scope of the cached response, analogous to HTTP
     // `Cache-Control: public` vs `Cache-Control: private`.
-    // 
+    //
     // - `"public"`: The response does not contain user-specific data. Any
     //   client or intermediary (e.g., shared gateway, caching proxy) MAY cache
     //   the response and serve it across authorization contexts.
@@ -6562,7 +6562,7 @@ struct McpListToolsResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -6573,7 +6573,7 @@ struct McpListToolsResult {
     // A hint from the server indicating how long (in milliseconds) the
     // client MAY cache this response before re-fetching. Semantics are
     // analogous to HTTP Cache-Control max-age.
-    // 
+    //
     // - If 0, The response SHOULD be considered immediately stale,
     //   The client MAY re-fetch every time the result is needed.
     // - If positive, the client SHOULD consider the result fresh for this many
@@ -6615,12 +6615,12 @@ struct McpLoggingMessageNotification {
 
 // A JSON-RPC error indicating that the requested method does not exist or is
 // not available.
-// 
+//
 // In MCP, a server returns this error when a client invokes a method the server
 // does not implement — either a genuinely unknown method, or one gated behind
 // a server capability the server did not advertise (e.g., calling `prompts/list`
 // when the `prompts` capability was not advertised).
-// 
+//
 // A request that requires a client capability the client did not declare is
 // signalled instead by {@link MissingRequiredClientCapabilityError} (`-32021`).
 struct McpMethodNotFoundError {
@@ -6690,7 +6690,7 @@ struct McpPaginatedResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -6757,7 +6757,7 @@ struct McpReadResourceResult {
 
     // Indicates the intended scope of the cached response, analogous to HTTP
     // `Cache-Control: public` vs `Cache-Control: private`.
-    // 
+    //
     // - `"public"`: The response does not contain user-specific data. Any
     //   client or intermediary (e.g., shared gateway, caching proxy) MAY cache
     //   the response and serve it across authorization contexts.
@@ -6770,7 +6770,7 @@ struct McpReadResourceResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -6780,7 +6780,7 @@ struct McpReadResourceResult {
     // A hint from the server indicating how long (in milliseconds) the
     // client MAY cache this response before re-fetching. Semantics are
     // analogous to HTTP Cache-Control max-age.
-    // 
+    //
     // - If 0, The response SHOULD be considered immediately stale,
     //   The client MAY re-fetch every time the result is needed.
     // - If positive, the client SHOULD consider the result fresh for this many
@@ -6861,7 +6861,7 @@ struct McpResourceUpdatedNotification {
 // McpResultType is const char *.
 // Indicates the type of a {@link Result} object, allowing the client to
 // determine how to parse the response.
-// 
+//
 // complete - the request completed successfully and the result contains the
 // final content.
 // input_required - the request requires additional input and the result contains
@@ -6884,7 +6884,7 @@ struct McpSubscriptionsAcknowledgedNotificationParams {
 // Sent by the server to acknowledge that a
 // {@link SubscriptionsListenRequestsubscriptions/listen} subscription has been
 // established and to report which notification types it agreed to honor.
-// 
+//
 // This notification MUST be the first message the server sends carrying the
 // subscription's ID in `io.modelcontextprotocol/subscriptionId`. The server
 // MUST
@@ -6939,10 +6939,10 @@ struct McpSubscriptionsListenResultMetaObject {
     // Identifies the server software producing the response. Servers SHOULD
     // include this field on every response unless specifically configured not
     // to do so.
-    // 
+    //
     // The {@link Implementation} schema requires `name` and `version`; other
     // fields are optional.
-    // 
+    //
     // The value is self-reported by the server and is not verified by the
     // protocol. It is intended for display, logging, and debugging. Clients
     // SHOULD NOT use it to change their behavior, and SHOULD NOT rely on it for
@@ -6970,7 +6970,7 @@ struct McpSubscriptionsListenResult {
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
-    // 
+    //
     // Servers implementing this protocol version MUST include this field.
     // For backward compatibility, when a client receives a result from a
     // server implementing an earlier protocol version (which does not include
@@ -8753,6 +8753,14 @@ static inline void schemac__mcp_byte(struct Schemac__Dec *d, char c) {
     d->p++;
 }
 
+// At the end of an object, all of want, its required members, must have been seen.
+static inline void schemac__mcp_need(
+    struct Schemac__Dec *d, uint64_t seen, uint64_t want
+) {
+    if (SCHEMAC_VALIDATE && (seen & want) != want)
+        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+}
+
 // Step to element or member i and return true, or past the closing bracket and
 // return false.
 static inline bool schemac__mcp_more(
@@ -8900,8 +8908,9 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 ) {
     bool quoted = false;
     for (const char *end = s + n; s < end; s++) {
-        bool empty = schemac__opens(e->last);
+        bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
+        if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
         if (*s == '"') quoted = !quoted;
         if (*s == '\\') schemac__putc(e, *s++);
         switch (quoted ? '"' : *s) {
@@ -8913,14 +8922,14 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
         case '}':
         case ']':
             e->depth--;
-            if (!empty) schemac__newline(e, e->depth);
+            if (!first) schemac__newline(e, e->depth);
             break;
         case ',':
-            if (empty) continue;
+            if (first) continue;
             schemac__newline(e, e->depth - 1);
         }
         schemac__putc(e, *s);
-        if (!quoted && strchr("{[,:", *s)) schemac__putc(e, ' ');
+        if (!quoted && strchr(",:", *s)) schemac__putc(e, ' ');
     }
 }
 #endif
@@ -10320,8 +10329,7 @@ static void schemac__mcp_dec_AudioContent(
         }
     }
     // data mimeType type
-    if (SCHEMAC_VALIDATE && (seen & 0x1c) != 0x1c)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1c);
 }
 
 static void schemac__mcp_dec_BaseMetadata(
@@ -10345,8 +10353,7 @@ static void schemac__mcp_dec_BaseMetadata(
         }
     }
     // name
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1);
 }
 
 static void schemac__mcp_dec_BlobResourceContents(
@@ -10380,8 +10387,7 @@ static void schemac__mcp_dec_BlobResourceContents(
         }
     }
     // blob uri
-    if (SCHEMAC_VALIDATE && (seen & 0xa) != 0xa)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xa);
 }
 
 static void schemac__mcp_dec_BooleanSchema(
@@ -10414,8 +10420,7 @@ static void schemac__mcp_dec_BooleanSchema(
         }
     }
     // type
-    if (SCHEMAC_VALIDATE && (seen & 0x8) != 0x8)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x8);
 }
 
 static void schemac__mcp_dec_Icon(struct Schemac__Dec *d, struct McpIcon *out) {
@@ -10462,8 +10467,7 @@ static void schemac__mcp_dec_Icon(struct Schemac__Dec *d, struct McpIcon *out) {
         }
     }
     // src
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x4);
 }
 
 static void schemac__mcp_dec_Implementation(
@@ -10511,8 +10515,7 @@ static void schemac__mcp_dec_Implementation(
         }
     }
     // name version
-    if (SCHEMAC_VALIDATE && (seen & 0x14) != 0x14)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x14);
 }
 
 static void schemac__mcp_dec_ResultMetaObject(
@@ -10574,8 +10577,7 @@ static void schemac__mcp_dec_CacheableResult(
         }
     }
     // cacheScope resultType ttlMs
-    if (SCHEMAC_VALIDATE && (seen & 0xe) != 0xe)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xe);
 }
 
 static void schemac__mcp_dec_RequestId(
@@ -10847,8 +10849,7 @@ static void schemac__mcp_dec_RequestMetaObject(
         }
     }
     // io.modelcontextprotocol/clientCapabilities io.modelcontextprotocol/protocolVersion
-    if (SCHEMAC_VALIDATE && (seen & 0x9) != 0x9)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x9);
 }
 
 static void schemac__mcp_dec_TextContent(
@@ -10884,8 +10885,7 @@ static void schemac__mcp_dec_TextContent(
         }
     }
     // text type
-    if (SCHEMAC_VALIDATE && (seen & 0xc) != 0xc)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xc);
 }
 
 static void schemac__mcp_dec_ImageContent(
@@ -10925,8 +10925,7 @@ static void schemac__mcp_dec_ImageContent(
         }
     }
     // data mimeType type
-    if (SCHEMAC_VALIDATE && (seen & 0x1c) != 0x1c)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1c);
 }
 
 static void schemac__mcp_dec_ToolUseContent(
@@ -10968,8 +10967,7 @@ static void schemac__mcp_dec_ToolUseContent(
         }
     }
     // id input name type
-    if (SCHEMAC_VALIDATE && (seen & 0x1e) != 0x1e)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1e);
 }
 
 static void schemac__mcp_dec_ResourceLink(
@@ -11041,8 +11039,7 @@ static void schemac__mcp_dec_ResourceLink(
         }
     }
     // name type uri
-    if (SCHEMAC_VALIDATE && (seen & 0x320) != 0x320)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x320);
 }
 
 static void schemac__mcp_dec_TextResourceContents(
@@ -11076,8 +11073,7 @@ static void schemac__mcp_dec_TextResourceContents(
         }
     }
     // text uri
-    if (SCHEMAC_VALIDATE && (seen & 0xc) != 0xc)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xc);
 }
 
 static void schemac__mcp_dec_EmbeddedResource_Resource(
@@ -11132,8 +11128,7 @@ static void schemac__mcp_dec_EmbeddedResource(
         }
     }
     // resource type
-    if (SCHEMAC_VALIDATE && (seen & 0xc) != 0xc)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xc);
 }
 
 static void schemac__mcp_dec_ContentBlock(
@@ -11217,8 +11212,7 @@ static void schemac__mcp_dec_ToolResultContent(
         }
     }
     // content toolUseId type
-    if (SCHEMAC_VALIDATE && (seen & 0x32) != 0x32)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x32);
 }
 
 static void schemac__mcp_dec_SamplingMessageContentBlock(
@@ -11348,8 +11342,7 @@ static void schemac__mcp_dec_CreateMessageResult(
         }
     }
     // content model role
-    if (SCHEMAC_VALIDATE && (seen & 0xe) != 0xe)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xe);
 }
 
 static void schemac__mcp_dec_Root(struct Schemac__Dec *d, struct McpRoot *out) {
@@ -11377,8 +11370,7 @@ static void schemac__mcp_dec_Root(struct Schemac__Dec *d, struct McpRoot *out) {
         }
     }
     // uri
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x4);
 }
 
 static void schemac__mcp_dec_ListRootsResult(
@@ -11407,8 +11399,7 @@ static void schemac__mcp_dec_ListRootsResult(
         }
     }
     // roots
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1);
 }
 
 static void schemac__mcp_dec_ElicitResult_Content(
@@ -11481,8 +11472,7 @@ static void schemac__mcp_dec_ElicitResult(
         }
     }
     // action
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1);
 }
 
 static void schemac__mcp_dec_InputResponse(
@@ -11561,8 +11551,7 @@ static void schemac__mcp_dec_CallToolRequestParams(
         }
     }
     // _meta name
-    if (SCHEMAC_VALIDATE && (seen & 0x9) != 0x9)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x9);
 }
 
 static void schemac__mcp_dec_CallToolRequest(
@@ -11595,8 +11584,7 @@ static void schemac__mcp_dec_CallToolRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_CallToolResult(
@@ -11642,8 +11630,7 @@ static void schemac__mcp_dec_CallToolResult(
         }
     }
     // content resultType
-    if (SCHEMAC_VALIDATE && (seen & 0xa) != 0xa)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xa);
 }
 
 static void schemac__mcp_dec_SamplingMessage(
@@ -11681,8 +11668,7 @@ static void schemac__mcp_dec_SamplingMessage(
         }
     }
     // content role
-    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x6);
 }
 
 static void schemac__mcp_dec_ModelHint(
@@ -11840,8 +11826,7 @@ static void schemac__mcp_dec_Tool_InputSchema(
         }
     }
     // type
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x2);
     schemac__mcp_keep_end(d);
 }
 
@@ -11923,8 +11908,7 @@ static void schemac__mcp_dec_Tool(struct Schemac__Dec *d, struct McpTool *out) {
         }
     }
     // inputSchema name
-    if (SCHEMAC_VALIDATE && (seen & 0x30) != 0x30)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x30);
 }
 
 static void schemac__mcp_dec_CreateMessageRequestParams(
@@ -12020,8 +12004,7 @@ static void schemac__mcp_dec_CreateMessageRequestParams(
         }
     }
     // maxTokens messages
-    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x6);
 }
 
 static void schemac__mcp_dec_CreateMessageRequest(
@@ -12046,8 +12029,7 @@ static void schemac__mcp_dec_CreateMessageRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_ListRootsRequest_Params(
@@ -12093,8 +12075,7 @@ static void schemac__mcp_dec_ListRootsRequest(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1);
 }
 
 static void schemac__mcp_dec_StringSchema(
@@ -12154,8 +12135,7 @@ static void schemac__mcp_dec_StringSchema(
         }
     }
     // type
-    if (SCHEMAC_VALIDATE && (seen & 0x40) != 0x40)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x40);
 }
 
 static void schemac__mcp_dec_NumberSchema(
@@ -12208,8 +12188,7 @@ static void schemac__mcp_dec_NumberSchema(
         }
     }
     // type
-    if (SCHEMAC_VALIDATE && (seen & 0x20) != 0x20)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x20);
 }
 
 static void schemac__mcp_dec_UntitledSingleSelectEnumSchema(
@@ -12253,8 +12232,7 @@ static void schemac__mcp_dec_UntitledSingleSelectEnumSchema(
         }
     }
     // enum type
-    if (SCHEMAC_VALIDATE && (seen & 0x14) != 0x14)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x14);
 }
 
 static void schemac__mcp_dec_TitledSingleSelectEnumSchema_OneOf_Item(
@@ -12280,8 +12258,7 @@ static void schemac__mcp_dec_TitledSingleSelectEnumSchema_OneOf_Item(
         }
     }
     // const title
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_TitledSingleSelectEnumSchema(
@@ -12325,8 +12302,7 @@ static void schemac__mcp_dec_TitledSingleSelectEnumSchema(
         }
     }
     // oneOf type
-    if (SCHEMAC_VALIDATE && (seen & 0x14) != 0x14)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x14);
 }
 
 static void schemac__mcp_dec_UntitledMultiSelectEnumSchema(
@@ -12382,8 +12358,7 @@ static void schemac__mcp_dec_UntitledMultiSelectEnumSchema(
                     }
                 }
                 // enum type
-                if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-                    SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+                schemac__mcp_need(d, seen, 0x3);
                 break;
             }
             if (!schemac__mcp_is(k, "title", 5, &seen, 5)) goto unknown;
@@ -12410,8 +12385,7 @@ static void schemac__mcp_dec_UntitledMultiSelectEnumSchema(
         }
     }
     // items type
-    if (SCHEMAC_VALIDATE && (seen & 0x44) != 0x44)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x44);
 }
 
 static void schemac__mcp_dec_TitledMultiSelectEnumSchema_ItemsAnyOf_Item(
@@ -12437,8 +12411,7 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema_ItemsAnyOf_Item(
         }
     }
     // const title
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_TitledMultiSelectEnumSchema(
@@ -12491,8 +12464,7 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema(
                     }
                 }
                 // anyOf
-                if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-                    SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+                schemac__mcp_need(d, seen, 0x1);
                 break;
             }
             if (!schemac__mcp_is(k, "title", 5, &seen, 5)) goto unknown;
@@ -12519,8 +12491,7 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema(
         }
     }
     // items type
-    if (SCHEMAC_VALIDATE && (seen & 0x44) != 0x44)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x44);
 }
 
 static void schemac__mcp_dec_LegacyTitledEnumSchema(
@@ -12577,8 +12548,7 @@ static void schemac__mcp_dec_LegacyTitledEnumSchema(
         }
     }
     // enum type
-    if (SCHEMAC_VALIDATE && (seen & 0x24) != 0x24)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x24);
 }
 
 static void schemac__mcp_dec_PrimitiveSchemaDefinition(
@@ -12701,8 +12671,7 @@ static void schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(
         }
     }
     // properties type
-    if (SCHEMAC_VALIDATE && (seen & 0xa) != 0xa)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xa);
     d->keep_depth -= SCHEMAC__MCP_HOOK;
     d->obj = outer;
 }
@@ -12733,8 +12702,7 @@ static void schemac__mcp_dec_ElicitRequestFormParams(
         }
     }
     // message requestedSchema
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_ElicitRequestURLParams(
@@ -12762,8 +12730,7 @@ static void schemac__mcp_dec_ElicitRequestURLParams(
         }
     }
     // message mode url
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_ElicitRequestParams(
@@ -12808,8 +12775,7 @@ static void schemac__mcp_dec_ElicitRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_InputRequest(
@@ -12881,8 +12847,7 @@ static void schemac__mcp_dec_InputRequiredResult(
         }
     }
     // resultType
-    if (SCHEMAC_VALIDATE && (seen & 0x8) != 0x8)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x8);
 }
 
 static void schemac__mcp_dec_CallToolResultResponse_Result(
@@ -12930,8 +12895,7 @@ static void schemac__mcp_dec_CallToolResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_NotificationMetaObject(
@@ -12979,8 +12943,7 @@ static void schemac__mcp_dec_CancelledNotificationParams(
         }
     }
     // requestId
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x4);
 }
 
 static void schemac__mcp_dec_CancelledNotification(
@@ -13009,8 +12972,7 @@ static void schemac__mcp_dec_CancelledNotification(
         }
     }
     // jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_RequestParams(
@@ -13030,8 +12992,7 @@ static void schemac__mcp_dec_RequestParams(
         }
     }
     // _meta
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1);
 }
 
 static void schemac__mcp_dec_DiscoverRequest(
@@ -13064,8 +13025,7 @@ static void schemac__mcp_dec_DiscoverRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_PaginatedRequestParams(
@@ -13089,8 +13049,7 @@ static void schemac__mcp_dec_PaginatedRequestParams(
         }
     }
     // _meta
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1);
 }
 
 static void schemac__mcp_dec_ListResourcesRequest(
@@ -13123,8 +13082,7 @@ static void schemac__mcp_dec_ListResourcesRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_ListResourceTemplatesRequest(
@@ -13157,8 +13115,7 @@ static void schemac__mcp_dec_ListResourceTemplatesRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_ReadResourceRequestParams(
@@ -13190,8 +13147,7 @@ static void schemac__mcp_dec_ReadResourceRequestParams(
         }
     }
     // _meta uri
-    if (SCHEMAC_VALIDATE && (seen & 0x9) != 0x9)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x9);
 }
 
 static void schemac__mcp_dec_ReadResourceRequest(
@@ -13224,8 +13180,7 @@ static void schemac__mcp_dec_ReadResourceRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_SubscriptionFilter(
@@ -13291,8 +13246,7 @@ static void schemac__mcp_dec_SubscriptionsListenRequestParams(
         }
     }
     // _meta notifications
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_SubscriptionsListenRequest(
@@ -13325,8 +13279,7 @@ static void schemac__mcp_dec_SubscriptionsListenRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_ListPromptsRequest(
@@ -13359,8 +13312,7 @@ static void schemac__mcp_dec_ListPromptsRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_GetPromptRequestParams(
@@ -13408,8 +13360,7 @@ static void schemac__mcp_dec_GetPromptRequestParams(
         }
     }
     // _meta name
-    if (SCHEMAC_VALIDATE && (seen & 0x9) != 0x9)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x9);
 }
 
 static void schemac__mcp_dec_GetPromptRequest(
@@ -13442,8 +13393,7 @@ static void schemac__mcp_dec_GetPromptRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_ListToolsRequest(
@@ -13476,8 +13426,7 @@ static void schemac__mcp_dec_ListToolsRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_CompleteRequestParams_Context(
@@ -13536,8 +13485,7 @@ static void schemac__mcp_dec_PromptReference(
         }
     }
     // name type
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_ResourceTemplateReference(
@@ -13561,8 +13509,7 @@ static void schemac__mcp_dec_ResourceTemplateReference(
         }
     }
     // type uri
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_CompleteRequestParams_Ref(
@@ -13615,8 +13562,7 @@ static void schemac__mcp_dec_CompleteRequestParams(
                     }
                 }
                 // name value
-                if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-                    SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+                schemac__mcp_need(d, seen, 0x3);
             }
             break;
         case 7:
@@ -13634,8 +13580,7 @@ static void schemac__mcp_dec_CompleteRequestParams(
         }
     }
     // _meta argument ref
-    if (SCHEMAC_VALIDATE && (seen & 0xb) != 0xb)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xb);
 }
 
 static void schemac__mcp_dec_CompleteRequest(
@@ -13668,8 +13613,7 @@ static void schemac__mcp_dec_CompleteRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_ClientRequest(
@@ -13753,8 +13697,7 @@ static void schemac__mcp_dec_Result(
         }
     }
     // resultType
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x2);
     schemac__mcp_keep_end(d);
 }
 
@@ -13796,8 +13739,7 @@ static void schemac__mcp_dec_CompleteResult_Completion(
         }
     }
     // values
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x4);
 }
 
 static void schemac__mcp_dec_CompleteResult(
@@ -13827,8 +13769,7 @@ static void schemac__mcp_dec_CompleteResult(
         }
     }
     // completion resultType
-    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x6);
 }
 
 static void schemac__mcp_dec_CompleteResultResponse(
@@ -13856,8 +13797,7 @@ static void schemac__mcp_dec_CompleteResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_ServerCapabilities_Prompts(
@@ -14054,8 +13994,7 @@ static void schemac__mcp_dec_DiscoverResult(
         }
     }
     // cacheScope capabilities resultType supportedVersions ttlMs
-    if (SCHEMAC_VALIDATE && (seen & 0x76) != 0x76)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x76);
 }
 
 static void schemac__mcp_dec_DiscoverResultResponse(
@@ -14083,8 +14022,7 @@ static void schemac__mcp_dec_DiscoverResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_EnumSchema(
@@ -14159,8 +14097,7 @@ static void schemac__mcp_dec_Error(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_PromptMessage(
@@ -14192,8 +14129,7 @@ static void schemac__mcp_dec_PromptMessage(
         }
     }
     // content role
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_GetPromptResult(
@@ -14235,8 +14171,7 @@ static void schemac__mcp_dec_GetPromptResult(
         }
     }
     // messages resultType
-    if (SCHEMAC_VALIDATE && (seen & 0xc) != 0xc)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xc);
 }
 
 static void schemac__mcp_dec_GetPromptResultResponse_Result(
@@ -14284,8 +14219,7 @@ static void schemac__mcp_dec_GetPromptResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_HeaderMismatchError_Error(
@@ -14318,8 +14252,7 @@ static void schemac__mcp_dec_HeaderMismatchError_Error(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_HeaderMismatchError(
@@ -14348,8 +14281,7 @@ static void schemac__mcp_dec_HeaderMismatchError(
         }
     }
     // error jsonrpc
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_Icons(
@@ -14404,8 +14336,7 @@ static void schemac__mcp_dec_InputResponseRequestParams(
         }
     }
     // _meta
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1);
 }
 
 static void schemac__mcp_dec_InternalError(
@@ -14438,8 +14369,7 @@ static void schemac__mcp_dec_InternalError(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_InvalidParamsError(
@@ -14472,8 +14402,7 @@ static void schemac__mcp_dec_InvalidParamsError(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_InvalidRequestError(
@@ -14506,8 +14435,7 @@ static void schemac__mcp_dec_InvalidRequestError(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_JSONRPCErrorResponse(
@@ -14536,8 +14464,7 @@ static void schemac__mcp_dec_JSONRPCErrorResponse(
         }
     }
     // error jsonrpc
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_JSONRPCRequest(
@@ -14572,8 +14499,7 @@ static void schemac__mcp_dec_JSONRPCRequest(
         }
     }
     // id jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_JSONRPCNotification(
@@ -14604,8 +14530,7 @@ static void schemac__mcp_dec_JSONRPCNotification(
         }
     }
     // jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_JSONRPCResultResponse(
@@ -14633,8 +14558,7 @@ static void schemac__mcp_dec_JSONRPCResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_JSONRPCMessage(
@@ -14717,8 +14641,7 @@ static void schemac__mcp_dec_PromptArgument(
         }
     }
     // name
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x2);
 }
 
 static void schemac__mcp_dec_Prompt(
@@ -14778,8 +14701,7 @@ static void schemac__mcp_dec_Prompt(
         }
     }
     // name
-    if (SCHEMAC_VALIDATE && (seen & 0x10) != 0x10)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x10);
 }
 
 static void schemac__mcp_dec_ListPromptsResult(
@@ -14840,8 +14762,7 @@ static void schemac__mcp_dec_ListPromptsResult(
         }
     }
     // cacheScope prompts resultType ttlMs
-    if (SCHEMAC_VALIDATE && (seen & 0x3a) != 0x3a)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3a);
 }
 
 static void schemac__mcp_dec_ListPromptsResultResponse(
@@ -14869,8 +14790,7 @@ static void schemac__mcp_dec_ListPromptsResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_ResourceTemplate(
@@ -14932,8 +14852,7 @@ static void schemac__mcp_dec_ResourceTemplate(
         }
     }
     // name uriTemplate
-    if (SCHEMAC_VALIDATE && (seen & 0xa0) != 0xa0)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xa0);
 }
 
 static void schemac__mcp_dec_ListResourceTemplatesResult(
@@ -14994,8 +14913,7 @@ static void schemac__mcp_dec_ListResourceTemplatesResult(
         }
     }
     // cacheScope resourceTemplates resultType ttlMs
-    if (SCHEMAC_VALIDATE && (seen & 0x3a) != 0x3a)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3a);
 }
 
 static void schemac__mcp_dec_ListResourceTemplatesResultResponse(
@@ -15023,8 +14941,7 @@ static void schemac__mcp_dec_ListResourceTemplatesResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_Resource(
@@ -15091,8 +15008,7 @@ static void schemac__mcp_dec_Resource(
         }
     }
     // name uri
-    if (SCHEMAC_VALIDATE && (seen & 0x120) != 0x120)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x120);
 }
 
 static void schemac__mcp_dec_ListResourcesResult(
@@ -15153,8 +15069,7 @@ static void schemac__mcp_dec_ListResourcesResult(
         }
     }
     // cacheScope resources resultType ttlMs
-    if (SCHEMAC_VALIDATE && (seen & 0x3a) != 0x3a)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3a);
 }
 
 static void schemac__mcp_dec_ListResourcesResultResponse(
@@ -15182,8 +15097,7 @@ static void schemac__mcp_dec_ListResourcesResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_ListToolsResult(
@@ -15243,8 +15157,7 @@ static void schemac__mcp_dec_ListToolsResult(
         }
     }
     // cacheScope resultType tools ttlMs
-    if (SCHEMAC_VALIDATE && (seen & 0x3a) != 0x3a)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3a);
 }
 
 static void schemac__mcp_dec_ListToolsResultResponse(
@@ -15272,8 +15185,7 @@ static void schemac__mcp_dec_ListToolsResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_LoggingMessageNotificationParams(
@@ -15327,8 +15239,7 @@ static void schemac__mcp_dec_LoggingMessageNotificationParams(
         }
     }
     // data level
-    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x6);
 }
 
 static void schemac__mcp_dec_LoggingMessageNotification(
@@ -15357,8 +15268,7 @@ static void schemac__mcp_dec_LoggingMessageNotification(
         }
     }
     // jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_MethodNotFoundError(
@@ -15391,8 +15301,7 @@ static void schemac__mcp_dec_MethodNotFoundError(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
@@ -15435,8 +15344,7 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
                                 }
                             }
                             // requiredCapabilities
-                            if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-                                SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+                            schemac__mcp_need(d, seen, 0x1);
                         }
                         break;
                     case 7:
@@ -15449,8 +15357,7 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
                     }
                 }
                 // code data message
-                if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-                    SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+                schemac__mcp_need(d, seen, 0x7);
             }
             break;
         case 2:
@@ -15468,8 +15375,7 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
         }
     }
     // error jsonrpc
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_MultiSelectEnumSchema(
@@ -15522,8 +15428,7 @@ static void schemac__mcp_dec_Notification(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1);
 }
 
 static void schemac__mcp_dec_NotificationParams(
@@ -15575,8 +15480,7 @@ static void schemac__mcp_dec_PaginatedRequest(
         }
     }
     // id jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0xf) != 0xf)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xf);
 }
 
 static void schemac__mcp_dec_PaginatedResult(
@@ -15606,8 +15510,7 @@ static void schemac__mcp_dec_PaginatedResult(
         }
     }
     // resultType
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x4);
 }
 
 static void schemac__mcp_dec_ParseError(
@@ -15640,8 +15543,7 @@ static void schemac__mcp_dec_ParseError(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_dec_ProgressNotificationParams(
@@ -15680,8 +15582,7 @@ static void schemac__mcp_dec_ProgressNotificationParams(
         }
     }
     // progress progressToken
-    if (SCHEMAC_VALIDATE && (seen & 0xc) != 0xc)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0xc);
 }
 
 static void schemac__mcp_dec_ProgressNotification(
@@ -15710,8 +15611,7 @@ static void schemac__mcp_dec_ProgressNotification(
         }
     }
     // jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_PromptListChangedNotification(
@@ -15741,8 +15641,7 @@ static void schemac__mcp_dec_PromptListChangedNotification(
         }
     }
     // jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_ReadResourceResult(
@@ -15798,8 +15697,7 @@ static void schemac__mcp_dec_ReadResourceResult(
         }
     }
     // cacheScope contents resultType ttlMs
-    if (SCHEMAC_VALIDATE && (seen & 0x1e) != 0x1e)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x1e);
 }
 
 static void schemac__mcp_dec_ReadResourceResultResponse_Result(
@@ -15847,8 +15745,7 @@ static void schemac__mcp_dec_ReadResourceResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_ResourceContents(
@@ -15878,8 +15775,7 @@ static void schemac__mcp_dec_ResourceContents(
         }
     }
     // uri
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x4);
 }
 
 static void schemac__mcp_dec_ResourceListChangedNotification(
@@ -15909,8 +15805,7 @@ static void schemac__mcp_dec_ResourceListChangedNotification(
         }
     }
     // jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_ResourceRequestParams(
@@ -15934,8 +15829,7 @@ static void schemac__mcp_dec_ResourceRequestParams(
         }
     }
     // _meta uri
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_ResourceUpdatedNotificationParams(
@@ -15960,8 +15854,7 @@ static void schemac__mcp_dec_ResourceUpdatedNotificationParams(
         }
     }
     // uri
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x2);
 }
 
 static void schemac__mcp_dec_ResourceUpdatedNotification(
@@ -15990,8 +15883,7 @@ static void schemac__mcp_dec_ResourceUpdatedNotification(
         }
     }
     // jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_SubscriptionsAcknowledgedNotificationParams(
@@ -16017,8 +15909,7 @@ static void schemac__mcp_dec_SubscriptionsAcknowledgedNotificationParams(
         }
     }
     // notifications
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x2);
 }
 
 static void schemac__mcp_dec_SubscriptionsAcknowledgedNotification(
@@ -16047,8 +15938,7 @@ static void schemac__mcp_dec_SubscriptionsAcknowledgedNotification(
         }
     }
     // jsonrpc method params
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_ToolListChangedNotification(
@@ -16078,8 +15968,7 @@ static void schemac__mcp_dec_ToolListChangedNotification(
         }
     }
     // jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_ServerNotification(
@@ -16152,8 +16041,7 @@ static void schemac__mcp_dec_SubscriptionsListenResultMetaObject(
         }
     }
     // io.modelcontextprotocol/subscriptionId
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x2);
 }
 
 static void schemac__mcp_dec_SubscriptionsListenResult(
@@ -16177,8 +16065,7 @@ static void schemac__mcp_dec_SubscriptionsListenResult(
         }
     }
     // _meta resultType
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x3);
 }
 
 static void schemac__mcp_dec_ServerResult(
@@ -16303,8 +16190,7 @@ static void schemac__mcp_dec_SubscriptionsListenResultResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x7);
 }
 
 static void schemac__mcp_dec_UnsupportedProtocolVersionError(
@@ -16361,8 +16247,7 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError(
                                 }
                             }
                             // requested supported
-                            if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-                                SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+                            schemac__mcp_need(d, seen, 0x3);
                         }
                         break;
                     case 7:
@@ -16375,8 +16260,7 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError(
                     }
                 }
                 // code data message
-                if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-                    SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+                schemac__mcp_need(d, seen, 0x7);
             }
             break;
         case 2:
@@ -16394,8 +16278,7 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError(
         }
     }
     // error jsonrpc
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    schemac__mcp_need(d, seen, 0x5);
 }
 
 static void schemac__mcp_enc_JSONValue(

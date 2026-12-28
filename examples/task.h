@@ -336,8 +336,9 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 ) {
     bool quoted = false;
     for (const char *end = s + n; s < end; s++) {
-        bool empty = schemac__opens(e->last);
+        bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
+        if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
         if (*s == '"') quoted = !quoted;
         if (*s == '\\') schemac__putc(e, *s++);
         switch (quoted ? '"' : *s) {
@@ -349,14 +350,14 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
         case '}':
         case ']':
             e->depth--;
-            if (!empty) schemac__newline(e, e->depth);
+            if (!first) schemac__newline(e, e->depth);
             break;
         case ',':
-            if (empty) continue;
+            if (first) continue;
             schemac__newline(e, e->depth - 1);
         }
         schemac__putc(e, *s);
-        if (!quoted && strchr("{[,:", *s)) schemac__putc(e, ' ');
+        if (!quoted && strchr(",:", *s)) schemac__putc(e, ' ');
     }
 }
 #endif

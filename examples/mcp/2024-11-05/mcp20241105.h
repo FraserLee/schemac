@@ -2123,13 +2123,13 @@ enum Mcp20241105Role : uint8_t {
 struct Mcp20241105Annotations {
 
     // Describes who the intended customer of this object or data is.
-    // 
+    //
     // It can include multiple entries to indicate content useful for multiple audiences
     // (e.g., `["user", "assistant"]`).
     struct { enum Mcp20241105Role *v; uint32_t n; } audience;
 
     // Describes how important this data is for operating the server.
-    // 
+    //
     // A value of 1 means "most important," and indicates that the data is
     // effectively required, while 0 means "least important," and indicates that
     // the data is entirely optional.
@@ -2218,7 +2218,7 @@ struct Mcp20241105EmbeddedResource_Resource {
 };
 
 // The contents of a resource, embedded into a prompt or tool call result.
-// 
+//
 // It is up to the client how best to render embedded resources for the benefit
 // of the LLM and/or the user.
 struct Mcp20241105EmbeddedResource {
@@ -2243,12 +2243,12 @@ struct Mcp20241105CallToolResult_Content_Item {
 };
 
 // The server's response to a tool call.
-// 
+//
 // Any errors that originate from the tool SHOULD be reported inside the result
 // object, with `isError` set to true, _not_ as an MCP protocol-level error
 // response. Otherwise, the LLM would not be able to see that an error occurred
 // and self-correct.
-// 
+//
 // However, any errors in _finding_ the tool, an error indicating that the
 // server does not support tool calls, or any other exceptional conditions,
 // should be reported as an MCP error response.
@@ -2260,7 +2260,7 @@ struct Mcp20241105CallToolResult {
     struct { struct Mcp20241105CallToolResult_Content_Item *v; uint32_t n; } content;
 
     // Whether the tool call ended in an error.
-    // 
+    //
     // If not set, this is assumed to be false (the call was successful).
     bool isError;
 
@@ -2287,7 +2287,7 @@ struct Mcp20241105CancelledNotification_Params {
     const char *reason;
 
     // The ID of the request to cancel.
-    // 
+    //
     // This MUST correspond to the ID of a request previously issued in the same
     // direction.
     struct Mcp20241105RequestId requestId;
@@ -2295,14 +2295,14 @@ struct Mcp20241105CancelledNotification_Params {
 
 // This notification can be sent by either side to indicate that it is cancelling
 // a previously-issued request.
-// 
+//
 // The request SHOULD still be in-flight, but due to communication latency, it
 // is always possible that this notification MAY arrive after the request has
 // already finished.
-// 
+//
 // This notification indicates that the result will be unused, so any associated
 // processing SHOULD cease.
-// 
+//
 // A client MUST NOT attempt to cancel its `initialize` request.
 struct Mcp20241105CancelledNotification {
     struct Mcp20241105CancelledNotification_Params params;
@@ -2533,7 +2533,7 @@ struct Mcp20241105ListToolsRequest {
 };
 
 // The severity of a log message.
-// 
+//
 // These map to syslog message severities, as specified in RFC-5424:
 // https://datatracker.ietf.org/doc/html/rfc5424#section-6.2.1
 enum Mcp20241105LoggingLevel : uint8_t {
@@ -2746,20 +2746,20 @@ struct Mcp20241105SamplingMessage {
 };
 
 // Hints to use for model selection.
-// 
+//
 // Keys not declared here are currently left unspecified by the spec and are
 // up
 // to the client to interpret.
 struct Mcp20241105ModelHint {
 
     // A hint for a model name.
-    // 
+    //
     // The client SHOULD treat this as a substring of a model name; for example:
     //  - `claude-3-5-sonnet` should match `claude-3-5-sonnet-20241022`
     //  - `sonnet` should match `claude-3-5-sonnet-20241022`, `claude-3-sonnet-20240229`,
     // etc.
     //  - `claude` should match any Claude model
-    // 
+    //
     // The client MAY also map the string to a different provider's model name or
     // a different model family, as long as it fills a similar niche; for example:
     //  - `gemini-1.5-flash` could match `claude-3-haiku-20240307`
@@ -2768,7 +2768,7 @@ struct Mcp20241105ModelHint {
 
 // The server's preferences for model selection, requested of the client during
 // sampling.
-// 
+//
 // Because LLMs can vary along multiple dimensions, choosing the "best" model
 // is
 // rarely straightforward.  Different models excel in different areas—some
@@ -2776,7 +2776,7 @@ struct Mcp20241105ModelHint {
 // faster but less capable, others are more capable but more expensive, and so
 // on. This interface allows servers to express their priorities across multiple
 // dimensions to help clients make an appropriate selection for their use case.
-// 
+//
 // These preferences are always advisory. The client MAY ignore them. It is also
 // up to the client to decide how to interpret these preferences and how to
 // balance them against other considerations.
@@ -2788,10 +2788,10 @@ struct Mcp20241105ModelPreferences {
     double costPriority;
 
     // Optional hints to use for model selection.
-    // 
+    //
     // If multiple hints are specified, the client MUST evaluate them in order
     // (such that the first match is taken).
-    // 
+    //
     // The client SHOULD prioritize these hints over the numeric priorities, but
     // MAY still use the priorities to select from ambiguous matches.
     struct { struct Mcp20241105ModelHint *v; uint32_t n; } hints;
@@ -2851,7 +2851,7 @@ struct Mcp20241105CreateMessageRequest {
 // Mcp20241105Cursor is const char *.
 // An opaque token used to represent a cursor for pagination.
 // Describes a message returned as part of a prompt.
-// 
+//
 // This is similar to `SamplingMessage`, but also supports the embedding of
 // resources from the MCP server.
 struct Mcp20241105PromptMessage {
@@ -2934,7 +2934,7 @@ struct Mcp20241105InitializeResult {
     struct Mcp20241105ServerCapabilities capabilities;
 
     // Instructions describing how to use the server and its features.
-    // 
+    //
     // This can be used by clients to improve the LLM's understanding of available
     // tools, resources, etc. It can be thought of like a "hint" to the model. For
     // example, this information MAY be added to the system prompt.
@@ -3053,7 +3053,7 @@ struct Mcp20241105ResourceTemplate {
     struct Mcp20241105Annotations annotations;
 
     // A description of what this template is for.
-    // 
+    //
     // This can be used by clients to improve the LLM's understanding of available
     // resources. It can be thought of like a "hint" to the model.
     const char *description;
@@ -3063,7 +3063,7 @@ struct Mcp20241105ResourceTemplate {
     const char *mimeType;
 
     // A human-readable name for the type of resource this template refers to.
-    // 
+    //
     // This can be used by clients to populate UI elements.
     const char *name;
 
@@ -3093,7 +3093,7 @@ struct Mcp20241105Resource {
     struct Mcp20241105Annotations annotations;
 
     // A description of what this resource represents.
-    // 
+    //
     // This can be used by clients to improve the LLM's understanding of available
     // resources. It can be thought of like a "hint" to the model.
     const char *description;
@@ -3102,13 +3102,13 @@ struct Mcp20241105Resource {
     const char *mimeType;
 
     // A human-readable name for this resource.
-    // 
+    //
     // This can be used by clients to populate UI elements.
     const char *name;
 
     // The size of the raw resource content, in bytes (i.e., before base64 encoding
     // or any tokenization), if known.
-    // 
+    //
     // This can be used by Hosts to display file sizes and estimate context window
     // usage.
     int64_t size;
@@ -3139,7 +3139,7 @@ struct Mcp20241105ListResourcesResult {
 // for roots is providing a set of repositories or directories a server should
 // operate
 // on.
-// 
+//
 // This request is typically used when the server needs to understand the file
 // system
 // structure or access specific locations that the client has permission to read
@@ -4454,6 +4454,14 @@ static inline void schemac__mcp20241105_byte(struct Schemac__Dec *d, char c) {
     d->p++;
 }
 
+// At the end of an object, all of want, its required members, must have been seen.
+static inline void schemac__mcp20241105_need(
+    struct Schemac__Dec *d, uint64_t seen, uint64_t want
+) {
+    if (SCHEMAC_VALIDATE && (seen & want) != want)
+        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+}
+
 // Step to element or member i and return true, or past the closing bracket and
 // return false.
 static inline bool schemac__mcp20241105_more(
@@ -4601,8 +4609,9 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 ) {
     bool quoted = false;
     for (const char *end = s + n; s < end; s++) {
-        bool empty = schemac__opens(e->last);
+        bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
+        if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
         if (*s == '"') quoted = !quoted;
         if (*s == '\\') schemac__putc(e, *s++);
         switch (quoted ? '"' : *s) {
@@ -4614,14 +4623,14 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
         case '}':
         case ']':
             e->depth--;
-            if (!empty) schemac__newline(e, e->depth);
+            if (!first) schemac__newline(e, e->depth);
             break;
         case ',':
-            if (empty) continue;
+            if (first) continue;
             schemac__newline(e, e->depth - 1);
         }
         schemac__putc(e, *s);
-        if (!quoted && strchr("{[,:", *s)) schemac__putc(e, ' ');
+        if (!quoted && strchr(",:", *s)) schemac__putc(e, ' ');
     }
 }
 #endif
@@ -5659,8 +5668,7 @@ static void schemac__mcp20241105_dec_BlobResourceContents(
         }
     }
     // blob uri
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x5);
 }
 
 static void schemac__mcp20241105_dec_CallToolRequest_Params(
@@ -5686,8 +5694,7 @@ static void schemac__mcp20241105_dec_CallToolRequest_Params(
         }
     }
     // name
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x2);
 }
 
 static void schemac__mcp20241105_dec_CallToolRequest(
@@ -5712,8 +5719,7 @@ static void schemac__mcp20241105_dec_CallToolRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_TextContent(
@@ -5743,8 +5749,7 @@ static void schemac__mcp20241105_dec_TextContent(
         }
     }
     // text type
-    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x6);
 }
 
 static void schemac__mcp20241105_dec_ImageContent(
@@ -5778,8 +5783,7 @@ static void schemac__mcp20241105_dec_ImageContent(
         }
     }
     // data mimeType type
-    if (SCHEMAC_VALIDATE && (seen & 0xe) != 0xe)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0xe);
 }
 
 static void schemac__mcp20241105_dec_TextResourceContents(
@@ -5807,8 +5811,7 @@ static void schemac__mcp20241105_dec_TextResourceContents(
         }
     }
     // text uri
-    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x6);
 }
 
 static void schemac__mcp20241105_dec_EmbeddedResource_Resource(
@@ -5857,8 +5860,7 @@ static void schemac__mcp20241105_dec_EmbeddedResource(
         }
     }
     // resource type
-    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x6);
 }
 
 static void schemac__mcp20241105_dec_CallToolResult_Content_Item(
@@ -5920,8 +5922,7 @@ static void schemac__mcp20241105_dec_CallToolResult(
         }
     }
     // content
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x2);
 }
 
 static void schemac__mcp20241105_dec_RequestId(
@@ -5963,8 +5964,7 @@ static void schemac__mcp20241105_dec_CancelledNotification_Params(
         }
     }
     // requestId
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x2);
 }
 
 static void schemac__mcp20241105_dec_CancelledNotification(
@@ -5989,8 +5989,7 @@ static void schemac__mcp20241105_dec_CancelledNotification(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_ClientCapabilities_Roots(
@@ -6101,8 +6100,7 @@ static void schemac__mcp20241105_dec_InitializedNotification(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_ProgressToken(
@@ -6149,8 +6147,7 @@ static void schemac__mcp20241105_dec_ProgressNotification_Params(
         }
     }
     // progress progressToken
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_ProgressNotification(
@@ -6175,8 +6172,7 @@ static void schemac__mcp20241105_dec_ProgressNotification(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_RootsListChangedNotification(
@@ -6202,8 +6198,7 @@ static void schemac__mcp20241105_dec_RootsListChangedNotification(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_ClientNotification(
@@ -6255,8 +6250,7 @@ static void schemac__mcp20241105_dec_Implementation(
         }
     }
     // name version
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_InitializeRequest(
@@ -6296,8 +6290,7 @@ static void schemac__mcp20241105_dec_InitializeRequest(
                     }
                 }
                 // capabilities clientInfo protocolVersion
-                if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-                    SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+                schemac__mcp20241105_need(d, seen, 0x7);
             }
             break;
         default:
@@ -6306,8 +6299,7 @@ static void schemac__mcp20241105_dec_InitializeRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_PingRequest_ParamsMeta(
@@ -6373,8 +6365,7 @@ static void schemac__mcp20241105_dec_PingRequest(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_Params(
@@ -6418,8 +6409,7 @@ static void schemac__mcp20241105_dec_ListResourcesRequest(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_ListResourceTemplatesRequest(
@@ -6445,8 +6435,7 @@ static void schemac__mcp20241105_dec_ListResourceTemplatesRequest(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_ReadResourceRequest(
@@ -6478,8 +6467,7 @@ static void schemac__mcp20241105_dec_ReadResourceRequest(
                     }
                 }
                 // uri
-                if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-                    SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+                schemac__mcp20241105_need(d, seen, 0x1);
             }
             break;
         default:
@@ -6488,8 +6476,7 @@ static void schemac__mcp20241105_dec_ReadResourceRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_SubscribeRequest(
@@ -6521,8 +6508,7 @@ static void schemac__mcp20241105_dec_SubscribeRequest(
                     }
                 }
                 // uri
-                if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-                    SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+                schemac__mcp20241105_need(d, seen, 0x1);
             }
             break;
         default:
@@ -6531,8 +6517,7 @@ static void schemac__mcp20241105_dec_SubscribeRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_UnsubscribeRequest(
@@ -6564,8 +6549,7 @@ static void schemac__mcp20241105_dec_UnsubscribeRequest(
                     }
                 }
                 // uri
-                if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-                    SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+                schemac__mcp20241105_need(d, seen, 0x1);
             }
             break;
         default:
@@ -6574,8 +6558,7 @@ static void schemac__mcp20241105_dec_UnsubscribeRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_ListPromptsRequest(
@@ -6601,8 +6584,7 @@ static void schemac__mcp20241105_dec_ListPromptsRequest(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_GetPromptRequest_Params(
@@ -6638,8 +6620,7 @@ static void schemac__mcp20241105_dec_GetPromptRequest_Params(
         }
     }
     // name
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x2);
 }
 
 static void schemac__mcp20241105_dec_GetPromptRequest(
@@ -6664,8 +6645,7 @@ static void schemac__mcp20241105_dec_GetPromptRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_ListToolsRequest(
@@ -6691,8 +6671,7 @@ static void schemac__mcp20241105_dec_ListToolsRequest(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_SetLevelRequest(
@@ -6744,8 +6723,7 @@ static void schemac__mcp20241105_dec_SetLevelRequest(
                     }
                 }
                 // level
-                if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-                    SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+                schemac__mcp20241105_need(d, seen, 0x1);
             }
             break;
         default:
@@ -6754,8 +6732,7 @@ static void schemac__mcp20241105_dec_SetLevelRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_PromptReference(
@@ -6780,8 +6757,7 @@ static void schemac__mcp20241105_dec_PromptReference(
         }
     }
     // name type
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_ResourceReference(
@@ -6805,8 +6781,7 @@ static void schemac__mcp20241105_dec_ResourceReference(
         }
     }
     // type uri
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_CompleteRequest_ParamsRef(
@@ -6867,8 +6842,7 @@ static void schemac__mcp20241105_dec_CompleteRequest(
                                 }
                             }
                             // name value
-                            if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-                                SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+                            schemac__mcp20241105_need(d, seen, 0x3);
                         }
                         break;
                     case 3:
@@ -6881,8 +6855,7 @@ static void schemac__mcp20241105_dec_CompleteRequest(
                     }
                 }
                 // argument ref
-                if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-                    SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+                schemac__mcp20241105_need(d, seen, 0x3);
             }
             break;
         default:
@@ -6891,8 +6864,7 @@ static void schemac__mcp20241105_dec_CompleteRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_ClientRequest(
@@ -7052,8 +7024,7 @@ static void schemac__mcp20241105_dec_CreateMessageResult(
         }
     }
     // content model role
-    if (SCHEMAC_VALIDATE && (seen & 0xe) != 0xe)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0xe);
 }
 
 static void schemac__mcp20241105_dec_Root(
@@ -7077,8 +7048,7 @@ static void schemac__mcp20241105_dec_Root(
         }
     }
     // uri
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x2);
 }
 
 static void schemac__mcp20241105_dec_ListRootsResult(
@@ -7114,8 +7084,7 @@ static void schemac__mcp20241105_dec_ListRootsResult(
         }
     }
     // roots
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x2);
 }
 
 static void schemac__mcp20241105_dec_ClientResult(
@@ -7179,8 +7148,7 @@ static void schemac__mcp20241105_dec_CompleteResult_Completion(
         }
     }
     // values
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x4);
 }
 
 static void schemac__mcp20241105_dec_CompleteResult(
@@ -7206,8 +7174,7 @@ static void schemac__mcp20241105_dec_CompleteResult(
         }
     }
     // completion
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x2);
 }
 
 static void schemac__mcp20241105_dec_SamplingMessage(
@@ -7239,8 +7206,7 @@ static void schemac__mcp20241105_dec_SamplingMessage(
         }
     }
     // content role
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_ModelHint(
@@ -7386,8 +7352,7 @@ static void schemac__mcp20241105_dec_CreateMessageRequest_Params(
         }
     }
     // maxTokens messages
-    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x6);
 }
 
 static void schemac__mcp20241105_dec_CreateMessageRequest(
@@ -7412,8 +7377,7 @@ static void schemac__mcp20241105_dec_CreateMessageRequest(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_PromptMessage(
@@ -7445,8 +7409,7 @@ static void schemac__mcp20241105_dec_PromptMessage(
         }
     }
     // content role
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_GetPromptResult(
@@ -7485,8 +7448,7 @@ static void schemac__mcp20241105_dec_GetPromptResult(
         }
     }
     // messages
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x4);
 }
 
 static void schemac__mcp20241105_dec_ServerCapabilities_Prompts(
@@ -7641,8 +7603,7 @@ static void schemac__mcp20241105_dec_InitializeResult(
         }
     }
     // capabilities protocolVersion serverInfo
-    if (SCHEMAC_VALIDATE && (seen & 0x1a) != 0x1a)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1a);
 }
 
 static void schemac__mcp20241105_dec_JSONRPCError_Error(
@@ -7671,8 +7632,7 @@ static void schemac__mcp20241105_dec_JSONRPCError_Error(
         }
     }
     // code message
-    if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x5);
 }
 
 static void schemac__mcp20241105_dec_JSONRPCError(
@@ -7700,8 +7660,7 @@ static void schemac__mcp20241105_dec_JSONRPCError(
         }
     }
     // error id jsonrpc
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x7);
 }
 
 static void schemac__mcp20241105_dec_JSONRPCRequest(
@@ -7735,8 +7694,7 @@ static void schemac__mcp20241105_dec_JSONRPCRequest(
         }
     }
     // id jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x7);
 }
 
 static void schemac__mcp20241105_dec_JSONRPCNotification(
@@ -7766,8 +7724,7 @@ static void schemac__mcp20241105_dec_JSONRPCNotification(
         }
     }
     // jsonrpc method
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_JSONRPCResponse(
@@ -7795,8 +7752,7 @@ static void schemac__mcp20241105_dec_JSONRPCResponse(
         }
     }
     // id jsonrpc result
-    if (SCHEMAC_VALIDATE && (seen & 0x7) != 0x7)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x7);
 }
 
 static void schemac__mcp20241105_dec_JSONRPCMessage(
@@ -7855,8 +7811,7 @@ static void schemac__mcp20241105_dec_PromptArgument(
         }
     }
     // name
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x2);
 }
 
 static void schemac__mcp20241105_dec_Prompt(
@@ -7893,8 +7848,7 @@ static void schemac__mcp20241105_dec_Prompt(
         }
     }
     // name
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x4);
 }
 
 static void schemac__mcp20241105_dec_ListPromptsResult(
@@ -7933,8 +7887,7 @@ static void schemac__mcp20241105_dec_ListPromptsResult(
         }
     }
     // prompts
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x4);
 }
 
 static void schemac__mcp20241105_dec_ResourceTemplate(
@@ -7973,8 +7926,7 @@ static void schemac__mcp20241105_dec_ResourceTemplate(
         }
     }
     // name uriTemplate
-    if (SCHEMAC_VALIDATE && (seen & 0x18) != 0x18)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x18);
 }
 
 static void schemac__mcp20241105_dec_ListResourceTemplatesResult(
@@ -8013,8 +7965,7 @@ static void schemac__mcp20241105_dec_ListResourceTemplatesResult(
         }
     }
     // resourceTemplates
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x4);
 }
 
 static void schemac__mcp20241105_dec_Resource(
@@ -8058,8 +8009,7 @@ static void schemac__mcp20241105_dec_Resource(
         }
     }
     // name uri
-    if (SCHEMAC_VALIDATE && (seen & 0x28) != 0x28)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x28);
 }
 
 static void schemac__mcp20241105_dec_ListResourcesResult(
@@ -8098,8 +8048,7 @@ static void schemac__mcp20241105_dec_ListResourcesResult(
         }
     }
     // resources
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x4);
 }
 
 static void schemac__mcp20241105_dec_ListRootsRequest(
@@ -8125,8 +8074,7 @@ static void schemac__mcp20241105_dec_ListRootsRequest(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_Tool_InputSchema(
@@ -8177,8 +8125,7 @@ static void schemac__mcp20241105_dec_Tool_InputSchema(
         }
     }
     // type
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x4);
 }
 
 static void schemac__mcp20241105_dec_Tool(
@@ -8207,8 +8154,7 @@ static void schemac__mcp20241105_dec_Tool(
         }
     }
     // inputSchema name
-    if (SCHEMAC_VALIDATE && (seen & 0x6) != 0x6)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x6);
 }
 
 static void schemac__mcp20241105_dec_ListToolsResult(
@@ -8248,8 +8194,7 @@ static void schemac__mcp20241105_dec_ListToolsResult(
         }
     }
     // tools
-    if (SCHEMAC_VALIDATE && (seen & 0x4) != 0x4)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x4);
 }
 
 static void schemac__mcp20241105_dec_LoggingMessageNotification_Params(
@@ -8298,8 +8243,7 @@ static void schemac__mcp20241105_dec_LoggingMessageNotification_Params(
         }
     }
     // data level
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_LoggingMessageNotification(
@@ -8324,8 +8268,7 @@ static void schemac__mcp20241105_dec_LoggingMessageNotification(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_Notification(
@@ -8351,8 +8294,7 @@ static void schemac__mcp20241105_dec_Notification(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_PaginatedRequest(
@@ -8378,8 +8320,7 @@ static void schemac__mcp20241105_dec_PaginatedRequest(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_PaginatedResult(
@@ -8429,8 +8370,7 @@ static void schemac__mcp20241105_dec_PromptListChangedNotification(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_ReadResourceResult(
@@ -8465,8 +8405,7 @@ static void schemac__mcp20241105_dec_ReadResourceResult(
         }
     }
     // contents
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x2);
 }
 
 static void schemac__mcp20241105_dec_Request(
@@ -8492,8 +8431,7 @@ static void schemac__mcp20241105_dec_Request(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_ResourceContents(
@@ -8517,8 +8455,7 @@ static void schemac__mcp20241105_dec_ResourceContents(
         }
     }
     // uri
-    if (SCHEMAC_VALIDATE && (seen & 0x2) != 0x2)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x2);
 }
 
 static void schemac__mcp20241105_dec_ResourceListChangedNotification(
@@ -8545,8 +8482,7 @@ static void schemac__mcp20241105_dec_ResourceListChangedNotification(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_ResourceUpdatedNotification(
@@ -8578,8 +8514,7 @@ static void schemac__mcp20241105_dec_ResourceUpdatedNotification(
                     }
                 }
                 // uri
-                if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-                    SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+                schemac__mcp20241105_need(d, seen, 0x1);
             }
             break;
         default:
@@ -8588,8 +8523,7 @@ static void schemac__mcp20241105_dec_ResourceUpdatedNotification(
         }
     }
     // method params
-    if (SCHEMAC_VALIDATE && (seen & 0x3) != 0x3)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x3);
 }
 
 static void schemac__mcp20241105_dec_ToolListChangedNotification(
@@ -8615,8 +8549,7 @@ static void schemac__mcp20241105_dec_ToolListChangedNotification(
         }
     }
     // method
-    if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
-        SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_MISSING);
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_ServerNotification(
