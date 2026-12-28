@@ -255,7 +255,7 @@ struct Schemac__Enc {
     char  *p;
     size_t cap, len;
     int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
-    bool   bare; // the container just opened holds nothing yet
+    char   last; // of the text that schemac__json wrote
     const char *seen, *seen_end; // the longest kept object just written
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
@@ -388,15 +388,20 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
     return w;
 }
 
+static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
+
+// Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
-
-[[maybe_unused]] static void schemac__enc_open(struct Schemac__Enc *e, char open)   { schemac__putc(e, open); e->bare = true; }
-[[maybe_unused]] static void schemac__enc_close(struct Schemac__Enc *e, char close) { schemac__putc(e, close); e->bare = false; }
-[[maybe_unused]] static void schemac__enc_colon(struct Schemac__Enc *e)             { schemac__putc(e, ':'); }
-[[maybe_unused]] static void schemac__enc_next(struct Schemac__Enc *e)              { if (!e->bare) schemac__putc(e, ','); e->bare = false; }
-
+static inline void schemac__json(
+    struct Schemac__Enc *e, const char *s, size_t n
+) {
+    char was = e->last;
+    e->last = s[n - 1];
+    if (*s == ',' && schemac__opens(was)) s++, n--;
+    if (n == 1) schemac__putc(e, *s);
+    else        schemac__put(e, s, n);
+}
 #else
-
 static void schemac__newline(struct Schemac__Enc *e, int d) {
     size_t col = e->col[d < SCHEMAC__ENC_NEST ? d : SCHEMAC__ENC_NEST - 1];
     schemac__putc(e, '\n');
@@ -404,47 +409,35 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
     for (size_t i = 0; i < col; i++) schemac__putc(e, ' ');
 }
 
-[[maybe_unused]] static void schemac__enc_open(
-    struct Schemac__Enc *e, char open
+[[maybe_unused]] static void schemac__json(
+    struct Schemac__Enc *e, const char *s, size_t n
 ) {
-    if (e->depth < SCHEMAC__ENC_NEST) e->col[e->depth] = e->len - e->line;
-    e->depth++;
-    schemac__putc(e, open);
-    schemac__putc(e, ' ');
-    e->bare = true;
-}
-
-[[maybe_unused]] static void schemac__enc_next(struct Schemac__Enc *e) {
-    if (!e->bare) {
-        schemac__newline(e, e->depth - 1);
-        schemac__put(e, ", ", 2);
+    bool quoted = false;
+    for (const char *end = s + n; s < end; s++) {
+        bool empty = schemac__opens(e->last);
+        e->last = *s;
+        if (*s == '"') quoted = !quoted;
+        if (*s == '\\') schemac__putc(e, *s++);
+        switch (quoted ? '"' : *s) {
+        case '{':
+        case '[':
+            if (e->depth < SCHEMAC__ENC_NEST) e->col[e->depth] = e->len - e->line;
+            e->depth++;
+            break;
+        case '}':
+        case ']':
+            e->depth--;
+            if (!empty) schemac__newline(e, e->depth);
+            break;
+        case ',':
+            if (empty) continue;
+            schemac__newline(e, e->depth - 1);
+        }
+        schemac__putc(e, *s);
+        if (!quoted && strchr("{[,:", *s)) schemac__putc(e, ' ');
     }
-    e->bare = false;
 }
-
-[[maybe_unused]] static void schemac__enc_close(
-    struct Schemac__Enc *e, char close
-) {
-    e->depth--;
-    if (!e->bare) schemac__newline(e, e->depth);
-    schemac__putc(e, close);
-    e->bare = false;
-}
-
-[[maybe_unused]] static void schemac__enc_colon(struct Schemac__Enc *e) {
-    schemac__put(e, ": ", 2);
-}
-
 #endif
-
-// Start a member. The key comes quoted and escaped.
-[[maybe_unused]] static void schemac__enc_key(
-    struct Schemac__Enc *e, const char *key, size_t n
-) {
-    schemac__enc_next(e);
-    schemac__put(e, key, n);
-    schemac__enc_colon(e);
-}
 
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
@@ -1265,36 +1258,36 @@ void decode_Scalars(char *buf,
 static void schemac__scalars_enc_Scalars(
     struct Schemac__Enc *e, const struct Scalars *v
 ) {
-    schemac__enc_open(e, '{');
+    schemac__json(e, "{", 1);
     if (v->has.count) {
-        schemac__enc_key(e, "\"count\"", 7);
+        schemac__json(e, ",\"count\":", 9);
         schemac__scalars_enc_u64(e, v->count);
     }
     if (v->has.offset) {
-        schemac__enc_key(e, "\"offset\"", 8);
+        schemac__json(e, ",\"offset\":", 10);
         schemac__scalars_enc_i64(e, v->offset);
     }
     if (v->has.wide) {
-        schemac__enc_key(e, "\"wide\"", 6);
+        schemac__json(e, ",\"wide\":", 8);
         schemac__scalars_enc_i64(e, v->wide);
     }
     if (v->has.ratio) {
-        schemac__enc_key(e, "\"ratio\"", 7);
+        schemac__json(e, ",\"ratio\":", 9);
         schemac__scalars_enc_real(e, v->ratio, 32);
     }
     if (v->has.ok) {
-        schemac__enc_key(e, "\"ok\"", 4);
+        schemac__json(e, ",\"ok\":", 6);
         schemac__put(e, v->ok ? "true" : "false", v->ok ? 4 : 5);
     }
     if (v->blob.p) {
-        schemac__enc_key(e, "\"blob\"", 6);
+        schemac__json(e, ",\"blob\":", 8);
         schemac__scalars_enc_bytes(e, v->blob);
     }
     if (v->any.p) {
-        schemac__enc_key(e, "\"any\"", 5);
+        schemac__json(e, ",\"any\":", 7);
         schemac__scalars_enc_raw(e, v->any);
     }
-    schemac__enc_close(e, '}');
+    schemac__json(e, "}", 1);
 }
 
 size_t encode_Scalars(char *out, size_t cap, const struct Scalars *v) {

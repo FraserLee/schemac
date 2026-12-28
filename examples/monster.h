@@ -335,7 +335,7 @@ struct Schemac__Enc {
     char  *p;
     size_t cap, len;
     int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
-    bool   bare; // the container just opened holds nothing yet
+    char   last; // of the text that schemac__json wrote
     const char *seen, *seen_end; // the longest kept object just written
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
@@ -485,15 +485,20 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
     return w;
 }
 
+static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
+
+// Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
-
-[[maybe_unused]] static void schemac__enc_open(struct Schemac__Enc *e, char open)   { schemac__putc(e, open); e->bare = true; }
-[[maybe_unused]] static void schemac__enc_close(struct Schemac__Enc *e, char close) { schemac__putc(e, close); e->bare = false; }
-[[maybe_unused]] static void schemac__enc_colon(struct Schemac__Enc *e)             { schemac__putc(e, ':'); }
-[[maybe_unused]] static void schemac__enc_next(struct Schemac__Enc *e)              { if (!e->bare) schemac__putc(e, ','); e->bare = false; }
-
+static inline void schemac__json(
+    struct Schemac__Enc *e, const char *s, size_t n
+) {
+    char was = e->last;
+    e->last = s[n - 1];
+    if (*s == ',' && schemac__opens(was)) s++, n--;
+    if (n == 1) schemac__putc(e, *s);
+    else        schemac__put(e, s, n);
+}
 #else
-
 static void schemac__newline(struct Schemac__Enc *e, int d) {
     size_t col = e->col[d < SCHEMAC__ENC_NEST ? d : SCHEMAC__ENC_NEST - 1];
     schemac__putc(e, '\n');
@@ -501,47 +506,35 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
     for (size_t i = 0; i < col; i++) schemac__putc(e, ' ');
 }
 
-[[maybe_unused]] static void schemac__enc_open(
-    struct Schemac__Enc *e, char open
+[[maybe_unused]] static void schemac__json(
+    struct Schemac__Enc *e, const char *s, size_t n
 ) {
-    if (e->depth < SCHEMAC__ENC_NEST) e->col[e->depth] = e->len - e->line;
-    e->depth++;
-    schemac__putc(e, open);
-    schemac__putc(e, ' ');
-    e->bare = true;
-}
-
-[[maybe_unused]] static void schemac__enc_next(struct Schemac__Enc *e) {
-    if (!e->bare) {
-        schemac__newline(e, e->depth - 1);
-        schemac__put(e, ", ", 2);
+    bool quoted = false;
+    for (const char *end = s + n; s < end; s++) {
+        bool empty = schemac__opens(e->last);
+        e->last = *s;
+        if (*s == '"') quoted = !quoted;
+        if (*s == '\\') schemac__putc(e, *s++);
+        switch (quoted ? '"' : *s) {
+        case '{':
+        case '[':
+            if (e->depth < SCHEMAC__ENC_NEST) e->col[e->depth] = e->len - e->line;
+            e->depth++;
+            break;
+        case '}':
+        case ']':
+            e->depth--;
+            if (!empty) schemac__newline(e, e->depth);
+            break;
+        case ',':
+            if (empty) continue;
+            schemac__newline(e, e->depth - 1);
+        }
+        schemac__putc(e, *s);
+        if (!quoted && strchr("{[,:", *s)) schemac__putc(e, ' ');
     }
-    e->bare = false;
 }
-
-[[maybe_unused]] static void schemac__enc_close(
-    struct Schemac__Enc *e, char close
-) {
-    e->depth--;
-    if (!e->bare) schemac__newline(e, e->depth);
-    schemac__putc(e, close);
-    e->bare = false;
-}
-
-[[maybe_unused]] static void schemac__enc_colon(struct Schemac__Enc *e) {
-    schemac__put(e, ": ", 2);
-}
-
 #endif
-
-// Start a member. The key comes quoted and escaped.
-[[maybe_unused]] static void schemac__enc_key(
-    struct Schemac__Enc *e, const char *key, size_t n
-) {
-    schemac__enc_next(e);
-    schemac__put(e, key, n);
-    schemac__enc_colon(e);
-}
 
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
@@ -1376,30 +1369,25 @@ void decode_Monster(char *buf,
 static void schemac__monster_enc_Slime(
     struct Schemac__Enc *e, const struct Slime *v
 ) {
-    schemac__enc_open(e, '{');
-    schemac__enc_key(e, "\"kind\"", 6);
-    schemac__put(e, "\"slime\"", 7);
+    schemac__json(e, "{\"kind\":\"slime\"", 15);
     if (v->has.splits_into) {
-        schemac__enc_key(e, "\"splitsInto\"", 12);
+        schemac__json(e, ",\"splitsInto\":", 14);
         schemac__monster_enc_u64(e, v->splits_into);
     }
-    schemac__enc_close(e, '}');
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__monster_enc_Skeleton(
     struct Schemac__Enc *e, const struct Skeleton *v
 ) {
-    schemac__enc_open(e, '{');
-    schemac__enc_key(e, "\"kind\"", 6);
-    schemac__put(e, "\"skeleton\"", 10);
-    schemac__enc_key(e, "\"weapon\"", 8);
+    schemac__json(e, "{\"kind\":\"skeleton\",\"weapon\":", 28);
     switch (v->weapon) {
     case SKELETON_WEAPON_SWORD: schemac__put(e, "\"sword\"", 7); break;
     case SKELETON_WEAPON_BOW:   schemac__put(e, "\"bow\"", 5); break;
     case SKELETON_WEAPON_STAFF: schemac__put(e, "\"staff\"", 7); break;
     default: SCHEMAC__MONSTER_ENC_FAIL("Skeleton_Weapon", MONSTER_ERR_MISSING);
     }
-    schemac__enc_close(e, '}');
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__monster_enc_Species(
@@ -1410,10 +1398,7 @@ static void schemac__monster_enc_Species(
         schemac__monster_enc_Slime(e, &v->slime);
         break;
     case SPECIES_GOBLIN:
-        schemac__enc_open(e, '{');
-        schemac__enc_key(e, "\"kind\"", 6);
-        schemac__put(e, "\"goblin\"", 8);
-        schemac__enc_close(e, '}');
+        schemac__json(e, "{\"kind\":\"goblin\"}", 17);
         break;
     case SPECIES_SKELETON:
         schemac__monster_enc_Skeleton(e, &v->skeleton);
@@ -1426,38 +1411,36 @@ static void schemac__monster_enc_Species(
 static void schemac__monster_enc_Monster(
     struct Schemac__Enc *e, const struct Monster *v
 ) {
-    schemac__enc_open(e, '{');
-    schemac__enc_key(e, "\"name\"", 6);
+    schemac__json(e, "{\"name\":", 8);
     schemac__monster_enc_inline(e, v->name, sizeof v->name);
-    schemac__enc_key(e, "\"health\"", 8);
+    schemac__json(e, ",\"health\":", 10);
     schemac__monster_enc_u64(e, v->health);
-    schemac__enc_key(e, "\"level\"", 7);
+    schemac__json(e, ",\"level\":", 9);
     schemac__monster_enc_u64(e, v->level);
     if (v->has.position) {
-        schemac__enc_key(e, "\"position\"", 10);
-        schemac__enc_open(e, '[');
+        schemac__json(e, ",\"position\":[", 13);
         for (uint32_t i = 0; i < 3; i++) {
-            schemac__enc_next(e);
+            schemac__json(e, ",", 1);
             schemac__monster_enc_real(e, v->position[i], 32);
         }
-        schemac__enc_close(e, ']');
+        schemac__json(e, "]", 1);
     }
     if (v->has.resistances) {
-        schemac__enc_key(e, "\"resistances\"", 13);
+        schemac__json(e, ",\"resistances\":", 15);
         if (v->resistances.n > 4)
             SCHEMAC__MONSTER_ENC_FAIL("a count past its capacity", MONSTER_ERR_RANGE);
-        schemac__enc_open(e, '{');
+        schemac__json(e, "{", 1);
         for (uint32_t i = 0; i < v->resistances.n; i++) {
-            schemac__enc_next(e);
+            schemac__json(e, ",", 1);
             schemac__enc_cstr(e, v->resistances.v[i].k);
-            schemac__enc_colon(e);
+            schemac__json(e, ":", 1);
             schemac__monster_enc_real(e, v->resistances.v[i].v, 32);
         }
-        schemac__enc_close(e, '}');
+        schemac__json(e, "}", 1);
     }
-    schemac__enc_key(e, "\"species\"", 9);
+    schemac__json(e, ",\"species\":", 11);
     schemac__monster_enc_Species(e, &v->species);
-    schemac__enc_close(e, '}');
+    schemac__json(e, "}", 1);
 }
 
 size_t encode_Slime(char *out, size_t cap, const struct Slime *v) {

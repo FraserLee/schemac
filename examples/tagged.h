@@ -333,7 +333,7 @@ struct Schemac__Enc {
     char  *p;
     size_t cap, len;
     int    nest; // recursive values open, up to SCHEMAC_MAX_DEPTH
-    bool   bare; // the container just opened holds nothing yet
+    char   last; // of the text that schemac__json wrote
     const char *seen, *seen_end; // the longest kept object just written
 #ifdef SCHEMAC_PRETTY
     // Nested containers beyond the column table reuse its last column.
@@ -483,15 +483,20 @@ static char *schemac__utf8_put(char *w, uint32_t cp) {
     return w;
 }
 
+static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
+
+// Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
-
-[[maybe_unused]] static void schemac__enc_open(struct Schemac__Enc *e, char open)   { schemac__putc(e, open); e->bare = true; }
-[[maybe_unused]] static void schemac__enc_close(struct Schemac__Enc *e, char close) { schemac__putc(e, close); e->bare = false; }
-[[maybe_unused]] static void schemac__enc_colon(struct Schemac__Enc *e)             { schemac__putc(e, ':'); }
-[[maybe_unused]] static void schemac__enc_next(struct Schemac__Enc *e)              { if (!e->bare) schemac__putc(e, ','); e->bare = false; }
-
+static inline void schemac__json(
+    struct Schemac__Enc *e, const char *s, size_t n
+) {
+    char was = e->last;
+    e->last = s[n - 1];
+    if (*s == ',' && schemac__opens(was)) s++, n--;
+    if (n == 1) schemac__putc(e, *s);
+    else        schemac__put(e, s, n);
+}
 #else
-
 static void schemac__newline(struct Schemac__Enc *e, int d) {
     size_t col = e->col[d < SCHEMAC__ENC_NEST ? d : SCHEMAC__ENC_NEST - 1];
     schemac__putc(e, '\n');
@@ -499,47 +504,35 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
     for (size_t i = 0; i < col; i++) schemac__putc(e, ' ');
 }
 
-[[maybe_unused]] static void schemac__enc_open(
-    struct Schemac__Enc *e, char open
+[[maybe_unused]] static void schemac__json(
+    struct Schemac__Enc *e, const char *s, size_t n
 ) {
-    if (e->depth < SCHEMAC__ENC_NEST) e->col[e->depth] = e->len - e->line;
-    e->depth++;
-    schemac__putc(e, open);
-    schemac__putc(e, ' ');
-    e->bare = true;
-}
-
-[[maybe_unused]] static void schemac__enc_next(struct Schemac__Enc *e) {
-    if (!e->bare) {
-        schemac__newline(e, e->depth - 1);
-        schemac__put(e, ", ", 2);
+    bool quoted = false;
+    for (const char *end = s + n; s < end; s++) {
+        bool empty = schemac__opens(e->last);
+        e->last = *s;
+        if (*s == '"') quoted = !quoted;
+        if (*s == '\\') schemac__putc(e, *s++);
+        switch (quoted ? '"' : *s) {
+        case '{':
+        case '[':
+            if (e->depth < SCHEMAC__ENC_NEST) e->col[e->depth] = e->len - e->line;
+            e->depth++;
+            break;
+        case '}':
+        case ']':
+            e->depth--;
+            if (!empty) schemac__newline(e, e->depth);
+            break;
+        case ',':
+            if (empty) continue;
+            schemac__newline(e, e->depth - 1);
+        }
+        schemac__putc(e, *s);
+        if (!quoted && strchr("{[,:", *s)) schemac__putc(e, ' ');
     }
-    e->bare = false;
 }
-
-[[maybe_unused]] static void schemac__enc_close(
-    struct Schemac__Enc *e, char close
-) {
-    e->depth--;
-    if (!e->bare) schemac__newline(e, e->depth);
-    schemac__putc(e, close);
-    e->bare = false;
-}
-
-[[maybe_unused]] static void schemac__enc_colon(struct Schemac__Enc *e) {
-    schemac__put(e, ": ", 2);
-}
-
 #endif
-
-// Start a member. The key comes quoted and escaped.
-[[maybe_unused]] static void schemac__enc_key(
-    struct Schemac__Enc *e, const char *key, size_t n
-) {
-    schemac__enc_next(e);
-    schemac__put(e, key, n);
-    schemac__enc_colon(e);
-}
 
 static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
     static const char from[] = "\"\\\b\f\n\r\t", to[] = "\"\\bfnrt";
@@ -1230,40 +1223,34 @@ void decode_Tagged(char *buf,
 static void schemac__tagged_enc_Initialize(
     struct Schemac__Enc *e, const struct Initialize *v
 ) {
-    schemac__enc_open(e, '{');
-    schemac__enc_key(e, "\"method\"", 8);
-    schemac__put(e, "\"initialize\"", 12);
+    schemac__json(e, "{\"method\":\"initialize\"", 22);
     if (!v->version)
         SCHEMAC__TAGGED_ENC_FAIL("Initialize.version", TAGGED_ERR_MISSING);
-    schemac__enc_key(e, "\"version\"", 9);
+    schemac__json(e, ",\"version\":", 11);
     schemac__enc_cstr(e, v->version);
-    schemac__enc_close(e, '}');
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__tagged_enc_CallTool(
     struct Schemac__Enc *e, const struct CallTool *v
 ) {
-    schemac__enc_open(e, '{');
-    schemac__enc_key(e, "\"method\"", 8);
-    schemac__put(e, "\"tools/call\"", 12);
+    schemac__json(e, "{\"method\":\"tools/call\"", 22);
     if (!v->name)
         SCHEMAC__TAGGED_ENC_FAIL("CallTool.name", TAGGED_ERR_MISSING);
-    schemac__enc_key(e, "\"name\"", 6);
+    schemac__json(e, ",\"name\":", 8);
     schemac__enc_cstr(e, v->name);
-    schemac__enc_close(e, '}');
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__tagged_enc_Cancel(
     struct Schemac__Enc *e, const struct Cancel *v
 ) {
-    schemac__enc_open(e, '{');
-    schemac__enc_key(e, "\"method\"", 8);
-    schemac__put(e, "\"notifications/cancelled\"", 25);
+    schemac__json(e, "{\"method\":\"notifications/cancelled\"", 35);
     if (v->reason) {
-        schemac__enc_key(e, "\"reason\"", 8);
+        schemac__json(e, ",\"reason\":", 10);
         schemac__enc_cstr(e, v->reason);
     }
-    schemac__enc_close(e, '}');
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__tagged_enc_Request(
@@ -1287,14 +1274,14 @@ static void schemac__tagged_enc_Request(
 static void schemac__tagged_enc_Tagged(
     struct Schemac__Enc *e, const struct Tagged *v
 ) {
-    schemac__enc_open(e, '{');
+    schemac__json(e, "{", 1);
     if (v->has.id) {
-        schemac__enc_key(e, "\"id\"", 4);
+        schemac__json(e, ",\"id\":", 6);
         schemac__tagged_enc_i64(e, v->id);
     }
-    schemac__enc_key(e, "\"request\"", 9);
+    schemac__json(e, ",\"request\":", 11);
     schemac__tagged_enc_Request(e, &v->request);
-    schemac__enc_close(e, '}');
+    schemac__json(e, "}", 1);
 }
 
 size_t encode_Initialize(char *out, size_t cap, const struct Initialize *v) {
