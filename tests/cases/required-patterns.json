@@ -1,0 +1,9 @@
+{"$defs": {
+    "Exact":    {"patternProperties": {"^[xyz]$": {"type": "number", "format": "float"}}, "additionalProperties": false, "required": ["x", "y", "z"]},
+    "Subset":   {"patternProperties": {"^[xyz]$": {"type": "number", "format": "float"}}, "additionalProperties": false, "required": ["x"]},
+    "Unended":  {"patternProperties": {"^[xyz]": {"type": "number"}}, "additionalProperties": false, "required": ["x", "y", "z"]},
+    "Both":     {"patternProperties": {"^[ab]$": {"type": "number", "minimum": 0}, "^[bc]$": {"type": "number", "maximum": 10}}, "additionalProperties": false, "required": ["a", "b", "c"]},
+    "Barred":   {"patternProperties": {"^[xyz]$": {"type": "number"}}, "additionalProperties": false, "required": ["x", "w"]},
+    "Fallback": {"patternProperties": {"^[xyz]$": {"type": "number"}}, "additionalProperties": {"type": "boolean"}, "required": ["x", "name"]},
+    "Either":   {"patternProperties": {"^(foo|ba[rz])$": {"type": "integer"}}, "additionalProperties": false, "required": ["foo", "bar", "baz"]}
+}}

@@ -1,0 +1,19 @@
+{"$defs": {
+    "Partial":  {"additionalProperties": {"type": "number", "format": "float"}, "propertyNames": {"enum": ["x", "y", "z"]}, "required": ["x", "y"]},
+    "Whole":    {"additionalProperties": {"type": "number", "format": "float"}, "propertyNames": {"enum": ["r", "g", "b"]}, "required": ["r", "g", "b"]},
+    "Single":   {"additionalProperties": {"type": "number"}, "propertyNames": {"const": "k"}, "required": ["k"]},
+    "Axis":     {"enum": ["x", "y"]},
+    "Referred": {"additionalProperties": {"type": "number"}, "propertyNames": {"$ref": "#/$defs/Axis"}, "required": ["x", "y"]},
+    "Parts":    {"allOf": [{"propertyNames": {"enum": ["x", "y", "w"]}}, {"propertyNames": {"enum": ["x", "y", "v"]}}], "additionalProperties": {"type": "number"}, "required": ["x", "y"]},
+    "Declared": {"properties": {"note": {"type": "string"}}, "additionalProperties": {"type": "number"}, "propertyNames": {"enum": ["x", "y"]}, "required": ["x", "y"]},
+    "Barred":   {"additionalProperties": {"type": "number"}, "propertyNames": {"enum": ["x", "y"]}, "required": ["x", "w"]},
+    "Mixed":    {"additionalProperties": {"type": "number"}, "propertyNames": {"enum": ["x", 1]}, "required": ["x"]},
+    "Short":    {"additionalProperties": {"type": "number"}, "propertyNames": {"enum": ["x", "yy"], "maxLength": 1}, "required": ["x"]},
+    "Capped":   {"additionalProperties": {"type": "number"}, "propertyNames": {"enum": ["c1", "c2", "c3"]}, "maxProperties": 2},
+    "Loose":    {"additionalProperties": {"type": "number"}, "propertyNames": {"enum": ["lat", "lon"]}},
+    "Inline":   {"additionalProperties": {"type": "number"}, "propertyNames": {"enum": ["in1", "in2"]}, "maxProperties": 2, "schemac-inline": true},
+    "Sized":    {"additionalProperties": {"type": "number"}, "propertyNames": {"enum": ["sz1", "sz2"]}, "schemac-inline-size": 2},
+    "Held":     {"type": "object", "properties": {
+        "any":  {"additionalProperties": true, "propertyNames": {"enum": ["any1", "any2"]}},
+        "bare": {"propertyNames": {"enum": ["bare1", "bare2"]}}}}
+}}

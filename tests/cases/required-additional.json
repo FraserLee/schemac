@@ -1,0 +1,17 @@
+{"$defs": {
+    "Full":     {"additionalProperties": {"type": "number", "format": "float"}, "required": ["x", "y", "z"], "maxProperties": 3},
+    "Open":     {"additionalProperties": {"type": "number", "format": "float"}, "required": ["x", "y", "z"]},
+    "Roomy":    {"additionalProperties": {"type": "number", "format": "float"}, "required": ["x", "y", "z"], "maxProperties": 4},
+    "Narrow":   {"additionalProperties": {"type": "number", "format": "float"}, "required": ["x", "y", "z"], "maxProperties": 2},
+    "Atleast":  {"additionalProperties": {"type": "number", "format": "float"}, "required": ["x", "y", "z"], "minProperties": 4},
+    "Never":    {"additionalProperties": {"type": "number", "format": "float"}, "required": ["x", "y", "z"], "minProperties": 4, "maxProperties": 3},
+    "Declared": {"properties": {"x": {"type": "integer"}}, "additionalProperties": {"type": "number", "format": "float"}, "required": ["x", "y", "z"], "maxProperties": 3},
+    "Crowded":  {"properties": {"note": {"type": "string"}}, "additionalProperties": {"type": "number", "format": "float"}, "required": ["x", "y", "z"], "maxProperties": 3},
+    "Floored":  {"properties": {"x": {"type": "number"}}, "patternProperties": {"^x": {"minimum": 5}}, "required": ["x"], "maxProperties": 1},
+    "Parts":    {"allOf": [{"additionalProperties": {"type": "number", "format": "float"}}, {"required": ["x", "y"]}, {"required": ["z"], "maxProperties": 3}]},
+    "Nullable": {"additionalProperties": {"type": ["number", "null"]}, "required": ["x", "y"], "maxProperties": 2},
+    "Switches": {"additionalProperties": {"enum": ["on", "off"]}, "required": ["a", "b"]},
+    "Tree":     {"type": "object", "additionalProperties": {"anyOf": [{"$ref": "#/$defs/Tree"}, {"type": "null"}]}, "required": ["left", "right"], "maxProperties": 2},
+    "Reserved": {"additionalProperties": {"type": "number"}, "required": ["extra", "y"]},
+    "Spelled":  {"additionalProperties": {"type": "number"}, "required": ["a-b", "2"], "maxProperties": 2}
+}}

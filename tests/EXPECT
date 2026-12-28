@@ -647,6 +647,91 @@ rt          validators                        {"Composed":{"short2":1}} -> !SCHE
 rt          validators                        {"Composed":{"short2":"abc"}} -> !SCHEMA
 rt          validators                        {"Composed":{"merged":{"name":"n"}}} -> !SCHEMA
 
+# Members that required names and additionalProperties types are fields.
+rt          required-additional:Full          {"z":3,"x":1,"y":2} -> {"x":1,"y":2,"z":3}
+rt          required-additional:Full          {"x":1,"y":2} -> !MISSING
+rt          required-additional:Full          {"x":1,"y":2,"z":3,"w":4} -> !UNKNOWN
+rt          required-additional:Full          {"x":1,"y":2,"z":"3"} -> !TYPE
+rt          required-additional:Full          {"x":1,"y":2,"z":3,"x":1} -> !DUPLICATE
+rt          required-additional:Open          {"w":4,"x":1,"y":2,"z":3} -> {"x":1,"y":2,"z":3,"w":4}
+rt          required-additional:Open          {"x":1,"y":2,"z":3,"w":"4"} -> !TYPE
+rt          required-additional:Roomy         {"x":1,"y":2,"z":3,"w":4} -> {"x":1,"y":2,"z":3,"w":4}
+rt          required-additional:Roomy         {"x":1,"y":2,"z":3,"w":4,"v":5} -> !RANGE
+rt          required-additional:Narrow        {"x":1,"y":2,"z":3} -> !RANGE
+rt          required-additional:Atleast       {"x":1,"y":2,"z":3} -> !RANGE
+rt          required-additional:Atleast       {"x":1,"y":2,"z":3,"w":4} -> {"x":1,"y":2,"z":3,"w":4}
+rt          required-additional:Never         {"x":1,"y":2,"z":3} -> !RANGE
+rt          required-additional:Declared      {"x":1,"y":2.5,"z":3} -> {"x":1,"y":2.5,"z":3}
+rt          required-additional:Declared      {"x":1.5,"y":2,"z":3} -> !TYPE
+rt          required-additional:Crowded       {"x":1,"y":2,"z":3} -> {"x":1,"y":2,"z":3}
+rt          required-additional:Crowded       {"x":1,"y":2,"z":3,"note":"a"} -> !RANGE
+rt          required-additional:Floored       {"x":5} -> {"x":5}
+rt          required-additional:Floored       {"x":1} -> !SCHEMA
+rt          required-additional:Parts         {"x":1,"y":2,"z":3} -> {"x":1,"y":2,"z":3}
+rt          required-additional:Parts         {"x":1,"y":2,"z":3,"w":4} -> !UNKNOWN
+rt          required-additional:Nullable      {"x":null,"y":1} -> {"x":null,"y":1}
+rt          required-additional:Switches      {"a":"on","b":"off","c":"on"} -> {"a":"on","b":"off","c":"on"}
+rt          required-additional:Switches      {"a":"on","b":"off","c":"up"} -> !ENUM
+rt          required-additional:Tree          {"left":null,"right":{"left":null,"right":null}} -> {"left":null,"right":{"left":null,"right":null}}
+rt          required-additional:Tree          {"left":null,"right":{"left":null}} -> !MISSING
+rt          required-additional:Reserved      {"y":2,"w":3,"extra":1} -> {"extra":1,"y":2,"w":3}
+rt          required-additional:Spelled       {"2":1,"a-b":2} -> {"a-b":2,"2":1}
+# Every name a finite propertyNames lists is a field.
+noident     required-names                    extra
+ident       required-names                    z
+ident       required-names                    lat
+noident     required-names                    in1
+noident     required-names                    sz1
+noident     required-names                    any1
+noident     required-names                    bare1
+rt          required-names:Partial            {"x":1,"y":2} -> {"x":1,"y":2}
+rt          required-names:Partial            {"z":3,"x":1,"y":2} -> {"x":1,"y":2,"z":3}
+rt          required-names:Partial            {"x":1,"z":3} -> !MISSING
+rt          required-names:Partial            {"x":1,"y":2,"w":3} -> !UNKNOWN
+rt          required-names:Whole              {"b":3,"r":1,"g":2} -> {"r":1,"g":2,"b":3}
+rt          required-names:Single             {"k":1} -> {"k":1}
+rt          required-names:Single             {"k":1,"j":2} -> !UNKNOWN
+rt          required-names:Referred           {"x":1,"y":2,"z":3} -> !UNKNOWN
+rt          required-names:Parts              {"x":1,"y":2,"w":3} -> !UNKNOWN
+rt          required-names:Declared           {"x":1,"y":2,"note":"a"} -> !SCHEMA
+rt          required-names:Barred             {"x":1,"w":2} -> !SCHEMA
+rt          required-names:Mixed              {"x":1,"1":2} -> !UNKNOWN
+rt          required-names:Short              {"x":1,"yy":2} -> !SCHEMA
+rt          required-names:Capped             {"c1":1,"c3":3} -> {"c1":1,"c3":3}
+rt          required-names:Capped             {"c1":1,"c2":2,"c3":3} -> !RANGE
+rt          required-names:Loose              {"lon":2} -> {"lon":2}
+rt          required-names:Loose              {"alt":1} -> !UNKNOWN
+rt          required-names:Inline             {"in2":2} -> {"in2":2}
+rt          required-names:Sized              {"sz2":2} -> {"sz2":2}
+rt          required-names:Held               {"any":{"any2":"a","any1":[1]},"bare":{"bare1":1}} -> {"any":{"any2":"a","any1":[1]},"bare":{"bare1":1}}
+rt          required-names:Held               {"bare":{"bare3":1}} -> !SCHEMA
+# Members that required names and patternProperties types are fields.
+rt          required-patterns:Exact           {"z":3,"x":1,"y":2} -> {"x":1,"y":2,"z":3}
+rt          required-patterns:Exact           {"x":1,"y":2} -> !MISSING
+rt          required-patterns:Exact           {"x":1,"y":2,"z":3,"w":4} -> !UNKNOWN
+rt          required-patterns:Exact           {"x":1,"y":2,"z":3,"x":1} -> !DUPLICATE
+rt          required-patterns:Subset          {"y":2,"x":1} -> {"x":1,"y":2}
+rt          required-patterns:Subset          {"y":2} -> !MISSING
+rt          required-patterns:Subset          {"x":"3"} -> !SCHEMA
+rt          required-patterns:Subset          {"x":1,"w":4} -> !UNKNOWN
+rt          required-patterns:Unended         {"x":1,"y":2,"z":3,"xx":4} -> {"x":1,"y":2,"z":3,"xx":4}
+rt          required-patterns:Unended         {"x":1,"y":2,"z":3,"w":4} -> !UNKNOWN
+rt          required-patterns:Both            {"a":11,"b":5,"c":-1} -> {"a":11,"b":5,"c":-1}
+rt          required-patterns:Both            {"a":1,"b":-1,"c":1} -> !SCHEMA
+rt          required-patterns:Both            {"a":1,"b":11,"c":1} -> !RANGE
+rt          required-patterns:Barred          {"x":1,"w":2} -> !UNKNOWN
+rt          required-patterns:Barred          {"x":1} -> !MISSING
+rt          required-patterns:Fallback        {"name":true,"k":false,"x":1,"y":2} -> {"x":1,"name":true,"y":2,"k":false}
+rt          required-patterns:Fallback        {"name":1,"x":1} -> !TYPE
+rt          required-patterns:Either          {"baz":3,"foo":1,"bar":2} -> {"foo":1,"bar":2,"baz":3}
+rt          required-patterns:Either          {"foo":1,"bar":2,"baz":3,"bat":4} -> !UNKNOWN
+# Where no other key can occur, there is no array.
+noident     required-closed                   extra
+noident     required-closed                   pattern
+ident       required-closed                   w
+rt          required-closed:Spelled           {"q":2,"p":1} -> {"p":1,"q":2}
+rt          required-closed:Spelled           {"p":1,"q":2,"r":3} -> !UNKNOWN
+
 # What tests/generated.c calls
 
 clean       api

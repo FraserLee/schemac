@@ -1,0 +1,5 @@
+{"$defs": {
+    "Additional": {"additionalProperties": {"type": "number", "format": "float"}, "required": ["x", "y", "z"], "maxProperties": 3},
+    "Patterns":   {"patternProperties": {"^[uvw]$": {"type": "number", "format": "float"}}, "additionalProperties": false, "required": ["u", "v", "w"]},
+    "Spelled":    {"additionalProperties": {"type": "number", "format": "float"}, "propertyNames": {"pattern": "^[pq]$"}, "required": ["p", "q"]}
+}}

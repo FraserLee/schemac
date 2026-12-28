@@ -2545,9 +2545,11 @@ typedef struct {
     const struct JsObject **additional_in;
     int32_t                 nadditional;
 
-    // The names common to every propertyNames that lists some; vague if one asks for more.
+    // The names common to every propertyNames that lists some, and a pattern one gives;
+    // vague if any asks for more.
     Str       *names;
     int32_t    nnames;
+    Str        name_pat;
     bool       listed, vague;
 
     int64_t    min_props, max_props;
@@ -2666,6 +2668,10 @@ static void collect_names(L *l, const struct JsSchema *s, Acc *acc, int depth, S
     CLEAR(rest.allOf);
     CLEAR(rest.enum_);
     CLEAR(rest.const_);
+    if (o->pattern && !acc->name_pat.n && !rx_check(l->a, str_of(o->pattern))) {
+        acc->name_pat = str_of(o->pattern);
+        rest.pattern  = nullptr;
+    }
     if (type_is(o, JS_SIMPLE_TYPES_STRING)) CLEAR(rest.type);
     acc->vague |= constrains(&rest) || o->_dynamicRef || o->format;
 }
@@ -3218,12 +3224,7 @@ static bool declares_all(const Acc *acc, const Str *names, int32_t n)
 // Whether every key that can occur has a field, which checks all that patterns ask of it.
 static bool is_full(Arena *a, const Acc *acc)
 {
-    bool full = acc->has_max_props && acc->max_props == acc->nreq &&
-                declares_all(acc, acc->required, acc->nreq);
-    full |= acc->listed && acc->nprops &&
-            (is_closed(acc) || declares_all(acc, acc->names, acc->nnames));
-    if (!full) return false;
-
+    if (!acc->nprops) return false;
     for (int32_t k = 0; k < acc->npats; k++) {
         Str pattern = str_of(acc->pat_at[k]);
         if (rx_check(a, pattern)) return false;
@@ -3231,14 +3232,29 @@ static bool is_full(Arena *a, const Acc *acc)
             if (!acc->props[i].from.n && rx_matches(a, pattern, acc->props[i].name))
                 return false;
     }
+
+    if (acc->has_max_props && acc->max_props == acc->nreq &&
+        declares_all(acc, acc->required, acc->nreq)) return true;
+    if (acc->listed && (is_closed(acc) || declares_all(acc, acc->names, acc->nnames)))
+        return true;
+
+    Str *has = New(a, Str, acc->nprops);
+    for (int32_t i = 0; i < acc->nprops; i++) has[i] = acc->props[i].name;
+    if (acc->name_pat.n && rx_only(a, acc->name_pat, has, acc->nprops)) return true;
+    if (!is_closed(acc) || !acc->npats) return false;
+    for (int32_t k = 0; k < acc->npats; k++)
+        if (!rx_only(a, str_of(acc->pat_at[k]), has, acc->nprops)) return false;
     return true;
 }
 
 // Whether propertyNames admits every field.
-static bool admits_fields(const Acc *acc)
+static bool admits_fields(Arena *a, const Acc *acc)
 {
-    for (int32_t i = 0; i < acc->nprops && acc->listed; i++)
-        if (!among(acc->names, acc->nnames, acc->props[i].name)) return false;
+    for (int32_t i = 0; i < acc->nprops; i++) {
+        Str name = acc->props[i].name;
+        if (acc->listed && !among(acc->names, acc->nnames, name)) return false;
+        if (acc->name_pat.n && !rx_matches(a, acc->name_pat, name)) return false;
+    }
     return !acc->vague;
 }
 
@@ -3297,7 +3313,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             }
         }
     }
-    l->took_names = closed && !acc.npats && admits_fields(&acc);
+    l->took_names = closed && !acc.npats && admits_fields(l->a, &acc);
     bool keep_raw = open_bag || keywords(schema)->x_kubernetes_preserve_unknown_fields;
 
     // additionalProperties only sees adjacent properties and patterns.
