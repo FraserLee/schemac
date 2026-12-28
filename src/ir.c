@@ -1010,6 +1010,7 @@ static void plan_union(Ir *ir, Type *u)
             if (v->n_disc == 0)
                 v->disc_values =
                     const_values(ir, v->type, u->un.disc_prop, &v->n_disc);
+            if (v->n_disc == 0 && v->schema.n) v->disc_values = &v->schema, v->n_disc = 1;
         }
         u->un.disc = DISC_TAG;
         return;

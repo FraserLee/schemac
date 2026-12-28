@@ -859,6 +859,21 @@ static void test_nested_tag_is_absent(void)
 }
 #endif
 
+// --- unions ------------------------------------------------------------------
+
+static void test_branches_alike(void)
+{
+    static const char *const same[] = {
+        "{\"pet\":{\"pet\":\"c\",\"name\":\"x\"}}",
+        "{\"pet\":{\"pet\":\"Dog\",\"bark\":\"x\"}}",
+    };
+    struct GenUnions v;
+    for (size_t i = 0; i < sizeof same / sizeof *same; i++) {
+        DECODE(unions, same[i], &v);
+        ENCODES(unions, &v, same[i]);
+    }
+}
+
 // --- values in place ---------------------------------------------------------
 
 // Capacity is checked trusted or not: past it is past the end of the struct.
@@ -1414,6 +1429,8 @@ int main(void)
 #else
     test_the_last_duplicate_wins();
 #endif
+
+    test_branches_alike();
 
     test_inline_round_trip();
     test_inline_absent();

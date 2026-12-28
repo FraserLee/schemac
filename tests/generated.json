@@ -1072,6 +1072,25 @@
             "properties": {
                 "before": {"$ref": "#/$defs/Before", "schemac-indirect": true}
             }
+        },
+        "Unions": {
+            "type": "object",
+            "properties": {
+                "pet": {
+                    "oneOf": [{"$ref": "#/$defs/Cat"}, {"$ref": "#/$defs/Dog"}],
+                    "discriminator": {"propertyName": "pet", "mapping": {"c": "Cat"}}
+                }
+            }
+        },
+        "Cat": {
+            "type": "object",
+            "properties": {"pet": {"type": "string"}, "name": {"type": "string"}},
+            "required": ["pet"]
+        },
+        "Dog": {
+            "type": "object",
+            "properties": {"pet": {"type": "string"}, "bark": {"type": "string"}},
+            "required": ["pet"]
         }
     }
 }

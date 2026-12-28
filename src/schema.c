@@ -3181,13 +3181,15 @@ static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, 
     if (alt->propertyName) t->un.disc_prop = str_of(alt->propertyName);
 
     for (uint32_t i = 0; i < alt->mapping.n; i++) {
-        Str    mbase;
-        TypeId want = *cache_slot(
-            l, refs_find(l->refs, str_of(alt->mapping.v[i].v), base, &mbase));
-        if (want == NO_TYPE) continue;
+        Str    to    = str_of(alt->mapping.v[i].v), mbase;
+        bool   named = false;
+        for (int32_t v = 0; v < t->un.n; v++) named |= str_eq(t->un.variants[v].schema, to);
+        TypeId want = NO_TYPE;
+        if (!named) want = *cache_slot(l, refs_find(l->refs, to, base, &mbase));
+        if (!named && want == NO_TYPE) continue;
         for (int32_t v = 0; v < t->un.n; v++) {
             Variant *var = &t->un.variants[v];
-            if (var->type != want) continue;
+            if (named ? !str_eq(var->schema, to) : var->type != want) continue;
             // Several mapping keys may name one branch.
             Str *vals = New(l->a, Str, var->n_disc + 1);
             for (int32_t k = 0; k < var->n_disc; k++) vals[k] = var->disc_values[k];
@@ -3195,6 +3197,14 @@ static void apply_discriminator(L *l, TypeId id, const struct JsObject *parent, 
             var->disc_values = vals;
         }
     }
+}
+
+// What a reference calls its schema.
+static Str ref_name(Str ref)
+{
+    for (ptrdiff_t at = ref.n; at > 0; at--)
+        if (ref.p[at - 1] == '/') return (Str){ref.p + at, ref.n - at};
+    return ref;
 }
 
 static void lower_union(L *l, TypeId id, struct JsSchema *alts, uint32_t n_alts,
@@ -3206,6 +3216,7 @@ static void lower_union(L *l, TypeId id, struct JsSchema *alts, uint32_t n_alts,
         TypeId bt = lower(l, &alts[i], path_index(l, path_child(l, path, S("anyOf")), i), base);
         Str    given = str_of(keywords(&alts[i])->schemac_identifier);
         vs[i] = (Variant){.cname = given, .named = given.n, .type = bt,
+                          .schema = ref_name(str_of(keywords(&alts[i])->_ref)),
                           .boxed = is_indirect(l, &alts[i], bt),
                           .doc = doc_of(&alts[i])};
     }

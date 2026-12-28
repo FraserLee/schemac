@@ -253,6 +253,7 @@ typedef struct {
     Str     doc;
     TypeId  type;
     bool    boxed; // held by pointer, as asked or to close a cycle
+    Str     schema; // what its $ref calls it: an OpenAPI tag, if nothing else gives one
     // A const supplies one tag, a string enum can supply several.
     Str     *disc_values;
     int32_t  n_disc;
