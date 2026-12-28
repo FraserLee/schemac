@@ -662,7 +662,7 @@ int main(void)
     test_open_object_survives_a_round_trip();
     current_test = "test_roundtrip_union_and_array";
     test_roundtrip_union_and_array();
-    current_test = "test_encoder_reports_length_without_writing";
+    current_test = "test_encoder_behaves_like_snprintf";
     test_encoder_behaves_like_snprintf();
     current_test = "test_pinned_members";
     test_pinned_members();
