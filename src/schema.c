@@ -3274,6 +3274,18 @@ static bool admits_fields(Arena *a, const Acc *acc)
     return !acc->vague;
 }
 
+// Whether no value is of type id, as false or {"not": {}} says.
+static bool is_never(L *l, TypeId id)
+{
+    const Type *t = ir_at(l->ir, id);
+    for (int32_t i = 0; i < t->n_asserts; i++) {
+        const Assert *a = &t->asserts[i];
+        if (a->kind == A_NOT ? ir_accepts_any(l->ir, a->on)
+                             : a->kind == A_ALL && is_never(l, a->on)) return true;
+    }
+    return false;
+}
+
 static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str base)
 {
     Acc acc = {0};
@@ -3448,6 +3460,8 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
                                acc.props[i].ndecl};
             l->defaulted = def;
         }
+        fields[i].discard |= is_never(l, fields[i].type) && !fields[i].required &&
+                             !fields[i].nullable && !fields[i].apply_default;
     }
 
     number_fields(l, fields, acc.nprops);

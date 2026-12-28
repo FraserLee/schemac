@@ -235,6 +235,17 @@ noident     null-told-once                    is_null
 rt          null-told-once                    {"v":null,"z":null,"o":null} -> {"v":null,"z":null,"o":null}
 rt          null-told-once                    {"v":1,"z":null} -> {"v":1,"z":null}
 rt          null-told-once                    {"z":null} -> !MISSING
+noident     never-present                     gone
+noident     never-present                     ref
+noident     never-present                     z
+noident     never-present                     SC_EITHER_RAW
+rt          never-present                     {"a":1,"null":null,"either":{"q":2}} -> {"a":1,"null":null,"either":{"q":2}}
+rt          never-present                     {"gone":1} -> !SCHEMA
+rt          never-present                     {"ref":null} -> !SCHEMA
+rt          never-present                     {"z":"s"} -> !SCHEMA
+rt          never-present                     {"either":{"p":1,"q":2}} -> !SCHEMA
+rt          never-present                     {"need":{}} -> !MISSING
+rt          never-present                     {"need":{"y":1}} -> !SCHEMA
 rt          members-beside-union              {"own":{"id":1,"note":"n","a":"x"}} -> {"own":{"id":1,"note":"n","a":"x"}}
 rt          members-beside-union              {"own":{"b":2,"id":1}} -> {"own":{"id":1,"b":2}}
 rt          members-beside-union              {"own":{"a":"x"}} -> !AMBIGUOUS

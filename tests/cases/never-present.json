@@ -1,0 +1,8 @@
+{"$defs":{"No":{"not":{}},
+   "Need":{"type":"object","properties":{"y":false},"required":["y"]}},
+ "type":"object","properties":{"a":{"type":"integer"},"gone":false,"ref":{"$ref":"#/$defs/No"},"z":{"type":"string"},
+   "null":{"not":{},"nullable":true},"need":{"$ref":"#/$defs/Need"},
+   "either":{"type":"object","oneOf":[
+     {"properties":{"p":{"type":"integer"},"q":false},"required":["p"]},
+     {"properties":{"q":{"type":"integer"},"p":{"not":true}},"required":["q"]}]}},
+ "allOf":[{"properties":{"z":false}}]}

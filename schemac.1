@@ -76,6 +76,9 @@ bit clear.
 Nullable fields may also have an
 .Va is_null
 bit.
+An optional property that no value fits, such as
+.Li false ,
+has no field.
 The decoder checks fixed values and the encoder writes them.
 They occupy no struct storage.
 A type that has no definition and a single use is declared inside the member
