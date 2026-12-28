@@ -537,6 +537,12 @@ SCHEMAC__API uint32_t schemac__u32(struct Schemac__Dec *d) {
 }
 //#end
 
+//#opt Schemac__U128
+#ifdef __SIZEOF_INT128__
+__extension__ typedef unsigned __int128 Schemac__U128;
+#endif
+//#end
+
 //#opt schemac__real
 // Exact powers of ten for single-rounding conversion.
 static const double schemac__pow10_exact[] = {
@@ -544,9 +550,10 @@ static const double schemac__pow10_exact[] = {
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
-// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding. A number must fit
-// a double, or a float for 32 bits, but is not rounded to one. 0 admits infinities.
+// Correctly rounded for mantissas up to 2^53 and exponents within +/-22, and where
+// there are 128-bit integers, for up to 19 digits and exponents from -21 to 19. Other
+// values may differ by a few ulp due to repeated rounding. A number must fit a double,
+// or a float for 32 bits, but is not rounded to one. 0 admits infinities.
 SCHEMAC__API double schemac__real(struct Schemac__Dec *d, int bits) {
     enum { SCHEMAC__POW10_EXACT_MAX = 22 };
 
@@ -597,6 +604,17 @@ SCHEMAC__API double schemac__real(struct Schemac__Dec *d, int bits) {
 
     // Scale in exact-power steps to limit rounding error, stopping at 0 or infinity.
     double v = (double)mant;
+#ifdef __SIZEOF_INT128__
+    if (mant >> 53 && exp >= -21 && exp <= 19) { // v is rounded already
+        Schemac__U128 ten = (Schemac__U128)schemac__pow10_exact[exp < 0 ? -exp : exp];
+        if (exp < 0) { // keep 64 bits or so of the quotient, and whether there are more
+            int           s = 64 + __builtin_clzll(mant);
+            Schemac__U128 n = (Schemac__U128)mant << s, q = n / ten;
+            v = (double)(q | (q * ten != n)) / (double)((Schemac__U128)1 << s);
+        } else v = (double)(mant * ten);
+        exp = 0;
+    }
+#endif
     while (exp && v > 0 && v <= DBL_MAX) {
         int step = exp > SCHEMAC__POW10_EXACT_MAX    ? SCHEMAC__POW10_EXACT_MAX
                    : exp < -SCHEMAC__POW10_EXACT_MAX ? -SCHEMAC__POW10_EXACT_MAX
@@ -1463,8 +1481,6 @@ SCHEMAC__API void schemac__enc_i64(struct Schemac__Enc *e, int64_t v) {
 
 //#opt schemac__enc_real
 #ifdef __SIZEOF_INT128__
-__extension__ typedef unsigned __int128 Schemac__U128;
-
 // Find the least k, and m, for which m / 10^k reads back as v, from 1e-4 to 1e15.
 static int schemac__decimal(double v, int bits, uint64_t *m) {
     uint64_t c;

@@ -90,6 +90,7 @@ bug:rt      open-object-drops-unknown         {"foo":1,"quux":true} -> {"foo":1}
 bug:rt      dependent-schemas-unknown         {"baz":1} -> {}
 bug:rt      int32-format-vs-maximum           {"n":3000000000} -> !RANGE
 rt          number-round-trip                 {"x":24.9} -> {"x":24.9}
+rt          number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.9}
 rt          null-required-in-inline-object    {"a":{"b":null}} -> {"a":{"b":null}}
 rt          null-required-in-inline-object    {"a":{"b":{"c":1}}} -> {"a":{"b":{"c":1}}}
 rt          null-required-in-inline-object    {"a":{}} -> !MISSING
@@ -304,7 +305,6 @@ rt          ref-constrained                   {"short_too":"abc"} -> !SCHEMA
 rt          ref-constrained                   {"few":[1,"b","c","d"]} -> !RANGE
 rt          ref-constrained                   {"not_b":"b"} -> !SCHEMA
 rt          ref-constrained                   {"deep":[{"u":[{},{}]}]} -> !SCHEMA
-bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
 
 # Union selection and overlapping patterns
 
