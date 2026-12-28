@@ -130,15 +130,21 @@ enum Err {
 extern "C" {
 #endif
 
-void decode_Plain(
-    char *buf, size_t n, struct Arena *scratch, struct Plain *out
-);
-void decode_Detailed(
-    char *buf, size_t n, struct Arena *scratch, struct Detailed *out
-);
-void decode_Override(
-    char *buf, size_t n, struct Arena *scratch, struct Override *out
-);
+void decode_Plain(char *buf,
+                  size_t n,
+                  struct Arena *data,
+                  struct Arena *scratch,
+                  struct Plain *out);
+void decode_Detailed(char *buf,
+                     size_t n,
+                     struct Arena *data,
+                     struct Arena *scratch,
+                     struct Detailed *out);
+void decode_Override(char *buf,
+                     size_t n,
+                     struct Arena *data,
+                     struct Arena *scratch,
+                     struct Override *out);
 
 size_t encode_Plain(char *out, size_t cap, const struct Plain *v);
 size_t encode_Detailed(char *out, size_t cap, const struct Detailed *v);
@@ -262,10 +268,12 @@ static inline struct Schemac__Dec schemac__dec(
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
-// Skip whitespace, and quickly where it is indentation.
+// Skip whitespace, and quickly where it is indentation. Out of line, or loops over
+// arrays grow too big for compilers to inline.
 [[gnu::noinline, maybe_unused]] static char *schemac__ws_run(
     const char *p, const char *end
 ) {
+    if (*p == ' ' && end - p > 1 && (unsigned char)p[1] > ' ') return (char *)p + 1;
     for (; p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'); p++)
         for (uint64_t v; end - p > 8 && p[1] == ' '; p += 8) {
             memcpy(&v, p + 1, 8);
@@ -277,9 +285,7 @@ static inline struct Schemac__Dec schemac__dec(
 }
 
 static inline char *schemac__ws_end(const char *p, const char *end) {
-    if (p >= end || (unsigned char)*p > ' ') return (char *)p;
-    if (*p == ' ' && end - p > 1 && (unsigned char)p[1] > ' ') return (char *)p + 1;
-    return schemac__ws_run(p, end);
+    return p < end && (unsigned char)*p <= ' ' ? schemac__ws_run(p, end) : (char *)p;
 }
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
@@ -793,6 +799,11 @@ static struct Schemac__Count schemac__override_container(
 [[maybe_unused]] static char *schemac__override_str(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *p = d->p, *s = p + 1, *end = schemac__override_plain_end(p, d->end);
+    if (d->keep_depth) { // copy it to data, and leave the input be
+        size_t n = (size_t)((end ? end : schemac__override_str_end(p, d->end)) - s);
+        s = SCHEMAC__OVERRIDE_NEW(d->data, char, n);
+        if (end) memcpy(s, p + 1, n);
+    }
     if (!end) {
         d->p = schemac__override_unescape(d, p, d->end, s);
         return s;
@@ -1038,6 +1049,12 @@ void schemac_override_enc_fail_hook(const char *what, enum Err err) {
 }
 #endif
 
+#if defined(OVERRIDE_CHOOSE_RESULT)
+#  define SCHEMAC__OVERRIDE_HOOK 1 // keep the input of objects it can read
+#else
+#  define SCHEMAC__OVERRIDE_HOOK 0
+#endif
+
 static void schemac__override_dec_Plain(
     struct Schemac__Dec *d, struct Plain *out
 ) {
@@ -1118,6 +1135,7 @@ static void schemac__override_dec_Override(
     const char *outer = d->obj;
     schemac__ws(d);
     d->obj = d->p;
+    d->keep_depth += SCHEMAC__OVERRIDE_HOOK;
     for (char *k = schemac__override_first_key(d); k; k = schemac__override_next_key(d)) {
         switch (d->len) {
         case 6:
@@ -1132,6 +1150,7 @@ static void schemac__override_dec_Override(
     // result
     if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
         SCHEMAC__OVERRIDE_FAIL(d->p, OVERRIDE_ERR_MISSING);
+    d->keep_depth -= SCHEMAC__OVERRIDE_HOOK;
     d->obj = outer;
 }
 
@@ -1188,10 +1207,11 @@ static void schemac__override_enc_Override(
     void decode_##T( \
         char *buf, \
         size_t n, \
+        struct Arena *data, \
         struct Arena *scratch, \
         struct T *out \
     ) { \
-        struct Schemac__Dec d = schemac__dec(buf, n, NULL, scratch); \
+        struct Schemac__Dec d = schemac__dec(buf, n, data, scratch); \
         schemac__override_dec_##T(&d, out); \
         schemac__override_dec_finish(&d); \
     } \

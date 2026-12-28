@@ -8624,10 +8624,12 @@ static inline struct Schemac__Dec schemac__dec(
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
-// Skip whitespace, and quickly where it is indentation.
+// Skip whitespace, and quickly where it is indentation. Out of line, or loops over
+// arrays grow too big for compilers to inline.
 [[gnu::noinline, maybe_unused]] static char *schemac__ws_run(
     const char *p, const char *end
 ) {
+    if (*p == ' ' && end - p > 1 && (unsigned char)p[1] > ' ') return (char *)p + 1;
     for (; p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'); p++)
         for (uint64_t v; end - p > 8 && p[1] == ' '; p += 8) {
             memcpy(&v, p + 1, 8);
@@ -8639,9 +8641,7 @@ static inline struct Schemac__Dec schemac__dec(
 }
 
 static inline char *schemac__ws_end(const char *p, const char *end) {
-    if (p >= end || (unsigned char)*p > ' ') return (char *)p;
-    if (*p == ' ' && end - p > 1 && (unsigned char)p[1] > ' ') return (char *)p + 1;
-    return schemac__ws_run(p, end);
+    return p < end && (unsigned char)*p <= ' ' ? schemac__ws_run(p, end) : (char *)p;
 }
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
@@ -10224,6 +10224,14 @@ static bool schemac__mcp_fits_SubscriptionsListenResult(
     schemac__mcp_release(d, at);
     return ok && (seen & 0x3) == 0x3;
 }
+
+#if defined(MCP_CHOOSE_PRIMITIVE_SCHEMA_DEFINITION) || \
+    defined(MCP_CHOOSE_ENUM_SCHEMA) || \
+    defined(MCP_CHOOSE_SERVER_RESULT)
+#  define SCHEMAC__MCP_HOOK 1 // keep the input of objects it can read
+#else
+#  define SCHEMAC__MCP_HOOK 0
+#endif
 
 static void schemac__mcp_dec_JSONValue(
     struct Schemac__Dec *d, struct McpJSONValue *out
@@ -12647,6 +12655,7 @@ static void schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(
     const char *outer = d->obj;
     schemac__ws(d);
     d->obj = d->p;
+    d->keep_depth += SCHEMAC__MCP_HOOK;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         switch (d->len) {
         case 7:
@@ -12694,6 +12703,7 @@ static void schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(
     // properties type
     if (SCHEMAC_VALIDATE && (seen & 0xa) != 0xa)
         SCHEMAC__MCP_FAIL(d->p, MCP_ERR_MISSING);
+    d->keep_depth -= SCHEMAC__MCP_HOOK;
     d->obj = outer;
 }
 

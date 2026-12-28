@@ -5330,10 +5330,12 @@ static inline struct Schemac__Dec schemac__dec(
 #define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
-// Skip whitespace, and quickly where it is indentation.
+// Skip whitespace, and quickly where it is indentation. Out of line, or loops over
+// arrays grow too big for compilers to inline.
 [[gnu::noinline, maybe_unused]] static char *schemac__ws_run(
     const char *p, const char *end
 ) {
+    if (*p == ' ' && end - p > 1 && (unsigned char)p[1] > ' ') return (char *)p + 1;
     for (; p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'); p++)
         for (uint64_t v; end - p > 8 && p[1] == ' '; p += 8) {
             memcpy(&v, p + 1, 8);
@@ -5345,9 +5347,7 @@ static inline struct Schemac__Dec schemac__dec(
 }
 
 static inline char *schemac__ws_end(const char *p, const char *end) {
-    if (p >= end || (unsigned char)*p > ' ') return (char *)p;
-    if (*p == ' ' && end - p > 1 && (unsigned char)p[1] > ' ') return (char *)p + 1;
-    return schemac__ws_run(p, end);
+    return p < end && (unsigned char)*p <= ' ' ? schemac__ws_run(p, end) : (char *)p;
 }
 
 static inline void schemac__ws(struct Schemac__Dec *d) {
@@ -6698,6 +6698,12 @@ void schemac_mcp20250618_enc_fail_hook(
     fprintf(stderr, "mcp20250618: cannot encode %s: %s\n", what, why);
     abort();
 }
+#endif
+
+#if defined(MCP20250618_CHOOSE_PRIMITIVE_SCHEMA_DEFINITION)
+#  define SCHEMAC__MCP20250618_HOOK 1 // keep the input of objects it can read
+#else
+#  define SCHEMAC__MCP20250618_HOOK 0
 #endif
 
 static void schemac__mcp20250618_dec_Annotations(
@@ -9072,6 +9078,7 @@ static void schemac__mcp20250618_dec_ElicitRequest_ParamsRequestedSchema(
     const char *outer = d->obj;
     schemac__ws(d);
     d->obj = d->p;
+    d->keep_depth += SCHEMAC__MCP20250618_HOOK;
     for (char *k = schemac__mcp20250618_first_key(d); k; k = schemac__mcp20250618_next_key(d)) {
         switch (d->len) {
         case 10:
@@ -9115,6 +9122,7 @@ static void schemac__mcp20250618_dec_ElicitRequest_ParamsRequestedSchema(
     // properties type
     if (SCHEMAC_VALIDATE && (seen & 0x5) != 0x5)
         SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_MISSING);
+    d->keep_depth -= SCHEMAC__MCP20250618_HOOK;
     d->obj = outer;
 }
 
