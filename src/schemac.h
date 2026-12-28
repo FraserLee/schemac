@@ -517,6 +517,10 @@ void rx_emit (Arena *a, Sb *b, RxTable **tabs, Str fn_name, Str pat);
 // Run a checked pattern at generation time.
 bool rx_matches (Arena *a, Str pat, Str text);
 
+// Whether the texts a checked pattern matches are all among names. False if that would
+// take too large an automaton to tell.
+bool rx_only (Arena *a, Str pat, const Str *names, int32_t n);
+
 // --- lowering ----------------------------------------------------------------
 
 // Decode the supported schema dialect through js.h; fail with a source location.

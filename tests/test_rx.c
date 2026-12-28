@@ -164,6 +164,25 @@ static const struct { const char *pat, *unit; int reps; const char *tail; } long
     {"^(\\p{L}+)+$",      "\xc3\xa9",  1 << 16, "-!"},
 };
 
+static const struct { const char *pat, *names[5]; bool only; } onlys[] = {
+    {"^[xyz]$", {"z", "x", "y"}, true}, {"^[xyz]$", {"x", "y"}, false},
+    {"^[xy]$", {"y", "xy", "x", "w", "x"}, true}, {"^[xyz]$", {"x", "y", "y"}, false},
+    {"[xyz]", {"x", "y", "z"}, false}, {"^x", {"x"}, false}, {"x$", {"x"}, false},
+    {"^x|^y$", {"x", "y"}, false}, {"^(foo|ba[rz])$", {"foo", "bar", "baz"}, true},
+    {"^(foo|ba[rz])$", {"foo", "bar", "ba"}, false}, {"^ab?$", {"a", "ab"}, true},
+    {"^ab?$", {"ab"}, false}, {"^x*$", {"", "x", "xx"}, false}, {"^x*y$", {"y", "xy"}, false},
+    {"^$", {""}, true}, {"^$", {"x"}, false}, {"^$", {}, false}, {"", {""}, false},
+    {"^x?$", {"x"}, false}, {"^x?$", {"x", ""}, true}, {"[]", {}, true}, {"a^", {"a"}, true},
+    {"^(x|a[])$", {"x"}, true}, {"^(x|a*[])$", {"x"}, true}, {"^a{2,3}$", {"aaa", "aa"}, true},
+    {"^a{2,4}$", {"aaa", "aa"}, false}, {"^(a{2}){2}$", {"aaaa"}, true},
+    {"^[\xc3\xa9\xc3\xaa]$", {"\xc3\xaa", "\xc3\xa9"}, true},
+    {"^[\xc3\xa9-\xc3\xab]$", {"\xc3\xa9", "\xc3\xab"}, false},
+    {"^\\u{1F600}?e$", {"e", "\xf0\x9f\x98\x80" "e"}, true}, {"^.$", {"a", "\xff"}, false},
+    {"^\\bx\\b$", {"x"}, true}, {"^x\\B", {"x"}, false}, {"^x\\By$", {"xy"}, true},
+    {"^x\\by$", {}, true}, {"^\\d$", {"0", "1", "2", "3", "4"}, false},
+    {"^a{20000}$", {"a"}, false},
+};
+
 // --- the backtracker ---------------------------------------------------------
 
 // It shares only the parser with the matchers.
@@ -453,6 +472,18 @@ static void test_parser(Arena *a)
     }
 }
 
+static void test_only(Arena *a)
+{
+    for (size_t i = 0; i < sizeof onlys / sizeof *onlys; i++) {
+        Str     names[5];
+        int32_t n = 0;
+        for (; n < 5 && onlys[i].names[n]; n++) names[n] = str_from(onlys[i].names[n]);
+        bool ok = rx_only(a, str_from(onlys[i].pat), names, n) == onlys[i].only;
+        if (!ok) fprintf(stderr, "\n  rx_only is wrong: row %zu, /%s/", i, onlys[i].pat);
+        CHECK(ok);
+    }
+}
+
 static int count_of(const char *s, const char *what)
 {
     int n = 0;
@@ -551,6 +582,7 @@ int main(int argc, char **argv)
     test_properties(&a);
     test_emitted_size(&a);
     test_cases(&a);
+    test_only(&a);
     test_random(&a, patterns, emitted);
 
     FILE *f = fopen(argv[1], "wb");

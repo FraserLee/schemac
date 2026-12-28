@@ -30,9 +30,10 @@ struct Node {
     int32_t   min, max; // N_REP: max < 0 is unbounded
 };
 
-// Past the first three a pattern is matched by simulating its NFA instead.
+// Past NFA_LIMIT, DFA_WORK or CODE_LIMIT a pattern is matched by simulating its NFA instead.
 enum {
     NFA_LIMIT  = 10000,   // instructions, with every repetition written out
+    ONLY_LIMIT = 2048,    // ... past which rx_only gives up, as minimising is quadratic
     DFA_WORK   = 1 << 22, // words of automaton states before minimising
     CODE_LIMIT = 1024,    // stretches of emitted code, a loop or a literal being one
     SIM_LIMIT  = 1 << 17, // the simulation's instructions, two bits each of stack
@@ -2111,4 +2112,53 @@ bool rx_matches(Arena *a, Str pat, Str text)
         nxt = t;
         pw  = word;
     }
+}
+
+static int cmp_text(const void *x, const void *y)
+{
+    Str a = *(const Str *)x, b = *(const Str *)y;
+    int c = memcmp(a.p, b.p, (size_t)(a.n < b.n ? a.n : b.n));
+    return c ? c : (a.n > b.n) - (a.n < b.n);
+}
+
+// Whether each text that leads from s to a match is the rest of a name past at. The names
+// are sorted and alike up to there. Only DEAD leads to no match, as d is minimal.
+static bool only(const Dfa *d, int32_t s, const Str *names, int32_t n, ptrdiff_t at)
+{
+    if (s == DEAD) return true;
+    int32_t i = 0;
+    while (i < n && names[i].n == at) i++;
+    if (d->eof[s] && !i) return false;
+
+    const int32_t *next = &d->next[(ptrdiff_t)s * d->ncls];
+    int64_t        left = 0; // the units that lead on, less those that names go on with
+    for (int32_t k = 0; k < d->ncls; k++)
+        for (int32_t j = 0; next[k] != DEAD && j < d->nr[k]; j++)
+            left += d->r[k][j].hi - d->r[k][j].lo + 1;
+    if (left > n - i) return false;
+
+    for (int32_t j; i < n; i = j) {
+        const char *p   = names[i].p + at;
+        ptrdiff_t   end = at;
+        uint32_t    c   = unit_at((const unsigned char *)names[i].p, names[i].n, &end);
+        size_t      len = (size_t)(end - at);
+        for (j = i + 1; j < n && names[j].n >= end && !memcmp(names[j].p + at, p, len);) j++;
+        int32_t k = 0;
+        while (!in_ranges(d->r[k], d->nr[k], c)) k++;
+        if (!only(d, next[k], names + i, j - i, end)) return false;
+        left -= next[k] != DEAD;
+    }
+    return !left;
+}
+
+bool rx_only(Arena *a, Str pat, const Str *names, int32_t n)
+{
+    Arena scratch = *a;
+    Node *root    = parse_or_die(&scratch, pat, "rx_only");
+    Dfa   d;
+    if (nfa_size(root) > ONLY_LIMIT || !automaton(&scratch, root, &d)) return false;
+    Str *v = New(&scratch, Str, n);
+    for (int32_t i = 0; i < n; i++) v[i] = names[i];
+    qsort(v, (size_t)n, sizeof *v, cmp_text);
+    return only(&d, d.start, v, n, 0);
 }
