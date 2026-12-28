@@ -17,11 +17,10 @@ static char data_mem[1 << 20], scratch_mem[1 << 20], input[4096];
 
 static struct Schemac__Dec open(const char *text, struct Arena *data, struct Arena *scratch)
 {
-    size_t n = strlen(text);
-    memcpy(input, text, n + 1);
+    strcpy(input, text);
     *data    = arena(data_mem, sizeof data_mem);
     *scratch = arena(scratch_mem, sizeof scratch_mem);
-    return schemac__dec(input, n, data, scratch);
+    return schemac__dec(input, data, scratch);
 }
 
 #define WITH(text, d)                                                          \
@@ -71,12 +70,11 @@ static void test_strings(void)
 static void test_rejects(void)
 {
     static const char *const bad[] = {
-        "{\"a\":1,}", "[1,2,]", "[1,,2]", "{\"a\" 1}", "[1] [2]", "{\"a\":1} x", "", "tru",
-        "01", "1.", "1e", "-", ".5",
+        "{\"a\":1,}", "[1,2,]", "[1,,2]", "{\"a\" 1}", "", "tru", "[01]", "1.", "1e", "-", ".5",
     };
     for (volatile size_t i = 0; i < LEN(bad); i++) {
         WITH(bad[i], d);
-        FAILS((schemac__skip(&d), schemac__dec_finish(&d)), 0, bad[i]);
+        FAILS(schemac__skip(&d), 0, bad[i]);
     }
 
     static char deep[SCHEMAC_MAX_DEPTH + 3];
@@ -124,7 +122,7 @@ static void test_integers(void)
     };
     for (size_t i = 0; i < LEN(good); i++) {
         WITH(good[i].text, d);
-        CHECK(schemac__i64(&d) == good[i].want && d.p == d.end);
+        CHECK(schemac__i64(&d) == good[i].want && !*d.p);
     }
     static const struct { const char *text; uint64_t want; } goodu[] = {
         {"18446744073709551615", UINT64_MAX}, {"1844674407370955161.5e1", UINT64_MAX}, {"-0.0", 0},
@@ -321,7 +319,6 @@ static size_t scan_scratch(const char *text)
 {
     WITH(text, d);
     schemac__skip(&d);
-    schemac__dec_finish(&d);
     return (size_t)(scratch.beg - scratch_mem);
 }
 

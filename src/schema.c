@@ -960,7 +960,8 @@ struct JsSchema *schema_read(Arena *a, Str text, const char *path)
     memcpy(pristine.p, text.p, (size_t)text.n);
     diag_document(a, path, text, pristine);
 
-    js_decode_schema(text.p, (size_t)text.n, &data, &scratch, doc);
+    size_t used = js_decode_schema(text.p, &data, &scratch, doc);
+    if (used != (size_t)text.n) schemac_js_fail_hook(text.p + used, JS_ERR_SYNTAX);
 
     if (has_long_number(pristine)) refs_bounds(a, pristine.p, doc);
 

@@ -1092,11 +1092,11 @@ static Test opens(Checks *c, unsigned kinds)
     for (int32_t k = 0; k < N_KINDS; k++) {
         if (!(kinds & (1u << k))) continue;
         sb_cstr(&b, by[k]);
-        n += k == K_NUM || k == K_BOOL ? 2 : 1;
+        n += k == K_NUM ? 11 : k == K_BOOL ? 2 : 1;
     }
     Str set = sb_done(&b, c->a);
     if (!n) return no();
-    if (n > 1) return TEST(c, COMPARE, "strchr(\"%S\", *d->p) != NULL", set);
+    if (n > 1) return TEST(c, COMPARE, "memchr(\"%S\", *d->p, %d) != NULL", set, (int)n);
     return TEST(c, COMPARE, "*d->p == '%s'", kinds == TOK_STR ? "\"" : set.p);
 }
 
@@ -2901,7 +2901,7 @@ static void decode_ranked(D *d, TypeId id, Str lv, const char *ind)
     for (int32_t i = 0; i < t->un.n; i++) {
         const Variant *v = &t->un.variants[i];
         if (v->of_type & ~done)
-            sb_fmt(d->b, "%sif (d->p < d->end && (%S)) have |= %S;\n", ind,
+            sb_fmt(d->b, "%sif (%S) have |= %S;\n", ind,
                    opens(d->checks, v->tokens).s, hex64(d, v->of_type));
         if (v->of_tag & ~done) {
             sb_fmt(d->b, "%sif (tag && (", ind);
@@ -2950,7 +2950,7 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
         return;
     }
 
-    sb_fmt(d->b, "%sswitch (d->p < d->end ? *d->p : 0) {\n", ind);
+    sb_fmt(d->b, "%sswitch (*d->p) {\n", ind);
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
         if (v->tokens == (1u << 0)) continue;
@@ -3927,7 +3927,7 @@ typedef struct { bool data, scratch; } Arenas;
 static void decode_proto(Sb *b, Str fn, Str type, Arenas use, bool tall)
 {
     const char *open = tall ? "\n    " : "", *sep = tall ? "\n    " : " ";
-    sb_fmt(b, "void %S(%schar *buf,%ssize_t n,%s", fn, open, sep, sep);
+    sb_fmt(b, "size_t %S(%schar *buf,%s", fn, open, sep);
     if (use.data) sb_fmt(b, "struct Arena *data,%s", sep);
     if (use.scratch) sb_fmt(b, "struct Arena *scratch,%s", sep);
     sb_fmt(b, "struct %S *out%s)", type, tall ? "\n" : "");
@@ -3943,12 +3943,13 @@ static void define_pair(Sb *b, Names nm, Str decode, Str encode, Str type, Str c
 {
     decode_proto(b, decode, type, use, tall);
     sb_fmt(b, " {\n"
-              "    struct Schemac__Dec d = schemac__dec(buf, n, %s, %s);\n",
+              "    struct Schemac__Dec d = schemac__dec(buf, %s, %s);\n",
            use.data ? "data" : "NULL", use.scratch ? "scratch" : "NULL");
     if (peek) sb_fmt(b, "    char peek[%d];\n    d.peek = peek;\n", (int)peek);
     sb_fmt(b, "    %S_dec_%S(&d, out);\n"
-              "    %S_dec_finish(&d);\n"
-              "}\n\n", nm.fn, codec, nm.fn);
+              "    schemac__ws(&d);\n"
+              "    return (size_t)(d.p - d.base);\n"
+              "}\n\n", nm.fn, codec);
     encode_proto(b, encode, type);
     sb_fmt(b, " {\n"
               "    struct Schemac__Enc e = schemac__enc(out, cap);\n"
@@ -4810,6 +4811,9 @@ Str emit_header(Ir *ir, Arena *a)
     }
     emit_runtime(&e.b, err_h, &sp, opts, n_opt);
     sb_cstr(&e.b, "\n" EXTERN_C_BEGIN "\n");
+    if (find(protos.p, protos.p + protos.n, S("char *buf")))
+        sb_cstr(&e.b, "// buf ends with a NUL, is changed by decoding, and must outlive the result. Returns\n"
+                      "// the length of the first value, with any whitespace around it.\n");
     sb_str(&e.b, protos);
     sb_ch(&e.b, '\n');
     emit_runtime(&e.b, hooks_h, &sp, opts, n_opt);

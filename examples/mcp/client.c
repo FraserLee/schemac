@@ -25,12 +25,10 @@ static void send(size_t n)
 }
 
 // Consume each decoded reply before reusing its input buffer.
-static size_t receive(void)
+static char *receive(void)
 {
     assert(fgets(line, sizeof line, stdin));
-    size_t n = strcspn(line, "\r\n");
-    line[n] = 0;
-    return n;
+    return line;
 }
 
 // Negotiate the protocol version on each request.
@@ -85,19 +83,16 @@ int main(void)
     ask_tools();
     ask_add(2, 40);
 
-    size_t n = receive();
-
     struct McpDiscoverResultResponse discover = {0};
-    mcp_decode_discover_result_response(line, n, &data, &scratch, &discover);
+    mcp_decode_discover_result_response(receive(), &data, &scratch, &discover);
 
     // Reserve stdout for protocol messages.
     fprintf(stderr, "server speaks %s, offers tools: %s\n",
             discover.result.supportedVersions.v[0],
             discover.result.capabilities.has.tools ? "yes" : "no");
 
-    n = receive();
     struct McpListToolsResultResponse tools = {0};
-    mcp_decode_list_tools_result_response(line, n, &data, &scratch, &tools);
+    mcp_decode_list_tools_result_response(receive(), &data, &scratch, &tools);
 
     for (uint32_t i = 0; i < tools.result.tools.n; i++) {
         const struct McpTool *t = &tools.result.tools.v[i];
@@ -106,9 +101,8 @@ int main(void)
                 (int)t->inputSchema.raw.n, t->inputSchema.raw.p);
     }
 
-    n = receive();
     struct McpCallToolResultResponse called = {0};
-    mcp_decode_call_tool_result_response(line, n, &data, &scratch, &called);
+    mcp_decode_call_tool_result_response(receive(), &data, &scratch, &called);
     assert(called.result.kind
            == MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT);
 

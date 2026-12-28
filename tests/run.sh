@@ -46,7 +46,7 @@ C
 cat > "$work/tail.c" <<'C'
 static const struct {
     const char *row, *in, *want;
-    void      (*run)(char *buf, size_t n, struct Arena *data, struct Arena *scratch);
+    void      (*run)(char *buf, struct Arena *data, struct Arena *scratch);
 } rows[] = {
 #include "rows.inc"
 };
@@ -60,9 +60,9 @@ int main(void)
         fprintf(stderr, "%s\n", rows[i].row);
         memset(mem, 0xbe, sizeof mem);
         size_t n   = strlen(rows[i].in);
-        char  *buf = memcpy(malloc(n + !n), rows[i].in, n); // no NUL
+        char  *buf = memcpy(malloc(n + 1), rows[i].in, n + 1); // no more
         struct Arena data = arena(mem[0], sizeof mem[0]), scratch = arena(mem[1], sizeof mem[1]);
-        if (!setjmp(trap)) rows[i].run(buf, n, &data, &scratch);
+        if (!setjmp(trap)) rows[i].run(buf, &data, &scratch);
         if (strcmp(out, rows[i].want) != 0) printf("%s\t%s\n", rows[i].row, out);
         free(buf);
     }
@@ -105,7 +105,7 @@ codec() {
     enc=${dec%%(*}
     enc=$(grep -m1 "^${enc/decode/encode}(" "$work/c$id.calls")
     cat >> "$work/head.c" <<C
-static void c${id}_$def(char *buf, size_t n, struct Arena *data, struct Arena *scratch)
+static void c${id}_$def(char *buf, struct Arena *data, struct Arena *scratch)
 {
     static struct $type value, *v = &value;
     memset(v, 0xbe, sizeof value);
@@ -160,7 +160,7 @@ while read -r want name detail; do
 
     case $want in
     clean)   ;; # compiled with the rest
-    nodec)   ! grep -q "^void c${id}_decode_" "$work/c$id.h" || bad "$row" "it has a decoder now";;
+    nodec)   ! grep -q "^size_t c${id}_decode_" "$work/c$id.h" || bad "$row" "it has a decoder now";;
     says)    grep -qF -- "$detail" "$work/c$id.msg" ||
                  bad "$row" "schemac did not say so" "$(cat "$work/c$id.msg")";;
     ident)   declares "$detail" || bad "$row" "the types do not declare it";;

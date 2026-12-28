@@ -133,8 +133,8 @@ struct Schemac__Count {
 };
 
 struct Schemac__Dec {
-    char *p, *end;
-    char *base; // counts are offsets from here
+    char *p, *base;  // counts are offsets from the base
+    const char *end; // there is no NUL before here, as far as schemac__look has been
     struct Arena *data, *scratch; // null where the header has no use for one
 
     struct Schemac__Count *counts; // the containers scanned, in order
@@ -149,15 +149,14 @@ struct Schemac__Dec {
     const char *obj; // the enclosing object, for choosers
 };
 
-// buf is modified during decoding and must outlive all decoded values.
 static inline struct Schemac__Dec schemac__dec(
-    char *buf, size_t n, struct Arena *data, struct Arena *scratch
+    char *buf, struct Arena *data, struct Arena *scratch
 ) {
     struct Schemac__Dec d = {};
     d.p = d.base = buf;
-    d.end        = buf + n;
-    d.data       = data;
-    d.scratch    = scratch;
+    d.end     = buf;
+    d.data    = data;
+    d.scratch = scratch;
     return d;
 }
 
@@ -184,8 +183,29 @@ static inline char *schemac__ws_end(const char *p, const char *end) {
     return p < end && (unsigned char)*p <= ' ' ? schemac__ws_run(p, end) : (char *)p;
 }
 
+// Move end on, in short steps as other documents may follow this one, and return
+// whether n bytes from p precede the NUL.
+[[gnu::noinline, maybe_unused]] static bool schemac__look(
+    const char **end, const char *p, ptrdiff_t n
+) {
+    const char *nul = (const char *)memchr(p, '\0', 1024);
+    *end = nul ? nul : p + 1024;
+    return *end - p >= n;
+}
+
+static inline bool schemac__has(const char **end, const char *p, ptrdiff_t n) {
+    return *end - p >= n || schemac__look(end, p, n);
+}
+
+// Skip whitespace in text that ends with a NUL.
+static inline char *schemac__space_end(const char *p, const char **end) {
+    while ((unsigned char)*p <= ' ' &&
+           (p = schemac__ws_run(p, *end)) >= *end && schemac__has(end, p, 1));
+    return (char *)p;
+}
+
 static inline void schemac__ws(struct Schemac__Dec *d) {
-    d->p = schemac__ws_end(d->p, d->end);
+    d->p = schemac__space_end(d->p, &d->end);
 }
 
 // Whether a name picked out by its length and at most one byte is the whole of
@@ -333,10 +353,8 @@ static inline void *schemac__push(
 SCHEMAC__API uint32_t schemac__count(struct Schemac__Dec *d);
 //#end
 
-SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d);
-
 static inline void schemac__byte(struct Schemac__Dec *d, char c) {
-    if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p != c))
+    if (SCHEMAC_VALIDATE ? *d->p != c : !*d->p)
         SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
     d->p++;
 }
@@ -358,7 +376,7 @@ static inline bool schemac__more(struct Schemac__Dec *d, uint32_t i, char close)
         schemac__byte(d, (char)(close - 2)); // [ and ], as { and }, are 2 apart
         schemac__ws(d);
     }
-    if (d->p >= d->end) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
+    if (!*d->p) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
     if (*d->p == close) {
         d->p++;
         return false;
@@ -366,7 +384,7 @@ static inline bool schemac__more(struct Schemac__Dec *d, uint32_t i, char close)
     if (!i) return true;
     schemac__byte(d, ',');
     schemac__ws(d);
-    if (SCHEMAC_VALIDATE && d->p < d->end && *d->p == close)
+    if (SCHEMAC_VALIDATE && *d->p == close)
         SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
     return true;
 }
@@ -534,7 +552,7 @@ SCHEMAC__API bool schemac__enter(struct Schemac__Dec *d, const char *key,
 //#opt schemac__is_null
 static inline int schemac__is_null(struct Schemac__Dec *d) {
     schemac__ws(d);
-    if (d->end - d->p < 4 || memcmp(d->p, "null", 4) != 0) return 0;
+    if (!schemac__has(&d->end, d->p, 4) || memcmp(d->p, "null", 4) != 0) return 0;
     d->p += 4;
     return 1;
 }

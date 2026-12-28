@@ -37,11 +37,12 @@ void schemac_api_enc_fail_hook(const char *what, enum ApiErr e)
     longjmp(trap, 1);
 }
 
-// Copy text to an allocation of its own, unterminated, so that ASan sees an overread.
+// Copy text to an allocation of its own, so that ASan sees a read past the NUL.
 static void load(const char *text, size_t n)
 {
     free(buf);
-    buf     = (char *)memcpy(malloc(n + !n), text, n);
+    buf     = (char *)memcpy(malloc(n + 1), text, n);
+    buf[n]  = '\0';
     len     = n;
     data    = arena(mem, sizeof mem / 2);
     scratch = arena(mem + sizeof mem / 2, sizeof mem / 2);
@@ -59,7 +60,7 @@ static bool wrote(size_t n, const char *want)
 }
 
 #define DECODE(name, text, v)                                                  \
-    (load(text, strlen(text)), api_decode_##name(buf, len, &data, &scratch, v))
+    (load(text, strlen(text)), api_decode_##name(buf, &data, &scratch, v))
 #define ENCODES(name, v, text) CHECK(wrote(api_encode_##name(out, sizeof out, v), text))
 #define FAILS(stmt, e)                                                         \
     do {                                                                       \
@@ -233,7 +234,7 @@ static void test_overflow(void)
     // An arena that cannot grow says so.
     load("{\"kids\":[{},{},{}]}", 19);
     data = arena(mem, 64);
-    FAILS(api_decode_entity(buf, len, &data, &scratch, &v), API_ERR_SPACE);
+    FAILS(api_decode_entity(buf, &data, &scratch, &v), API_ERR_SPACE);
 }
 
 #if SCHEMAC_VALIDATE
@@ -245,13 +246,13 @@ static void test_hostile_input(void)
     for (volatile size_t n = 0; n < strlen(ENTITY); n = n + 1) {
         load(ENTITY, n);
         if (setjmp(trap) == 0) {
-            api_decode_entity(buf, len, &data, &scratch, &v);
+            api_decode_entity(buf, &data, &scratch, &v);
             CHECK(!"it took a truncated document");
         }
         for (volatile size_t i = 0; i < sizeof stray; i = i + 1) {
             load(ENTITY, strlen(ENTITY));
             buf[n] = stray[i];
-            if (setjmp(trap) == 0) api_decode_entity(buf, len, &data, &scratch, &v);
+            if (setjmp(trap) == 0) api_decode_entity(buf, &data, &scratch, &v);
         }
     }
     if (setjmp(trap)) abort();
@@ -278,13 +279,38 @@ static void test_pretty(void)
 }
 #endif
 
+// The decoder looks 1024 bytes ahead at a time, for the NUL.
+static void test_lookahead(void)
+{
+    for (size_t pad = 1000; pad < 1040; pad++) {
+        char text[4096];
+        int  n = snprintf(text, sizeof text, "%*s{%*s\"a\":\"", (int)pad, "", (int)pad, "");
+        memset(text + n, 'x', pad);
+        strcpy(text + n + pad, "\\u00e9\",\"bb\":12}");
+        struct ApiBag v;
+        CHECK(DECODE(bag, text, &v) == strlen(text));
+        CHECK(strlen(v.a) == pad + 2 && v.bb == 12);
+    }
+}
+
+static void test_values_in_a_row(void)
+{
+    static const char text[] = " {\"x\":1,\"y\":2}{\"x\":3,\"y\":4}\n{\"x\":5,\"y\":6}\n";
+    load(text, strlen(text));
+    int64_t sum = 0;
+    char   *p   = buf;
+    for (struct ApiVec2 v; *p; sum = sum * 100 + v.x * 10 + v.y)
+        p += api_decode_vec2(p, &data, &scratch, &v);
+    CHECK(sum == 123456 && p == buf + len);
+}
+
 // Each block of a heap arena is its own allocation, so LeakSanitizer or ASan would object.
 static void test_heap(void)
 {
     struct Arena d = heap(), s = heap();
     char text[] = "{\"kids\":[{\"name\":\"k\",\"position\":[1,2,3]}],\"name\":\"n\",\"position\":[1,2,3]}";
     struct ApiEntity v;
-    api_decode_entity(text, sizeof text - 1, &d, &s, &v);
+    api_decode_entity(text, &d, &s, &v);
     CHECK(strcmp(v.kids.v[0].name, "k") == 0);
     heap_free(&d);
     heap_free(&s);
@@ -303,6 +329,8 @@ int main(void)
     test_pointers();
     test_defaults();
     test_encoder_behaves_like_snprintf();
+    test_lookahead();
+    test_values_in_a_row();
     test_heap();
 #if SCHEMAC_VALIDATE
     test_hostile_input();

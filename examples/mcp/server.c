@@ -63,10 +63,8 @@ static void reply_call(const struct McpCallToolRequest *req,
 {
     assert(strcmp(req->params.name, "add") == 0);
 
-    // Copy the raw arguments into writable memory for decoding.
     struct McpJSONObject args = {0};
-    mcp_decode_json_object((char *)req->params.arguments.p,
-                           req->params.arguments.n, data, scratch, &args);
+    mcp_decode_json_object((char *)req->params.arguments.p, data, scratch, &args);
 
     int64_t a = 0, b = 0;
     for (uint32_t i = 0; i < args.n; i++) {
@@ -96,14 +94,12 @@ static void reply_call(const struct McpCallToolRequest *req,
 int main(void)
 {
     while (fgets(line, sizeof line, stdin)) {
-        size_t n = strcspn(line, "\r\n");
-        if (!n) continue;
-        line[n] = 0;
+        if (!line[strspn(line, "\r\n")]) continue;
 
         struct Arena            data    = heap();
         struct Arena            scratch = heap();
         struct McpClientRequest req     = {0};
-        mcp_decode_client_request(line, n, &data, &scratch, &req);
+        mcp_decode_client_request(line, &data, &scratch, &req);
 
         switch (req.kind) {
         case MCP_CLIENT_REQUEST_DISCOVER_REQUEST:

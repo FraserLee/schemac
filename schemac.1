@@ -178,8 +178,12 @@ Neither may return.
 The decode hook receives the input position and error code.
 The encode hook receives the value name and error code.
 .Ss Decoding
-Decoders take a writable input buffer, its length, the arenas the schema
+Decoders take writable text that ends with a NUL, the arenas the schema
 needs, and an output pointer.
+They return the length of the first value, with any whitespace around it,
+and ignore what follows.
+To read values in a row, advance by that length until the NUL.
+To allow only one, check that it reaches the NUL.
 A data arena holds arrays, maps and other values stored apart from the
 result.
 A scratch arena, free to reuse after decoding, is for validating
@@ -245,7 +249,7 @@ schemac -p Ex -o src examples/shape.json
 #include "ex.h"
 
 struct ExShape shape;
-ex_decode_shape(json, len, &shape);
+ex_decode_shape(json, &shape);
 size_t n = ex_encode_shape(out, sizeof out, &shape);
 .Ed
 .Pp
