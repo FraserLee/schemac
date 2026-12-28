@@ -726,6 +726,17 @@ void ir_assign_names(Ir *ir)
         if (t->kind == T_TUPLE) held[t->tup.rest] = true;
     }
 
+    // Name a member's struct, so that a caller can pass it on.
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        const Type  *t = &ir->types[id];
+        const Field *f = t->kind == T_STRUCT ? t->st.fields : t->tup.fields;
+        int32_t      n = t->kind == T_STRUCT ? t->st.n : t->kind == T_TUPLE ? t->tup.n : 0;
+        for (int32_t i = 0; i < n; i++) {
+            Type *u = &ir->types[f[i].type];
+            if (!f[i].discard) u->must_name |= u->kind == T_STRUCT;
+        }
+    }
+
     // Name pointer element types instead of nesting their definitions.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];

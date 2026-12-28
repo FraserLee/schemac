@@ -2304,14 +2304,8 @@ static void check_pointed(L *l)
         case T_STRUCT:
         case T_UNION:
         case T_TUPLE:
-            if (!ir_stores(l->ir, p->id)) {
-                sb_cstr(&m, "this stores nothing to point at");
-            } else if (!t->name.n) {
-                sb_cstr(&m, "the struct to point at needs a name");
-                note = S("a struct in $defs is named after its key");
-            } else {
-                continue;
-            }
+            if (ir_stores(l->ir, p->id)) continue;
+            sb_cstr(&m, "this stores nothing to point at");
             break;
         case T_STR:
         case T_BYTES:

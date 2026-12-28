@@ -2406,9 +2406,12 @@ struct Mcp20241105Implementation {
 // This request is sent from the client to the server when it first connects,
 // asking it to begin initialization.
 struct Mcp20241105InitializeRequest {
-    struct {
+    struct Mcp20241105InitializeRequest_Params {
         struct Mcp20241105ClientCapabilities capabilities;
         struct Mcp20241105Implementation clientInfo;
+
+        // The latest version of the Model Context Protocol that the client supports.
+        // The client MAY decide to support older versions as well.
         const char *protocolVersion;
     } params;
 };
@@ -2458,7 +2461,9 @@ struct Mcp20241105ListResourceTemplatesRequest {
 
 // Sent from the client to the server, to read a specific resource URI.
 struct Mcp20241105ReadResourceRequest {
-    struct {
+    struct Mcp20241105ReadResourceRequest_Params {
+        // The URI of the resource to read. The URI can use any protocol; it is up to
+        // the server how to interpret it.
         const char *uri;
     } params;
 };
@@ -2466,7 +2471,9 @@ struct Mcp20241105ReadResourceRequest {
 // Sent from the client to request resources/updated notifications from the server
 // whenever a particular resource changes.
 struct Mcp20241105SubscribeRequest {
-    struct {
+    struct Mcp20241105SubscribeRequest_Params {
+        // The URI of the resource to subscribe to. The URI can use any protocol; it
+        // is up to the server how to interpret it.
         const char *uri;
     } params;
 };
@@ -2474,7 +2481,8 @@ struct Mcp20241105SubscribeRequest {
 // Sent from the client to request cancellation of resources/updated notifications
 // from the server. This should follow a previous resources/subscribe request.
 struct Mcp20241105UnsubscribeRequest {
-    struct {
+    struct Mcp20241105UnsubscribeRequest_Params {
+        // The URI of the resource to unsubscribe from.
         const char *uri;
     } params;
 };
@@ -2522,7 +2530,10 @@ enum Mcp20241105LoggingLevel : uint8_t {
 
 // A request from the client to the server, to enable or adjust logging.
 struct Mcp20241105SetLevelRequest {
-    struct {
+    struct Mcp20241105SetLevelRequest_Params {
+        // The level of logging that the client wants to receive from the server. The
+        // server should send all logs at this level and higher (i.e., more severe) to
+        // the client as notifications/message.
         enum Mcp20241105LoggingLevel level;
     } params;
 };
@@ -2539,26 +2550,29 @@ struct Mcp20241105ResourceReference {
     const char *uri;
 };
 
-struct Mcp20241105CompleteRequest_ParamsRef {
-    enum Mcp20241105CompleteRequest_ParamsRefKind : uint8_t {
-        MCP20241105_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = 1,
-        MCP20241105_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_REFERENCE,
-    } kind;
-
-    union {
-        struct Mcp20241105PromptReference prompt_reference;
-        struct Mcp20241105ResourceReference resource_reference;
-    };
-};
-
 // A request from the client to the server, to ask for completion options.
 struct Mcp20241105CompleteRequest {
-    struct {
-        struct {
+    struct Mcp20241105CompleteRequest_Params {
+        // The argument's information
+        struct Mcp20241105CompleteRequest_ParamsArgument {
+            // The name of the argument
             const char *name;
+
+            // The value of the argument to use for completion matching.
             const char *value;
         } argument;
-        struct Mcp20241105CompleteRequest_ParamsRef ref;
+
+        struct Mcp20241105CompleteRequest_ParamsRef {
+            enum Mcp20241105CompleteRequest_ParamsRefKind : uint8_t {
+                MCP20241105_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = 1,
+                MCP20241105_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_REFERENCE,
+            } kind;
+
+            union {
+                struct Mcp20241105PromptReference prompt_reference;
+                struct Mcp20241105ResourceReference resource_reference;
+            };
+        } ref;
     } params;
 };
 
@@ -3198,7 +3212,9 @@ struct Mcp20241105ResourceListChangedNotification {
 // has changed and may need to be read again. This should only be sent if the
 // client previously sent a resources/subscribe request.
 struct Mcp20241105ResourceUpdatedNotification {
-    struct {
+    struct Mcp20241105ResourceUpdatedNotification_Params {
+        // The URI of the resource that has been updated. This might be a sub-resource
+        // of the one that the client actually subscribed to.
         const char *uri;
     } params;
 };
@@ -3285,7 +3301,7 @@ using enum Mcp20241105RequestId::Mcp20241105RequestIdKind;
 using enum Mcp20241105ClientNotification::Mcp20241105ClientNotificationKind;
 using enum Mcp20241105ProgressToken::Mcp20241105ProgressTokenKind;
 using enum Mcp20241105ClientRequest::Mcp20241105ClientRequestKind;
-using enum Mcp20241105CompleteRequest_ParamsRef::Mcp20241105CompleteRequest_ParamsRefKind;
+using enum Mcp20241105CompleteRequest::Mcp20241105CompleteRequest_Params::Mcp20241105CompleteRequest_ParamsRef::Mcp20241105CompleteRequest_ParamsRefKind;
 using enum Mcp20241105ClientResult::Mcp20241105ClientResultKind;
 using enum Mcp20241105Content::Mcp20241105ContentKind;
 using enum Mcp20241105CreateMessageRequest::Mcp20241105CreateMessageRequest_Params::Mcp20241105CreateMessageRequest_ParamsIncludeContext;
@@ -3326,9 +3342,9 @@ static constexpr Mcp20241105ClientRequest::Mcp20241105ClientRequestKind
     MCP20241105_CLIENT_REQUEST_CALL_TOOL_REQUEST = Mcp20241105ClientRequest::MCP20241105_CLIENT_REQUEST_CALL_TOOL_REQUEST,
     MCP20241105_CLIENT_REQUEST_SET_LEVEL_REQUEST = Mcp20241105ClientRequest::MCP20241105_CLIENT_REQUEST_SET_LEVEL_REQUEST,
     MCP20241105_CLIENT_REQUEST_COMPLETE_REQUEST = Mcp20241105ClientRequest::MCP20241105_CLIENT_REQUEST_COMPLETE_REQUEST;
-static constexpr Mcp20241105CompleteRequest_ParamsRef::Mcp20241105CompleteRequest_ParamsRefKind
-    MCP20241105_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = Mcp20241105CompleteRequest_ParamsRef::MCP20241105_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE,
-    MCP20241105_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_REFERENCE = Mcp20241105CompleteRequest_ParamsRef::MCP20241105_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_REFERENCE;
+static constexpr Mcp20241105CompleteRequest::Mcp20241105CompleteRequest_Params::Mcp20241105CompleteRequest_ParamsRef::Mcp20241105CompleteRequest_ParamsRefKind
+    MCP20241105_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = Mcp20241105CompleteRequest::Mcp20241105CompleteRequest_Params::Mcp20241105CompleteRequest_ParamsRef::MCP20241105_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE,
+    MCP20241105_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_REFERENCE = Mcp20241105CompleteRequest::Mcp20241105CompleteRequest_Params::Mcp20241105CompleteRequest_ParamsRef::MCP20241105_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_REFERENCE;
 static constexpr Mcp20241105ClientResult::Mcp20241105ClientResultKind
     MCP20241105_CLIENT_RESULT_RESULT = Mcp20241105ClientResult::MCP20241105_CLIENT_RESULT_RESULT,
     MCP20241105_CLIENT_RESULT_CREATE_MESSAGE_RESULT = Mcp20241105ClientResult::MCP20241105_CLIENT_RESULT_CREATE_MESSAGE_RESULT,
@@ -3379,9 +3395,17 @@ using Mcp20241105ClientNotificationKind = Mcp20241105ClientNotification::Mcp2024
 using Mcp20241105ProgressNotification_Params = Mcp20241105ProgressNotification::Mcp20241105ProgressNotification_Params;
 using Mcp20241105ProgressTokenKind = Mcp20241105ProgressToken::Mcp20241105ProgressTokenKind;
 using Mcp20241105ClientRequestKind = Mcp20241105ClientRequest::Mcp20241105ClientRequestKind;
+using Mcp20241105InitializeRequest_Params = Mcp20241105InitializeRequest::Mcp20241105InitializeRequest_Params;
 using Mcp20241105PingRequest_ParamsMeta = Mcp20241105PingRequest_Params::Mcp20241105PingRequest_ParamsMeta;
+using Mcp20241105ReadResourceRequest_Params = Mcp20241105ReadResourceRequest::Mcp20241105ReadResourceRequest_Params;
+using Mcp20241105SubscribeRequest_Params = Mcp20241105SubscribeRequest::Mcp20241105SubscribeRequest_Params;
+using Mcp20241105UnsubscribeRequest_Params = Mcp20241105UnsubscribeRequest::Mcp20241105UnsubscribeRequest_Params;
 using Mcp20241105GetPromptRequest_Params = Mcp20241105GetPromptRequest::Mcp20241105GetPromptRequest_Params;
-using Mcp20241105CompleteRequest_ParamsRefKind = Mcp20241105CompleteRequest_ParamsRef::Mcp20241105CompleteRequest_ParamsRefKind;
+using Mcp20241105SetLevelRequest_Params = Mcp20241105SetLevelRequest::Mcp20241105SetLevelRequest_Params;
+using Mcp20241105CompleteRequest_Params = Mcp20241105CompleteRequest::Mcp20241105CompleteRequest_Params;
+using Mcp20241105CompleteRequest_ParamsArgument = Mcp20241105CompleteRequest::Mcp20241105CompleteRequest_Params::Mcp20241105CompleteRequest_ParamsArgument;
+using Mcp20241105CompleteRequest_ParamsRef = Mcp20241105CompleteRequest::Mcp20241105CompleteRequest_Params::Mcp20241105CompleteRequest_ParamsRef;
+using Mcp20241105CompleteRequest_ParamsRefKind = Mcp20241105CompleteRequest::Mcp20241105CompleteRequest_Params::Mcp20241105CompleteRequest_ParamsRef::Mcp20241105CompleteRequest_ParamsRefKind;
 using Mcp20241105ClientResultKind = Mcp20241105ClientResult::Mcp20241105ClientResultKind;
 using Mcp20241105ContentKind = Mcp20241105Content::Mcp20241105ContentKind;
 using Mcp20241105CompleteResult_Completion = Mcp20241105CompleteResult::Mcp20241105CompleteResult_Completion;
@@ -3394,6 +3418,7 @@ using Mcp20241105JSONRPCError_Error = Mcp20241105JSONRPCError::Mcp20241105JSONRP
 using Mcp20241105JSONRPCMessageKind = Mcp20241105JSONRPCMessage::Mcp20241105JSONRPCMessageKind;
 using Mcp20241105Tool_InputSchema = Mcp20241105Tool::Mcp20241105Tool_InputSchema;
 using Mcp20241105LoggingMessageNotification_Params = Mcp20241105LoggingMessageNotification::Mcp20241105LoggingMessageNotification_Params;
+using Mcp20241105ResourceUpdatedNotification_Params = Mcp20241105ResourceUpdatedNotification::Mcp20241105ResourceUpdatedNotification_Params;
 using Mcp20241105ServerNotificationKind = Mcp20241105ServerNotification::Mcp20241105ServerNotificationKind;
 using Mcp20241105ServerRequestKind = Mcp20241105ServerRequest::Mcp20241105ServerRequestKind;
 using Mcp20241105ServerResultKind = Mcp20241105ServerResult::Mcp20241105ServerResultKind;
@@ -6181,6 +6206,35 @@ static void schemac__mcp20241105_dec_Implementation(
     schemac__mcp20241105_need(d, seen, 0x3);
 }
 
+static void schemac__mcp20241105_dec_InitializeRequest_Params(
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20241105InitializeRequest_Params *out
+) {
+    memset(out, 0, sizeof *out);
+    uint64_t seen = 0;
+    for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
+        switch (d->len) {
+        case 12:
+            if (!schemac__mcp20241105_is(k, "capabilities", 12, &seen, 0)) goto unknown;
+            schemac__mcp20241105_dec_ClientCapabilities(d, &out->capabilities);
+            break;
+        case 10:
+            if (!schemac__mcp20241105_is(k, "clientInfo", 10, &seen, 1)) goto unknown;
+            schemac__mcp20241105_dec_Implementation(d, &out->clientInfo);
+            break;
+        case 15:
+            if (!schemac__mcp20241105_is(k, "protocolVersion", 15, &seen, 2)) goto unknown;
+            out->protocolVersion = schemac__mcp20241105_str(d);
+            break;
+        default:
+        unknown:
+            schemac__mcp20241105_skip(d);
+        }
+    }
+    // capabilities clientInfo protocolVersion
+    schemac__mcp20241105_need(d, seen, 0x7);
+}
+
 static void schemac__mcp20241105_dec_InitializeRequest(
     struct Schemac__Dec *d, struct Mcp20241105InitializeRequest *out
 ) {
@@ -6195,31 +6249,7 @@ static void schemac__mcp20241105_dec_InitializeRequest(
                 break;
             }
             if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
-            {
-                memset(&out->params, 0, sizeof out->params);
-                uint64_t seen = 0;
-                for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-                    switch (d->len) {
-                    case 12:
-                        if (!schemac__mcp20241105_is(k, "capabilities", 12, &seen, 0)) goto unknown_1;
-                        schemac__mcp20241105_dec_ClientCapabilities(d, &out->params.capabilities);
-                        break;
-                    case 10:
-                        if (!schemac__mcp20241105_is(k, "clientInfo", 10, &seen, 1)) goto unknown_1;
-                        schemac__mcp20241105_dec_Implementation(d, &out->params.clientInfo);
-                        break;
-                    case 15:
-                        if (!schemac__mcp20241105_is(k, "protocolVersion", 15, &seen, 2)) goto unknown_1;
-                        out->params.protocolVersion = schemac__mcp20241105_str(d);
-                        break;
-                    default:
-                    unknown_1:
-                        schemac__mcp20241105_skip(d);
-                    }
-                }
-                // capabilities clientInfo protocolVersion
-                schemac__mcp20241105_need(d, seen, 0x7);
-            }
+            schemac__mcp20241105_dec_InitializeRequest_Params(d, &out->params);
             break;
         default:
         unknown:
@@ -6366,6 +6396,27 @@ static void schemac__mcp20241105_dec_ListResourceTemplatesRequest(
     schemac__mcp20241105_need(d, seen, 0x1);
 }
 
+static void schemac__mcp20241105_dec_ReadResourceRequest_Params(
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20241105ReadResourceRequest_Params *out
+) {
+    memset(out, 0, sizeof *out);
+    uint64_t seen = 0;
+    for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
+        switch (d->len) {
+        case 3:
+            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown;
+            out->uri = schemac__mcp20241105_str(d);
+            break;
+        default:
+        unknown:
+            schemac__mcp20241105_skip(d);
+        }
+    }
+    // uri
+    schemac__mcp20241105_need(d, seen, 0x1);
+}
+
 static void schemac__mcp20241105_dec_ReadResourceRequest(
     struct Schemac__Dec *d, struct Mcp20241105ReadResourceRequest *out
 ) {
@@ -6380,23 +6431,7 @@ static void schemac__mcp20241105_dec_ReadResourceRequest(
                 break;
             }
             if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
-            {
-                memset(&out->params, 0, sizeof out->params);
-                uint64_t seen = 0;
-                for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-                    switch (d->len) {
-                    case 3:
-                        if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown_1;
-                        out->params.uri = schemac__mcp20241105_str(d);
-                        break;
-                    default:
-                    unknown_1:
-                        schemac__mcp20241105_skip(d);
-                    }
-                }
-                // uri
-                schemac__mcp20241105_need(d, seen, 0x1);
-            }
+            schemac__mcp20241105_dec_ReadResourceRequest_Params(d, &out->params);
             break;
         default:
         unknown:
@@ -6405,6 +6440,27 @@ static void schemac__mcp20241105_dec_ReadResourceRequest(
     }
     // method params
     schemac__mcp20241105_need(d, seen, 0x3);
+}
+
+static void schemac__mcp20241105_dec_SubscribeRequest_Params(
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20241105SubscribeRequest_Params *out
+) {
+    memset(out, 0, sizeof *out);
+    uint64_t seen = 0;
+    for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
+        switch (d->len) {
+        case 3:
+            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown;
+            out->uri = schemac__mcp20241105_str(d);
+            break;
+        default:
+        unknown:
+            schemac__mcp20241105_skip(d);
+        }
+    }
+    // uri
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_SubscribeRequest(
@@ -6421,23 +6477,7 @@ static void schemac__mcp20241105_dec_SubscribeRequest(
                 break;
             }
             if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
-            {
-                memset(&out->params, 0, sizeof out->params);
-                uint64_t seen = 0;
-                for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-                    switch (d->len) {
-                    case 3:
-                        if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown_1;
-                        out->params.uri = schemac__mcp20241105_str(d);
-                        break;
-                    default:
-                    unknown_1:
-                        schemac__mcp20241105_skip(d);
-                    }
-                }
-                // uri
-                schemac__mcp20241105_need(d, seen, 0x1);
-            }
+            schemac__mcp20241105_dec_SubscribeRequest_Params(d, &out->params);
             break;
         default:
         unknown:
@@ -6446,6 +6486,27 @@ static void schemac__mcp20241105_dec_SubscribeRequest(
     }
     // method params
     schemac__mcp20241105_need(d, seen, 0x3);
+}
+
+static void schemac__mcp20241105_dec_UnsubscribeRequest_Params(
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20241105UnsubscribeRequest_Params *out
+) {
+    memset(out, 0, sizeof *out);
+    uint64_t seen = 0;
+    for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
+        switch (d->len) {
+        case 3:
+            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown;
+            out->uri = schemac__mcp20241105_str(d);
+            break;
+        default:
+        unknown:
+            schemac__mcp20241105_skip(d);
+        }
+    }
+    // uri
+    schemac__mcp20241105_need(d, seen, 0x1);
 }
 
 static void schemac__mcp20241105_dec_UnsubscribeRequest(
@@ -6462,23 +6523,7 @@ static void schemac__mcp20241105_dec_UnsubscribeRequest(
                 break;
             }
             if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
-            {
-                memset(&out->params, 0, sizeof out->params);
-                uint64_t seen = 0;
-                for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-                    switch (d->len) {
-                    case 3:
-                        if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown_1;
-                        out->params.uri = schemac__mcp20241105_str(d);
-                        break;
-                    default:
-                    unknown_1:
-                        schemac__mcp20241105_skip(d);
-                    }
-                }
-                // uri
-                schemac__mcp20241105_need(d, seen, 0x1);
-            }
+            schemac__mcp20241105_dec_UnsubscribeRequest_Params(d, &out->params);
             break;
         default:
         unknown:
@@ -6603,6 +6648,47 @@ static void schemac__mcp20241105_dec_ListToolsRequest(
     schemac__mcp20241105_need(d, seen, 0x1);
 }
 
+static void schemac__mcp20241105_dec_SetLevelRequest_Params(
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20241105SetLevelRequest_Params *out
+) {
+    memset(out, 0, sizeof *out);
+    uint64_t seen = 0;
+    for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
+        switch (d->len) {
+        case 5:
+            if (!schemac__mcp20241105_is(k, "level", 5, &seen, 0)) goto unknown;
+            {
+                char *s = schemac__mcp20241105_str(d);
+                if (d->len == 5 && s[0] == 'a' && schemac__spells(s, "alert", 5))
+                    out->level = MCP20241105_LOGGING_LEVEL_ALERT;
+                else if (d->len == 8 && s[0] == 'c' && schemac__spells(s, "critical", 8))
+                    out->level = MCP20241105_LOGGING_LEVEL_CRITICAL;
+                else if (d->len == 5 && s[0] == 'd' && schemac__spells(s, "debug", 5))
+                    out->level = MCP20241105_LOGGING_LEVEL_DEBUG;
+                else if (d->len == 9 && s[0] == 'e' && schemac__spells(s, "emergency", 9))
+                    out->level = MCP20241105_LOGGING_LEVEL_EMERGENCY;
+                else if (d->len == 5 && s[0] == 'e' && schemac__spells(s, "error", 5))
+                    out->level = MCP20241105_LOGGING_LEVEL_ERROR;
+                else if (d->len == 4 && s[0] == 'i' && schemac__spells(s, "info", 4))
+                    out->level = MCP20241105_LOGGING_LEVEL_INFO;
+                else if (d->len == 6 && s[0] == 'n' && schemac__spells(s, "notice", 6))
+                    out->level = MCP20241105_LOGGING_LEVEL_NOTICE;
+                else if (d->len == 7 && s[0] == 'w' && schemac__spells(s, "warning", 7))
+                    out->level = MCP20241105_LOGGING_LEVEL_WARNING;
+                else
+                    SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
+            }
+            break;
+        default:
+        unknown:
+            schemac__mcp20241105_skip(d);
+        }
+    }
+    // level
+    schemac__mcp20241105_need(d, seen, 0x1);
+}
+
 static void schemac__mcp20241105_dec_SetLevelRequest(
     struct Schemac__Dec *d, struct Mcp20241105SetLevelRequest *out
 ) {
@@ -6617,43 +6703,7 @@ static void schemac__mcp20241105_dec_SetLevelRequest(
                 break;
             }
             if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
-            {
-                memset(&out->params, 0, sizeof out->params);
-                uint64_t seen = 0;
-                for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-                    switch (d->len) {
-                    case 5:
-                        if (!schemac__mcp20241105_is(k, "level", 5, &seen, 0)) goto unknown_1;
-                        {
-                            char *s = schemac__mcp20241105_str(d);
-                            if (d->len == 5 && s[0] == 'a' && schemac__spells(s, "alert", 5))
-                                out->params.level = MCP20241105_LOGGING_LEVEL_ALERT;
-                            else if (d->len == 8 && s[0] == 'c' && schemac__spells(s, "critical", 8))
-                                out->params.level = MCP20241105_LOGGING_LEVEL_CRITICAL;
-                            else if (d->len == 5 && s[0] == 'd' && schemac__spells(s, "debug", 5))
-                                out->params.level = MCP20241105_LOGGING_LEVEL_DEBUG;
-                            else if (d->len == 9 && s[0] == 'e' && schemac__spells(s, "emergency", 9))
-                                out->params.level = MCP20241105_LOGGING_LEVEL_EMERGENCY;
-                            else if (d->len == 5 && s[0] == 'e' && schemac__spells(s, "error", 5))
-                                out->params.level = MCP20241105_LOGGING_LEVEL_ERROR;
-                            else if (d->len == 4 && s[0] == 'i' && schemac__spells(s, "info", 4))
-                                out->params.level = MCP20241105_LOGGING_LEVEL_INFO;
-                            else if (d->len == 6 && s[0] == 'n' && schemac__spells(s, "notice", 6))
-                                out->params.level = MCP20241105_LOGGING_LEVEL_NOTICE;
-                            else if (d->len == 7 && s[0] == 'w' && schemac__spells(s, "warning", 7))
-                                out->params.level = MCP20241105_LOGGING_LEVEL_WARNING;
-                            else
-                                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-                        }
-                        break;
-                    default:
-                    unknown_1:
-                        schemac__mcp20241105_skip(d);
-                    }
-                }
-                // level
-                schemac__mcp20241105_need(d, seen, 0x1);
-            }
+            schemac__mcp20241105_dec_SetLevelRequest_Params(d, &out->params);
             break;
         default:
         unknown:
@@ -6661,6 +6711,31 @@ static void schemac__mcp20241105_dec_SetLevelRequest(
         }
     }
     // method params
+    schemac__mcp20241105_need(d, seen, 0x3);
+}
+
+static void schemac__mcp20241105_dec_CompleteRequest_ParamsArgument(
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20241105CompleteRequest_ParamsArgument *out
+) {
+    memset(out, 0, sizeof *out);
+    uint64_t seen = 0;
+    for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
+        switch (d->len) {
+        case 4:
+            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 0)) goto unknown;
+            out->name = schemac__mcp20241105_str(d);
+            break;
+        case 5:
+            if (!schemac__mcp20241105_is(k, "value", 5, &seen, 1)) goto unknown;
+            out->value = schemac__mcp20241105_str(d);
+            break;
+        default:
+        unknown:
+            schemac__mcp20241105_skip(d);
+        }
+    }
+    // name value
     schemac__mcp20241105_need(d, seen, 0x3);
 }
 
@@ -6714,7 +6789,8 @@ static void schemac__mcp20241105_dec_ResourceReference(
 }
 
 static void schemac__mcp20241105_dec_CompleteRequest_ParamsRef(
-    struct Schemac__Dec *d, struct Mcp20241105CompleteRequest_ParamsRef *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20241105CompleteRequest_ParamsRef *out
 ) {
     schemac__ws(d);
     const char *tag = schemac__mcp20241105_peek_tag(d, "type", 4);
@@ -6731,6 +6807,31 @@ static void schemac__mcp20241105_dec_CompleteRequest_ParamsRef(
     SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_AMBIGUOUS);
 }
 
+static void schemac__mcp20241105_dec_CompleteRequest_Params(
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20241105CompleteRequest_Params *out
+) {
+    memset(out, 0, sizeof *out);
+    uint64_t seen = 0;
+    for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
+        switch (d->len) {
+        case 8:
+            if (!schemac__mcp20241105_is(k, "argument", 8, &seen, 0)) goto unknown;
+            schemac__mcp20241105_dec_CompleteRequest_ParamsArgument(d, &out->argument);
+            break;
+        case 3:
+            if (!schemac__mcp20241105_is(k, "ref", 3, &seen, 1)) goto unknown;
+            schemac__mcp20241105_dec_CompleteRequest_ParamsRef(d, &out->ref);
+            break;
+        default:
+        unknown:
+            schemac__mcp20241105_skip(d);
+        }
+    }
+    // argument ref
+    schemac__mcp20241105_need(d, seen, 0x3);
+}
+
 static void schemac__mcp20241105_dec_CompleteRequest(
     struct Schemac__Dec *d, struct Mcp20241105CompleteRequest *out
 ) {
@@ -6745,47 +6846,7 @@ static void schemac__mcp20241105_dec_CompleteRequest(
                 break;
             }
             if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
-            {
-                memset(&out->params, 0, sizeof out->params);
-                uint64_t seen = 0;
-                for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-                    switch (d->len) {
-                    case 8:
-                        if (!schemac__mcp20241105_is(k, "argument", 8, &seen, 0)) goto unknown_1;
-                        {
-                            memset(&out->params.argument, 0, sizeof out->params.argument);
-                            uint64_t seen = 0;
-                            for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-                                switch (d->len) {
-                                case 4:
-                                    if (!schemac__mcp20241105_is(k, "name", 4, &seen, 0)) goto unknown_2;
-                                    out->params.argument.name = schemac__mcp20241105_str(d);
-                                    break;
-                                case 5:
-                                    if (!schemac__mcp20241105_is(k, "value", 5, &seen, 1)) goto unknown_2;
-                                    out->params.argument.value = schemac__mcp20241105_str(d);
-                                    break;
-                                default:
-                                unknown_2:
-                                    schemac__mcp20241105_skip(d);
-                                }
-                            }
-                            // name value
-                            schemac__mcp20241105_need(d, seen, 0x3);
-                        }
-                        break;
-                    case 3:
-                        if (!schemac__mcp20241105_is(k, "ref", 3, &seen, 1)) goto unknown_1;
-                        schemac__mcp20241105_dec_CompleteRequest_ParamsRef(d, &out->params.ref);
-                        break;
-                    default:
-                    unknown_1:
-                        schemac__mcp20241105_skip(d);
-                    }
-                }
-                // argument ref
-                schemac__mcp20241105_need(d, seen, 0x3);
-            }
+            schemac__mcp20241105_dec_CompleteRequest_Params(d, &out->params);
             break;
         default:
         unknown:
@@ -8418,6 +8479,27 @@ static void schemac__mcp20241105_dec_ResourceListChangedNotification(
     schemac__mcp20241105_need(d, seen, 0x1);
 }
 
+static void schemac__mcp20241105_dec_ResourceUpdatedNotification_Params(
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20241105ResourceUpdatedNotification_Params *out
+) {
+    memset(out, 0, sizeof *out);
+    uint64_t seen = 0;
+    for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
+        switch (d->len) {
+        case 3:
+            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown;
+            out->uri = schemac__mcp20241105_str(d);
+            break;
+        default:
+        unknown:
+            schemac__mcp20241105_skip(d);
+        }
+    }
+    // uri
+    schemac__mcp20241105_need(d, seen, 0x1);
+}
+
 static void schemac__mcp20241105_dec_ResourceUpdatedNotification(
     struct Schemac__Dec *d, struct Mcp20241105ResourceUpdatedNotification *out
 ) {
@@ -8432,23 +8514,7 @@ static void schemac__mcp20241105_dec_ResourceUpdatedNotification(
                 break;
             }
             if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
-            {
-                memset(&out->params, 0, sizeof out->params);
-                uint64_t seen = 0;
-                for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-                    switch (d->len) {
-                    case 3:
-                        if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown_1;
-                        out->params.uri = schemac__mcp20241105_str(d);
-                        break;
-                    default:
-                    unknown_1:
-                        schemac__mcp20241105_skip(d);
-                    }
-                }
-                // uri
-                schemac__mcp20241105_need(d, seen, 0x1);
-            }
+            schemac__mcp20241105_dec_ResourceUpdatedNotification_Params(d, &out->params);
             break;
         default:
         unknown:
@@ -8962,16 +9028,25 @@ static void schemac__mcp20241105_enc_Implementation(
     schemac__json(e, "}", 1);
 }
 
+static void schemac__mcp20241105_enc_InitializeRequest_Params(
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20241105InitializeRequest_Params *v
+) {
+    schemac__json(e, "{\"capabilities\":", 16);
+    schemac__mcp20241105_enc_ClientCapabilities(e, &v->capabilities);
+    schemac__json(e, ",\"clientInfo\":", 14);
+    schemac__mcp20241105_enc_Implementation(e, &v->clientInfo);
+    schemac__json(e, ",\"protocolVersion\":", 19);
+    schemac__mcp20241105_enc_req_str(e, "InitializeRequest_Params.protocolVersion", v->protocolVersion);
+    schemac__json(e, "}", 1);
+}
+
 static void schemac__mcp20241105_enc_InitializeRequest(
     struct Schemac__Enc *e, const struct Mcp20241105InitializeRequest *v
 ) {
-    schemac__json(e, "{\"method\":\"initialize\",\"params\":{\"capabilities\":", 48);
-    schemac__mcp20241105_enc_ClientCapabilities(e, &v->params.capabilities);
-    schemac__json(e, ",\"clientInfo\":", 14);
-    schemac__mcp20241105_enc_Implementation(e, &v->params.clientInfo);
-    schemac__json(e, ",\"protocolVersion\":", 19);
-    schemac__mcp20241105_enc_req_str(e, "protocolVersion", v->params.protocolVersion);
-    schemac__json(e, "}}", 2);
+    schemac__json(e, "{\"method\":\"initialize\",\"params\":", 32);
+    schemac__mcp20241105_enc_InitializeRequest_Params(e, &v->params);
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__mcp20241105_enc_PingRequest_ParamsMeta(
@@ -9042,28 +9117,55 @@ static void schemac__mcp20241105_enc_ListResourceTemplatesRequest(
     schemac__json(e, "}", 1);
 }
 
+static void schemac__mcp20241105_enc_ReadResourceRequest_Params(
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20241105ReadResourceRequest_Params *v
+) {
+    schemac__json(e, "{\"uri\":", 7);
+    schemac__mcp20241105_enc_req_str(e, "ReadResourceRequest_Params.uri", v->uri);
+    schemac__json(e, "}", 1);
+}
+
 static void schemac__mcp20241105_enc_ReadResourceRequest(
     struct Schemac__Enc *e, const struct Mcp20241105ReadResourceRequest *v
 ) {
-    schemac__json(e, "{\"method\":\"resources/read\",\"params\":{\"uri\":", 43);
-    schemac__mcp20241105_enc_req_str(e, "uri", v->params.uri);
-    schemac__json(e, "}}", 2);
+    schemac__json(e, "{\"method\":\"resources/read\",\"params\":", 36);
+    schemac__mcp20241105_enc_ReadResourceRequest_Params(e, &v->params);
+    schemac__json(e, "}", 1);
+}
+
+static void schemac__mcp20241105_enc_SubscribeRequest_Params(
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20241105SubscribeRequest_Params *v
+) {
+    schemac__json(e, "{\"uri\":", 7);
+    schemac__mcp20241105_enc_req_str(e, "SubscribeRequest_Params.uri", v->uri);
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__mcp20241105_enc_SubscribeRequest(
     struct Schemac__Enc *e, const struct Mcp20241105SubscribeRequest *v
 ) {
-    schemac__json(e, "{\"method\":\"resources/subscribe\",\"params\":{\"uri\":", 48);
-    schemac__mcp20241105_enc_req_str(e, "uri", v->params.uri);
-    schemac__json(e, "}}", 2);
+    schemac__json(e, "{\"method\":\"resources/subscribe\",\"params\":", 41);
+    schemac__mcp20241105_enc_SubscribeRequest_Params(e, &v->params);
+    schemac__json(e, "}", 1);
+}
+
+static void schemac__mcp20241105_enc_UnsubscribeRequest_Params(
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20241105UnsubscribeRequest_Params *v
+) {
+    schemac__json(e, "{\"uri\":", 7);
+    schemac__mcp20241105_enc_req_str(e, "UnsubscribeRequest_Params.uri", v->uri);
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__mcp20241105_enc_UnsubscribeRequest(
     struct Schemac__Enc *e, const struct Mcp20241105UnsubscribeRequest *v
 ) {
-    schemac__json(e, "{\"method\":\"resources/unsubscribe\",\"params\":{\"uri\":", 50);
-    schemac__mcp20241105_enc_req_str(e, "uri", v->params.uri);
-    schemac__json(e, "}}", 2);
+    schemac__json(e, "{\"method\":\"resources/unsubscribe\",\"params\":", 43);
+    schemac__mcp20241105_enc_UnsubscribeRequest_Params(e, &v->params);
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__mcp20241105_enc_ListPromptsRequest(
@@ -9116,11 +9218,12 @@ static void schemac__mcp20241105_enc_ListToolsRequest(
     schemac__json(e, "}", 1);
 }
 
-static void schemac__mcp20241105_enc_SetLevelRequest(
-    struct Schemac__Enc *e, const struct Mcp20241105SetLevelRequest *v
+static void schemac__mcp20241105_enc_SetLevelRequest_Params(
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20241105SetLevelRequest_Params *v
 ) {
-    schemac__json(e, "{\"method\":\"logging/setLevel\",\"params\":{\"level\":", 47);
-    switch (v->params.level) {
+    schemac__json(e, "{\"level\":", 9);
+    switch (v->level) {
     case MCP20241105_LOGGING_LEVEL_ALERT:
         schemac__put(e, "\"alert\"", 7); break;
     case MCP20241105_LOGGING_LEVEL_CRITICAL:
@@ -9140,7 +9243,26 @@ static void schemac__mcp20241105_enc_SetLevelRequest(
     default:
         SCHEMAC__MCP20241105_ENC_FAIL("LoggingLevel", MCP20241105_ERR_MISSING);
     }
-    schemac__json(e, "}}", 2);
+    schemac__json(e, "}", 1);
+}
+
+static void schemac__mcp20241105_enc_SetLevelRequest(
+    struct Schemac__Enc *e, const struct Mcp20241105SetLevelRequest *v
+) {
+    schemac__json(e, "{\"method\":\"logging/setLevel\",\"params\":", 38);
+    schemac__mcp20241105_enc_SetLevelRequest_Params(e, &v->params);
+    schemac__json(e, "}", 1);
+}
+
+static void schemac__mcp20241105_enc_CompleteRequest_ParamsArgument(
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20241105CompleteRequest_ParamsArgument *v
+) {
+    schemac__json(e, "{\"name\":", 8);
+    schemac__mcp20241105_enc_req_str(e, "CompleteRequest_ParamsArgument.name", v->name);
+    schemac__json(e, ",\"value\":", 9);
+    schemac__mcp20241105_enc_req_str(e, "CompleteRequest_ParamsArgument.value", v->value);
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__mcp20241105_enc_PromptReference(
@@ -9160,7 +9282,8 @@ static void schemac__mcp20241105_enc_ResourceReference(
 }
 
 static void schemac__mcp20241105_enc_CompleteRequest_ParamsRef(
-    struct Schemac__Enc *e, const struct Mcp20241105CompleteRequest_ParamsRef *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20241105CompleteRequest_ParamsRef *v
 ) {
     switch (v->kind) {
     case MCP20241105_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE:
@@ -9174,16 +9297,23 @@ static void schemac__mcp20241105_enc_CompleteRequest_ParamsRef(
     }
 }
 
+static void schemac__mcp20241105_enc_CompleteRequest_Params(
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20241105CompleteRequest_Params *v
+) {
+    schemac__json(e, "{\"argument\":", 12);
+    schemac__mcp20241105_enc_CompleteRequest_ParamsArgument(e, &v->argument);
+    schemac__json(e, ",\"ref\":", 7);
+    schemac__mcp20241105_enc_CompleteRequest_ParamsRef(e, &v->ref);
+    schemac__json(e, "}", 1);
+}
+
 static void schemac__mcp20241105_enc_CompleteRequest(
     struct Schemac__Enc *e, const struct Mcp20241105CompleteRequest *v
 ) {
-    schemac__json(e, "{\"method\":\"completion/complete\",\"params\":{\"argument\":{\"name\":", 61);
-    schemac__mcp20241105_enc_req_str(e, "name", v->params.argument.name);
-    schemac__json(e, ",\"value\":", 9);
-    schemac__mcp20241105_enc_req_str(e, "value", v->params.argument.value);
-    schemac__json(e, "},\"ref\":", 8);
-    schemac__mcp20241105_enc_CompleteRequest_ParamsRef(e, &v->params.ref);
-    schemac__json(e, "}}", 2);
+    schemac__json(e, "{\"method\":\"completion/complete\",\"params\":", 41);
+    schemac__mcp20241105_enc_CompleteRequest_Params(e, &v->params);
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__mcp20241105_enc_ClientRequest(
@@ -9984,13 +10114,22 @@ static void schemac__mcp20241105_enc_ResourceListChangedNotification(
     schemac__json(e, "}", 1);
 }
 
+static void schemac__mcp20241105_enc_ResourceUpdatedNotification_Params(
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20241105ResourceUpdatedNotification_Params *v
+) {
+    schemac__json(e, "{\"uri\":", 7);
+    schemac__mcp20241105_enc_req_str(e, "ResourceUpdatedNotification_Params.uri", v->uri);
+    schemac__json(e, "}", 1);
+}
+
 static void schemac__mcp20241105_enc_ResourceUpdatedNotification(
     struct Schemac__Enc *e,
     const struct Mcp20241105ResourceUpdatedNotification *v
 ) {
-    schemac__json(e, "{\"method\":\"notifications/resources/updated\",\"params\":{\"uri\":", 60);
-    schemac__mcp20241105_enc_req_str(e, "uri", v->params.uri);
-    schemac__json(e, "}}", 2);
+    schemac__json(e, "{\"method\":\"notifications/resources/updated\",\"params\":", 53);
+    schemac__mcp20241105_enc_ResourceUpdatedNotification_Params(e, &v->params);
+    schemac__json(e, "}", 1);
 }
 
 static void schemac__mcp20241105_enc_ToolListChangedNotification(

@@ -277,7 +277,7 @@ typedef struct {
     bool      is_def; // came from $defs, so always named
     bool      is_named; // by schemac-identifier
     int32_t   in_cycle; // cycle number, or 0
-    bool      must_name; // an array element or map value, so never nested
+    bool      must_name; // a struct member, an array element or a map value
     TypeId    nested_in; // the type whose member declares this one, or NO_TYPE
 
     // Stored in place, with room for this many bytes, items or members; 0 by pointer.

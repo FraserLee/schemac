@@ -396,7 +396,6 @@ refuse      identifier-beside-element-ref     a type is named where it is define
 refuse      indirect-on-string                only a struct can be held by pointer
 refuse      indirect-on-integer               only a struct can be held by pointer
 refuse      indirect-on-array                 this value is behind one already
-refuse      indirect-on-unnamed-struct        needs a name
 refuse      indirect-on-constant              stores nothing to point at
 refuse      indirect-on-definition            a property or a union branch
 refuse      apply-default-without-default     needs a default beside it
