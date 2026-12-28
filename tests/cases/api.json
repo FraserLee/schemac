@@ -53,7 +53,8 @@
       "properties": {
         "need": {"$ref": "#/$defs/Vec2", "schemac-indirect": true},
         "may": {"$ref": "#/$defs/Vec2", "schemac-indirect": true},
-        "held": {"$ref": "#/$defs/Vec2", "schemac-identifier": "in_place"}
+        "held": {"$ref": "#/$defs/Vec2", "schemac-identifier": "in_place"},
+        "own": {"type": "object", "properties": {"mode": {"enum": ["on", "off"]}}, "schemac-indirect": true}
       },
       "required": ["need"]
     },

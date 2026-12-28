@@ -148,9 +148,11 @@ static void test_raw(void)
 static void test_pointers(void)
 {
     struct ApiPointers v;
-    const char *text = "{\"need\":{\"x\":1,\"y\":2},\"held\":{\"x\":5,\"y\":6}}";
+    const char *text = "{\"need\":{\"x\":1,\"y\":2},\"held\":{\"x\":5,\"y\":6},"
+                       "\"own\":{\"mode\":\"off\"}}";
     DECODE(pointers, text, &v);
     CHECK(v.need->y == 2 && !v.may && v.in_place.y == 6);
+    CHECK(v.own->mode == API_POINTERS_OWN_MODE_OFF);
     CHECK((char *)v.need >= mem && (char *)v.need < data.beg);
     ENCODES(pointers, &v, text);
 }

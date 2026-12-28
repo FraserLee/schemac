@@ -110,6 +110,17 @@ static inline struct Arena arena(void *mem, size_t n) {
 #  define SCHEMAC__API
 #endif
 //#end
+//#opt SCHEMAC__STRUCT
+
+// C++ knows a nested struct by an alias, which takes no keyword.
+#ifndef SCHEMAC__STRUCT
+#  ifdef __cplusplus
+#    define SCHEMAC__STRUCT
+#  else
+#    define SCHEMAC__STRUCT struct
+#  endif
+#endif
+//#end
 
 #ifndef SCHEMAC__SHARED
 #define SCHEMAC__SHARED

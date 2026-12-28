@@ -51,18 +51,6 @@ enum JsSimpleTypes : uint8_t {
     JS_SIMPLE_TYPES_STRING,    // "string"
 };
 
-struct JsObject_Type {
-    enum JsObject_TypeKind : uint8_t {
-        JS_OBJECT_TYPE_SIMPLE_TYPES = 1,
-        JS_OBJECT_TYPE_ARRAY,
-    } kind;
-
-    union {
-        enum JsSimpleTypes simple_types;
-        struct { enum JsSimpleTypes *v; uint32_t n; } array;
-    };
-};
-
 struct JsStringArray {
     const char **v;
     uint32_t n;
@@ -71,18 +59,6 @@ struct JsStringArray {
 struct JsObject_Discriminator_Alt {
     const char *propertyName;
     struct { struct { const char *k; const char *v; } *v; uint32_t n; } mapping;
-};
-
-struct JsObject_Discriminator {
-    enum JsObject_DiscriminatorKind : uint8_t {
-        JS_OBJECT_DISCRIMINATOR_STRING = 1,
-        JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT,
-    } kind;
-
-    union {
-        const char *string;
-        struct JsObject_Discriminator_Alt object_discriminator_alt;
-    };
 };
 
 struct JsObject {
@@ -112,7 +88,19 @@ struct JsObject {
     struct JsSchema *not_;
     struct JsSchema *unevaluatedItems;
     struct JsSchema *unevaluatedProperties;
-    struct JsObject_Type type;
+
+    struct JsObject_Type {
+        enum JsObject_TypeKind : uint8_t {
+            JS_OBJECT_TYPE_SIMPLE_TYPES = 1,
+            JS_OBJECT_TYPE_ARRAY,
+        } kind;
+
+        union {
+            enum JsSimpleTypes simple_types;
+            struct { enum JsSimpleTypes *v; uint32_t n; } array;
+        };
+    } type;
+
     struct Raw const_;
     struct { struct Raw *v; uint32_t n; } enum_;
     double multipleOf;
@@ -145,11 +133,23 @@ struct JsObject {
     struct JsSchema *contentSchema;
     struct { struct JsDefinitionsEntry *v; uint32_t n; } definitions; // deprecated // default {}
     struct { struct JsDependenciesEntry *v; uint32_t n; } dependencies; // deprecated // default {}
-    const char *_recursiveAnchor;    // deprecated
-    const char *_recursiveRef;       // deprecated
-    bool nullable;                   // default false
-    struct JsObject_Discriminator discriminator;
-    bool x_kubernetes_int_or_string; // default false
+    const char *_recursiveAnchor; // deprecated
+    const char *_recursiveRef;    // deprecated
+    bool nullable;                // default false
+
+    struct JsObject_Discriminator {
+        enum JsObject_DiscriminatorKind : uint8_t {
+            JS_OBJECT_DISCRIMINATOR_STRING = 1,
+            JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT,
+        } kind;
+
+        union {
+            const char *string;
+            struct JsObject_Discriminator_Alt object_discriminator_alt;
+        };
+    } discriminator;
+
+    bool x_kubernetes_int_or_string;           // default false
     bool x_kubernetes_preserve_unknown_fields; // default false
     bool schemac_inline;                       // default false
     int64_t schemac_inline_size;
@@ -212,31 +212,33 @@ struct JsDependenciesEntry {
     struct JsObject_Dependencies v;
 };
 
-// Expose nested enum tags for C++.
+// Expose nested types for C++.
 #ifdef __cplusplus
 #  if 202002L <= __cplusplus
 using enum JsSchema::JsSchemaKind;
-using enum JsObject_Type::JsObject_TypeKind;
+using enum JsObject::JsObject_Type::JsObject_TypeKind;
 using enum JsObject_Dependencies::JsObject_DependenciesKind;
-using enum JsObject_Discriminator::JsObject_DiscriminatorKind;
+using enum JsObject::JsObject_Discriminator::JsObject_DiscriminatorKind;
 #  else
 static constexpr JsSchema::JsSchemaKind
     JS_SCHEMA_OBJECT = JsSchema::JS_SCHEMA_OBJECT,
     JS_SCHEMA_BOOLEAN = JsSchema::JS_SCHEMA_BOOLEAN;
-static constexpr JsObject_Type::JsObject_TypeKind
-    JS_OBJECT_TYPE_SIMPLE_TYPES = JsObject_Type::JS_OBJECT_TYPE_SIMPLE_TYPES,
-    JS_OBJECT_TYPE_ARRAY = JsObject_Type::JS_OBJECT_TYPE_ARRAY;
+static constexpr JsObject::JsObject_Type::JsObject_TypeKind
+    JS_OBJECT_TYPE_SIMPLE_TYPES = JsObject::JsObject_Type::JS_OBJECT_TYPE_SIMPLE_TYPES,
+    JS_OBJECT_TYPE_ARRAY = JsObject::JsObject_Type::JS_OBJECT_TYPE_ARRAY;
 static constexpr JsObject_Dependencies::JsObject_DependenciesKind
     JS_OBJECT_DEPENDENCIES_SCHEMA = JsObject_Dependencies::JS_OBJECT_DEPENDENCIES_SCHEMA,
     JS_OBJECT_DEPENDENCIES_STRING_ARRAY = JsObject_Dependencies::JS_OBJECT_DEPENDENCIES_STRING_ARRAY;
-static constexpr JsObject_Discriminator::JsObject_DiscriminatorKind
-    JS_OBJECT_DISCRIMINATOR_STRING = JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_STRING,
-    JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT = JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT;
+static constexpr JsObject::JsObject_Discriminator::JsObject_DiscriminatorKind
+    JS_OBJECT_DISCRIMINATOR_STRING = JsObject::JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_STRING,
+    JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT = JsObject::JsObject_Discriminator::JS_OBJECT_DISCRIMINATOR_OBJECT_DISCRIMINATOR_ALT;
 #  endif
 using JsSchemaKind = JsSchema::JsSchemaKind;
-using JsObject_TypeKind = JsObject_Type::JsObject_TypeKind;
+using JsObject_Type = JsObject::JsObject_Type;
+using JsObject_TypeKind = JsObject::JsObject_Type::JsObject_TypeKind;
 using JsObject_DependenciesKind = JsObject_Dependencies::JsObject_DependenciesKind;
-using JsObject_DiscriminatorKind = JsObject_Discriminator::JsObject_DiscriminatorKind;
+using JsObject_Discriminator = JsObject::JsObject_Discriminator;
+using JsObject_DiscriminatorKind = JsObject::JsObject_Discriminator::JsObject_DiscriminatorKind;
 #endif
 
 // --- decode and encode -------------------------------------------------------
@@ -342,6 +344,15 @@ static inline void heap_free(struct Arena *a) {
 // --- runtime -----------------------------------------------------------------
 
 #include <string.h>
+
+// C++ knows a nested struct by an alias, which takes no keyword.
+#ifndef SCHEMAC__STRUCT
+#  ifdef __cplusplus
+#    define SCHEMAC__STRUCT
+#  else
+#    define SCHEMAC__STRUCT struct
+#  endif
+#endif
 
 #ifndef SCHEMAC__SHARED
 #define SCHEMAC__SHARED
@@ -1875,7 +1886,7 @@ static void schemac__js_dec_Schema(
 );
 
 static void schemac__js_dec_Object_Type(
-    struct Schemac__Dec *d, struct JsObject_Type *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT JsObject_Type *out
 ) {
     schemac__ws(d);
     switch (*d->p) {
@@ -2005,7 +2016,7 @@ static void schemac__js_dec_Object_Discriminator_Alt(
 }
 
 static void schemac__js_dec_Object_Discriminator(
-    struct Schemac__Dec *d, struct JsObject_Discriminator *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT JsObject_Discriminator *out
 ) {
     schemac__ws(d);
     switch (*d->p) {
@@ -2603,7 +2614,7 @@ static void schemac__js_enc_Schema(
 );
 
 static void schemac__js_enc_Object_Type(
-    struct Schemac__Enc *e, const struct JsObject_Type *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT JsObject_Type *v
 ) {
     switch (v->kind) {
     case JS_OBJECT_TYPE_SIMPLE_TYPES:
@@ -2696,7 +2707,7 @@ static void schemac__js_enc_Object_Discriminator_Alt(
 }
 
 static void schemac__js_enc_Object_Discriminator(
-    struct Schemac__Enc *e, const struct JsObject_Discriminator *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT JsObject_Discriminator *v
 ) {
     switch (v->kind) {
     case JS_OBJECT_DISCRIMINATOR_STRING:

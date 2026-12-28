@@ -278,7 +278,7 @@ typedef struct {
     bool      is_named; // by schemac-identifier
     int32_t   in_cycle; // cycle number, or 0
     bool      must_name; // an array element or map value, so never nested
-    TypeId    nested_in; // the struct whose member declares this enum, or NO_TYPE
+    TypeId    nested_in; // the type whose member declares this one, or NO_TYPE
 
     // Stored in place, with room for this many bytes, items or members; 0 by pointer.
     int64_t   cap;

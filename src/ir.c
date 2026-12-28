@@ -676,9 +676,23 @@ static bool same_ctype(Ir *ir, const Type *t, const Type *u)
     }
 }
 
-// Declare an enum in the one member that uses it. C++ names it through the struct, which
-// needs a name for that, and a member that does not hide the enum's.
-static void nest_enums(Ir *ir, const bool *laid_out)
+// Whether t's member i can declare its type in place. C++ names it through t, which needs
+// a name for that, and no member that hides the type's.
+static bool can_nest(Ir *ir, const Type *t, const Field *fields, int32_t n, int32_t i)
+{
+    const Type *u = &ir->types[fields[i].type];
+    if (u->kind != T_ENUM && u->kind != T_STRUCT && u->kind != T_UNION && u->kind != T_TUPLE)
+        return false;
+    if (!u->name.n || name_is_fixed(u) || !ir_stores(ir, fields[i].type)) return false;
+    // What a type points to in its own cycle may hold it by value.
+    if (fields[i].boxed && u->in_cycle && u->in_cycle == t->in_cycle) return false;
+    for (int32_t j = 0; j < n; j++)
+        if (str_eq(fields[j].cname, u->name)) return false;
+    return true;
+}
+
+// Declare a type in the one member that uses it.
+static void nest_types(Ir *ir, const bool *laid_out)
 {
     int32_t *refs = New(ir->a, int32_t, ir->n);
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
@@ -694,12 +708,9 @@ static void nest_enums(Ir *ir, const bool *laid_out)
         if (!t->name.n || (t->kind != T_STRUCT && t->kind != T_TUPLE)) continue;
         const Field *f = t->kind == T_STRUCT ? t->st.fields : t->tup.fields;
         int32_t      n = t->kind == T_STRUCT ? t->st.n : t->tup.n;
-        for (int32_t i = 0; i < n; i++) {
-            TypeId c = ir_child(ir, id, i);
-            Type  *u = &ir->types[c];
-            if (u->kind == T_ENUM && u->name.n && !name_is_fixed(u) && refs[c] == 1 &&
-                !str_eq(u->name, f[i].cname)) u->nested_in = id;
-        }
+        for (int32_t i = 0; i < n; i++)
+            if (!f[i].discard && refs[f[i].type] == 1 && can_nest(ir, t, f, n, i))
+                ir->types[f[i].type].nested_in = id;
     }
 }
 
@@ -838,7 +849,7 @@ void ir_assign_names(Ir *ir)
         else
             t->name = like->name;
     }
-    nest_enums(ir, laid_out);
+    nest_types(ir, laid_out);
 }
 
 // --- dispatch ----------------------------------------------------------------

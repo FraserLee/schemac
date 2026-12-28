@@ -436,10 +436,16 @@ static void emit_aliases(E *e, const Type *t)
                t->aliases[i].name);
 }
 
+// Spell t's struct in a codec.
+static Str codec_type(Arena *a, const Type *t)
+{
+    return str_fmt(a, t->nested_in ? "SCHEMAC__STRUCT %S" : "struct %S", t->name);
+}
+
 static bool wants_null(const Field *f) { return f->nullable && !f->discard; }
 
 // Presence bitfields support designated initializers and more than 64 fields.
-static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
+static void emit_bank(E *e, const Type *t, const char *name, bool nulls, const char *in)
 {
     bool any = false;
     for (int32_t i = 0; i < t->st.n; i++)
@@ -447,78 +453,61 @@ static void emit_bank(E *e, const Type *t, const char *name, bool nulls)
                      : wants_has(e->ir, &t->st.fields[i]);
     if (!any) return;
 
-    sb_cstr(&e->b, "\n    struct {");
-    ptrdiff_t col = 12;
+    sb_fmt(&e->b, "\n%sstruct {", in);
+    ptrdiff_t start = (ptrdiff_t)strlen(in) + 8, col = start;
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
         if (!(nulls ? wants_null(f) : wants_has(e->ir, f))) continue;
-        if (col + 11 + f->cname.n > 78) { sb_cstr(&e->b, "\n            "); col = 12; }
+        if (col + 11 + f->cname.n > 78) { sb_fmt(&e->b, "\n%s        ", in); col = start; }
         sb_fmt(&e->b, " bool %S : 1;", f->cname);
         col += 11 + f->cname.n;
     }
     sb_fmt(&e->b, " } %s;\n", name);
 }
 
-static void emit_bag(E *e, Str entry, TypeId type, Str name)
+static void emit_bag(E *e, Str entry, TypeId type, Str name, const char *in)
 {
-    sb_cstr(&e->b, "    struct { ");
-    emit_pairs(e, entry, type, false, S("*v"), "    ");
+    sb_fmt(&e->b, "%sstruct { ", in);
+    emit_pairs(e, entry, type, false, S("*v"), in);
     sb_fmt(&e->b, " uint32_t n; } %S;\n", name);
-}
-
-// Define an enum, up to its closing brace.
-static void emit_enum(E *e, const Type *t, const char *indent)
-{
-    Str up = to_screaming(e->a, bare_name(e->ir, t->name));
-
-    // Choose a tag width that fits all values, reserving zero.
-    sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name,
-           t->en.n + 1 <= 256 ? 8 : t->en.n + 1 <= 65536 ? 16 : 32);
-    for (int32_t i = 0; i < t->en.n; i++) {
-        sb_fmt(&e->b, "%s    %S%S_%S%s, // \"", indent, e->tag, up, t->en.names[i],
-               i ? "" : " = 1");
-        emit_comment(&e->b, t->en.values[i]);
-        sb_cstr(&e->b, "\"\n");
-    }
-    sb_fmt(&e->b, "%s}", indent);
 }
 
 typedef enum { NOT_YET, LINE, BLOCK } Emitted;
 
-// Declare a member. Blank lines set one that defines its enum apart.
-static void emit_field(E *e, const Field *f, Emitted *last)
+static void emit_body(E *e, TypeId id, const char *indent);
+
+// Declare a member. Blank lines set one that defines its type apart.
+static void emit_field(E *e, const Field *f, Emitted *last, const char *in)
 {
     const Type *t   = ir_at(e->ir, f->type);
     Str         doc = f->doc.n || !t->nested_in ? f->doc : t->doc;
     if (doc.n || *last == BLOCK || (*last && t->nested_in)) sb_ch(&e->b, '\n');
-    emit_doc(e, doc, "    ");
-    sb_cstr(&e->b, "    ");
+    emit_doc(e, doc, in);
+    sb_cstr(&e->b, in);
     if (t->nested_in) {
-        emit_enum(e, t, "    ");
-        sb_fmt(&e->b, " %S;", f->cname);
+        emit_body(e, f->type, in);
+        sb_fmt(&e->b, f->boxed ? " *%S;" : " %S;", f->cname);
     } else {
-        emit_member(e, f->type, f->boxed, f->cname, "    ");
+        emit_member(e, f->type, f->boxed, f->cname, in);
         sb_ch(&e->b, ';');
     }
     *last = t->nested_in ? BLOCK : LINE;
 }
 
 // C has no empty struct.
-#define NOTHING "    char none; // holds only constants\n"
-
-static void emit_struct(E *e, TypeId id)
+static void emit_nothing(E *e, const char *in)
 {
-    Type *t = ir_at(e->ir, id);
+    sb_fmt(&e->b, "%schar none; // holds only constants\n", in);
+}
 
-    emit_doc(e, t->doc, "");
-    emit_aliases(e, t);
-    sb_fmt(&e->b, "struct %S {\n", t->name);
-
+static void emit_struct(E *e, TypeId id, const char *in)
+{
+    Type   *t    = ir_at(e->ir, id);
     Emitted last = NOT_YET;
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
         if (f->discard || !ir_stores(e->ir, f->type)) continue;
-        emit_field(e, f, &last);
+        emit_field(e, f, &last, in);
         if (f->deprecated)       sb_cstr(&e->b, " // deprecated");
         if (f->read_only)        sb_cstr(&e->b, " // readOnly");
         if (f->write_only)       sb_cstr(&e->b, " // writeOnly");
@@ -531,23 +520,119 @@ static void emit_struct(E *e, TypeId id)
     }
     if (last && (t->st.n_routes || t->st.extra != NO_TYPE)) sb_ch(&e->b, '\n');
     for (int32_t i = 0; i < t->st.n_routes; i++) {
-        sb_cstr(&e->b, "    // ");
+        sb_fmt(&e->b, "%s// ", in);
         emit_comment(&e->b, t->st.routes[i].pattern);
         sb_ch(&e->b, '\n');
         emit_bag(e, t->st.routes[i].entry, t->st.routes[i].type,
-                 t->st.routes[i].cname);
+                 t->st.routes[i].cname, in);
     }
-    if (t->st.extra != NO_TYPE) emit_bag(e, t->entry, t->st.extra, S("extra"));
+    if (t->st.extra != NO_TYPE) emit_bag(e, t->entry, t->st.extra, S("extra"), in);
     if (t->st.keep_raw)
-        sb_cstr(&e->b, "\n    // original JSON object\n"
-                       "    struct Raw raw;\n");
+        sb_fmt(&e->b, "\n%s// original JSON object\n"
+                      "%sstruct Raw raw;\n", in, in);
 
-    if (!ir_stores(e->ir, id)) sb_cstr(&e->b, NOTHING);
+    if (!ir_stores(e->ir, id)) emit_nothing(e, in);
 
     // Required nullable members need null bits but no presence bits.
-    emit_bank(e, t, "has", false);
-    emit_bank(e, t, "is_null", true);
-    sb_cstr(&e->b, "};\n\n");
+    emit_bank(e, t, "has", false, in);
+    emit_bank(e, t, "is_null", true, in);
+}
+
+static void emit_union(E *e, const Type *t, const char *in)
+{
+    Str up = to_screaming(e->a, bare_name(e->ir, t->name));
+
+    // Reserve tag 0 for uninitialized values; valid branches start at 1.
+    sb_fmt(&e->b, "%senum %SKind : uint%d_t {\n", in, t->name,
+           t->un.n + 1 <= 256 ? 8 : t->un.n + 1 <= 65536 ? 16 : 32);
+    for (int32_t i = 0; i < t->un.n; i++)
+        sb_fmt(&e->b, "%s    %S%S_%S%s,\n", in, e->tag, up,
+               to_screaming(e->a, t->un.variants[i].cname),
+               i ? "" : " = 1");
+    sb_fmt(&e->b, "%s} kind;\n", in);
+    const char *deeper = str_fmt(e->a, "%s    ", in).p;
+    bool        any    = false;
+    for (int32_t i = 0; i < t->un.n; i++) {
+        const Variant *v = &t->un.variants[i];
+        if (!ir_stores(e->ir, v->type)) continue;
+        if (!any) sb_fmt(&e->b, "\n%sunion {\n", in);
+        any = true;
+        sb_cstr(&e->b, deeper);
+        emit_member(e, v->type, v->boxed, branch_name(e->a, v), deeper);
+        sb_cstr(&e->b, ";\n");
+    }
+    if (any) sb_fmt(&e->b, "%s};\n", in);
+}
+
+static void emit_enum(E *e, const Type *t, const char *in)
+{
+    Str up = to_screaming(e->a, bare_name(e->ir, t->name));
+    for (int32_t i = 0; i < t->en.n; i++) {
+        sb_fmt(&e->b, "%s%S%S_%S%s, // \"", in, e->tag, up, t->en.names[i],
+               i ? "" : " = 1");
+        emit_comment(&e->b, t->en.values[i]);
+        sb_cstr(&e->b, "\"\n");
+    }
+}
+
+static void emit_tuple(E *e, TypeId id, const char *in)
+{
+    Type   *t    = ir_at(e->ir, id);
+    Emitted last = NOT_YET;
+    for (int32_t i = 0; i < t->tup.n; i++) {
+        Field *f = &t->tup.fields[i];
+        if (!ir_stores(e->ir, f->type)) continue;
+        emit_field(e, f, &last, in);
+        sb_ch(&e->b, '\n');
+    }
+    if (t->tup.rest != NO_TYPE) {
+        sb_fmt(&e->b, "\n%s// items after prefixItems\n%sstruct { ", in, in);
+        emit_decl(e, t->tup.rest, S("*v"), in);
+        sb_cstr(&e->b, "; uint32_t n; } rest;\n");
+    }
+    if (is_short(t))
+        sb_fmt(&e->b, "\n%suint%d_t n; // leading positions present\n", in,
+               (int)count_bits(t->tup.n));
+    if (!ir_stores(e->ir, id)) emit_nothing(e, in);
+}
+
+static void emit_slice(E *e, const Type *t, const char *in)
+{
+    sb_cstr(&e->b, in);
+    if (t->kind == T_MAP) {
+        if (t->map.key.n) {
+            sb_cstr(&e->b, "// ");
+            emit_comment(&e->b, t->map.key);
+            sb_fmt(&e->b, "\n%s", in);
+        }
+        emit_pairs(e, t->entry, t->map.val, t->boxed, storage(e, t), in);
+        sb_ch(&e->b, '\n');
+    } else {
+        emit_member(e, t->arr.elem, t->boxed, storage(e, t), in);
+        sb_cstr(&e->b, ";\n");
+    }
+    if (!t->exact) sb_fmt(&e->b, "%suint%d_t n;\n", in, (int)count_bits(t->cap));
+}
+
+// Define a named type, up to its closing brace.
+static void emit_body(E *e, TypeId id, const char *indent)
+{
+    const Type *t  = ir_at(e->ir, id);
+    const char *in = str_fmt(e->a, "%s    ", indent).p;
+    if (t->kind == T_ENUM)
+        // Choose a tag width that fits all values, reserving zero.
+        sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name,
+               t->en.n + 1 <= 256 ? 8 : t->en.n + 1 <= 65536 ? 16 : 32);
+    else
+        sb_fmt(&e->b, "struct %S {\n", t->name);
+    switch (t->kind) {
+    case T_ENUM:   emit_enum(e, t, in);    break;
+    case T_STRUCT: emit_struct(e, id, in); break;
+    case T_UNION:  emit_union(e, t, in);   break;
+    case T_TUPLE:  emit_tuple(e, id, in);  break;
+    default:       emit_slice(e, t, in);   break;
+    }
+    sb_fmt(&e->b, "%s}", indent);
 }
 
 static void emit_banner(E *e, const char *name)
@@ -557,66 +642,47 @@ static void emit_banner(E *e, const char *name)
     sb_ch(&e->b, '\n');
 }
 
-static void emit_union(E *e, TypeId id)
-{
-    Type *t  = ir_at(e->ir, id);
-    Str   up = to_screaming(e->a, bare_name(e->ir, t->name));
-
-    emit_doc(e, t->doc, "");
-    emit_aliases(e, t);
-    sb_fmt(&e->b, "struct %S {\n", t->name);
-    // Reserve tag 0 for uninitialized values; valid branches start at 1.
-    sb_fmt(&e->b, "    enum %SKind : uint%d_t {\n", t->name,
-           t->un.n + 1 <= 256 ? 8 : t->un.n + 1 <= 65536 ? 16 : 32);
-    for (int32_t i = 0; i < t->un.n; i++)
-        sb_fmt(&e->b, "        %S%S_%S%s,\n", e->tag, up,
-               to_screaming(e->a, t->un.variants[i].cname),
-               i ? "" : " = 1");
-    sb_cstr(&e->b, "    } kind;\n");
-    bool any = false;
-    for (int32_t i = 0; i < t->un.n; i++) {
-        Variant *v = &t->un.variants[i];
-        if (!ir_stores(e->ir, v->type)) continue;
-        if (!any) sb_cstr(&e->b, "\n    union {\n");
-        any = true;
-        sb_cstr(&e->b, "        ");
-        emit_member(e, v->type, v->boxed, branch_name(e->a, v), "        ");
-        sb_cstr(&e->b, ";\n");
-    }
-    sb_cstr(&e->b, any ? "    };\n};\n\n" : "};\n\n");
-}
-
 // Whether t declares a C type of its own, and of this kind.
 static bool declares(const Type *t, TypeKind kind)
 {
     return t->kind == kind && t->name.n && !t->like;
 }
 
+// How C++ names a type from outside.
+static Str scoped(E *e, TypeId id)
+{
+    const Type *t = ir_at(e->ir, id);
+    if (!t->nested_in) return t->name;
+    return str_fmt(e->a, "%S::%S", scoped(e, t->nested_in), t->name);
+}
+
 // C++17 needs individual constants. C++20 supports using enum.
-static void emit_cxx_tags(E *e)
+static void emit_cxx_names(E *e)
 {
     Ir *ir = e->ir;
-    struct Nested { Str in, name; const Type *t; } *at = New(e->a, struct Nested, ir->n);
-    int32_t n = 0;
+    struct Nested { Str in, name; const Type *of; }; // of: whose enumerators it has, if any
+    struct Nested *at = New(e->a, struct Nested, 2 * ir->n);
+    int32_t n = 0, n_enums = 0;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         const Type *t = &ir->types[id];
+        if (t->nested_in)
+            at[n++] = (struct Nested){scoped(e, t->nested_in), t->name,
+                                      t->kind == T_ENUM ? t : NULL};
         if (declares(t, T_UNION))
-            at[n++] = (struct Nested){t->name, str_cat(e->a, t->name, S("Kind")), t};
-        else if (t->nested_in)
-            at[n++] = (struct Nested){ir->types[t->nested_in].name, t->name, t};
+            at[n++] = (struct Nested){scoped(e, id), str_cat(e->a, t->name, S("Kind")), t};
+        n_enums += t->kind == T_ENUM ? t->nested_in != NO_TYPE : declares(t, T_UNION);
     }
     if (!n) return;
 
-    sb_cstr(&e->b,
-        "\n// Expose nested enum tags for C++.\n"
-        "#ifdef __cplusplus\n"
-        "#  if 202002L <= __cplusplus\n");
+    sb_cstr(&e->b, "\n// Expose nested types for C++.\n#ifdef __cplusplus\n");
+    if (n_enums) sb_cstr(&e->b, "#  if 202002L <= __cplusplus\n");
     for (int32_t i = 0; i < n; i++)
-        sb_fmt(&e->b, "using enum %S::%S;\n", at[i].in, at[i].name);
+        if (at[i].of) sb_fmt(&e->b, "using enum %S::%S;\n", at[i].in, at[i].name);
 
-    sb_cstr(&e->b, "#  else\n");
+    if (n_enums) sb_cstr(&e->b, "#  else\n");
     for (int32_t i = 0; i < n; i++) {
-        const Type *t = at[i].t;
+        const Type *t = at[i].of;
+        if (!t) continue;
         Str     up    = to_screaming(e->a, bare_name(ir, t->name));
         int32_t count = t->kind == T_ENUM ? t->en.n : t->un.n;
         sb_fmt(&e->b, "static constexpr %S::%S\n", at[i].in, at[i].name);
@@ -627,7 +693,7 @@ static void emit_cxx_tags(E *e)
                    e->tag, up, v, at[i].in, e->tag, up, v, k + 1 < count ? "," : ";");
         }
     }
-    sb_cstr(&e->b, "#  endif\n");
+    if (n_enums) sb_cstr(&e->b, "#  endif\n");
 
     for (int32_t i = 0; i < n; i++)
         sb_fmt(&e->b, "using %S = %S::%S;\n", at[i].name, at[i].in, at[i].name);
@@ -691,54 +757,6 @@ static void settle_enumerators(E *e)
     }
 }
 
-static void emit_tuple(E *e, TypeId id)
-{
-    Type *t = ir_at(e->ir, id);
-    emit_doc(e, t->doc, "");
-    emit_aliases(e, t);
-    sb_fmt(&e->b, "struct %S {\n", t->name);
-    Emitted last = NOT_YET;
-    for (int32_t i = 0; i < t->tup.n; i++) {
-        Field *f = &t->tup.fields[i];
-        if (!ir_stores(e->ir, f->type)) continue;
-        emit_field(e, f, &last);
-        sb_ch(&e->b, '\n');
-    }
-    if (t->tup.rest != NO_TYPE) {
-        sb_cstr(&e->b, "\n    // items after prefixItems\n    struct { ");
-        emit_decl(e, t->tup.rest, S("*v"), "    ");
-        sb_cstr(&e->b, "; uint32_t n; } rest;\n");
-    }
-    if (is_short(t))
-        sb_fmt(&e->b, "\n    uint%d_t n; // leading positions present\n",
-               (int)count_bits(t->tup.n));
-    if (!ir_stores(e->ir, id)) sb_cstr(&e->b, NOTHING);
-    sb_cstr(&e->b, "};\n\n");
-}
-
-static void emit_slice(E *e, TypeId id)
-{
-    Type *t = ir_at(e->ir, id);
-    emit_doc(e, t->doc, "");
-    emit_aliases(e, t);
-    sb_fmt(&e->b, "struct %S {\n", t->name);
-    sb_cstr(&e->b, "    ");
-    if (t->kind == T_MAP) {
-        if (t->map.key.n) {
-            sb_cstr(&e->b, "// ");
-            emit_comment(&e->b, t->map.key);
-            sb_cstr(&e->b, "\n    ");
-        }
-        emit_pairs(e, t->entry, t->map.val, t->boxed, storage(e, t), "    ");
-        sb_ch(&e->b, '\n');
-    } else {
-        emit_member(e, t->arr.elem, t->boxed, storage(e, t), "    ");
-        sb_cstr(&e->b, ";\n");
-    }
-    if (!t->exact) sb_fmt(&e->b, "    uint%d_t n;\n", (int)count_bits(t->cap));
-    sb_cstr(&e->b, "};\n\n");
-}
-
 static void emit_entry(E *e, const Type *t, Str entry, TypeId val)
 {
     if (!entry.n) return;
@@ -789,26 +807,27 @@ static void emit_def(E *e, TypeId id)
 {
     if (id == NO_TYPE || e->done[id]) return;
     Type *t = ir_at(e->ir, id);
-    if (t->name.n == 0 || t->nested_in) return;
+    if (t->name.n == 0) return;
     e->done[id] = true;
     if (t->like) {
         emit_def(e, t->like);
         return;
     }
     emit_deps(e, id);
+    if (t->nested_in) return;
 
     switch (t->kind) {
     case T_ENUM:
+    case T_STRUCT:
+    case T_UNION:
+    case T_TUPLE:
+    case T_MAP:
+    case T_ARRAY:
         emit_doc(e, t->doc, "");
         emit_aliases(e, t);
-        emit_enum(e, t, "");
+        emit_body(e, id, "");
         sb_cstr(&e->b, ";\n\n");
         return;
-    case T_STRUCT: emit_struct(e, id); return;
-    case T_UNION:  emit_union(e, id);  return;
-    case T_TUPLE:  emit_tuple(e, id);  return;
-    case T_MAP:
-    case T_ARRAY:  emit_slice(e, id);  return;
     case T_RAW:
     case T_STR:
     case T_BYTES:
@@ -3121,8 +3140,8 @@ static void decode_member(D *d, TypeId id, bool boxed, Str lv, const char *ind,
                           bool fresh)
 {
     if (boxed) {
-        sb_fmt(d->b, "%s%S = %S_NEW(d->data, struct %S, 1);\n", ind, lv, d->mac,
-               ir_at(d->ir, id)->name);
+        sb_fmt(d->b, "%s%S = %S_NEW(d->data, %S, 1);\n", ind, lv, d->mac,
+               codec_type(d->a, ir_at(d->ir, id)));
         lv = fmt(d, "(*$)", lv, (Str){0});
     }
     decode_into(d, id, lv, ind, fresh);
@@ -3338,8 +3357,8 @@ static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
         TypeId id = o.ids[i];
         Type  *t  = &ir->types[id];
         if (!o.proto[id]) continue;
-        sb_fmt(b, "static void %S(struct Schemac__Dec *d, struct %S *out);\n",
-               dec_fn(&d, id), t->name);
+        sb_fmt(b, "static void %S(struct Schemac__Dec *d, %S *out);\n",
+               dec_fn(&d, id), codec_type(a, t));
     }
     sb_ch(b, '\n');
 
@@ -3347,8 +3366,8 @@ static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
         TypeId id = o.ids[i];
         Type  *t  = &ir->types[id];
         d.label = 0;
-        sb_fmt(b, "static void %S(struct Schemac__Dec *d, struct %S *out)\n{\n",
-               dec_fn(&d, id), t->name);
+        sb_fmt(b, "static void %S(struct Schemac__Dec *d, %S *out)\n{\n",
+               dec_fn(&d, id), codec_type(a, t));
         if (t->kind == T_TUPLE && !ir_stores(ir, id)) sb_cstr(b, "    (void)out;\n");
         decode_body(&d, id, S("(*out)"), "    ");
         sb_cstr(b, "}\n\n");
@@ -3650,8 +3669,8 @@ static void emit_routed(N *n, TypeId id)
         sb_fmt(n->b, "%s%S(k + 1, n)", i ? " ||\n               " : "",
                matcher_of(n->rx, t->st.routes[i].pattern));
     sb_cstr(n->b, ";\n");
-    sb_fmt(n->b, "    const struct %S *v = (const struct %S *)self;\n", t->name,
-           t->name);
+    Str type = codec_type(n->a, t);
+    sb_fmt(n->b, "    const %S *v = (const %S *)self;\n", type, type);
     for (int32_t i = 0; i < t->st.n_routes; i++) {
         Str bag = t->st.routes[i].cname;
         sb_fmt(n->b, "    for (uint32_t i = 0; i < v->%S.n; i++)\n"
@@ -3894,8 +3913,8 @@ static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
     for (int32_t i = 0; i < o.n; i++)
         if (o.proto[o.ids[i]])
             sb_fmt(b, "static void %S(struct Schemac__Enc *e, "
-                      "const struct %S *v);\n",
-                   enc_fn(&n, o.ids[i]), ir->types[o.ids[i]].name);
+                      "const %S *v);\n",
+                   enc_fn(&n, o.ids[i]), codec_type(a, &ir->types[o.ids[i]]));
     sb_ch(b, '\n');
 
     for (int32_t i = 0; i < o.n; i++) {
@@ -3904,7 +3923,7 @@ static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
         if (t->kind == T_STRUCT && t->st.keep_raw && t->st.n_routes)
             emit_routed(&n, id);
         sb_fmt(b, "static void %S(struct Schemac__Enc *e, "
-                  "const struct %S *v)\n{\n", enc_fn(&n, id), t->name);
+                  "const %S *v)\n{\n", enc_fn(&n, id), codec_type(a, t));
         // The decoder bounds how deep a recursive value nests, a caller need not. A
         // union opens nothing itself.
         if (!ir_stores(ir, id)) sb_cstr(b, "    (void)v;\n");
@@ -4762,7 +4781,7 @@ Str emit_header(Ir *ir, Arena *a)
         for (int32_t i = 0; i < t->st.n_routes; i++)
             emit_entry(&e, t, t->st.routes[i].entry, t->st.routes[i].type);
     }
-    emit_cxx_tags(&e);
+    emit_cxx_names(&e);
     Str defs = sb_done(&e.b, a);
 
     e.b = sb_new(a);
