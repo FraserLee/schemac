@@ -930,6 +930,7 @@ struct Checks {
     Known   *of; // by TypeId
     TypeId  *loops;
     int32_t  n_loops;
+    bool     chooser; // writing code that is compiled only with a chooser
 };
 
 enum { WRAP = 92, LONG = 72 }; // where to break lines, and an expression to name
@@ -1027,8 +1028,8 @@ static Str name_of(Checks *c, const char *what, TypeId id)
 
 static void define(Checks *c, Str fn, Str body, Test t)
 {
-    sb_fmt(&c->b, "static bool %S(struct Schemac__Dec *d)\n{\n%S    return %S;\n}\n\n",
-           fn, body, wrap(c, t.s, 11, "    "));
+    sb_fmt(&c->b, "%sstatic bool %S(struct Schemac__Dec *d)\n{\n%S    return %S;\n}\n\n",
+           c->chooser ? "[[maybe_unused]] " : "", fn, body, wrap(c, t.s, 11, "    "));
 }
 
 // --- validating: scalars -----------------------------------------------------
@@ -1581,7 +1582,8 @@ static Str checks_broken(Checks *c, TypeId id, int32_t nth)
 static void checks_emit(Checks *c, Sb *b)
 {
     for (int32_t i = 0; i < c->n_loops; i++)
-        sb_fmt(b, "static bool %S(struct Schemac__Dec *d);\n", c->of[c->loops[i]].fn);
+        sb_fmt(b, "[[maybe_unused]] static bool %S(struct Schemac__Dec *d);\n",
+               c->of[c->loops[i]].fn);
     if (c->n_loops) sb_ch(b, '\n');
     sb_str(b, sb_done(&c->b, c->a));
     for (int32_t i = 0; i < c->n_loops; i++)
@@ -2802,7 +2804,9 @@ static void decode_union_dispatch(D *d, TypeId id, Str lv, const char *ind)
         // Identical key sets require a caller-supplied chooser.
         Str chooser = chooser_name(d, t);
         sb_fmt(d->b, "#ifdef %S\n", chooser);
+        d->checks->chooser = true;
         emit_chooser(d, id, lv, ind, chooser);
+        d->checks->chooser = false;
         sb_fmt(d->b, "%s%S_FAIL(d->p, %S_ERR_AMBIGUOUS);\n", ind, d->mac, d->screaming);
         sb_cstr(d->b, "#else\n");
         sb_fmt(d->b, "%s(void)d; (void)%S;\n", ind, addr(d, lv));
