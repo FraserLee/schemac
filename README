@@ -14,8 +14,12 @@ info about the intended C layout.
             "name": {"type": "string", "maxLength": 31, "schemac-inline": true},
             "health": {"type": "integer", "format": "uint32"},
             "position": {
-                "type": "array", "items": {"type": "number", "format": "float"},
-                "minItems": 3, "maxItems": 3, "schemac-inline": true
+                "properties": {
+                    "x": {"type": "number", "format": "float"},
+                    "y": {"type": "number", "format": "float"},
+                    "z": {"type": "number", "format": "float"}
+                },
+                "required": ["x", "y", "z"]
             },
             "resistances": {
                 "additionalProperties": {"type": "number", "format": "float"},
@@ -78,7 +82,11 @@ Output:
     struct Monster {
         char name[32];
         uint32_t health;
-        float position[3];
+        struct {
+            float x;
+            float y;
+            float z;
+        } position;
         struct { struct { const char *k; float v; } v[4]; uint8_t n; } resistances;
 
         struct Species {
