@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_recursive_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_recursive_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/recursive",
     "description": "A self reference through an array, whose pointer closes the cycle.",
@@ -31,7 +30,6 @@
     "required": ["name"],
     "additionalProperties": false
 }
-
 */
 #ifndef SCHEMAC_RECURSIVE_H
 #define SCHEMAC_RECURSIVE_H

@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_mutual_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_mutual_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/mutual",
     "description": "Two types that reference each other; the array's pointer lets one be defined first.",
@@ -43,7 +42,6 @@
         }
     }
 }
-
 */
 #ifndef SCHEMAC_MUTUAL_H
 #define SCHEMAC_MUTUAL_H

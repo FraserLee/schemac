@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_nested_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_nested_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/nested",
     "description": "The decoder sizes each array before allocating it.",
@@ -43,7 +42,6 @@
     "required": ["id", "lines"],
     "additionalProperties": false
 }
-
 */
 #ifndef SCHEMAC_NESTED_H
 #define SCHEMAC_NESTED_H

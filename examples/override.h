@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_override_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_override_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/override",
     "description": "A result without note matches both branches.",
@@ -51,7 +50,6 @@
         }
     }
 }
-
 */
 #ifndef SCHEMAC_OVERRIDE_H
 #define SCHEMAC_OVERRIDE_H

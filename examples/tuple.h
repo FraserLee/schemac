@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_tuple_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_tuple_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/tuple",
     "description": "Each prefixItems entry maps to a struct field.",
@@ -39,7 +38,6 @@
     "required": ["range"],
     "additionalProperties": false
 }
-
 */
 #ifndef SCHEMAC_TUPLE_H
 #define SCHEMAC_TUPLE_H

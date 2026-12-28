@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_shape_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_shape_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/shape",
     "description": "Each shape maps to a union branch.",
@@ -52,7 +51,6 @@
         }
     }
 }
-
 */
 #ifndef SCHEMAC_SHAPE_H
 #define SCHEMAC_SHAPE_H

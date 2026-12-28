@@ -17,8 +17,7 @@
 //
 //     [[noreturn]] void schemac_map_fail_hook(const char *at, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/map",
     "description": "Each extra property becomes a key/value pair.",
@@ -29,7 +28,6 @@
     },
     "additionalProperties": false
 }
-
 */
 #ifndef SCHEMAC_MAP_H
 #define SCHEMAC_MAP_H

@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_mcp20241105_fail_hook(const char *at, enum Mcp20241105Err err);
 //     [[noreturn]] void schemac_mcp20241105_enc_fail_hook(const char *what, enum Mcp20241105Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "definitions": {
@@ -2096,7 +2095,6 @@
         }
     }
 }
-
 */
 #ifndef SCHEMAC_MCP20241105_H
 #define SCHEMAC_MCP20241105_H

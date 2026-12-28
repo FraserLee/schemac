@@ -17,8 +17,7 @@
 //
 //     [[noreturn]] void schemac_point_fail_hook(const char *at, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/point",
     "description": "Only the label is optional.",
@@ -31,7 +30,6 @@
     "required": ["x", "y"],
     "additionalProperties": false
 }
-
 */
 #ifndef SCHEMAC_POINT_H
 #define SCHEMAC_POINT_H

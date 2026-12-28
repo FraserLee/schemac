@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_tagged_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_tagged_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/tagged",
     "description": "Each branch has a distinct constant tag.",
@@ -67,7 +66,6 @@
         }
     }
 }
-
 */
 #ifndef SCHEMAC_TAGGED_H
 #define SCHEMAC_TAGGED_H

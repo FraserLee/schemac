@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_nullable_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_nullable_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/nullable",
     "description": "The decoder tracks absence and null separately.",
@@ -32,7 +31,6 @@
     "required": ["sensor", "celsius"],
     "additionalProperties": false
 }
-
 */
 #ifndef SCHEMAC_NULLABLE_H
 #define SCHEMAC_NULLABLE_H

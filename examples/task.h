@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_task_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_task_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/task",
     "description": "Task state and optional priority.",
@@ -31,7 +30,6 @@
     "required": ["state"],
     "additionalProperties": false
 }
-
 */
 #ifndef SCHEMAC_TASK_H
 #define SCHEMAC_TASK_H

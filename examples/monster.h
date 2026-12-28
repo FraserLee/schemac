@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_monster_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_monster_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/monster",
     "description": "The kind field selects the species.",
@@ -69,7 +68,6 @@
         }
     }
 }
-
 */
 #ifndef SCHEMAC_MONSTER_H
 #define SCHEMAC_MONSTER_H

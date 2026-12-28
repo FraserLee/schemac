@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_mcp_fail_hook(const char *at, enum McpErr err);
 //     [[noreturn]] void schemac_mcp_enc_fail_hook(const char *what, enum McpErr err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$defs": {
@@ -3982,7 +3981,6 @@
         }
     }
 }
-
 */
 #ifndef SCHEMAC_MCP_H
 #define SCHEMAC_MCP_H

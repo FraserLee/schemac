@@ -18,8 +18,7 @@
 //     [[noreturn]] void schemac_open_fail_hook(const char *at, enum Err err);
 //     [[noreturn]] void schemac_open_enc_fail_hook(const char *what, enum Err err);
 
-/* The schema:
-
+/* Generated from:
 {
     "$id": "https://example.com/open",
     "description": "Preserve unknown properties as raw JSON.",
@@ -31,7 +30,6 @@
     "required": ["kind"],
     "additionalProperties": true
 }
-
 */
 #ifndef SCHEMAC_OPEN_H
 #define SCHEMAC_OPEN_H
