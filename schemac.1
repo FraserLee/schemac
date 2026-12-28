@@ -36,6 +36,10 @@ and
 become tagged unions, or, where every branch is a literal, what an
 .Ic enum
 of them becomes.
+Beside a
+.Ic type ,
+branches that only constrain it become checks, though an enum among them
+keeps the union.
 Strings become
 .Vt const char *
 or enums.

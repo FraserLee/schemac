@@ -206,6 +206,20 @@ rt          wraps-one                         {"whole":1.5} -> !SCHEMA
 rt          wraps-one                         {"bound":{"k":1}} -> !RANGE
 rt          wraps-one                         {"wrong":{"k":1}} -> !SCHEMA
 rt          wraps-one                         {"wrong":"s"} -> !SYNTAX
+noident     branches-that-check               raw
+noident     branches-that-check               string_2
+ident       branches-that-check               int64_t int_
+ident       branches-that-check               char \*hex
+ident       branches-that-check               \} list
+rt          branches-that-check               {"int":5,"list":["a","b"],"module":"commonest","paint":"red","named":"#a","port":"auto","items":[["x"]]} -> {"int":5,"list":["a","b"],"module":"commonest","paint":"red","named":"#a","port":"auto","items":[["x"]]}
+rt          branches-that-check               {"list":[],"module":"AMD","paint":"brown","port":7,"items":[1,2]} -> {"list":[],"module":"AMD","paint":"brown","port":7,"items":[1,2]}
+rt          branches-that-check               {"int":4} -> !SCHEMA
+rt          branches-that-check               {"list":["a"]} -> !SCHEMA
+rt          branches-that-check               {"module":"UMD"} -> !PATTERN
+rt          branches-that-check               {"paint":"blue"} -> !SCHEMA
+rt          branches-that-check               {"paint":"beige"} -> !SCHEMA
+rt          branches-that-check               {"port":0} -> !RANGE
+rt          branches-that-check               {"items":["a","b"]} -> !SCHEMA
 rt          members-beside-union              {"own":{"id":1,"note":"n","a":"x"}} -> {"own":{"id":1,"note":"n","a":"x"}}
 rt          members-beside-union              {"own":{"b":2,"id":1}} -> {"own":{"id":1,"b":2}}
 rt          members-beside-union              {"own":{"a":"x"}} -> !AMBIGUOUS

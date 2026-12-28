@@ -1775,6 +1775,8 @@ static TypeId lower_present(L *l, const char *name, Str path, Str base)
     return lower_checked(l, s, path, base);
 }
 
+enum { MAX_HOPS = 64 };
+
 // What o's $ref or $dynamicRef names, or null. *base becomes the base URI it is read by.
 static struct JsSchema *follow(L *l, const struct JsObject *o, bool dyn, Str *base)
 {
@@ -2208,7 +2210,7 @@ static bool holds_type(Str in)
 static bool is_member(const L *l, const struct JsSchema *node)
 {
     for (const Marked *m = l->refs->marked; m; m = m->prev)
-        if (m->node == node) return holds_member(m->in);
+        if (m->node->object == node->object) return holds_member(m->in);
     return false;
 }
 
@@ -2874,16 +2876,39 @@ static struct JsSchema *left_out(L *l, const struct JsObject *o, struct JsSchema
     return nullptr;
 }
 
-// Whether an anyOf or oneOf gives node its layout, or only checks its properties.
+// Whether s takes only strings that it lists, and perhaps null.
+static bool lists_strings(L *l, struct JsSchema *s, Str base)
+{
+    for (int hops = 0; s && hops < MAX_HOPS; hops++) {
+        const struct JsObject *o = keywords(s);
+        const struct Raw      *v = o->const_.p ? &o->const_ : o->enum_.v;
+        uint32_t               n = o->const_.p ? 1 : o->enum_.n;
+        bool                 any = false;
+        for (uint32_t i = 0; i < n; i++) {
+            if (*v[i].p != '"' && *v[i].p != 'n') return false;
+            any |= *v[i].p == '"';
+        }
+        if (n) return any;
+        base = refs_base(l->refs, o, base);
+        s    = follow(l, o, false, &base);
+    }
+    return false;
+}
+
+// Whether an anyOf or oneOf gives node its layout, or only checks what its type or its
+// properties lay out. An enum among the branches is worth a union.
 static bool lays_out(L *l, struct JsSchema *node, struct JsSchema *alts, uint32_t n, Str base)
 {
     Acc mine;
     if (!alts) return false;
     // A closed object gains nothing from its branches.
     if (left_out(l, node->object, alts, n, base, &mine) && is_closed(&mine)) return false;
-    if (!node->object->properties.v) return true;
+    const struct JsObject *o = node->object;
+    if (!o->properties.v && (!o->type.kind || o->discriminator.kind)) return true;
+    bool strings = !o->properties.v && type_kinds(o) & TOK_STR;
     for (uint32_t i = 0; i < n; i++)
-        if (adds(l, node, base, &alts[i], base, 0)) return true;
+        if (adds(l, node, base, &alts[i], base, 0) ||
+            (strings && lists_strings(l, &alts[i], base))) return true;
     return false;
 }
 
@@ -3515,6 +3540,12 @@ static void lower_union(L *l, TypeId id, const struct JsObject *o, struct JsSche
             s = with_own(l, o, own, s);
         } else {
             all = false;
+            if (o->type.kind && s->kind == JS_SCHEMA_OBJECT &&
+                !array_keywords(k) && !k->prefixItems.v && !lists_strings(l, s, base) &&
+                member_kinds(l, s, base, 0) == TOK_ALL) {
+                s = with_type(l, k, type_kinds(o));
+                unmark(s->object);
+            }
         }
         TypeId bt = lower(l, s, at, base);
         if (s != &alts[i]) ir_at(l->ir, bt)->must_name |= k->schemac_indirect;
@@ -3690,6 +3721,51 @@ static struct JsSchema *as_enum(L *l, const struct JsObject *o, Str base, Str **
     return s;
 }
 
+// Beside a type, make one branch of those that only constrain it, after the others. Leave
+// a union that tells them apart by type.
+static struct JsSchema *pool(L *l, struct JsSchema *node, Str base)
+{
+    const struct JsObject *o    = node->object;
+    bool                   one  = !o->anyOf.v;
+    struct JsSchema       *alts = one ? o->oneOf.v : o->anyOf.v;
+    uint32_t               n    = one ? o->oneOf.n : o->anyOf.n, n_all = 0, n_rest = 0;
+    if (!o->type.kind || type_kinds(o) & TOK_OBJ || o->const_.p || o->enum_.v ||
+        (!one && o->oneOf.v) || !lays_out(l, node, alts, n, base)) return node;
+
+    struct JsSchema *all  = New(l->a, struct JsSchema, n);
+    struct JsSchema *rest = New(l->a, struct JsSchema, n);
+    unsigned         seen = 0;
+    bool             vague = false;
+    for (uint32_t i = 0; i < n; i++) {
+        bool     lists = lists_strings(l, &alts[i], base);
+        unsigned kinds = lists ? TOK_STR : member_kinds(l, &alts[i], base, 0);
+        if (lists || adds(l, node, base, &alts[i], base, 0)) all[n_all++]   = alts[i];
+        else                                                 rest[n_rest++] = alts[i];
+        vague |= kinds == TOK_ALL || kinds & seen;
+        seen  |= kinds;
+    }
+    if (!n_rest || !vague) return node;
+
+    struct JsSchema *s    = object_schema(l->a, o);
+    struct JsObject *to   = s->object, *any = New(l->a, struct JsObject, 1);
+    if (n_rest > 1 && one) { // how many of them match, only the whole oneOf can tell
+        struct JsSchema *also = New(l->a, struct JsSchema, o->allOf.n + 1);
+        for (uint32_t i = 0; i < o->allOf.n; i++) also[i] = o->allOf.v[i];
+        also[to->allOf.n++] = *object_schema(l->a, &(struct JsObject){.oneOf = o->oneOf});
+        to->allOf.v         = also;
+        CLEAR(to->oneOf);
+        one = false;
+    } else if (n_rest > 1) {
+        any->anyOf.v = rest;
+        any->anyOf.n = n_rest;
+    }
+    all[n_all++] = n_rest == 1 ? *rest
+                               : (struct JsSchema){.kind = JS_SCHEMA_OBJECT, .object = any};
+    if (one) to->oneOf.v = all, to->oneOf.n = n_all;
+    else     to->anyOf.v = all, to->anyOf.n = n_all;
+    return s;
+}
+
 static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
 {
     if (node->kind == JS_SCHEMA_BOOLEAN) {
@@ -3741,7 +3817,8 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
 
     Str             *docs = nullptr;
     struct JsSchema *flat = as_enum(l, o, base, &docs);
-    if (flat) o = (node = flat)->object;
+    node = flat ? flat : pool(l, node, base);
+    o    = node->object;
 
     const struct JsObject *outer = l->node;
     bool                   props = l->took_props, items = l->took_items;
@@ -3970,8 +4047,6 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
     }
     return false;
 }
-
-enum { MAX_HOPS = 64 };
 
 // Whether what stands beside a reference leaves the layout to the schema it names.
 static bool layout_referenced(L *l, struct JsSchema *node, Str base)
