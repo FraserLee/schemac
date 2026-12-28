@@ -68,6 +68,9 @@ Nullable fields may also have an
 bit.
 The decoder checks fixed values and the encoder writes them.
 They occupy no struct storage.
+A type that has no definition and a single use is declared inside the member
+that uses it; C++ code must name it without
+.Li struct .
 Zero is reserved for unset enum values and union tags.
 Initialize values built for encoding with
 .Li = {0} .
