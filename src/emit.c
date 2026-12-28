@@ -3167,6 +3167,9 @@ typedef struct {
     Patterns rx; // the matchers the decoders emit
     Str      tag, screaming, fn, mac, ty;
     int32_t  loops; // open loops over elements, whose indices must differ
+    // The last statement that write_json emitted, and what it writes.
+    ptrdiff_t start, end;
+    Sb        json;
 } N;
 
 static void encode_value(N *n, TypeId id, Str v, const char *ind);
@@ -3185,6 +3188,25 @@ static void check_boxed(N *n, const Type *t, Str m, Str cname, const char *ind)
 {
     sb_fmt(n->b, "%sif (!%S%S) %S_ENC_FAIL(\"%Q.%Q\", %S_ERR_MISSING);\n", ind, m, cname,
            n->mac, schemac_bare(n->ir, t->name), cname, n->screaming);
+}
+
+// Write compact JSON text, in one statement with any just before it. A lone comma
+// after a bracket stays apart: dropped or not, it says that a value follows.
+static void write_json(N *n, const char *ind, Str text)
+{
+    bool joins = n->b->len == n->end;
+    bool first = joins && text.p[0] == ',' && strchr("{[", n->json.p[n->json.len - 1]);
+    if (!joins || (first && text.n == 1)) {
+        n->start    = n->b->len;
+        n->json.len = 0;
+    } else if (first) {
+        text = str_cut(text, 1);
+    }
+    sb_str(&n->json, text);
+    n->b->len = n->start;
+    sb_fmt(n->b, "%sschemac__json(e, \"%Q\", %d);\n", ind,
+           (Str){n->json.p, n->json.len}, (int)n->json.len);
+    n->end = n->b->len;
 }
 
 static Str enc_fn(N *n, TypeId id)
@@ -3210,8 +3232,7 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
         Str json = schemac_json(n->a, t->en.values[0]);
         sb_fmt(n->b, "%sif (%S != %S%S_%S)\n%s    %S\n", ind, v, n->tag, up,
                t->en.names[0], ind, fail);
-        sb_fmt(n->b, "%sschemac__put(e, \"\\\"%Q\\\"\", %d);\n", ind, json,
-               (int)json.n + 2);
+        write_json(n, ind, join(n, "\"$\"", json, (Str){0}));
         return;
     }
 
@@ -3301,7 +3322,7 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%s%S_enc_bytes(e, %S);\n", ind, n->fn, v);
         return;
     case T_RAW:   sb_fmt(n->b, "%s%S_enc_raw(e, %S);\n",   ind, n->fn, v); return;
-    case T_NULL:  sb_fmt(n->b, "%sschemac__put(e, \"null\", 4);\n", ind); return;
+    case T_NULL:  write_json(n, ind, S("null")); return;
     default:      die("not a leaf");
     }
 }
@@ -3321,16 +3342,16 @@ static void encode_array(N *n, TypeId id, Str v, const char *ind)
     else          sb_fmt(&count, "%Sn", m);
 
     check_count(n, t, m, ind);
-    sb_fmt(n->b, "%sschemac__enc_open(e, '[');\n", ind);
+    write_json(n, ind, S("["));
     sb_fmt(n->b, "%sfor (uint32_t %S = 0; %S < %S; %S++) {\n", ind, i, i,
            sb_done(&count, n->a), i);
-    sb_fmt(n->b, "%s    schemac__enc_next(e);\n", ind);
+    write_json(n, deep.p, S(","));
     n->loops++;
     encode_value(n, t->arr.elem, member(n, join(n, "$[@]", list, i), (Str){0}, t->boxed),
                  deep.p);
     n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
-    sb_fmt(n->b, "%sschemac__enc_close(e, ']');\n", ind);
+    write_json(n, ind, S("]"));
 }
 
 static void encode_map(N *n, TypeId id, Str v, const char *ind)
@@ -3341,17 +3362,17 @@ static void encode_map(N *n, TypeId id, Str v, const char *ind)
     Str   i    = enc_loop_index(n);
 
     check_count(n, t, m, ind);
-    sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
+    write_json(n, ind, S("{"));
     sb_fmt(n->b, "%sfor (uint32_t %S = 0; %S < %Sn; %S++) {\n", ind, i, i, m, i);
-    sb_fmt(n->b, "%s    schemac__enc_next(e);\n", ind);
+    write_json(n, deep.p, S(","));
     sb_fmt(n->b, "%s    schemac__enc_cstr(e, %Sv[%S].k);\n", ind, m, i);
-    sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
+    write_json(n, deep.p, S(":"));
     n->loops++;
     encode_value(n, t->map.val,
                  member(n, m, join(n, "v[$].v", i, (Str){0}), t->boxed), deep.p);
     n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
-    sb_fmt(n->b, "%sschemac__enc_close(e, '}');\n", ind);
+    write_json(n, ind, S("}"));
 }
 
 static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
@@ -3371,12 +3392,12 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, ")\n%s    %S_ENC_FAIL(\"%Q\", %S_ERR_RANGE);\n", ind,
                n->mac, schemac_bare(n->ir, t->name), n->screaming);
     }
-    sb_fmt(n->b, "%sschemac__enc_open(e, '[');\n", ind);
+    write_json(n, ind, S("["));
     for (int32_t i = 0; i < t->tup.n; i++) {
         bool        maybe = i >= t->tup.min_items;
         const char *in    = maybe ? deep.p : ind;
         if (maybe) sb_fmt(n->b, "%sif (%Sn > %d) {\n", ind, m, (int)i);
-        sb_fmt(n->b, "%sschemac__enc_next(e);\n", in);
+        write_json(n, in, S(","));
         Field *f = &t->tup.fields[i];
         if (f->boxed) check_boxed(n, t, m, f->cname, in);
         encode_value(n, f->type, member(n, m, f->cname, f->boxed), in);
@@ -3384,13 +3405,13 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     }
     if (t->tup.rest != NO_TYPE) {
         sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %Srest.n; i++) {\n", ind, m);
-        sb_fmt(n->b, "%s    schemac__enc_next(e);\n", ind);
+        write_json(n, deep.p, S(","));
         n->loops++;
         encode_value(n, t->tup.rest, join(n, "$rest.v[i]", m, (Str){0}), deep.p);
         n->loops--;
         sb_fmt(n->b, "%s}\n", ind);
     }
-    sb_fmt(n->b, "%sschemac__enc_close(e, ']');\n", ind);
+    write_json(n, ind, S("]"));
 }
 
 // A bag's members after the declared ones. Under validation, a key that repeats
@@ -3399,18 +3420,18 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
 static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type,
                        const char *ind)
 {
-    Str at = join(n, "$@", m, bag);
+    Str at   = join(n, "$@", m, bag);
+    Str deep = join(n, "$    ", str_from(ind), (Str){0});
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, at);
     for (int32_t f = 0; f < t->st.n; f++)
         sb_fmt(n->b, "%s    if (SCHEMAC_VALIDATE && strcmp(%S.v[i].k, \"%Q\") == 0)\n"
                      "%s        %S_ENC_FAIL(%S.v[i].k, %S_ERR_DUPLICATE);\n",
                ind, at, t->st.fields[f].json, ind, n->mac, at, n->screaming);
-    sb_fmt(n->b, "%s    schemac__enc_next(e);\n", ind);
+    write_json(n, deep.p, S(","));
     sb_fmt(n->b, "%s    schemac__enc_cstr(e, %S.v[i].k);\n", ind, at);
-    sb_fmt(n->b, "%s    schemac__enc_colon(e);\n", ind);
+    write_json(n, deep.p, S(":"));
     n->loops++;
-    encode_value(n, type, join(n, "$.v[i].v", at, (Str){0}),
-                 join(n, "$    ", str_from(ind), (Str){0}).p);
+    encode_value(n, type, join(n, "$.v[i].v", at, (Str){0}), deep.p);
     n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
 }
@@ -3464,7 +3485,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
     if (nests) sb_fmt(n->b, "%sconst char *seen = e->seen, *seen_end = e->seen_end;\n"
                              "%se->seen = e->seen_end = 0;\n", ind, ind);
 
-    sb_fmt(n->b, "%sschemac__enc_open(e, '{');\n", ind);
+    write_json(n, ind, S("{"));
 
     for (int32_t i = 0; i < t->st.n; i++) {
         Field      *f     = &t->st.fields[i];
@@ -3493,9 +3514,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             sb_fmt(n->b, "%Q\", %S_ERR_MISSING);\n", f->json, n->screaming);
         }
 
-        Str key = schemac_json(n->a, f->json);
-        sb_fmt(n->b, "%Sschemac__enc_key(e, \"\\\"%Q\\\"\", %d);\n", inner, key,
-               (int)key.n + 2);
+        write_json(n, inner.p, join(n, ",\"$\":", schemac_json(n->a, f->json), (Str){0}));
 
         Str value = member(n, m, f->cname, f->boxed);
         if (f->nullable) {
@@ -3543,7 +3562,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                      "%se->seen     = seen;\n%se->seen_end = seen_end;\n",
                ind, m, ind, m, ind, m, ind, ind, ind);
 
-    sb_fmt(n->b, "%sschemac__enc_close(e, '}');\n", ind);
+    write_json(n, ind, S("}"));
 }
 
 // Unions are always named, so this is the whole body of their encoder.
@@ -3605,18 +3624,19 @@ static void encode_pinned(N *n, TypeId id, const char *ind)
     case T_INT:  schemac_digits(&lit, t->num.n_ints ? t->num.ints[0] : t->num.lo); break;
     case T_NUM:  sb_f64(&lit, t->num.n_allowed ? t->num.allowed[0] : t->num.min); break;
     case T_BOOL: sb_cstr(&lit, t->boo.only ? "true" : "false"); break;
-    case T_RAW: // the literal as the schema wrote it, less its whitespace
+    case T_RAW: // the literal as the schema wrote it, less its whitespace, on one line
         for (ptrdiff_t i = 0, str = 0; i < t->raw.allowed[0].n; i++) {
             char c = t->raw.allowed[0].p[i];
             if (str || (c != ' ' && c != '\t' && c != '\n' && c != '\r')) sb_ch(&lit, c);
             if (str && c == '\\') sb_ch(&lit, t->raw.allowed[0].p[++i]);
             else if (c == '"') str = !str;
         }
-        break;
+        sb_fmt(n->b, "%sschemac__put(e, \"%Q\", %d);\n", ind,
+               (Str){lit.p, lit.len}, (int)lit.len);
+        return;
     default:     die("no pinned encoder for %.*s", (int)t->path.n, t->path.p);
     }
-    Str l = sb_done(&lit, n->a);
-    sb_fmt(n->b, "%sschemac__put(e, \"%Q\", %d);\n", ind, l, (int)l.n);
+    write_json(n, ind, (Str){lit.p, lit.len});
 }
 
 static void encode_value(N *n, TypeId id, Str v, const char *ind)
@@ -3642,6 +3662,7 @@ static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
     N     n  = {
         .ir = ir, .a = a, .b = b, .rx = rx, .tag = nm.tag,
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
+        .end = -1, .json = sb_new(a),
     };
 
     CodecOrder o = schemac_codec_order(ir, a);
