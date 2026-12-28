@@ -62,12 +62,16 @@ static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
 
 // Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
-static inline void schemac__json(struct Schemac__Enc *e, const char *s, size_t n) {
+[[gnu::always_inline]] static inline void schemac__json(
+    struct Schemac__Enc *e, const char *s, size_t n
+) {
     char was = e->last;
     e->last = s[n - 1];
-    if (*s == ',' && schemac__opens(was)) s++, n--;
-    if (n == 1) schemac__putc(e, *s);
-    else        schemac__put(e, s, n);
+    if (*s == ',' && schemac__opens(was)) {
+        schemac__put(e, s + 1, n - 1);
+        return;
+    }
+    schemac__put(e, s, n);
 }
 #else
 static void schemac__newline(struct Schemac__Enc *e, int d) {
@@ -119,7 +123,7 @@ SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s) {
     for (const char *run = s, *end = s + strlen(s);; s++) {
         s = schemac__run(s, end, true, false);
         // Pass through the six bytes of \u0000 preserved by decoding.
-        if (strncmp(s, "\\u0000", 6) == 0) {
+        if (*s == '\\' && strncmp(s, "\\u0000", 6) == 0) {
             s += 5;
             continue;
         }

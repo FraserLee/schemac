@@ -223,14 +223,19 @@ static inline size_t schemac__enc_end(struct Schemac__Enc *e) {
     return e->len;
 }
 
+[[gnu::noinline]] static void schemac__put_part(
+    struct Schemac__Enc *e, const char *s, size_t at
+) {
+    if (at < e->cap) memcpy(e->p + at, s, e->cap - at);
+}
+
 static inline void schemac__put(
     struct Schemac__Enc *e, const char *s, size_t n
 ) {
-    if (e->len < e->cap) {
-        size_t room = e->cap - e->len;
-        memcpy(e->p + e->len, s, n < room ? n : room);
-    }
+    size_t at = e->len;
     e->len += n;
+    if (e->len < e->cap) memcpy(e->p + at, s, n);
+    else schemac__put_part(e, s, at);
 }
 
 static inline void schemac__putc(struct Schemac__Enc *e, char c) {
