@@ -103,17 +103,17 @@ Names schemac_names(Ir *ir, Arena *a)
     };
 }
 
+static Str entry_name(Ir *ir, Arena *a, const char *verb, Str what)
+{
+    if (!ir->prefix.n) return str_fmt(a, "%s_%S", verb, what);
+    return str_fmt(a, "%S_%s_%S", schemac_snake(a, ir->module), verb, what);
+}
+
 // Entry points: mcp_decode_tool with a prefix, decode_Tool without one.
 Str schemac_entry(Ir *ir, Arena *a, const char *verb, Str name)
 {
     Str bare = schemac_bare(ir, name);
-    Sb  b    = sb_new(a);
-    if (ir->prefix.n)
-        sb_fmt(&b, "%S_%s_%S", schemac_snake(a, ir->module), verb,
-               schemac_snake(a, bare));
-    else
-        sb_fmt(&b, "%s_%S", verb, bare);
-    return sb_done(&b, a);
+    return entry_name(ir, a, verb, ir->prefix.n ? schemac_snake(a, bare) : bare);
 }
 
 // --- comments ----------------------------------------------------------------
@@ -3178,18 +3178,6 @@ static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
         decode_body(&d, id, S("(*out)"), "    ");
         sb_cstr(b, "}\n\n");
     }
-
-    // Emit one public entry per definition; report failures through the hook.
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        Type *t = &ir->types[id];
-        if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(b, "void %S(char *buf, size_t n, struct Arena *data, "
-                  "struct Arena *scratch, struct %S *out)\n{\n",
-               schemac_entry(ir, a, "decode", t->name), t->name);
-        sb_cstr(b, "    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);\n");
-        sb_fmt(b, "    %S(&d, out);\n    %S_dec_finish(&d);\n}\n\n",
-               dec_fn(&d, id), d.fn);
-    }
 }
 
 // --- encoding ----------------------------------------------------------------
@@ -3729,15 +3717,78 @@ static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
         if (nests) sb_cstr(b, "    e->nest--;\n");
         sb_cstr(b, "}\n\n");
     }
+}
 
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        Type *t = &ir->types[id];
-        if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(b, "size_t %S(char *out, size_t cap, const struct %S *v)\n{\n",
-               schemac_entry(ir, a, "encode", t->name), t->name);
-        sb_cstr(b, "    struct Schemac__Enc e = schemac__enc(out, cap);\n");
-        sb_fmt(b, "    %S(&e, v);\n    return schemac__enc_end(&e);\n}\n\n", enc_fn(&n, id));
+// --- entry points ------------------------------------------------------------
+
+// tall writes each parameter on a line of its own.
+static void decode_proto(Sb *b, Str fn, Str type, bool tall)
+{
+    const char *open = tall ? "\n    " : "", *sep = tall ? "\n    " : " ";
+    sb_fmt(b, "void %S(%schar *buf,%ssize_t n,%sstruct Arena *data,%s"
+              "struct Arena *scratch,%sstruct %S *out%s)", fn, open, sep, sep, sep, sep,
+           type, tall ? "\n" : "");
+}
+
+static void encode_proto(Sb *b, Str fn, Str type)
+{
+    sb_fmt(b, "size_t %S(char *out, size_t cap, const struct %S *v)", fn, type);
+}
+
+static void define_pair(Sb *b, Names nm, Str decode, Str encode, Str type, Str codec,
+                        bool tall)
+{
+    decode_proto(b, decode, type, tall);
+    sb_fmt(b, " {\n"
+              "    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);\n"
+              "    %S_dec_%S(&d, out);\n"
+              "    %S_dec_finish(&d);\n"
+              "}\n\n", nm.fn, codec, nm.fn);
+    encode_proto(b, encode, type);
+    sb_fmt(b, " {\n"
+              "    struct Schemac__Enc e = schemac__enc(out, cap);\n"
+              "    %S_enc_%S(&e, v);\n"
+              "    return schemac__enc_end(&e);\n"
+              "}", nm.fn, codec);
+}
+
+static bool is_entry(const Type *t)
+{
+    return t->is_def && schemac_has_fn(t);
+}
+
+// One macro defines the functions of every type, if there are several.
+static void emit_entries(Ir *ir, Arena *a, Sb *b)
+{
+    Names   nm    = schemac_names(ir, a);
+    int32_t pairs = 0;
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) pairs += is_entry(&ir->types[id]);
+
+    if (pairs > 1) {
+        Str name = ir->prefix.n ? S("##name") : S("##T");
+        Str type = ir->prefix.n ? str_cat(a, ir->prefix, S("##T")) : S("T");
+        Sb  body = sb_new(a);
+        define_pair(&body, nm, entry_name(ir, a, "decode", name),
+                    entry_name(ir, a, "encode", name), type, S("##T"), true);
+        sb_fmt(b, "#define %S_CODEC(T%s) \\\n    ", nm.mac, ir->prefix.n ? ", name" : "");
+        for (ptrdiff_t i = 0; i < body.len; i++)
+            if (body.p[i] == '\n') sb_cstr(b, body.p[i + 1] == '\n' ? " \\\n" : " \\\n    ");
+            else                    sb_ch(b, body.p[i]);
+        sb_cstr(b, "\n\n");
     }
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        const Type *t = &ir->types[id];
+        if (!is_entry(t)) continue;
+        Str bare = schemac_bare(ir, t->name);
+        if (pairs == 1)
+            define_pair(b, nm, schemac_entry(ir, a, "decode", t->name),
+                        schemac_entry(ir, a, "encode", t->name), t->name, bare, false);
+        else if (ir->prefix.n)
+            sb_fmt(b, "%S_CODEC(%S, %S)\n", nm.mac, bare, schemac_snake(a, bare));
+        else
+            sb_fmt(b, "%S_CODEC(%S)\n", nm.mac, bare);
+    }
+    sb_ch(b, '\n');
 }
 
 // --- runtime -----------------------------------------------------------------
@@ -4373,6 +4424,7 @@ Str emit_header(Ir *ir, Arena *a)
     checks_emit(checks, &gen);
     sb_str(&gen, sb_done(&dec, a));
     emit_encoders(ir, a, &gen, rx);
+    emit_entries(ir, a, &gen);
     Str code = sb_done(&gen, a);
 
     Opt     opts[MAX_OPT];
@@ -4441,18 +4493,17 @@ Str emit_header(Ir *ir, Arena *a)
     e.b = sb_new(a);
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(&e.b, "void %S(char *buf, size_t n, struct Arena *data, "
-                     "struct Arena *scratch, struct %S *out);\n",
-               schemac_entry(ir, a, "decode", t->name), t->name);
+        if (!is_entry(t)) continue;
+        decode_proto(&e.b, schemac_entry(ir, a, "decode", t->name), t->name, false);
+        sb_cstr(&e.b, ";\n");
     }
 
     sb_ch(&e.b, '\n');
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(&e.b, "size_t %S(char *out, size_t cap, const struct %S *v);\n",
-               schemac_entry(ir, a, "encode", t->name), t->name);
+        if (!is_entry(t)) continue;
+        encode_proto(&e.b, schemac_entry(ir, a, "encode", t->name), t->name);
+        sb_cstr(&e.b, ";\n");
     }
 
     Str protos = sb_done(&e.b, a);
