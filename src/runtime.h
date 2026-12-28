@@ -258,16 +258,33 @@ static inline void *schemac__alloc(
 #define SCHEMAC__NEW(a, T, n) \
     ((T *)schemac__alloc((a), sizeof(T), alignof(T), (n)))
 
-// Validation rejects duplicate declared members.
-// Without validation, the last declared value wins. Map entries and unknown
-// members of open objects retain duplicates.
+//#opt schemac__is
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__is(
+    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+) {
+    if (memcmp(k, name, n) != 0) return false;
+    if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
+        SCHEMAC__FAIL(k, SCHEMAC_ERR_DUPLICATE);
+    *seen |= UINT64_C(1) << bit;
+    return true;
+}
+//#end
 
-//#opt SCHEMAC__ONCE
-#define SCHEMAC__ONCE(seen, w, b, at) do { \
-        if (SCHEMAC_VALIDATE && ((seen)[(w)] & (UINT64_C(1) << (b)))) \
-            SCHEMAC__FAIL((at), SCHEMAC_ERR_DUPLICATE); \
-        (seen)[(w)] |= UINT64_C(1) << (b); \
-    } while (0)
+//#opt schemac__must_be
+// Require the key k to be name, and set its bit in seen. Validation rejects
+// duplicates; without it, k is not compared and the last value wins. Unless told
+// to inline this, gcc calls it.
+[[gnu::always_inline]] static inline void schemac__must_be(
+    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+) {
+    if (!schemac__spells(k, name, n)) SCHEMAC__FAIL(k, SCHEMAC_ERR_UNKNOWN);
+    if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
+        SCHEMAC__FAIL(k, SCHEMAC_ERR_DUPLICATE);
+    *seen |= UINT64_C(1) << bit;
+}
 //#end
 
 //#opt schemac__count

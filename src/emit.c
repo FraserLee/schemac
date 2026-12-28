@@ -2168,6 +2168,12 @@ static bool admits_undeclared(const Type *t)
     return !t->st.closed || t->st.n_routes;
 }
 
+// The mask of the members seen, in one variable or in an array of them.
+static Str seen_word(Arena *a, const Type *t, int32_t word)
+{
+    return t->st.n <= 64 ? S("seen") : str_fmt(a, "seen[%d]", word);
+}
+
 // Check every matching pattern before decoding overwrites the value.
 static void decode_held(D *d, const Type *t, int32_t from, Str name, const char *ind)
 {
@@ -2192,12 +2198,14 @@ static void skip_checked(D *d, const Field *f, const char *ind)
 static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
                     const char *in, bool fresh)
 {
-    Field *f = &t->st.fields[j];
-    sb_fmt(d->b, admits_undeclared(t)
-                     ? "%sif (memcmp(k, \"%Q\", %d) != 0) goto %S;\n"
-                     : "%sif (!schemac__spells(k, \"%Q\", %d)) goto %S;\n",
-           in, f->json, (int)f->json.n, unknown);
-    sb_fmt(d->b, "%s%S_ONCE(seen, %d, %d, k);\n", in, d->mac, j / 64, j % 64);
+    Field *f    = &t->st.fields[j];
+    Str    seen = seen_word(d->a, t, j / 64);
+    if (admits_undeclared(t))
+        sb_fmt(d->b, "%sif (!%S_is(k, \"%Q\", %d, &%S, %d)) goto %S;\n", in, d->fn, f->json,
+               (int)f->json.n, seen, j % 64, unknown);
+    else
+        sb_fmt(d->b, "%s%S_must_be(k, \"%Q\", %d, &%S, %d);\n", in, d->fn, f->json,
+               (int)f->json.n, seen, j % 64);
     decode_held(d, t, 0, f->json, in);
 
     Str target = fmt(d, "$@", m, f->cname);
@@ -2358,7 +2366,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         !d->hooked[id])
         sb_fmt(d->b, "%s%S_count(d); // no deeper than SCHEMAC_MAX_DEPTH\n", ind, d->fn);
     if (t->st.n)
-        sb_fmt(d->b, "%suint64_t seen[%d] = {0};\n", ind, seen_words);
+        sb_fmt(d->b, seen_words > 1 ? "%suint64_t seen[%d] = {0};\n"
+                                    : "%suint64_t seen = 0;\n", ind, seen_words);
     Str    *dep_names   = NULL;
     int32_t n_dep_names = schemac_watched(d->a, t, &dep_names);
     if (n_dep_names) sb_fmt(d->b, "%suint64_t dep_seen = 0;\n", ind);
@@ -2401,7 +2410,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         key_split(d, t, m, unknown, same, n_same, body, false);
     }
     if (t->st.n) sb_fmt(d->b, "%s    default:\n", ind);
-    if (t->st.n) sb_fmt(d->b, "%s    %S:\n", ind, unknown);
+    if (t->st.n && admits_undeclared(t)) sb_fmt(d->b, "%s    %S:\n", ind, unknown);
 
     // Store in the first matching pattern bag, then fall back to
     // additionalProperties. Routing also runs on trusted input.
@@ -2447,7 +2456,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         for (int32_t w = 0; w < seen_words; w++) {
             if (!want[w]) continue;
             Sb c = sb_new(d->a);
-            sb_fmt(&c, "(seen[%d] & %S) != %S", w, hex64(d, want[w]), hex64(d, want[w]));
+            sb_fmt(&c, "(%S & %S) != %S", seen_word(d->a, t, w), hex64(d, want[w]), hex64(d, want[w]));
             check(d, ind, sb_done(&c, d->a), S("d->p"), "MISSING");
         }
     }
@@ -2480,7 +2489,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         int32_t on = schemac_field_index(t, dep->on);
         Sb      b  = sb_new(d->a);
         if (on >= 0) {
-            sb_fmt(&b, "seen[%d] & %S", on / 64, hex64(d, UINT64_C(1) << (on % 64)));
+            sb_fmt(&b, "%S & %S", seen_word(d->a, t, on / 64), hex64(d, UINT64_C(1) << (on % 64)));
         } else {
             int32_t at = 0;
             for (int32_t k = 0; k < n_dep_names; k++)
@@ -2501,9 +2510,9 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         for (int32_t w = 0; w < seen_words; w++) {
             if (!want[w]) continue;
             Str mask = hex64(d, want[w]);
-            sb_fmt(d->b, "%s    if ((seen[%d] & %S) != %S)"
+            sb_fmt(d->b, "%s    if ((%S & %S) != %S)"
                          " %S_FAIL(d->p, %S_ERR_MISSING);\n",
-                   ind, w, mask, mask, d->mac, d->screaming);
+                   ind, seen_word(d->a, t, w), mask, mask, d->mac, d->screaming);
         }
         if (want_extra) {
             Str mask = hex64(d, want_extra);
