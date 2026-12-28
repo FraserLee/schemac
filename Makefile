@@ -17,7 +17,7 @@ all: build/schemac
 build:
 	@mkdir -p build
 
-build/schemac: $(SRC) $(RUNTIME) src/ucd.bin src/meta/js.h src/meta/schemac.json | build
+build/schemac: $(SRC) src/schemac.h $(RUNTIME) src/ucd.bin src/meta/js.h src/meta/schemac.json | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
 
 # Bootstrap the tracked schema reader from the 2020-12 meta-schema and our extensions.
