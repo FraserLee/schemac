@@ -137,7 +137,7 @@ struct Schemac__Open {
 struct Schemac__Dec {
     char *p, *end;
     char *base; // counts are offsets from here
-    struct Arena *data, *scratch;
+    struct Arena *data, *scratch; // null where the header has no use for one
 
     struct Schemac__Count *counts;
     uint32_t count_n, count_cap, count_at;
@@ -235,6 +235,7 @@ SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s);
 #define SCHEMAC__ENC_FAIL(what, err) schemac_enc_fail_hook((what), (err))
 //#end
 
+//#opt SCHEMAC__NEW
 //# No bytes still get an address: a null pointer means absent.
 static inline void *schemac__alloc(
     struct Arena *a, size_t size, size_t align, size_t n
@@ -257,6 +258,7 @@ static inline void *schemac__alloc(
 
 #define SCHEMAC__NEW(a, T, n) \
     ((T *)schemac__alloc((a), sizeof(T), alignof(T), (n)))
+//#end
 
 //#opt schemac__is
 // Whether the key k is name, whose bit in seen is then set. Validation rejects

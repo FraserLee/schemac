@@ -3726,13 +3726,16 @@ static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
 
 // --- entry points ------------------------------------------------------------
 
+typedef struct { bool data, scratch; } Arenas;
+
 // tall writes each parameter on a line of its own.
-static void decode_proto(Sb *b, Str fn, Str type, bool tall)
+static void decode_proto(Sb *b, Str fn, Str type, Arenas use, bool tall)
 {
     const char *open = tall ? "\n    " : "", *sep = tall ? "\n    " : " ";
-    sb_fmt(b, "void %S(%schar *buf,%ssize_t n,%sstruct Arena *data,%s"
-              "struct Arena *scratch,%sstruct %S *out%s)", fn, open, sep, sep, sep, sep,
-           type, tall ? "\n" : "");
+    sb_fmt(b, "void %S(%schar *buf,%ssize_t n,%s", fn, open, sep, sep);
+    if (use.data) sb_fmt(b, "struct Arena *data,%s", sep);
+    if (use.scratch) sb_fmt(b, "struct Arena *scratch,%s", sep);
+    sb_fmt(b, "struct %S *out%s)", type, tall ? "\n" : "");
 }
 
 static void encode_proto(Sb *b, Str fn, Str type)
@@ -3741,14 +3744,15 @@ static void encode_proto(Sb *b, Str fn, Str type)
 }
 
 static void define_pair(Sb *b, Names nm, Str decode, Str encode, Str type, Str codec,
-                        bool tall)
+                        Arenas use, bool tall)
 {
-    decode_proto(b, decode, type, tall);
+    decode_proto(b, decode, type, use, tall);
     sb_fmt(b, " {\n"
-              "    struct Schemac__Dec d = schemac__dec(buf, n, data, scratch);\n"
+              "    struct Schemac__Dec d = schemac__dec(buf, n, %s, %s);\n"
               "    %S_dec_%S(&d, out);\n"
               "    %S_dec_finish(&d);\n"
-              "}\n\n", nm.fn, codec, nm.fn);
+              "}\n\n", use.data ? "data" : "NULL", use.scratch ? "scratch" : "NULL",
+           nm.fn, codec, nm.fn);
     encode_proto(b, encode, type);
     sb_fmt(b, " {\n"
               "    struct Schemac__Enc e = schemac__enc(out, cap);\n"
@@ -3763,7 +3767,7 @@ static bool is_entry(const Type *t)
 }
 
 // One macro defines the functions of every type, if there are several.
-static void emit_entries(Ir *ir, Arena *a, Sb *b)
+static void emit_entries(Ir *ir, Arena *a, Sb *b, Arenas use)
 {
     Names   nm    = schemac_names(ir, a);
     int32_t pairs = 0;
@@ -3774,7 +3778,8 @@ static void emit_entries(Ir *ir, Arena *a, Sb *b)
         Str type = ir->prefix.n ? str_cat(a, ir->prefix, S("##T")) : S("T");
         Sb  body = sb_new(a);
         define_pair(&body, nm, entry_name(ir, a, "decode", name),
-                    entry_name(ir, a, "encode", name), type, S("##T"), true);
+                    entry_name(ir, a, "encode", name), type, S("##T"), use,
+                    use.data || use.scratch);
         sb_fmt(b, "#define %S_CODEC(T%s) \\\n    ", nm.mac, ir->prefix.n ? ", name" : "");
         for (ptrdiff_t i = 0; i < body.len; i++)
             if (body.p[i] == '\n') sb_cstr(b, body.p[i + 1] == '\n' ? " \\\n" : " \\\n    ");
@@ -3787,7 +3792,7 @@ static void emit_entries(Ir *ir, Arena *a, Sb *b)
         Str bare = schemac_bare(ir, t->name);
         if (pairs == 1)
             define_pair(b, nm, schemac_entry(ir, a, "decode", t->name),
-                        schemac_entry(ir, a, "encode", t->name), t->name, bare, false);
+                        schemac_entry(ir, a, "encode", t->name), t->name, bare, use, false);
         else if (ir->prefix.n)
             sb_fmt(b, "%S_CODEC(%S, %S)\n", nm.mac, bare, schemac_snake(a, bare));
         else
@@ -4449,9 +4454,10 @@ Str emit_header(Ir *ir, Arena *a)
     emit_decoders(ir, a, &dec, rx, checks);
     checks_emit(checks, &gen);
     sb_str(&gen, sb_done(&dec, a));
+    Str decoders = sb_done(&gen, a);
+    gen = sb_new(a);
     emit_encoders(ir, a, &gen, rx);
-    emit_entries(ir, a, &gen);
-    Str code = sb_done(&gen, a);
+    Str encoders = sb_done(&gen, a), code = str_cat(a, decoders, encoders);
 
     Opt     opts[MAX_OPT];
     int32_t n_val = runtime_opts(values_h, opts, 0);
@@ -4468,6 +4474,16 @@ Str emit_header(Ir *ir, Arena *a)
     bool enc_fails = false;
     for (int32_t i = 0; i < n_opt; i++)
         enc_fails |= opts[i].want && str_eq(opts[i].sym, S("SCHEMAC__ENC_FAIL"));
+
+    // Decoders take the arenas that anything they may call allocates from.
+    Sb rt = sb_new(a);
+    sb_str(&rt, decoders);
+    emit_runtime(&rt, runtime_h, &sp, opts, n_opt);
+    emit_runtime(&rt, runtime_c, &sp, opts, n_opt);
+    Str    all    = sb_done(&rt, a);
+    Arenas use    = {find(all.p, all.p + all.n, S("d->data")),
+                     find(all.p, all.p + all.n, S("d->scratch"))};
+    bool   arenas = use.data || use.scratch;
 
     Sb cmd = sb_new(a);
     schemac_comment(&cmd, ir->command);
@@ -4487,12 +4503,13 @@ Str emit_header(Ir *ir, Arena *a)
         "//\n"
         "//     SCHEMAC_VALIDATE 0|1  validate decoded input; 0 under NDEBUG, else 1\n"
         "//     SCHEMAC_PRETTY        multiline encoded output\n"
-        "//     SCHEMAC_DEFAULTS      heap arenas and aborting failure hooks\n"
+        "//     SCHEMAC_DEFAULTS      %saborting failure hooks\n"
         "//\n"
         "// Without SCHEMAC_DEFAULTS, define:\n"
         "//\n"
         "//     [[noreturn]] void %S_fail_hook(const char *at, enum %SErr err);\n",
-        lower, SCHEMAC_VERSION, command, e.screaming, lower, nm.hook, e.prefix);
+        lower, SCHEMAC_VERSION, command, e.screaming, lower,
+        arenas ? "heap arenas and " : "", nm.hook, e.prefix);
     if (enc_fails)
         sb_fmt(&e.b, "//     [[noreturn]] void %S_enc_fail_hook(const char *what, "
                      "enum %SErr err);\n", nm.hook, e.prefix);
@@ -4520,7 +4537,7 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!is_entry(t)) continue;
-        decode_proto(&e.b, schemac_entry(ir, a, "decode", t->name), t->name, false);
+        decode_proto(&e.b, schemac_entry(ir, a, "decode", t->name), t->name, use, false);
         sb_cstr(&e.b, ";\n");
     }
 
@@ -4556,8 +4573,10 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "#include <stddef.h>\n\n");
     for (int32_t i = 0; i < n_val; i++) opts[i].want = mid[i];
     emit_runtime(&e.b, values_h, &sp, opts, n_opt);
-    emit_runtime(&e.b, arena_h, &sp, opts, 0);
-    sb_ch(&e.b, '\n');
+    if (arenas) {
+        emit_runtime(&e.b, arena_h, &sp, opts, 0);
+        sb_ch(&e.b, '\n');
+    }
     emit_runtime(&e.b, err_h, &sp, opts, n_opt);
     sb_cstr(&e.b, "\n" EXTERN_C_BEGIN "\n");
     sb_str(&e.b, protos);
@@ -4566,8 +4585,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "\n" EXTERN_C_END);
 
     sb_fmt(&e.b, "\n#endif // SCHEMAC_%S_H\n\n", e.screaming);
-    emit_runtime(&e.b, defaults_h, &sp, opts, 0);
-    sb_ch(&e.b, '\n');
+    if (arenas) emit_runtime(&e.b, defaults_h, &sp, opts, 0);
 
     // Keep private static declarations in the implementation unit.
     sb_fmt(&e.b, "\n#ifdef %S_IMPLEMENTATION\n", e.screaming);
@@ -4592,6 +4610,7 @@ Str emit_header(Ir *ir, Arena *a)
     sb_cstr(&e.b, "#endif\n\n");
 
     sb_str(&e.b, code);
+    emit_entries(ir, a, &e.b, use);
     sb_fmt(&e.b, "\n#endif // %S_IMPLEMENTATION\n", e.screaming);
 
     sb_cstr(&e.b,

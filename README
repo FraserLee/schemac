@@ -20,9 +20,9 @@ Save this as main.c and run cc -std=c23 main.c && ./a.out.
     int main(void)
     {
         char json[] = "{\"state\":\"pending\"}";
-        struct Arena data = heap(), scratch = heap();
+        struct Arena scratch = heap();
         struct Task task;
-        decode_Task(json, sizeof json - 1, &data, &scratch, &task);
+        decode_Task(json, sizeof json - 1, &scratch, &task);
         heap_free(&scratch);
 
         task.state = STATE_RUNNING;
@@ -32,7 +32,6 @@ Save this as main.c and run cc -std=c23 main.c && ./a.out.
         char out[128];
         encode_Task(out, sizeof out, &task);
         puts(out);
-        heap_free(&data);
     }
 
 Define TASK_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS
@@ -141,8 +140,8 @@ Output:
         struct { bool position : 1; bool resistances : 1; } has;
     };
 
-    void   decode_Monster(char *buf, size_t n, struct Arena *data,
-                          struct Arena *scratch, struct Monster *out);
+    void   decode_Monster(char *buf, size_t n, struct Arena *scratch,
+                          struct Monster *out);
     size_t encode_Monster(char *out, size_t cap, const struct Monster *v);
 
 Examples and tests
