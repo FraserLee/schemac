@@ -1,4 +1,16 @@
+// Built alone, and with a generated header in the same unit: either order must
+// share Schemac__Dec and Arena.
+#if defined RUNTIME_FIRST
+#define SCHEMAC_DEFAULTS
 #include "runtime.h"
+#include "gen.h"
+#elif defined GEN_IMPLEMENTATION
+#define SCHEMAC_DEFAULTS
+#include "gen.h"
+#include "runtime.h"
+#else
+#include "runtime.h"
+#endif
 
 #include <limits.h>
 #include <setjmp.h>
@@ -31,7 +43,7 @@ void schemac_enc_fail_hook(const char *what, enum SchemacErr err)
     abort();
 }
 
-static char  heap[1 << 20], scratch_mem[1 << 20];
+static char  data_mem[1 << 20], scratch_mem[1 << 20];
 static char  input[4096];
 
 static struct Schemac__Dec open(const char *text, struct Arena *data,
@@ -39,7 +51,7 @@ static struct Schemac__Dec open(const char *text, struct Arena *data,
 {
     size_t n = strlen(text);
     memcpy(input, text, n + 1);
-    *data    = arena(heap, sizeof heap);
+    *data    = arena(data_mem, sizeof data_mem);
     *scratch = arena(scratch_mem, sizeof scratch_mem);
 
     return schemac__dec(input, n, data, scratch);
@@ -660,7 +672,7 @@ static void test_accepts_just_under_the_depth_limit(void)
     deep[levels] = '1';
     for (int i = 0; i < levels; i++) deep[levels + 1 + i] = ']';
 
-    struct Arena data    = arena(heap, sizeof heap);
+    struct Arena data    = arena(data_mem, sizeof data_mem);
     struct Arena scratch = arena(scratch_mem, sizeof scratch_mem);
     struct Schemac__Dec d = schemac__dec(deep, strlen(deep), &data, &scratch);
     schemac__skip(&d);
@@ -751,7 +763,7 @@ static void test_rejects(void)
         static char deep[2 * SCHEMAC_MAX_DEPTH + 8];
         for (int i = 0; i < SCHEMAC_MAX_DEPTH + 2; i++) deep[i] = '[';
         for (int i = 0; i < SCHEMAC_MAX_DEPTH + 2; i++) deep[SCHEMAC_MAX_DEPTH + 2 + i] = ']';
-        struct Arena data    = arena(heap, sizeof heap);
+        struct Arena data    = arena(data_mem, sizeof data_mem);
         struct Arena scratch =
             arena(scratch_mem, sizeof scratch_mem);
         struct Schemac__Dec d = schemac__dec(deep, strlen(deep), &data, &scratch);
@@ -862,6 +874,25 @@ static void test_unique_items_leaves_the_input_alone(void)
     }
 }
 
+#ifdef GEN_IMPLEMENTATION
+static void test_beside_a_generated_header(void)
+{
+    struct Arena data = heap(), scratch = heap();
+    char text[] = "{\"name\":\"n\"}";
+    struct GenLabelled v = {0};
+    gen_decode_labelled(text, sizeof text - 1, &data, &scratch, &v);
+    CHECK(strcmp(v.name, "n") == 0);
+
+    char key[] = "\"k\":";
+    struct Schemac__Dec d = schemac__dec(key, sizeof key - 1, &data, &scratch);
+    const char *k = schemac__key(&d);
+    CHECK(d.len == 1 && k[0] == 'k');
+
+    heap_free(&data);
+    heap_free(&scratch);
+}
+#endif
+
 int main(void)
 {
     test_the_scan_runs_only_where_it_is_asked_to();
@@ -893,6 +924,9 @@ int main(void)
     test_rejects();
     test_json_eq();
     test_unique_items_leaves_the_input_alone();
+#ifdef GEN_IMPLEMENTATION
+    test_beside_a_generated_header();
+#endif
 
     return check_report();
 }

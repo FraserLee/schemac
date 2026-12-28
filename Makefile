@@ -214,9 +214,9 @@ build/meta: tests/meta.c src/meta/js.h
 # Serialize readers of src/meta/js.h with bootstrap under -j.
 $(TESTBIN) build/meta: | bootstrap
 
-build/with_runtime: tests/with_runtime.c build/gen.h $(RUNTIME)
+build/with_runtime: tests/test_runtime.c build/gen.h $(RUNTIME)
 	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Isrc $<
-	$(TESTCC) -Ibuild -Isrc -o $@ $< src/runtime.c
+	$(TESTCC) -DGEN_IMPLEMENTATION -Ibuild -Isrc -o $@ $< src/runtime.c
 
 # Inspect the object to exclude C runtime and sanitizer symbols.
 build/two_headers: tests/two_headers.c $(MCP) build/gen.h
