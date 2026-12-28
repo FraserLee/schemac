@@ -40,9 +40,13 @@
             {"$ref": "#/$defs/Slime"},
             {"$ref": "#/$defs/Goblin"},
             {"$ref": "#/$defs/Skeleton"}
-        ]}
+        ]},
+        "target": {
+            "type": "integer", "format": "uint32",
+            "description": "Id of the entity it is chasing."
+        }
     },
-    "required": ["name", "health", "species"],
+    "required": ["name", "health", "position", "resistances", "species"],
     "$defs": {
         "Slime": {
             "properties": {
@@ -52,7 +56,7 @@
                     "schemac-identifier": "splits_into"
                 }
             },
-            "required": ["kind"]
+            "required": ["kind", "splitsInto"]
         },
         "Goblin": {
             "properties": {"kind": {"const": "goblin"}},
@@ -76,8 +80,6 @@
 
 struct Slime {
     uint32_t splits_into;
-
-    struct { bool splits_into : 1; } has;
 };
 
 struct Skeleton {
@@ -88,19 +90,6 @@ struct Skeleton {
     } weapon;
 };
 
-struct Species {
-    enum SpeciesKind : uint8_t {
-        SPECIES_SLIME = 1,
-        SPECIES_GOBLIN,
-        SPECIES_SKELETON,
-    } kind;
-
-    union {
-        struct Slime slime;
-        struct Skeleton skeleton;
-    };
-};
-
 // The kind field selects the species.
 struct Monster {
     char name[32];
@@ -108,28 +97,44 @@ struct Monster {
     uint8_t level; // default 1, applied
     float position[3];
     struct { struct { const char *k; float v; } v[4]; uint8_t n; } resistances;
-    struct Species species;
 
-    struct { bool position : 1; bool resistances : 1; } has;
+    struct Species {
+        enum SpeciesKind : uint8_t {
+            SPECIES_SLIME = 1,
+            SPECIES_GOBLIN,
+            SPECIES_SKELETON,
+        } kind;
+
+        union {
+            struct Slime slime;
+            struct Skeleton skeleton;
+        };
+    } species;
+
+    // Id of the entity it is chasing.
+    uint32_t target;
+
+    struct { bool target : 1; } has;
 };
 
-// Expose nested enum tags for C++.
+// Expose nested types for C++.
 #ifdef __cplusplus
 #  if 202002L <= __cplusplus
 using enum Skeleton::Skeleton_Weapon;
-using enum Species::SpeciesKind;
+using enum Monster::Species::SpeciesKind;
 #  else
 static constexpr Skeleton::Skeleton_Weapon
     SKELETON_WEAPON_SWORD = Skeleton::SKELETON_WEAPON_SWORD,
     SKELETON_WEAPON_BOW = Skeleton::SKELETON_WEAPON_BOW,
     SKELETON_WEAPON_STAFF = Skeleton::SKELETON_WEAPON_STAFF;
-static constexpr Species::SpeciesKind
-    SPECIES_SLIME = Species::SPECIES_SLIME,
-    SPECIES_GOBLIN = Species::SPECIES_GOBLIN,
-    SPECIES_SKELETON = Species::SPECIES_SKELETON;
+static constexpr Monster::Species::SpeciesKind
+    SPECIES_SLIME = Monster::Species::SPECIES_SLIME,
+    SPECIES_GOBLIN = Monster::Species::SPECIES_GOBLIN,
+    SPECIES_SKELETON = Monster::Species::SPECIES_SKELETON;
 #  endif
 using Skeleton_Weapon = Skeleton::Skeleton_Weapon;
-using SpeciesKind = Species::SpeciesKind;
+using Species = Monster::Species;
+using SpeciesKind = Monster::Species::SpeciesKind;
 #endif
 
 // --- decode and encode -------------------------------------------------------
@@ -176,6 +181,15 @@ size_t encode_Monster(char *out, size_t cap, const struct Monster *v);
 // --- runtime -----------------------------------------------------------------
 
 #include <string.h>
+
+// C++ knows a nested struct by an alias, which takes no keyword.
+#ifndef SCHEMAC__STRUCT
+#  ifdef __cplusplus
+#    define SCHEMAC__STRUCT
+#  else
+#    define SCHEMAC__STRUCT struct
+#  endif
+#endif
 
 #ifndef SCHEMAC__SHARED
 #define SCHEMAC__SHARED
@@ -1124,15 +1138,14 @@ static void schemac__monster_dec_Slime(
         case 10:
             if (!schemac__monster_is(k, "splitsInto", 10, &seen, 1)) goto unknown;
             out->splits_into = schemac__monster_u32(d);
-            out->has.splits_into = true;
             break;
         default:
         unknown:
             schemac__monster_skip(d);
         }
     }
-    // kind
-    schemac__monster_need(d, seen, 0x1);
+    // kind splitsInto
+    schemac__monster_need(d, seen, 0x3);
 }
 
 static void schemac__monster_dec_Skeleton(
@@ -1170,7 +1183,7 @@ static void schemac__monster_dec_Skeleton(
 }
 
 static void schemac__monster_dec_Species(
-    struct Schemac__Dec *d, struct Species *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT Species *out
 ) {
     schemac__ws(d);
     const char *tag = schemac__monster_peek_tag(d, "kind", 4);
@@ -1222,8 +1235,14 @@ static void schemac__monster_dec_Monster(
             schemac__monster_str_into(d, schemac__monster_str(d), out->name, sizeof out->name);
             break;
         case 6:
-            if (!schemac__monster_is(k, "health", 6, &seen, 1)) goto unknown;
-            out->health = schemac__monster_u32(d);
+            if (k[0] == 'h') {
+                if (!schemac__monster_is(k, "health", 6, &seen, 1)) goto unknown;
+                out->health = schemac__monster_u32(d);
+                break;
+            }
+            if (!schemac__monster_is(k, "target", 6, &seen, 6)) goto unknown;
+            out->target = schemac__monster_u32(d);
+            out->has.target = true;
             break;
         case 5:
             if (!schemac__monster_is(k, "level", 5, &seen, 2)) goto unknown;
@@ -1238,7 +1257,6 @@ static void schemac__monster_dec_Monster(
             }
             if (schemac__monster_more(d, 3, ']'))
                 SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
-            out->has.position = true;
             break;
         case 11:
             if (!schemac__monster_is(k, "resistances", 11, &seen, 4)) goto unknown;
@@ -1253,7 +1271,6 @@ static void schemac__monster_dec_Monster(
                 }
                 out->resistances.n = i;
             }
-            out->has.resistances = true;
             break;
         case 7:
             if (!schemac__monster_is(k, "species", 7, &seen, 5)) goto unknown;
@@ -1264,18 +1281,15 @@ static void schemac__monster_dec_Monster(
             schemac__monster_skip(d);
         }
     }
-    // name health species
-    schemac__monster_need(d, seen, 0x23);
+    // name health position resistances species
+    schemac__monster_need(d, seen, 0x3b);
 }
 
 static void schemac__monster_enc_Slime(
     struct Schemac__Enc *e, const struct Slime *v
 ) {
-    schemac__json(e, "{\"kind\":\"slime\"", 15);
-    if (v->has.splits_into) {
-        schemac__json(e, ",\"splitsInto\":", 14);
-        schemac__monster_enc_u64(e, v->splits_into);
-    }
+    schemac__json(e, "{\"kind\":\"slime\",\"splitsInto\":", 29);
+    schemac__monster_enc_u64(e, v->splits_into);
     schemac__json(e, "}", 1);
 }
 
@@ -1293,7 +1307,7 @@ static void schemac__monster_enc_Skeleton(
 }
 
 static void schemac__monster_enc_Species(
-    struct Schemac__Enc *e, const struct Species *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT Species *v
 ) {
     switch (v->kind) {
     case SPECIES_SLIME:
@@ -1319,29 +1333,27 @@ static void schemac__monster_enc_Monster(
     schemac__monster_enc_u64(e, v->health);
     schemac__json(e, ",\"level\":", 9);
     schemac__monster_enc_u64(e, v->level);
-    if (v->has.position) {
-        schemac__json(e, ",\"position\":[", 13);
-        for (uint32_t i = 0; i < 3; i++) {
-            schemac__json(e, ",", 1);
-            schemac__monster_enc_real(e, v->position[i], 32);
-        }
-        schemac__json(e, "]", 1);
+    schemac__json(e, ",\"position\":[", 13);
+    for (uint32_t i = 0; i < 3; i++) {
+        schemac__json(e, ",", 1);
+        schemac__monster_enc_real(e, v->position[i], 32);
     }
-    if (v->has.resistances) {
-        schemac__json(e, ",\"resistances\":", 15);
-        if (v->resistances.n > 4)
-            SCHEMAC__MONSTER_ENC_FAIL("a count past its capacity", MONSTER_ERR_RANGE);
-        schemac__json(e, "{", 1);
-        for (uint32_t i = 0; i < v->resistances.n; i++) {
-            schemac__json(e, ",", 1);
-            schemac__enc_cstr(e, v->resistances.v[i].k);
-            schemac__json(e, ":", 1);
-            schemac__monster_enc_real(e, v->resistances.v[i].v, 32);
-        }
-        schemac__json(e, "}", 1);
+    schemac__json(e, "],\"resistances\":", 16);
+    if (v->resistances.n > 4)
+        SCHEMAC__MONSTER_ENC_FAIL("a count past its capacity", MONSTER_ERR_RANGE);
+    schemac__json(e, "{", 1);
+    for (uint32_t i = 0; i < v->resistances.n; i++) {
+        schemac__json(e, ",", 1);
+        schemac__enc_cstr(e, v->resistances.v[i].k);
+        schemac__json(e, ":", 1);
+        schemac__monster_enc_real(e, v->resistances.v[i].v, 32);
     }
-    schemac__json(e, ",\"species\":", 11);
+    schemac__json(e, "},\"species\":", 12);
     schemac__monster_enc_Species(e, &v->species);
+    if (v->has.target) {
+        schemac__json(e, ",\"target\":", 10);
+        schemac__monster_enc_u64(e, v->target);
+    }
     schemac__json(e, "}", 1);
 }
 

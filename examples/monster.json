@@ -19,9 +19,13 @@
             {"$ref": "#/$defs/Slime"},
             {"$ref": "#/$defs/Goblin"},
             {"$ref": "#/$defs/Skeleton"}
-        ]}
+        ]},
+        "target": {
+            "type": "integer", "format": "uint32",
+            "description": "Id of the entity it is chasing."
+        }
     },
-    "required": ["name", "health", "species"],
+    "required": ["name", "health", "position", "resistances", "species"],
     "$defs": {
         "Slime": {
             "properties": {
@@ -31,7 +35,7 @@
                     "schemac-identifier": "splits_into"
                 }
             },
-            "required": ["kind"]
+            "required": ["kind", "splitsInto"]
         },
         "Goblin": {
             "properties": {"kind": {"const": "goblin"}},
