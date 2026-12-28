@@ -1024,8 +1024,6 @@ static void schemac__override_dec_Plain(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    struct Raw outer = d->obj;
-    d->obj = schemac__override_extent(d);
     for (char *k = schemac__override_first_key(d); k; k = schemac__override_next_key(d)) {
         switch (d->len) {
         case 4:
@@ -1039,7 +1037,6 @@ static void schemac__override_dec_Plain(
             schemac__override_skip(d);
         }
     }
-    d->obj = outer;
 }
 
 static void schemac__override_dec_Detailed(
@@ -1047,8 +1044,6 @@ static void schemac__override_dec_Detailed(
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen[1] = {0};
-    struct Raw outer = d->obj;
-    d->obj = schemac__override_extent(d);
     for (char *k = schemac__override_first_key(d); k; k = schemac__override_next_key(d)) {
         switch (d->len) {
         case 4:
@@ -1068,7 +1063,6 @@ static void schemac__override_dec_Detailed(
             schemac__override_skip(d);
         }
     }
-    d->obj = outer;
 }
 
 static void schemac__override_dec_Result(
