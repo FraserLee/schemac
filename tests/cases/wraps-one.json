@@ -1,0 +1,13 @@
+{"$defs":{
+   "P":{"type":"object","properties":{"k":{"type":"integer"}},"required":["k"],"additionalProperties":false},
+   "Wrap":{"oneOf":[{"$ref":"#/$defs/P"}]}},
+ "type":"object","properties":{
+   "all":{"allOf":[{"$ref":"#/$defs/P"}],"description":"d"},
+   "typed":{"type":"object","anyOf":[{"$ref":"#/$defs/P"}]},
+   "twice":{"$ref":"#/$defs/Wrap"},
+   "self":{"allOf":[{"$ref":"#"}]},
+   "text":{"anyOf":[{"type":"string","maxLength":4,"schemac-inline":true}]},
+   "none":{"allOf":[{"$ref":"#/$defs/P"}],"nullable":true},
+   "whole":{"type":"number","allOf":[{"type":"integer"}]},
+   "bound":{"allOf":[{"$ref":"#/$defs/P"}],"minProperties":2},
+   "wrong":{"type":"string","anyOf":[{"$ref":"#/$defs/P"}]}}}

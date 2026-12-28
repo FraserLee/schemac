@@ -195,6 +195,17 @@ rt          union-of-literals                 {"tone":null} -> !SYNTAX
 rt          union-of-literals                 {"maybe":null,"far":9007199254740993} -> {"maybe":null,"far":9007199254740993}
 rt          union-of-literals                 {"far":9007199254740994} -> !RANGE
 rt          union-of-literals                 {"twice":"a"} -> !SCHEMA
+ident       wraps-one                         C[0-9]+P all
+ident       wraps-one                         C[0-9]+P typed
+ident       wraps-one                         C[0-9]+P twice
+ident       wraps-one                         C[0-9]+WrapsOne \*self
+ident       wraps-one                         text\[5\]
+ident       wraps-one                         double whole
+rt          wraps-one                         {"all":{"k":1},"typed":{"k":2},"twice":{"k":3},"self":{"text":"abcd"},"none":null} -> {"all":{"k":1},"typed":{"k":2},"twice":{"k":3},"self":{"text":"abcd"},"none":null}
+rt          wraps-one                         {"whole":1.5} -> !SCHEMA
+rt          wraps-one                         {"bound":{"k":1}} -> !RANGE
+rt          wraps-one                         {"wrong":{"k":1}} -> !SCHEMA
+rt          wraps-one                         {"wrong":"s"} -> !SYNTAX
 rt          members-beside-union              {"own":{"id":1,"note":"n","a":"x"}} -> {"own":{"id":1,"note":"n","a":"x"}}
 rt          members-beside-union              {"own":{"b":2,"id":1}} -> {"own":{"id":1,"b":2}}
 rt          members-beside-union              {"own":{"a":"x"}} -> !AMBIGUOUS
@@ -305,7 +316,7 @@ rt          allof-additional                  {"shut":{"x":"ab"}} -> !UNKNOWN
 rt          allof-type-array                  {"o":null,"s":"ab","n":null} -> {"o":null,"s":"ab","n":null}
 rt          allof-type-array                  {"o":{"a":1,"b":2},"s":{"q":1},"n":2} -> {"o":{"a":1,"b":2},"s":{"q":1},"n":2}
 rt          allof-type-array                  {"o":{"a":1}} -> !MISSING
-rt          allof-type-array                  {"s":"a"} -> !SCHEMA
+rt          allof-type-array                  {"s":"a"} -> !RANGE
 rt          allof-type-array                  {"n":1.5} -> !TYPE
 rt          nul-counts-one                    {"s":"\u0000\u0000\\u0000"} -> !RANGE
 rt          nul-counts-one                    {"s":"\u0000"} -> !RANGE

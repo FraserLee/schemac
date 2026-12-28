@@ -4034,14 +4034,37 @@ static struct JsSchema *lift_ref(L *l, struct JsSchema *node, Str base)
     return lifted;
 }
 
+// The schema that node merely wraps, or node.
+static struct JsSchema *unwrap(L *l, struct JsSchema *node, Str base)
+{
+    const struct JsObject *o = keywords(node);
+    if (o->allOf.n + o->anyOf.n + o->oneOf.n != 1) return node;
+    struct JsSchema *in   = o->allOf.n ? o->allOf.v : o->anyOf.n ? o->anyOf.v : o->oneOf.v;
+    struct JsObject  rest = *o;
+    CLEAR(rest.allOf);
+    CLEAR(rest.anyOf);
+    CLEAR(rest.oneOf);
+    CLEAR(rest.type);
+    unsigned kinds = o->type.kind ? member_kinds(l, in, base, 0) : TOK_ALL;
+    if (constrains(&rest) || o->_ref || o->_dynamicRef || o->_id || o->nullable || o->format ||
+        o->discriminator.kind || o->x_kubernetes_int_or_string ||
+        o->x_kubernetes_preserve_unknown_fields || has_storage(o) || is_marked(o) ||
+        is_marked(keywords(in)) ||
+        kinds & ~type_kinds(o) || type_kinds(o) & ~kinds & TOK_FRAC)
+        return node;
+    if (o->allOf.n) reject_branch_storage(in);
+    return in;
+}
+
 // Lay out a use of a reference as a copy of what it names, with the storage keywords
 // and constraints beside it.
 static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
 {
-    struct JsSchema *lifted = lift_ref(l, node, base);
-    if (lifted != node) {
+    struct JsSchema *plain = unwrap(l, node, base);
+    if (plain == node) plain = lift_ref(l, node, base);
+    if (plain != node) {
         TypeId *slot = cache_slot(l, node);
-        return *slot != NO_TYPE ? used(l, *slot, path) : (*slot = lower(l, lifted, path, base));
+        return *slot != NO_TYPE ? used(l, *slot, path) : (*slot = lower(l, plain, path, base));
     }
 
     const struct JsObject *use  = keywords(node);
