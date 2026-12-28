@@ -185,8 +185,10 @@ static void emit_doc(E *e, Str doc, const char *indent)
             !(i - start > 72 && doc.p[i] == ' ')) continue;
         if (end && i == start) break; // the text ended on a break of its own
 
-        sb_fmt(&e->b, "%s// ", indent);
-        schemac_comment(&e->b, (Str){doc.p + start, i - start});
+        Str line = {doc.p + start, i - start};
+        while (line.n && line.p[line.n - 1] == ' ') line.n--;
+        sb_fmt(&e->b, line.n ? "%s// " : "%s//", indent);
+        schemac_comment(&e->b, line);
         sb_ch(&e->b, '\n');
         if (!end && doc.p[i] == '\r' && i + 1 < doc.n && doc.p[i + 1] == '\n') i++;
         start = i + 1;
