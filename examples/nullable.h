@@ -494,11 +494,18 @@ static char *schemac__nullable_str_end(char *p, char *end) {
     return q ? q : schemac__nullable_unescape(NULL, p, end, NULL);
 }
 
+// Step past the digits at p, and append them to v, which holds 19.
+static inline char *schemac__nullable_digits(char *p, char *end, uint64_t *v) {
+    for (; p < end && *p >= '0' && *p <= '9'; p++) *v = *v * 10 + (uint64_t)(*p - '0');
+    return p;
+}
+
 // Step past a run of digits, which must have at least one.
 static char *schemac__nullable_digits_end(char *p, char *end) {
-    if (p >= end || *p < '0' || *p > '9') SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-    while (p < end && *p >= '0' && *p <= '9') p++;
-    return p;
+    uint64_t v = 0;
+    char    *q = schemac__nullable_digits(p, end, &v);
+    if (q == p) SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
+    return q;
 }
 
 static char *schemac__nullable_num_end(char *p, char *end) {
@@ -614,48 +621,53 @@ static inline void schemac__nullable_number_head(struct Schemac__Dec *d) {
         SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
 }
 
+#ifdef __SIZEOF_INT128__
+__extension__ typedef unsigned __int128 Schemac__NullableU128;
+#endif
+
 // Exact powers of ten for single-rounding conversion.
 static const double schemac__nullable_pow10_exact[] = {
     1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
-// Correctly rounded for mantissas up to 2^53 and exponents within +/-22.
-// Other values may differ by a few ulp due to repeated rounding. A number must fit
-// a double, or a float for 32 bits, but is not rounded to one. 0 admits infinities.
+// Correctly rounded for mantissas up to 2^53 and exponents within +/-22, and where
+// there are 128-bit integers, for up to 19 digits and exponents from -21 to 19. Other
+// values may differ by a few ulp due to repeated rounding. A number must fit a double,
+// or a float for 32 bits, but is not rounded to one. 0 admits infinities.
 [[maybe_unused]] static double schemac__nullable_real(
     struct Schemac__Dec *d, int bits
 ) {
-    enum { SCHEMAC__NULLABLE_POW10_EXACT_MAX = 22, SCHEMAC__NULLABLE_MANTISSA_EXACT_DIGITS = 19 };
+    enum { SCHEMAC__NULLABLE_POW10_EXACT_MAX = 22 };
 
     schemac__ws(d);
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
-
-    // Excess mantissa digits shift the exponent.
     schemac__nullable_number_head(d);
-    uint64_t mant = 0;
-    int      digits = 0, exp = 0;
-    while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-        if (digits < SCHEMAC__NULLABLE_MANTISSA_EXACT_DIGITS) {
-            mant = mant * 10 + (uint64_t)(*d->p - '0');
-            if (mant || *d->p != '0') digits++;
-        } else {
-            exp++;
-        }
-        d->p++;
-    }
+    uint64_t mant  = 0;
+    int      exp   = 0;
+    char    *start = d->p;
+    d->p = schemac__nullable_digits(start, d->end, &mant);
     if (d->p < d->end && *d->p == '.') {
-        d->p++;
-        if (SCHEMAC_VALIDATE && (d->p >= d->end || *d->p < '0' || *d->p > '9'))
-            SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
-        while (d->p < d->end && *d->p >= '0' && *d->p <= '9') {
-            if (digits < SCHEMAC__NULLABLE_MANTISSA_EXACT_DIGITS) {
-                mant = mant * 10 + (uint64_t)(*d->p - '0');
-                if (mant || *d->p != '0') digits++;
-                exp--;
+        char *fraction = ++d->p;
+        d->p = schemac__nullable_digits(fraction, d->end, &mant);
+        exp  = (int)(fraction - d->p);
+        if (SCHEMAC_VALIDATE && !exp) SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
+    }
+    if (d->p - start > 19) { // keep 19 digits, and let the others shift the exponent
+        bool fraction = false;
+        int  digits   = 0;
+        mant = 0;
+        exp  = 0;
+        for (char *p = start; p < d->p; p++) {
+            if (*p == '.') {
+                fraction = true;
+                continue;
             }
-            d->p++;
+            bool full = digits == 19;
+            if (!full) mant = mant * 10 + (uint64_t)(*p - '0');
+            digits += !full && mant;
+            exp    += full - fraction;
         }
     }
     if (d->p < d->end && (*d->p == 'e' || *d->p == 'E')) {
@@ -675,6 +687,17 @@ static const double schemac__nullable_pow10_exact[] = {
 
     // Scale in exact-power steps to limit rounding error, stopping at 0 or infinity.
     double v = (double)mant;
+#ifdef __SIZEOF_INT128__
+    if (mant >> 53 && exp >= -21 && exp <= 19) { // v is rounded already
+        Schemac__NullableU128 ten = (Schemac__NullableU128)schemac__nullable_pow10_exact[exp < 0 ? -exp : exp];
+        if (exp < 0) { // keep 64 bits or so of the quotient, and whether there are more
+            int           s = 64 + __builtin_clzll(mant);
+            Schemac__NullableU128 n = (Schemac__NullableU128)mant << s, q = n / ten;
+            v = (double)(q | (q * ten != n)) / (double)((Schemac__NullableU128)1 << s);
+        } else v = (double)(mant * ten);
+        exp = 0;
+    }
+#endif
     while (exp && v > 0 && v <= DBL_MAX) {
         int step = exp > SCHEMAC__NULLABLE_POW10_EXACT_MAX    ? SCHEMAC__NULLABLE_POW10_EXACT_MAX
                    : exp < -SCHEMAC__NULLABLE_POW10_EXACT_MAX ? -SCHEMAC__NULLABLE_POW10_EXACT_MAX
@@ -752,8 +775,6 @@ static inline char *schemac__nullable_text(
 }
 
 #ifdef __SIZEOF_INT128__
-__extension__ typedef unsigned __int128 Schemac__NullableU128;
-
 // Find the least k, and m, for which m / 10^k reads back as v, from 1e-4 to 1e15.
 static int schemac__nullable_decimal(double v, int bits, uint64_t *m) {
     uint64_t c;

@@ -622,11 +622,18 @@ static char *schemac__nested_str_end(char *p, char *end) {
     return q ? q : schemac__nested_unescape(NULL, p, end, NULL);
 }
 
+// Step past the digits at p, and append them to v, which holds 19.
+static inline char *schemac__nested_digits(char *p, char *end, uint64_t *v) {
+    for (; p < end && *p >= '0' && *p <= '9'; p++) *v = *v * 10 + (uint64_t)(*p - '0');
+    return p;
+}
+
 // Step past a run of digits, which must have at least one.
 static char *schemac__nested_digits_end(char *p, char *end) {
-    if (p >= end || *p < '0' || *p > '9') SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
-    while (p < end && *p >= '0' && *p <= '9') p++;
-    return p;
+    uint64_t v = 0;
+    char    *q = schemac__nested_digits(p, end, &v);
+    if (q == p) SCHEMAC__NESTED_FAIL(p, NESTED_ERR_SYNTAX);
+    return q;
 }
 
 static char *schemac__nested_num_end(char *p, char *end) {
@@ -779,10 +786,9 @@ static uint64_t schemac__nested_integer(
     bool neg = d->p < d->end && *d->p == '-';
     d->p += neg;
     schemac__nested_number_head(d);
-    char    *p   = d->p;
     uint64_t u   = 0;
     int      err = 0;
-    for (; p < d->end && *p >= '0' && *p <= '9'; p++) u = u * 10 + (uint64_t)(*p - '0');
+    char    *p   = schemac__nested_digits(d->p, d->end, &u);
     if (p - d->p > 19 || (p < d->end && (*p == '.' || *p == 'e' || *p == 'E'))) {
         p   = schemac__nested_num_end(d->p, d->end);
         err = schemac__nested_whole(d->p, p, 0, 0, &u);

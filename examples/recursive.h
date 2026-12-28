@@ -596,11 +596,18 @@ static char *schemac__recursive_str_end(char *p, char *end) {
     return q ? q : schemac__recursive_unescape(NULL, p, end, NULL);
 }
 
+// Step past the digits at p, and append them to v, which holds 19.
+static inline char *schemac__recursive_digits(char *p, char *end, uint64_t *v) {
+    for (; p < end && *p >= '0' && *p <= '9'; p++) *v = *v * 10 + (uint64_t)(*p - '0');
+    return p;
+}
+
 // Step past a run of digits, which must have at least one.
 static char *schemac__recursive_digits_end(char *p, char *end) {
-    if (p >= end || *p < '0' || *p > '9') SCHEMAC__RECURSIVE_FAIL(p, RECURSIVE_ERR_SYNTAX);
-    while (p < end && *p >= '0' && *p <= '9') p++;
-    return p;
+    uint64_t v = 0;
+    char    *q = schemac__recursive_digits(p, end, &v);
+    if (q == p) SCHEMAC__RECURSIVE_FAIL(p, RECURSIVE_ERR_SYNTAX);
+    return q;
 }
 
 static char *schemac__recursive_num_end(char *p, char *end) {
