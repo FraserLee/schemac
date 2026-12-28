@@ -38,7 +38,7 @@ generate() {
     mkdir -p "$out"
     also=()
     for f in "$dir/./$name"/*.json; do [ -f "$f" ] && also+=(-r "$f"); done
-    msg=$("$gen" -p Sc -o "$out" ${also+"${also[@]}"} "$dir/$name.json" 2>&1)
+    msg=$("$gen" -p Sc --embed-schema -o "$out" ${also+"${also[@]}"} "$dir/$name.json" 2>&1)
     genrc=$?
 }
 

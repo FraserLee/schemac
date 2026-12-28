@@ -4251,6 +4251,21 @@ static Str squeeze_blanks(Arena *a, Str s)
     return sb_done(&b, a);
 }
 
+// Where the text would open or close a comment, use an escape JSON reads the same.
+static void embed_schema(Sb *b, Str json)
+{
+    while (json.n && json.p[json.n - 1] <= ' ') json.n--;
+    sb_cstr(b, "\n/* The schema:\n\n");
+    char prev = 0;
+    for (ptrdiff_t i = 0; i < json.n; i++) {
+        char c = json.p[i];
+        if (prev == '*' && c == '/')      sb_ch(b, '\\');
+        if (prev == '/' && c == '*')      sb_cstr(b, "\\u002a"), prev = 0;
+        else                              sb_ch(b, c), prev = c;
+    }
+    sb_cstr(b, "\n\n*/\n");
+}
+
 Str emit_header(Ir *ir, Arena *a)
 {
     const char *values_h   = runtime_part(a, schemac_h, "values");
@@ -4346,6 +4361,7 @@ Str emit_header(Ir *ir, Arena *a)
         sb_fmt(&e.b, "       [[noreturn]] void %S_enc_fail_hook(const char *what, "
                      "enum %SErr err);\n", nm.hook, e.prefix);
     sb_cstr(&e.b, "*/\n");
+    if (ir->source.n) embed_schema(&e.b, ir->source);
 
     sb_fmt(&e.b, "#ifndef SCHEMAC_%S_H\n#define SCHEMAC_%S_H\n\n",
            e.screaming, e.screaming);

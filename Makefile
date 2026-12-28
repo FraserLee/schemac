@@ -88,16 +88,16 @@ gallery: $(GALLERY)
 	@echo "gallery: $(words $(GALLERY)) headers, all compile clean"
 
 examples/%.h: examples/%.json build/schemac
-	./build/schemac -o examples $<
+	./build/schemac --embed-schema -o examples $<
 
 examples/mcp/2024-11-05/mcp20241105.h: examples/mcp/2024-11-05/schema.json build/schemac
-	./build/schemac -p Mcp20241105 -o $(@D) $<
+	./build/schemac --embed-schema -p Mcp20241105 -o $(@D) $<
 
 $(MCP_2025): examples/mcp/2025-06-18/schema.json build/schemac
-	./build/schemac -p Mcp20250618 -o $(@D) $<
+	./build/schemac --embed-schema -p Mcp20250618 -o $(@D) $<
 
 $(MCP): examples/mcp/2026-07-28/schema.json build/schemac
-	./build/schemac -p Mcp -o $(@D) $<
+	./build/schemac --embed-schema -p Mcp -o $(@D) $<
 
 # Print generated types. Use H=examples/mcp/2026-07-28/mcp.h for MCP.
 H ?= examples/point.h

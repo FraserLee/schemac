@@ -402,7 +402,8 @@ typedef struct {
     // The module determines the include guard even without -p.
     Str         prefix;
     Str         module;
-    Str         command; // the argv that produced it, for the header
+    Str         command; // what produced it, for the header
+    Str         source;  // the schema text, if the header is to show it
 
     // Extra validators requested by tests/val_emit.c, indexed by TypeId.
     bool       *validate;

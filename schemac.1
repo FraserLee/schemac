@@ -9,6 +9,7 @@
 .Op Fl p Ar prefix
 .Op Fl o Ar dir
 .Op Fl r Ar file
+.Op Fl -embed-schema
 .Op Fl -dump-ir
 .Ar schema.json
 .Sh DESCRIPTION
@@ -107,7 +108,7 @@ Inline capacity counts UTF-8 bytes while
 .Ic maxLength
 counts characters, so text outside ASCII can be valid and still not fit.
 .Sh OPTIONS
-.Bl -tag -width "--dump-ir"
+.Bl -tag -width "--embed-schema"
 .It Fl p Ar prefix
 Prefix generated identifiers and name the header after the prefix.
 Headers included together need distinct prefixes.
@@ -129,6 +130,8 @@ or path.
 Repeat for each external document.
 .Nm
 never fetches documents over the network.
+.It Fl -embed-schema
+Put the schema in a comment at the top of the header.
 .It Fl -dump-ir
 Print the lowered type table without writing a header.
 .El

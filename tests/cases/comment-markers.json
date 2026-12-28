@@ -1,0 +1,7 @@
+{
+    "$comment": "/* these */ must not end the comment /*/ that --embed-schema writes",
+    "properties": {
+        "accept": {"const": "*/*"},
+        "glob": {"enum": ["src/**/*.c", "\/*"]}
+    }
+}

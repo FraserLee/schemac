@@ -14,6 +14,7 @@ static void usage(void)
           "  -p <prefix>    prefix the generated names and name the header after\n"
           "                 it; headers included together need distinct prefixes\n"
           "  -r <file>      load another document for references to find\n"
+          "  --embed-schema put the schema in a comment at the top of the header\n"
           "  --dump-ir      print the lowered type table, generate nothing\n",
           stderr);
     exit(2);
@@ -52,11 +53,13 @@ int main(int argc, char **argv)
     const char *also[64];
     int         n_also  = 0;
     const char *prefix  = nullptr;
+    bool        embed   = false;
     bool        dump_ir = false;
 
     for (int i = 1; i < argc; i++) {
         Str arg = str_from(argv[i]);
-        if (str_eq(arg, S("--dump-ir")))          dump_ir = true;
+        if (str_eq(arg, S("--dump-ir")))           dump_ir = true;
+        else if (str_eq(arg, S("--embed-schema"))) embed = true;
         else if (str_eq(arg, S("-p")) && i + 1 < argc) prefix = argv[++i];
         else if (str_eq(arg, S("-o")) && i + 1 < argc) outdir = argv[++i];
         else if (str_eq(arg, S("-r")) && i + 1 < argc) {
@@ -83,6 +86,7 @@ int main(int argc, char **argv)
 
     Arena            a    = arena_new((size_t)1 << 30);
     Str              text = read_file(&a, path);
+    Str              source = str_cat(&a, text, S("")); // decoding unescapes in place
     struct JsSchema *root = schema_read(&a, text, path);
 
     Ir   ir   = ir_new(&a, prefix ? str_from(prefix) : (Str){0},
@@ -93,6 +97,7 @@ int main(int argc, char **argv)
     sb_cstr(&cmd, "schemac");
     for (int i = 1; i < argc; i++) sb_fmt(&cmd, " %s", argv[i]);
     ir.command = sb_done(&cmd, &a);
+    if (embed) ir.source = source;
 
     // Index the root first so its dynamic anchors take precedence.
     Str base = doc_base(&a, root, path);
