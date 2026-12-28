@@ -10,9 +10,6 @@
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
-#define SCHEMAC__ONES  UINT64_C(0x0101010101010101)
-#define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
-
 static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
     uint64_t x = v ^ (SCHEMAC__ONES * c);
     return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
