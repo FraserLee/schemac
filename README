@@ -15,7 +15,8 @@ info about the intended C layout.
             "health": {"type": "integer", "format": "uint32"},
             "position": {
                 "additionalProperties": {"type": "number", "format": "float"},
-                "required": ["x", "y", "z"], "maxProperties": 3
+                "propertyNames": {"enum": ["x", "y", "z"]},
+                "required": ["x", "y"]
             },
             "resistances": {
                 "additionalProperties": {"type": "number", "format": "float"},
@@ -78,11 +79,15 @@ Output:
     struct Monster {
         char name[32];
         uint32_t health;
-        struct {
+
+        struct Position {
             float x;
             float y;
             float z;
+
+            struct { bool z : 1; } has;
         } position;
+
         struct { struct { const char *k; float v; } v[4]; uint8_t n; } resistances;
 
         struct Species {

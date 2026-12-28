@@ -26,7 +26,8 @@
         "health": {"type": "integer", "format": "uint32"},
         "position": {
             "additionalProperties": {"type": "number", "format": "float"},
-            "required": ["x", "y", "z"], "maxProperties": 3
+            "propertyNames": {"enum": ["x", "y", "z"]},
+            "required": ["x", "y"]
         },
         "resistances": {
             "additionalProperties": {"type": "number", "format": "float"},
@@ -94,11 +95,15 @@ struct Skeleton {
 struct Monster {
     char name[32];
     uint32_t health;
-    struct {
+
+    struct Position {
         float x;
         float y;
         float z;
+
+        struct { bool z : 1; } has;
     } position;
+
     struct { struct { const char *k; float v; } v[4]; uint8_t n; } resistances;
 
     struct Species {
@@ -139,6 +144,7 @@ static constexpr Monster::Species::SpeciesKind
     SPECIES_SKELETON = Monster::Species::SPECIES_SKELETON;
 #  endif
 using Skeleton_Weapon = Skeleton::Skeleton_Weapon;
+using Position = Monster::Position;
 using Species = Monster::Species;
 using SpeciesKind = Monster::Species::SpeciesKind;
 #endif
@@ -1197,6 +1203,37 @@ static void schemac__monster_dec_Skeleton(
     schemac__monster_need(d, seen, 0x3);
 }
 
+static void schemac__monster_dec_Position(
+    struct Schemac__Dec *d, SCHEMAC__STRUCT Position *out
+) {
+    memset(out, 0, sizeof *out);
+    uint64_t seen = 0;
+    for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
+        switch (d->len) {
+        case 1:
+            if (k[0] == 'x') {
+                schemac__monster_must_be(k, "x", 1, &seen, 0);
+                out->x = (float)schemac__monster_real(d, 32);
+                break;
+            }
+            if (k[0] == 'y') {
+                schemac__monster_must_be(k, "y", 1, &seen, 1);
+                out->y = (float)schemac__monster_real(d, 32);
+                break;
+            }
+            schemac__monster_must_be(k, "z", 1, &seen, 2);
+            out->z = (float)schemac__monster_real(d, 32);
+            out->has.z = true;
+            break;
+        default:
+            if (SCHEMAC_VALIDATE) SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_UNKNOWN);
+            schemac__monster_skip(d);
+        }
+    }
+    // x y
+    schemac__monster_need(d, seen, 0x3);
+}
+
 static void schemac__monster_dec_Species(
     struct Schemac__Dec *d, SCHEMAC__STRUCT Species *out
 ) {
@@ -1260,33 +1297,7 @@ static void schemac__monster_dec_Monster(
             break;
         case 8:
             if (!schemac__monster_is(k, "position", 8, &seen, 2)) goto unknown;
-            {
-                memset(&out->position, 0, sizeof out->position);
-                uint64_t seen = 0;
-                for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
-                    switch (d->len) {
-                    case 1:
-                        if (k[0] == 'x') {
-                            schemac__monster_must_be(k, "x", 1, &seen, 0);
-                            out->position.x = (float)schemac__monster_real(d, 32);
-                            break;
-                        }
-                        if (k[0] == 'y') {
-                            schemac__monster_must_be(k, "y", 1, &seen, 1);
-                            out->position.y = (float)schemac__monster_real(d, 32);
-                            break;
-                        }
-                        schemac__monster_must_be(k, "z", 1, &seen, 2);
-                        out->position.z = (float)schemac__monster_real(d, 32);
-                        break;
-                    default:
-                        if (SCHEMAC_VALIDATE) SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_UNKNOWN);
-                        schemac__monster_skip(d);
-                    }
-                }
-                // x y z
-                schemac__monster_need(d, seen, 0x7);
-            }
+            schemac__monster_dec_Position(d, &out->position);
             break;
         case 11:
             if (!schemac__monster_is(k, "resistances", 11, &seen, 3)) goto unknown;
@@ -1341,6 +1352,20 @@ static void schemac__monster_enc_Skeleton(
     schemac__json(e, "}", 1);
 }
 
+static void schemac__monster_enc_Position(
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT Position *v
+) {
+    schemac__json(e, "{\"x\":", 5);
+    schemac__monster_enc_real(e, v->x, 32);
+    schemac__json(e, ",\"y\":", 5);
+    schemac__monster_enc_real(e, v->y, 32);
+    if (v->has.z) {
+        schemac__json(e, ",\"z\":", 5);
+        schemac__monster_enc_real(e, v->z, 32);
+    }
+    schemac__json(e, "}", 1);
+}
+
 static void schemac__monster_enc_Species(
     struct Schemac__Enc *e, const SCHEMAC__STRUCT Species *v
 ) {
@@ -1366,13 +1391,9 @@ static void schemac__monster_enc_Monster(
     schemac__monster_enc_inline(e, v->name, sizeof v->name);
     schemac__json(e, ",\"health\":", 10);
     schemac__monster_enc_u64(e, v->health);
-    schemac__json(e, ",\"position\":{\"x\":", 17);
-    schemac__monster_enc_real(e, v->position.x, 32);
-    schemac__json(e, ",\"y\":", 5);
-    schemac__monster_enc_real(e, v->position.y, 32);
-    schemac__json(e, ",\"z\":", 5);
-    schemac__monster_enc_real(e, v->position.z, 32);
-    schemac__json(e, "},\"resistances\":", 16);
+    schemac__json(e, ",\"position\":", 12);
+    schemac__monster_enc_Position(e, &v->position);
+    schemac__json(e, ",\"resistances\":", 15);
     if (v->resistances.n > 4)
         SCHEMAC__MONSTER_ENC_FAIL("a count past its capacity", MONSTER_ERR_RANGE);
     schemac__json(e, "{", 1);

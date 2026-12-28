@@ -5,7 +5,8 @@
         "health": {"type": "integer", "format": "uint32"},
         "position": {
             "additionalProperties": {"type": "number", "format": "float"},
-            "required": ["x", "y", "z"], "maxProperties": 3
+            "propertyNames": {"enum": ["x", "y", "z"]},
+            "required": ["x", "y"]
         },
         "resistances": {
             "additionalProperties": {"type": "number", "format": "float"},
