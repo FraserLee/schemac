@@ -449,7 +449,7 @@ bool    ir_any_string  (Ir *ir, TypeId id);
 
 // Resolve IDs, anchors and references across loaded documents.
 
-struct JsSchema; // in js.h
+struct JsSchema; // in meta/js.h
 
 // Map null keywords to empty slices.
 static inline Str str_of(const char *s) { return s ? str_from(s) : (Str){0}; }

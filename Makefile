@@ -26,20 +26,19 @@ all: build/schemac
 build:
 	@mkdir -p build
 
-build/schemac: $(SRC) $(RUNTIME) src/js.h src/ucd.bin src/dialect/schemac-dialect.json | build
+build/schemac: $(SRC) $(RUNTIME) src/ucd.bin src/meta/js.h src/meta/schemac.json | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
 
-# Bootstrap the tracked schema reader from the extended 2020-12 dialect.
-DIALECT := src/dialect/schemac-dialect.json
-META    := $(wildcard src/dialect/json-schema-2020-12/*.json)
+# Bootstrap the tracked schema reader from the 2020-12 meta-schema and our extensions.
+META := $(patsubst %,-r %,$(wildcard src/meta/2020-12/*.json)) src/meta/schemac.json
 
 # Compare against the working copy used to build schemac.
 bootstrap: build/schemac
-	@cp src/js.h build/js.h.prev
-	./build/schemac -p Js -o src $(addprefix -r ,$(META)) $(DIALECT)
-	@cmp -s build/js.h.prev src/js.h \
-		&& echo "bootstrap: src/js.h reproduces" \
-		|| { echo "bootstrap: src/js.h was stale, and has been regenerated" >&2; \
+	@cp src/meta/js.h build/js.h.prev
+	./build/schemac -p Js -o src/meta $(META)
+	@cmp -s build/js.h.prev src/meta/js.h \
+		&& echo "bootstrap: src/meta/js.h reproduces" \
+		|| { echo "bootstrap: src/meta/js.h was stale, and has been regenerated" >&2; \
 		     exit 1; }
 
 # Only the Unicode update downloads data.
@@ -238,10 +237,10 @@ build/members: tests/members.c build/members.h
 build/members_trusted: tests/members.c build/members.h
 	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/members.c
 
-build/meta: tests/meta.c src/js.h
+build/meta: tests/meta.c src/meta/js.h
 	$(TESTCC) -Isrc -o $@ tests/meta.c
 
-# Serialize readers of src/js.h with bootstrap under -j.
+# Serialize readers of src/meta/js.h with bootstrap under -j.
 $(TESTBIN) build/meta build/val_emit: | bootstrap
 
 build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)

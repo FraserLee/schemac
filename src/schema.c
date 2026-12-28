@@ -1,7 +1,7 @@
 // Implement the generated js.h schema decoder with validation enabled.
 #define JS_IMPLEMENTATION
 #define SCHEMAC_VALIDATE 1
-#include "js.h"
+#include "meta/js.h"
 #include "schemac.h"
 
 #include <assert.h>
@@ -13,7 +13,7 @@
 // --- references --------------------------------------------------------------
 
 static const char dialect[] = {
-#embed "dialect/schemac-dialect.json"
+#embed "meta/schemac.json"
     , 0
 };
 

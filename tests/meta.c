@@ -1,5 +1,5 @@
 #define JS_IMPLEMENTATION
-#include "js.h"
+#include "meta/js.h"
 
 #include <setjmp.h>
 #include <stdio.h>
@@ -67,7 +67,7 @@ int main(void)
     }
 
     {
-        FILE *f = fopen("src/dialect/json-schema-2020-12/schema.json", "rb");
+        FILE *f = fopen("src/meta/2020-12/schema.json", "rb");
         if (!f) {
             fprintf(stderr, "\n  cannot open the meta-schema");
             return 1;
