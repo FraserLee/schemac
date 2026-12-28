@@ -10,29 +10,34 @@
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
-static inline uint64_t schemac__has_byte(uint64_t v, unsigned char c) {
-    uint64_t x = v ^ (SCHEMAC__ONES * c);
-    return (x - SCHEMAC__ONES) & ~x & SCHEMAC__HIGHS;
-}
+// Set the high bit of the first byte to stop at in each word, and perhaps of later
+// ones. '"' ^ 2 is 0x20, so that one test finds quotes and control bytes.
+#define SCHEMAC__STOP(v, ctl) \
+    (((v ^ SCHEMAC__ONES * (ctl ? 2 : '"')) - SCHEMAC__ONES * (ctl ? 0x21 : 1)) | \
+     ((v ^ SCHEMAC__ONES * '\\') - SCHEMAC__ONES))
 
-// Count the bytes before a quote, a backslash, or if asked, a control or non-ASCII
-// byte.
-static inline size_t schemac__run(const char *p, const char *end, bool ctl, bool high) {
-    const char *q = p;
-    for (uint64_t v; end - q >= 8; q += 8) {
-        memcpy(&v, q, 8);
-        uint64_t stop = schemac__has_byte(v, '"') | schemac__has_byte(v, '\\');
-        if (ctl) stop |= (v - SCHEMAC__ONES * 0x20) & ~v & SCHEMAC__HIGHS;
-        if (high) stop |= v & SCHEMAC__HIGHS;
+// Find a quote, a backslash, or if asked, a control or non-ASCII byte.
+static inline char *schemac__run(const char *p, const char *end, bool ctl, bool high) {
+    typedef uint64_t Pair __attribute__((vector_size(16)));
+    for (uint64_t v; end - p >= 8; p += 8) {
+        memcpy(&v, p, 8);
+        uint64_t stop = SCHEMAC__STOP(v, ctl);
+        stop = (high ? stop | v : stop & ~v) & SCHEMAC__HIGHS;
         if (stop && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
-            return (size_t)(q - p) + (size_t)(__builtin_ctzll(stop) >> 3);
+            return (char *)p + (__builtin_ctzll(stop) >> 3);
         if (stop) break; // the loop below finds the byte
+        for (Pair w; end - p >= 24; p += 16) { // in long strings
+            memcpy(&w, p + 8, 16);
+            Pair any = SCHEMAC__STOP(w, ctl);
+            any = (high ? any | w : any & ~w) & SCHEMAC__HIGHS;
+            if (any[0] | any[1]) break;
+        }
     }
-    for (; q < end; q++) {
-        unsigned char c = (unsigned char)*q;
+    for (; p < end; p++) {
+        unsigned char c = (unsigned char)*p;
         if (c == '"' || c == '\\' || (ctl && c < 0x20) || (high && c >= 0x80)) break;
     }
-    return (size_t)(q - p);
+    return (char *)p;
 }
 
 static char *schemac__utf8_put(char *w, uint32_t cp) {
@@ -112,7 +117,7 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 SCHEMAC__API void schemac__enc_cstr(struct Schemac__Enc *e, const char *s) {
     schemac__putc(e, '"');
     for (const char *run = s, *end = s + strlen(s);; s++) {
-        s += schemac__run(s, end, true, false);
+        s = schemac__run(s, end, true, false);
         // Pass through the six bytes of \u0000 preserved by decoding.
         if (strncmp(s, "\\u0000", 6) == 0) {
             s += 5;
@@ -143,68 +148,91 @@ static uint32_t schemac__hex4(const char *p) {
     return v;
 }
 
-//#opt schemac__esc_end
-// p follows the backslash. Consume both halves of a surrogate pair.
-static char *schemac__esc_end(char *p, char *end) {
-    if (p >= end) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-    if (!SCHEMAC_VALIDATE) return p + (*p == 'u' ? 5 : 1);
-    switch (*p) {
-    case '"': case '\\': case '/': case 'b':
-    case 'f': case 'n': case 'r': case 't':
-        return p + 1;
-    case 'u': {
-        if (end - p < 5) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+// Step past the non-ASCII characters at p, or fail there or at a control byte. Long
+// forms, surrogates and anything past 10FFFF show in the first two bytes.
+static char *schemac__utf8_end(char *p, char *end) {
+    if (!SCHEMAC_VALIDATE) return p + 1;
+    if ((unsigned char)*p < 0x20) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+    while (p < end && (unsigned char)*p >= 0x80) {
+        const unsigned char *s = (const unsigned char *)p;
+        ptrdiff_t left = end - p;
+        if (left > 1 && *s >= 0xC2 && *s < 0xE0 && s[1] >> 6 == 2)
+            p += 2;
+        else if (left > 2 && *s >> 4 == 14 && s[1] >> 6 == 2 && s[2] >> 6 == 2 &&
+                 (*s != 0xE0 || s[1] >= 0xA0) && (*s != 0xED || s[1] < 0xA0))
+            p += 3;
+        else if (left > 3 && *s >= 0xF0 && *s < 0xF5 && s[1] >> 6 == 2 &&
+                 s[2] >> 6 == 2 && s[3] >> 6 == 2 &&
+                 (*s != 0xF0 || s[1] >= 0x90) && (*s != 0xF4 || s[1] < 0x90))
+            p += 4;
+        else
+            SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
+    }
+    return p;
+}
+
+// Step past the string at p. Given d, also unescape it to w, which may be p + 1, and
+// leave its length in d->len.
+[[gnu::noinline]] static char *schemac__unescape(
+    struct Schemac__Dec *d, char *p, char *end, char *w
+) {
+    static const char from_b[] = "\b\0\0\0\f\0\0\0\0\0\0\0\n\0\0\0\r\0\t";
+    char *s = w;
+    if (p >= end || *p != '"') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+    if (d) d->nuls = 0;
+    for (p++;;) {
+        char *run = p;
+        while ((p = schemac__run(p, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) < end &&
+               *p != '"' && *p != '\\')
+            p = schemac__utf8_end(p, end);
+        if (d) w = (char *)memmove(w, run, (size_t)(p - run)) + (p - run);
+        if (p < end && *p == '"') break;
+        if (!SCHEMAC_VALIDATE && !d) {
+            p += 2;
+            continue;
+        }
+        if (p >= end || ++p >= end) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+        char c = *p >= 'b' && *p <= 't'                ? from_b[*p - 'b']
+               : *p == '"' || *p == '\\' || *p == '/' ? *p : '\0';
+        if (c) {
+            if (d) *w++ = c;
+            p++;
+            continue;
+        }
+        if (*p != 'u' || end - p < 5) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
         uint32_t cp = schemac__hex4(p + 1);
-        if (cp >= 0xD800 && cp <= 0xDBFF) {
-            if (end - p < 11 || p[5] != '\\' || p[6] != 'u')
+        if (cp >= 0xD800 && cp < 0xE000) { // half of a surrogate pair
+            if (cp >= 0xDC00 || end - p < 11 || p[5] != '\\' || p[6] != 'u')
                 SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
             uint32_t lo = schemac__hex4(p + 7);
             if (lo < 0xDC00 || lo > 0xDFFF) SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
-            return p + 11;
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
         }
-        if (cp >= 0xDC00 && cp <= 0xDFFF) SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
-        return p + 5;
+        if (d && cp) w = schemac__utf8_put(w, cp);
+        if (d && !cp) { // keep \u0000 escaped, as a NUL would end the C string
+            w = (char *)memmove(w, p - 1, 6) + 6;
+            d->nuls++;
+        }
+        p += cp < 0x10000 ? 5 : 11;
     }
-    default:
-        SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+    if (d) {
+        d->len = (uint32_t)(w - s);
+        *w     = '\0';
     }
+    return p + 1;
 }
-//#end
 
-static char *schemac__utf8_end(char *p, char *end) {
-    if (!SCHEMAC_VALIDATE) return p + 1;
-    unsigned char c = (unsigned char)*p;
-    int           extra;
-    uint32_t      cp;
-
-    if (c < 0x20) SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-    if      (c >= 0xC2 && c <= 0xDF) { extra = 1; cp = c & 0x1Fu; }
-    else if (c >= 0xE0 && c <= 0xEF) { extra = 2; cp = c & 0x0Fu; }
-    else if (c >= 0xF0 && c <= 0xF4) { extra = 3; cp = c & 0x07u; }
-    else SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
-    if (p + extra >= end) SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
-    for (int i = 1; i <= extra; i++) {
-        unsigned char cc = (unsigned char)p[i];
-        if ((cc & 0xC0) != 0x80) SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
-        cp = (cp << 6) | (cc & 0x3Fu);
-    }
-    if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
-        (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
-        SCHEMAC__FAIL(p, SCHEMAC_ERR_UTF8);
-    return p + extra + 1;
+// Step past a string with nothing to unescape or check, or return null.
+[[gnu::always_inline]] static inline char *schemac__plain_end(char *p, char *end) {
+    if (p >= end || *p != '"') return NULL;
+    p = schemac__run(p + 1, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE);
+    return p < end && *p == '"' ? p + 1 : NULL;
 }
 
 //#opt schemac__str_end
 static char *schemac__str_end(char *p, char *end) {
-    if (p >= end || *p != '"') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
-    p++;
-    while ((p += schemac__run(p, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) < end) {
-        unsigned char c = (unsigned char)*p;
-        if (c == '"') return p + 1;
-        p = c == '\\' ? schemac__esc_end(p + 1, end)
-                      : schemac__utf8_end(p, end);
-    }
-    SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
+    char *q = schemac__plain_end(p, end);
+    return q ? q : schemac__unescape(NULL, p, end, NULL);
 }
 //#end
 
@@ -357,93 +385,26 @@ SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d) {
     if (SCHEMAC_VALIDATE && d->p != d->end) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
 }
 
-// Leave the length in d->len. In-place unescaping never overtakes the reader.
+// Read a string, and leave its length in d->len.
 SCHEMAC__API char *schemac__str(struct Schemac__Dec *d) {
     schemac__ws(d);
+    char *p = d->p, *s = p + 1, *end = schemac__plain_end(p, d->end);
 //#opt schemac__keep
-    if (d->keep_depth) { // unescape a copy in data, and leave the input be
-        char *start = d->p;
-        d->p = schemac__str_end(start, d->end);
-        uint32_t n = (uint32_t)(d->p - start); // both quotes included
-
-        struct Schemac__Dec tmp = *d;
-        tmp.p = (char *)memcpy(SCHEMAC__NEW(d->data, char, n), start, n);
-        tmp.end        = tmp.p + n;
-        tmp.keep_depth = 0;
-        char *s = schemac__str(&tmp);
-        d->len  = tmp.len;
-        d->nuls = tmp.nuls;
+    if (d->keep_depth) { // copy it to data, and leave the input be
+        size_t n = (size_t)((end ? end : schemac__str_end(p, d->end)) - s);
+        s = SCHEMAC__NEW(d->data, char, n);
+        if (end) memcpy(s, p + 1, n);
+    }
+//#end
+    if (!end) {
+        d->p = schemac__unescape(d, p, d->end, s);
         return s;
     }
-//#end
-    schemac__byte(d, '"');
-
-    char *end = d->end;
-    char *start = d->p, *w = d->p, *r = d->p;
-//#opt schemac__cp_count
+    d->p    = end;
     d->nuls = 0;
-//#end
-    while (1) {
-        char *run = r;
-        while ((r += schemac__run(r, end, SCHEMAC_VALIDATE, SCHEMAC_VALIDATE)) < end) {
-            unsigned char c = (unsigned char)*r;
-            if (c == '"' || c == '\\') break;
-            r = schemac__utf8_end(r, end);
-        }
-        if (r > run) {
-            if (w != run) memmove(w, run, (size_t)(r - run));
-            w += r - run;
-        }
-        if (r >= end) SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
-        if (*r == '"') break;
-
-        r++;
-        if (r >= end) SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
-        switch (*r++) {
-        case '"':  *w++ = '"';  break;
-        case '\\': *w++ = '\\'; break;
-        case '/':  *w++ = '/';  break;
-        case 'b':  *w++ = '\b'; break;
-        case 'f':  *w++ = '\f'; break;
-        case 'n':  *w++ = '\n'; break;
-        case 'r':  *w++ = '\r'; break;
-        case 't':  *w++ = '\t'; break;
-        case 'u': {
-            if (r + 4 > end) SCHEMAC__FAIL(r, SCHEMAC_ERR_SYNTAX);
-            uint32_t cp = schemac__hex4(r);
-            r += 4;
-            // Keep \u0000 escaped to avoid embedding NUL in a C string.
-            if (cp == 0) {
-                memmove(w, r - 6, 6);
-                w += 6;
-//#opt schemac__cp_count
-                d->nuls++;
-//#end
-                break;
-            }
-            if (cp >= 0xD800 && cp <= 0xDBFF) {
-                if (r + 6 > end || r[0] != '\\' || r[1] != 'u')
-                    SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
-                uint32_t lo = schemac__hex4(r + 2);
-                if (lo < 0xDC00 || lo > 0xDFFF)
-                    SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                r += 6;
-            } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
-                SCHEMAC__FAIL(r, SCHEMAC_ERR_UTF8);
-            }
-            w = schemac__utf8_put(w, cp);
-            break;
-        }
-        default:
-            SCHEMAC__FAIL(r - 1, SCHEMAC_ERR_SYNTAX);
-        }
-    }
-
-    d->p   = r + 1;
-    d->len = (uint32_t)(w - start);
-    *w     = '\0';
-    return start;
+    d->len  = (uint32_t)(end - p - 2);
+    s[d->len] = '\0';
+    return s;
 }
 
 //#opt schemac__str_into
@@ -694,19 +655,14 @@ SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t
 //#opt schemac__text
 // Decode a string, quotes included, but leave the input be. It may lack a NUL
 // terminator, and has its length in d->len.
-static inline char *schemac__text(struct Schemac__Dec *d, char *p, const char *end) {
-    uint32_t n = (uint32_t)(end - p);
-    d->len = n - 2;
-    if (!memchr(p, '\\', n)) return p + 1;
-
-    char *copy = SCHEMAC__SPARE(n);
-    if (!copy) return p + 1;
-    struct Schemac__Dec tmp = *d;
-    tmp.p   = (char *)memcpy(copy, p, n);
-    tmp.end = tmp.p + n;
-    p       = schemac__str(&tmp);
-    d->len  = tmp.len;
-    return p;
+static inline char *schemac__text(struct Schemac__Dec *d, char *p, char *end) {
+    d->nuls = 0;
+    d->len  = (uint32_t)(end - p - 2);
+    if (schemac__run(p + 1, end, false, false) == end - 1) return p + 1;
+    char *s = SCHEMAC__SPARE((uint32_t)(end - p));
+    if (!s) return p + 1;
+    schemac__unescape(d, p, end, s);
+    return s;
 }
 //#end
 
@@ -1576,7 +1532,7 @@ SCHEMAC__API const char *schemac__raw_ws(const char *p, const char *end) {
 }
 
 static const char *schemac__raw_quote(const char *p, const char *end) {
-    for (p++; (p += schemac__run(p, end, false, false)) < end && *p != '"'; p++)
+    for (p++; (p = schemac__run(p, end, false, false)) < end && *p != '"'; p++)
         if (p + 1 < end) p++;
     return p;
 }
