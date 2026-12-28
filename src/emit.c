@@ -3970,7 +3970,8 @@ static bool ident_char(char c)
 // Match whole identifiers: schemac_keep_end must not retain schemac_keep.
 static const char *find(const char *beg, const char *end, Str needle)
 {
-    for (const char *p = beg; end - p >= needle.n; p++) {
+    for (const char *p = beg; (p = memchr(p, *needle.p, (size_t)(end - p))); p++) {
+        if (end - p < needle.n) return NULL;
         if (memcmp(p, needle.p, (size_t)needle.n) != 0) continue;
         if (p > beg && ident_char(p[-1])) continue;
         if (end - p > needle.n && ident_char(p[needle.n])) continue;
@@ -4052,10 +4053,11 @@ static Str outside_opts(Arena *a, const Opt *opts, int32_t n, const char *beg,
 {
     Sb b = sb_new(a);
     for (const char *p = beg; p < end; ) {
-        const Opt *o = NULL;
-        for (int32_t i = 0; i < n && !o; i++) if (opts[i].mark == p) o = &opts[i];
-        if (o) p = o->after;
-        else   sb_ch(&b, *p++);
+        const char *q = at_line_start(beg, p, "//#opt ");
+        if (!q || q > end) q = end;
+        sb_str(&b, (Str){(char *)p, q - p});
+        p = q;
+        for (int32_t i = 0; i < n; i++) if (opts[i].mark == q) p = opts[i].after;
     }
     return sb_done(&b, a);
 }
@@ -4148,6 +4150,7 @@ static Str opt_emitted(Arena *a, const Spell *sp, Str sym)
     return str_cat(a, own, str_cut(sym, len));
 }
 
+// Want the blocks that code uses, on top of those already wanted.
 static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
                          const Spell *sp, const char *const *srcs,
                          int32_t n_src)
@@ -4160,7 +4163,7 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
 
     for (int32_t i = 0; i < n; i++) {
         Str want = opt_emitted(a, sp, opts[i].sym);
-        opts[i].want = find(code.p, code.p + code.n, want) ||
+        opts[i].want = opts[i].want || find(code.p, code.p + code.n, want) ||
                        find(always.p, always.p + always.n, opts[i].sym);
     }
     // A block inside one that is left out seeds nothing, as it is not emitted either.
@@ -4199,18 +4202,20 @@ static void emit_runtime(Sb *b, const char *src, const Spell *sp,
     enum { API = sizeof api - 1 };
 
     for (const char *p = src; *p;) {
-        const char *jump = NULL;
-        for (int32_t i = 0; i < n_opt; i++) {
-            if (opts[i].mark == p) jump = opts[i].want ? opts[i].beg : opts[i].after;
-            if (opts[i].end  == p) jump = opts[i].after;
-        }
-        if (jump) { p = jump; continue; }
-        if (past_prototype(p) != p) {
-            p = past_prototype(p);
-            continue;
-        }
+        // Everything replaced starts with one of these.
+        size_t plain = strcspn(p, "/[Ss");
+        sb_str(b, (Str){(char *)p, (ptrdiff_t)plain});
+        p += plain;
+        if (!*p) break;
+
         // Omit runtime maintenance notes and markers.
-        if (starts(p, "//#")) p = line_end(p);
+        if (starts(p, "//#")) {
+            const char *next = line_end(p);
+            for (int32_t i = 0; i < n_opt; i++)
+                if (opts[i].mark == p && !opts[i].want) next = opts[i].after;
+            p = next;
+        }
+        else if (past_prototype(p) != p) p = past_prototype(p);
         // The runtime is private to the implementing unit.
         else if (starts(p, api) && !ident_char(p[API])) {
             sb_cstr(b, "[[maybe_unused]] static");
@@ -4641,7 +4646,7 @@ Str emit_header(Ir *ir, Arena *a)
                       : str_fmt(a, "// No longer text spells a name looked for.\n"
                                    "#define %S_SPARE(n) ((n) <= %d ? d->peek : NULL)\n", nm.mac,
                                 (int)peek);
-        runtime_keep(a, opts, n_opt, str_cat(a, code, spare), &sp, srcs, 12);
+        runtime_keep(a, opts, n_opt, spare, &sp, srcs, 12);
         use = arenas_used(a, str_cat(a, decoders, spare), runtime_h, runtime_c, &sp, opts, n_opt);
     }
     bool enc_fails = kept(opts, n_opt, S("SCHEMAC__ENC_FAIL"));
