@@ -53,7 +53,9 @@ or
 with that format.
 A schema in
 .Ic additionalProperties
-produces a slice of key/value pairs.
+produces a slice of key/value pairs, beside a field for each member that
+.Ic required
+names.
 Untyped values retain their raw JSON.
 .Pp
 Optional fields use a null pointer or a

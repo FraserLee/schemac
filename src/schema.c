@@ -2511,6 +2511,7 @@ typedef struct {
     Str     name;
     Decl   *decl;
     int32_t ndecl;
+    Str     from; // of one only required names: the path of what types it
 } Prop;
 
 // Make room for one more than n, doubling whenever n is a power of two.
@@ -3125,6 +3126,37 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
     return f ? f : lay;
 }
 
+// Declare the members that required alone names, as the patterns they match type them, or
+// else as additionalProperties does.
+static void declare_required(L *l, Acc *acc, const Decl *typed, int32_t n_typed, Str path)
+{
+    for (int32_t i = 0; i < acc->nreq; i++) {
+        Str name = acc->required[i], from = {0};
+        if (declares(acc, name)) continue;
+        for (int32_t k = 0; k < acc->npats; k++) {
+            Str pattern = str_of(acc->pat_at[k]);
+            if (rx_check(l->a, pattern) || !rx_matches(l->a, pattern, name)) continue;
+            from = path_child(l, path_child(l, path, S("patternProperties")), pattern);
+            acc_put(l->a, acc, name, acc->pat_schema[k], acc->pat_base[k], false);
+        }
+        if (!from.n && n_typed) {
+            from = path_child(l, path, S("additionalProperties"));
+            for (int32_t k = 0; k < n_typed; k++)
+                acc_put(l->a, acc, name, typed[k].schema, typed[k].base, false);
+        }
+        if (from.n) acc->props[acc->nprops - 1].from = from;
+    }
+}
+
+// Whether maxProperties leaves no room beside the required members, all declared.
+static bool is_full(const Acc *acc)
+{
+    if (!acc->has_max_props || acc->max_props != acc->nreq) return false;
+    for (int32_t i = 0; i < acc->nreq; i++)
+        if (!declares(acc, acc->required[i])) return false;
+    return true;
+}
+
 static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str base)
 {
     Acc acc = {0};
@@ -3132,6 +3164,21 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
 
     bool open_bag = false, closed = is_closed(&acc);
     TypeId extra  = NO_TYPE;
+
+    Decl   *typed   = New(l->a, Decl, acc.nadditional ? acc.nadditional : 1);
+    int32_t n_typed = 0;
+    for (int32_t i = 0; i < acc.nadditional && !closed; i++)
+        if (unevaluated(acc.additional[i].schema) == U_TYPED)
+            typed[n_typed++] = acc.additional[i];
+    declare_required(l, &acc, typed, n_typed, path);
+    if (is_full(&acc)) {
+        closed    = true;
+        acc.npats = 0;
+        if (acc.nprops == acc.nreq) {
+            acc.has_max_props = false;
+            acc.has_min_props &= acc.min_props > acc.nreq;
+        }
+    }
 
     Route *routes = New(l->a, Route, acc.npats ? acc.npats : 1);
     for (int32_t i = 0; i < acc.npats; i++) {
@@ -3144,11 +3191,6 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
                              acc.pat_base[i]),
         };
     }
-    Decl   *typed   = New(l->a, Decl, acc.nadditional ? acc.nadditional : 1);
-    int32_t n_typed = 0;
-    for (int32_t i = 0; i < acc.nadditional; i++)
-        if (unevaluated(acc.additional[i].schema) == U_TYPED)
-            typed[n_typed++] = acc.additional[i];
     if (!closed && n_typed) {
         const Decl *primary;
         extra = lower_member(l, typed, n_typed,
@@ -3156,7 +3198,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     }
     open_bag = acc.nadditional && !closed && !n_typed;
     struct JsSchema *up = keywords(schema)->unevaluatedProperties;
-    if (up && !acc.nadditional && keywords(schema) == l->node) {
+    if (up && !closed && !acc.nadditional && keywords(schema) == l->node) {
         Walk w = walk_node(l, l->node, base, false);
         if (walk_fixed(&w) && !walk_all(&w)) {
             l->took_props = true;
@@ -3178,7 +3220,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         if (vacuous(in->additionalProperties)) continue;
         for (int32_t i = 0; i < acc.nprops && !warned; i++) {
             Str  name   = acc.props[i].name;
-            bool beside = false;
+            bool beside = acc.props[i].from.n;
             for (uint32_t k = 0; k < in->properties.n; k++)
                 beside |= str_eq(str_of(in->properties.v[k].k), name);
             for (uint32_t k = 0; k < in->patternProperties.n && !beside; k++) {
@@ -3233,10 +3275,11 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
 
     Field *fields = New(l->a, Field, acc.nprops);
     for (int32_t i = 0; i < acc.nprops; i++) {
-        Str         name = acc.props[i].name;
-        Str         at   = path_child(l, path_child(l, path, S("properties")), name);
+        Str         name = acc.props[i].name, at = acc.props[i].from;
+        bool        own  = !at.n; // else what the schema calls itself is no member's name
+        if (own) at = path_child(l, path_child(l, path, S("properties")), name);
         const Decl *primary;
-        struct JsSchema *member  = member_of(&acc.props[i]);
+        struct JsSchema *member  = own ? member_of(&acc.props[i]) : object_schema(l->a, &empty);
         Str              given   = str_of(keywords(member)->schemac_identifier);
         bool             discard = keywords(member)->schemac_discard;
 
@@ -3249,7 +3292,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             .json         = name,
             .cname        = given.n ? given : cname_of(l->a, name),
             .named        = given.n,
-            .doc          = doc_of(sub),
+            .doc          = own ? doc_of(sub) : (Str){0},
             .type         = type,
             .required     = is_required(&acc, name),
             .nullable     = takes_null(l, so, type),
