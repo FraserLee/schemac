@@ -36,6 +36,8 @@
     "Call": {
       "type": "object",
       "properties": {
+        "note": {"type": "string"},
+        "blob": {"type": "string", "format": "byte"},
         "kids": {"type": "array", "items": {"$ref": "#/$defs/Call"}},
         "replies": {"type": "array", "items": {"$ref": "#/$defs/Reply"}},
         "whole": {"type": "boolean"}

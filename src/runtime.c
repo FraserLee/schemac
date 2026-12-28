@@ -393,7 +393,7 @@ SCHEMAC__API void schemac__dec_finish(struct Schemac__Dec *d) {
 SCHEMAC__API char *schemac__str(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *p = d->p, *s = p + 1, *end = schemac__plain_end(p, d->end);
-//#opt schemac__keep
+//#opt d->keep_depth
     if (d->keep_depth) { // copy it to data, and leave the input be
         size_t n = (size_t)((end ? end : schemac__str_end(p, d->end)) - s);
         s = SCHEMAC__NEW(d->data, char, n);

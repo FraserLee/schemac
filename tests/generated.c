@@ -125,6 +125,12 @@ static void test_choose(void)
     CHECK(v.kids.v[0].replies.v[0].reply_alt_2.n == 1.0);
     CHECK(v.replies.v[0].kind == API_REPLY_REPLY_ALT && v.replies.v[0].reply_alt.n == 2);
     CHECK(v.replies.v[1].kind == API_REPLY_REPLY_ALT);
+
+    // Siblings before it are decoded, but still there to read.
+    DECODE(call, "{\"note\":\"a\\n,\\\"whole\\\":0\",\"blob\":\"AAAA\",\"whole\":true,"
+                 "\"replies\":[{\"n\":2}]}", &v);
+    CHECK(strcmp(v.note, "a\n,\"whole\":0") == 0 && v.blob.n == 3 && !v.blob.p[0]);
+    CHECK(v.replies.v[0].kind == API_REPLY_REPLY_ALT);
 }
 
 static void test_raw(void)

@@ -196,7 +196,7 @@ decode to the six literal characters
 and encode as
 .Ql \eu0000 .
 Keep the input and any data arena alive while using decoded values.
-For objects retained as raw JSON, the decoder copies strings and bytes
+For objects retained as raw JSON, or read by a union hook, the decoder copies strings and bytes
 into the data arena to preserve the input.
 .Ss Encoding
 Encoders work like

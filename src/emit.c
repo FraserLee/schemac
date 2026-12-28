@@ -1635,7 +1635,7 @@ typedef struct {
     // The types whose decoding can call a CHOOSE hook on behalf of the object around
     // them, or for objects, of themselves.
     bool    *hooked;
-    bool     keeps, bags; // whether any object is kept raw, or has a bag
+    bool     keeps, bags; // whether any object leaves its input be, or has a bag
     // Number labels per function because a function can inline the same type twice.
     int32_t label;
     int32_t loops; // open loops over elements, whose indices must differ
@@ -2469,6 +2469,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     if (d->hooked[id]) {
         sb_fmt(d->b, "%sconst char *outer = d->obj;\n", ind);
         sb_fmt(d->b, "%sschemac__ws(d);\n%sd->obj = d->p;\n", ind, ind);
+        sb_fmt(d->b, "%sd->keep_depth += %S_HOOK;\n", ind, d->mac);
     }
     sb_fmt(d->b, "%sfor (char *k = %S_first_key(d); k; k = %S_next_key(d)) {\n",
            ind, d->fn, d->fn);
@@ -2631,7 +2632,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     }
 
     if (t->st.keep_raw) sb_fmt(d->b, "%s%S_keep_end(d);\n", ind, d->fn);
-    if (d->hooked[id]) sb_fmt(d->b, "%sd->obj = outer;\n", ind);
+    if (d->hooked[id])
+        sb_fmt(d->b, "%sd->keep_depth -= %S_HOOK;\n%sd->obj = outer;\n", ind, d->mac, ind);
     depth_close(d, t, ind);
 }
 
@@ -3221,6 +3223,21 @@ typedef struct {
     ptrdiff_t name; // the longest name or tag they look for
 } Reads;
 
+// A hook may read siblings already decoded, so it needs them left as they came.
+static void emit_hook_test(D *d)
+{
+    const char *sep = "#if ";
+    for (TypeId id = 1; id < (TypeId)d->ir->n; id++) {
+        const Type *t = &d->ir->types[id];
+        if (t->kind != T_UNION || t->un.disc != DISC_RANK) continue;
+        sb_fmt(d->b, "%sdefined(%S_CHOOSE_%S)", sep, d->screaming,
+               schemac_screaming(d->a, schemac_bare(d->ir, t->name)));
+        sep = " || \\\n    ";
+    }
+    sb_fmt(d->b, "\n#  define %S_HOOK 1 // keep the input of objects it can read\n"
+                 "#else\n#  define %S_HOOK 0\n#endif\n\n", d->mac, d->mac);
+}
+
 static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
 {
     Names nm = schemac_names(ir, a);
@@ -3238,9 +3255,11 @@ static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
     }
 
     ptrdiff_t name = 0;
+    bool      hook = false;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         const Type *t = &ir->types[id];
-        d.keeps |= t->kind == T_STRUCT && t->st.keep_raw;
+        d.keeps |= t->kind == T_STRUCT && (t->st.keep_raw || d.hooked[id]);
+        hook    |= t->kind == T_STRUCT && d.hooked[id];
         d.bags  |= t->kind == T_STRUCT && (t->st.n_routes || t->st.extra != NO_TYPE);
         if (t->kind == T_STRUCT) {
             Str    *names = NULL;
@@ -3255,6 +3274,8 @@ static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
                 name = longest(name, t->un.variants[i].disc_values, t->un.variants[i].n_disc);
         }
     }
+
+    if (hook) emit_hook_test(&d);
 
     CodecOrder o = schemac_codec_order(ir, a);
     for (int32_t i = 0; i < o.n; i++) {
