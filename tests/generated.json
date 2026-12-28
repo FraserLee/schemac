@@ -539,6 +539,26 @@
             ],
             "unevaluatedProperties": false
         },
+        "Hooked": {
+            "type": "object",
+            "properties": {
+                "kids": {"type": "array", "items": {"$ref": "#/$defs/Hooked"}},
+                "sides": {"type": "array", "items": {"$ref": "#/$defs/Side"}},
+                "right": {"type": "boolean"}
+            }
+        },
+        "Side": {"anyOf": [{"$ref": "#/$defs/Left"}, {"$ref": "#/$defs/Right"}]},
+        "Left": {
+            "type": "object",
+            "properties": {"v": {"type": "integer"}},
+            "required": ["v"]
+        },
+        "Right": {
+            "type": "object",
+            "description": "What Left is, so that only a hook can tell",
+            "properties": {"v": {"type": "integer"}},
+            "required": ["v"]
+        },
         "Guarded": {
             "type": "object",
             "properties": {"k": {"type": "integer"}},

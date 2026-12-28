@@ -1,5 +1,7 @@
 // One schema's header, validated and trusted (-DSCHEMAC_VALIDATE=0).
 #define GEN_IMPLEMENTATION
+#define GEN_CHOOSE_SIDE(span, d)                                               \
+    (gen_member(d, "right", 5).n == strlen("true") ? GEN_SIDE_RIGHT : GEN_SIDE_LEFT)
 #include "gen.h"
 
 #include <setjmp.h>
@@ -1293,6 +1295,17 @@ static void test_apply_default(void)
 
 // --- schemac-discard ---------------------------------------------------------
 
+// A hook reads the object around it, not one decoded before it.
+static void test_hook_reads_siblings(void)
+{
+    struct GenHooked v;
+    DECODE(hooked, "{\"kids\":[{\"sides\":[{\"v\":1}],\"right\":false}],"
+                   "\"sides\":[{\"v\":2},{\"v\":3}],\"right\":true}", &v);
+    CHECK(v.kids.v[0].sides.v[0].kind == GEN_SIDE_LEFT);
+    CHECK(v.sides.v[0].kind == GEN_SIDE_RIGHT);
+    CHECK(v.sides.v[1].kind == GEN_SIDE_RIGHT);
+}
+
 static void test_discard(void)
 {
     struct GenDiscards v = {.has = {.a = true, .z = true}, .a = 1, .z = 2};
@@ -1419,6 +1432,7 @@ int main(void)
     test_inline_and_raw_agree();
 #endif
 
+    test_hook_reads_siblings();
     test_discard();
     test_apply_default();
     test_indirect();

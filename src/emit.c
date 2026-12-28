@@ -1604,8 +1604,9 @@ typedef struct {
     Patterns rx;
     Checks  *checks;
     Str      tag, screaming, fn, mac, ty, lower;
-    // Track enclosing objects only if a union chooser can read siblings.
-    bool   choosers;
+    // The types whose decoding can call a CHOOSE hook on behalf of the object around
+    // them, or for objects, of themselves.
+    bool    *hooked;
     // Number labels per function because a function can inline the same type twice.
     int32_t label;
     int32_t loops; // open loops over elements, whose indices must differ
@@ -2354,7 +2355,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     // A chain of objects recurses as deep as its input goes, unless something
     // here has scanned it.
     if (t->in_cycle && !t->st.keep_raw && !t->st.n_routes && t->st.extra == NO_TYPE &&
-        !d->choosers)
+        !d->hooked[id])
         sb_fmt(d->b, "%s%S_count(d); // no deeper than SCHEMAC_MAX_DEPTH\n", ind, d->fn);
     if (t->st.n)
         sb_fmt(d->b, "%suint64_t seen[%d] = {0};\n", ind, seen_words);
@@ -2364,7 +2365,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     if (t->st.has_min_props || t->st.has_max_props)
         sb_fmt(d->b, "%suint32_t n_props = 0;\n", ind);
     // Save the enclosing object for union choosers.
-    if (d->choosers) {
+    if (d->hooked[id]) {
         sb_fmt(d->b, "%sstruct Raw outer = d->obj;\n", ind);
         sb_fmt(d->b, "%sd->obj = %S_extent(d);\n", ind, d->fn);
     }
@@ -2529,7 +2530,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     }
 
     if (t->st.keep_raw) sb_fmt(d->b, "%s%S_keep_end(d);\n", ind, d->fn);
-    if (d->choosers) sb_fmt(d->b, "%sd->obj = outer;\n", ind);
+    if (d->hooked[id]) sb_fmt(d->b, "%sd->obj = outer;\n", ind);
 }
 
 // --- decoding: unions --------------------------------------------------------
@@ -2898,15 +2899,16 @@ static void decode_body(D *d, TypeId id, Str lv, const char *ind)
     }
 }
 
-static bool has_locals(const D *d, const Type *t)
+static bool has_locals(const D *d, TypeId id)
 {
+    const Type *t = ir_at(d->ir, id);
     switch (t->kind) {
     case T_ENUM: case T_MAP: case T_TUPLE: case T_UNION:
         return true;
     case T_ARRAY:
         return !t->exact;
     case T_STRUCT:
-        return t->st.n || d->choosers;
+        return t->st.n || d->hooked[id];
     case T_NUM:
         return t->num.mult || (t->num.repr == NUM_F32 && num_checked(t));
     default:
@@ -2987,7 +2989,7 @@ static void decode_into(D *d, TypeId id, Str lv, const char *ind, bool fresh)
         sb_fmt(d->b, "%s%S(d, %S);\n", ind, dec_fn(d, id), addr(d, lv));
         return;
     }
-    if (fresh || !has_locals(d, t)) {
+    if (fresh || !has_locals(d, id)) {
         decode_body(d, id, lv, ind);
         return;
     }
@@ -3105,6 +3107,37 @@ static CodecOrder schemac_codec_order(Ir *ir, Arena *a)
 
 // --- decoding: entry ---------------------------------------------------------
 
+// An object answers for the hooks inside it, so they stop there.
+static bool passes_hook(const D *d, TypeId id)
+{
+    return ir_at(d->ir, id)->kind != T_STRUCT && d->hooked[id];
+}
+
+static bool calls_hook(const D *d, TypeId id)
+{
+    const Type *t = ir_at(d->ir, id);
+    switch (t->kind) {
+    case T_ARRAY: return passes_hook(d, t->arr.elem);
+    case T_MAP:   return passes_hook(d, t->map.val);
+    case T_TUPLE:
+        for (int32_t i = 0; i < t->tup.n; i++)
+            if (passes_hook(d, t->tup.fields[i].type)) return true;
+        return t->tup.rest != NO_TYPE && passes_hook(d, t->tup.rest);
+    case T_STRUCT:
+        for (int32_t i = 0; i < t->st.n; i++)
+            if (passes_hook(d, t->st.fields[i].type)) return true;
+        for (int32_t i = 0; i < t->st.n_routes; i++)
+            if (passes_hook(d, t->st.routes[i].type)) return true;
+        return t->st.extra != NO_TYPE && passes_hook(d, t->st.extra);
+    case T_UNION:
+        if (t->un.disc == DISC_BEST || t->un.disc == DISC_NONE) return true;
+        for (int32_t i = 0; i < t->un.n; i++)
+            if (passes_hook(d, t->un.variants[i].type)) return true;
+        return false;
+    default: return false;
+    }
+}
+
 static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
 {
     Names nm = schemac_names(ir, a);
@@ -3114,11 +3147,11 @@ static void emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
         .lower = nm.lower,
     };
 
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        const Type *t = &ir->types[id];
-        if (t->kind == T_UNION && t->name.n &&
-            (t->un.disc == DISC_BEST || t->un.disc == DISC_NONE))
-            d.choosers = true;
+    d.hooked = New(a, bool, ir->n);
+    for (bool more = true; more;) { // a type can hold itself
+        more = false;
+        for (TypeId id = 1; id < (TypeId)ir->n; id++)
+            if (!d.hooked[id] && calls_hook(&d, id)) more = d.hooked[id] = true;
     }
 
     CodecOrder o = schemac_codec_order(ir, a);
