@@ -130,7 +130,8 @@ Examples and tests
     make gallery  # regenerate examples/
 
 See examples/monster.json for tagged unions and maps, examples/recursive.json
-for recursive types and examples/mcp/client.c for JSON-RPC.
+for recursive types and examples/mcp/client.c and examples/mcp/server.c for a
+more complete case communicating over JSON-RPC.
 
     man ./schemac.1
 
@@ -157,15 +158,10 @@ Save this as main.c and run cc -std=c23 main.c && ./a.out.
         puts(out);
     }
 
-Define TASK_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS
-aborts on errors, and provides heap arenas. For untrusted input, set
-SCHEMAC_VALIDATE to 1 explicitly. NDEBUG disables validation by default.
+Define {schema}_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS aborts
+on errors, and provides heap-backed arenas. Set SCHEMAC_VALIDATE to 1 if you
+want to validate input, instead of just parsing (SCHEMAC_VALIDATE defaults to
+following NDEBUG by default).
 
-Decoding overwrites the input. Keep the buffer alive while using the
-result. Decoders take arenas only if the schema needs them: data holds
-part of the result, so keep it too; scratch can be reused. Encoding works
-like snprintf: it writes at most the given size, NUL included, and
-returns the full length without it.
-
-Optional pointers use NULL for absence. Other optional fields use has
-bits. In this example, setting priority alone leaves it out of the JSON.
+Optional pointers use NULL for absence.
+Other optional fields use 'has'-bits.
