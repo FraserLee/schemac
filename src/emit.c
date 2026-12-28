@@ -406,17 +406,19 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
         emit_pairs(e, t->entry, t->map.val, t->boxed, storage(e, t), indent);
         sb_fmt(&e->b, " uint%d_t n; }", (int)count_bits(t->cap));
         return false;
-    case T_STRUCT:
+    case T_STRUCT: {
+        const char *deeper = str_fmt(e->a, "%s    ", indent).p;
         sb_cstr(&e->b, "struct {\n");
         for (int32_t i = 0; i < t->st.n; i++) {
             Field *f = &t->st.fields[i];
             if (f->discard || !ir_stores(e->ir, f->type)) continue;
-            sb_fmt(&e->b, "%s    ", indent);
-            emit_member(e, f->type, f->boxed, f->cname, indent);
+            sb_cstr(&e->b, deeper);
+            emit_member(e, f->type, f->boxed, f->cname, deeper);
             sb_cstr(&e->b, ";\n");
         }
         sb_fmt(&e->b, "%s}", indent);
         return false;
+    }
     case T_TUPLE:
     case T_ENUM:
     case T_UNION:

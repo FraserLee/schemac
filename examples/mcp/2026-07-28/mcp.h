@@ -6545,8 +6545,8 @@ struct McpMethodNotFoundError {
 struct McpMissingRequiredClientCapabilityError {
     struct {
         struct {
-        struct McpClientCapabilities requiredCapabilities;
-    } data;
+            struct McpClientCapabilities requiredCapabilities;
+        } data;
         const char *message;
     } error;
     struct McpRequestId id;
@@ -6940,9 +6940,9 @@ struct McpSubscriptionsListenResultResponse {
 struct McpUnsupportedProtocolVersionError {
     struct {
         struct {
-        const char *requested;
-        struct { const char **v; uint32_t n; } supported;
-    } data;
+            const char *requested;
+            struct { const char **v; uint32_t n; } supported;
+        } data;
         const char *message;
     } error;
     struct McpRequestId id;

@@ -2571,9 +2571,9 @@ struct Mcp20241105CompleteRequest_ParamsRef {
 struct Mcp20241105CompleteRequest {
     struct {
         struct {
-        const char *name;
-        const char *value;
-    } argument;
+            const char *name;
+            const char *value;
+        } argument;
         struct Mcp20241105CompleteRequest_ParamsRef ref;
     } params;
 };
