@@ -3317,13 +3317,14 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     bool keep_raw = open_bag || keywords(schema)->x_kubernetes_preserve_unknown_fields;
 
     // additionalProperties only sees adjacent properties and patterns.
-    bool warned = false;
+    Str  typed_by = path_child(l, path, S("additionalProperties"));
+    bool warned   = false;
     for (int32_t a = 0; a < acc.nadditional && !warned; a++) {
         const struct JsObject *in = acc.additional_in[a];
         if (vacuous(in->additionalProperties)) continue;
         for (int32_t i = 0; i < acc.nprops && !warned; i++) {
             Str  name   = acc.props[i].name;
-            bool beside = acc.props[i].from.n;
+            bool beside = str_eq(acc.props[i].from, typed_by);
             for (uint32_t k = 0; k < in->properties.n; k++)
                 beside |= str_eq(str_of(in->properties.v[k].k), name);
             for (uint32_t k = 0; k < in->patternProperties.n && !beside; k++) {

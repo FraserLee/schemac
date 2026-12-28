@@ -731,6 +731,7 @@ noident     required-closed                   pattern
 ident       required-closed                   w
 rt          required-closed:Spelled           {"q":2,"p":1} -> {"p":1,"q":2}
 rt          required-closed:Spelled           {"p":1,"q":2,"r":3} -> !UNKNOWN
+says        required-split                    additionalProperties rejects x
 
 # What tests/generated.c calls
 
