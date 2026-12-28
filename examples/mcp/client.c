@@ -20,8 +20,7 @@ static char out[1 << 16];
 static void send(size_t n)
 {
     assert(n < sizeof out);
-    out[n] = '\n';
-    fwrite(out, 1, n + 1, stdout);
+    puts(out);
     fflush(stdout);
 }
 
@@ -48,7 +47,7 @@ static void ask_discover(void)
         .id     = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 1},
         .params = {._meta = meta},
     };
-    send(mcp_encode_discover_request(&req, out, sizeof out));
+    send(mcp_encode_discover_request(out, sizeof out, &req));
 }
 
 static void ask_tools(void)
@@ -57,7 +56,7 @@ static void ask_tools(void)
         .id     = {.kind = MCP_REQUEST_ID_INTEGER, .integer = 2},
         .params = {._meta = meta},
     };
-    send(mcp_encode_list_tools_request(&req, out, sizeof out));
+    send(mcp_encode_list_tools_request(out, sizeof out, &req));
 }
 
 static void ask_add(int64_t a, int64_t b)
@@ -74,7 +73,7 @@ static void ask_add(int64_t a, int64_t b)
                    .arguments = {args, (uint32_t)args_n}},
     };
 
-    send(mcp_encode_call_tool_request(&req, out, sizeof out));
+    send(mcp_encode_call_tool_request(out, sizeof out, &req));
 }
 
 int main(void)

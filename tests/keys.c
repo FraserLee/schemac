@@ -114,7 +114,7 @@ static void test_integers_by_value(void)
     CHECK(v.has.c);
 
     char   out[128];
-    size_t n = keys_encode_numbers(&v, out, sizeof out);
+    size_t n = keys_encode_numbers(out, sizeof out, &v);
     CHECK(n < sizeof out);
     out[n] = 0;
     CHECK(strcmp(out, "{\"i\":-9007199254740993,\"u\":18446744073709551615,"
@@ -135,7 +135,7 @@ static void test_short_prefix(void)
         CHECK(v._1 == (i > 1 ? 2 : 0));
         CHECK(v.rest.n == (i == 4 ? 2 : 0));
         char   out[64];
-        size_t n = keys_encode_prefix(&v, out, sizeof out);
+        size_t n = keys_encode_prefix(out, sizeof out, &v);
         CHECK(n == strlen(text[i]) && memcmp(out, text[i], n) == 0);
     }
 }
@@ -151,7 +151,7 @@ static void test_enum_values_alike_for_long(void)
     memcpy(text, buf, len);
     struct KeysRepeats v;
     keys_decode_repeats(buf, len, &data, &scratch, &v);
-    CHECK(keys_encode_repeats(&v, buf, sizeof buf) == len && !memcmp(buf, text, len));
+    CHECK(keys_encode_repeats(buf, sizeof buf, &v) == len && !memcmp(buf, text, len));
 }
 
 #if !SCHEMAC_VALIDATE

@@ -39,7 +39,7 @@ int main(void)
     CASE_DECODE(in, sizeof in, &data, &scratch, &v);
 
     static char out[1 << 16];
-    size_t n = CASE_ENCODE(&v, out, sizeof out);
-    printf("%.*s\n", (int)n, out);
+    CASE_ENCODE(out, sizeof out, &v);
+    puts(out);
     return 0;
 }

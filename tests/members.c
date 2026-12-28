@@ -46,8 +46,8 @@ static size_t load(const char *text)
 #define DECODE(name, text, v)                                                  \
     members_decode_##name(buf, load(text), &data, &scratch, (v))
 #define ENCODES(name, v, text)                                                 \
-    CHECK((out[members_encode_##name((v), out, sizeof out)] = 0,               \
-           strcmp(out, (text)) == 0))
+    CHECK(members_encode_##name(out, sizeof out, (v)) == strlen(text) &&       \
+          strcmp(out, (text)) == 0)
 #define REJECTS(stmt, err)                                                     \
     do {                                                                       \
         checks++;                                                              \
@@ -152,11 +152,11 @@ static void test_indirect(void)
     ENCODES(pointers, &v, text);
 
     v.need = nullptr;
-    REJECTS(members_encode_pointers(&v, out, sizeof out), MEMBERS_ERR_MISSING);
+    REJECTS(members_encode_pointers(out, sizeof out, &v), MEMBERS_ERR_MISSING);
     struct MembersPointers_Any any = {.kind = MEMBERS_POINTERS_ANY_VEC2};
     v = (struct MembersPointers){.need = &(struct MembersVec2){1, 2}, .any = any,
                                  .has.any = true};
-    REJECTS(members_encode_pointers(&v, out, sizeof out), MEMBERS_ERR_MISSING);
+    REJECTS(members_encode_pointers(out, sizeof out, &v), MEMBERS_ERR_MISSING);
 
     // Choose the pointer in a cycle.
     struct MembersBefore b;
@@ -203,7 +203,7 @@ static void test_apply_default(void)
     ENCODES(defaults, &v, other);
 
     v.title = nullptr;
-    REJECTS(members_encode_defaults(&v, out, sizeof out), MEMBERS_ERR_MISSING);
+    REJECTS(members_encode_defaults(out, sizeof out, &v), MEMBERS_ERR_MISSING);
 }
 
 // --- schemac-discard ----------------------------------------------------------

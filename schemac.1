@@ -189,10 +189,13 @@ Keep the input and the data arena alive while using decoded values.
 For objects retained as raw JSON, the decoder copies strings and bytes
 into the data arena to preserve the input.
 .Ss Encoding
-Encoders allocate nothing and return the full required byte count,
-writing at most the supplied capacity.
-They do not append a NUL terminator.
-Pass a null output pointer and zero capacity to measure the output.
+Encoders work like
+.Xr snprintf 3 .
+They write at most the given number of bytes, including a terminating NUL,
+and return the length of the whole text without it.
+The text was cut short if that is not less than the size given.
+Pass a null pointer and 0 to measure.
+Encoders allocate nothing.
 .Ss Union selection
 The decoder selects a branch by the first token, a constant property
 or the set of keys present.
@@ -229,7 +232,7 @@ schemac -p Ex -o src examples/shape.json
 struct Arena data = heap(), scratch = heap();
 struct ExShape shape;
 ex_decode_shape(json, len, &data, &scratch, &shape);
-size_t needed = ex_encode_shape(&shape, out, capacity);
+size_t n = ex_encode_shape(out, sizeof out, &shape);
 heap_free(&scratch);
 heap_free(&data);
 .Ed

@@ -47,7 +47,7 @@ int main(void)
     char empty[] = "{\"audience\":[]}";
     struct McpAnnotations ann = {0};
     mcp_decode_annotations(empty, sizeof empty - 1, &fresh, &scratch2, &ann);
-    CHECK(mcp_encode_annotations(&ann, buf, sizeof buf) == sizeof empty - 1);
+    CHECK(mcp_encode_annotations(buf, sizeof buf, &ann) == sizeof empty - 1);
     heap_free(&fresh);
 
     heap_free(&data);

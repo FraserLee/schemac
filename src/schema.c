@@ -1001,9 +1001,9 @@ static bool no_keywords(const struct JsObject *o)
 // Measure then encode minified schema text.
 static Str encode(Arena *a, const struct JsSchema *node)
 {
-    ptrdiff_t n   = (ptrdiff_t)js_encode_schema(node, nullptr, 0);
-    char     *out = New(a, char, n);
-    js_encode_schema(node, out, (size_t)n);
+    ptrdiff_t n   = (ptrdiff_t)js_encode_schema(nullptr, 0, node);
+    char     *out = New(a, char, n + 1);
+    js_encode_schema(out, (size_t)n + 1, node);
     return (Str){out, n};
 }
 

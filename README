@@ -30,10 +30,9 @@ Save this as main.c and run cc -std=c23 main.c && ./a.out.
         task.has.priority = true;
 
         char out[128];
-        size_t n = encode_Task(&task, out, sizeof out);
-        if (n <= sizeof out) fwrite(out, 1, n, stdout);
+        encode_Task(out, sizeof out, &task);
+        puts(out);
         heap_free(&data);
-        return n > sizeof out;
     }
 
 Define TASK_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS
@@ -41,8 +40,8 @@ provides heap arenas and aborts on errors. For untrusted input, set
 SCHEMAC_VALIDATE to 1 explicitly. NDEBUG disables validation by default.
 
 Decoding overwrites the input. Keep the buffer and data arena alive
-while using the result. Encoding returns the required byte count,
-writes up to capacity and omits the NUL terminator.
+while using the result. Encoding works like snprintf: it writes at most
+the given size, NUL included, and returns the full length without it.
 
 Optional pointers use NULL for absence. Other optional fields use has
 bits. In this example, setting priority alone leaves it out of the JSON.
@@ -144,7 +143,7 @@ Output:
 
     void   decode_Monster(char *buf, size_t n, struct Arena *data,
                           struct Arena *scratch, struct Monster *out);
-    size_t encode_Monster(const struct Monster *v, char *out, size_t cap);
+    size_t encode_Monster(char *out, size_t cap, const struct Monster *v);
 
 Examples and tests
 ------------------

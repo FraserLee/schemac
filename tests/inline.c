@@ -71,8 +71,8 @@ typedef struct InNarrowed narrowed_t;
 
 #define ENCODES(kind, v, text)                                                 \
     do {                                                                       \
-        size_t n = in_encode_##kind((v), out, sizeof out);                     \
-        CHECK(n == strlen(text) && memcmp(out, (text), n) == 0);               \
+        size_t n = in_encode_##kind(out, sizeof out, (v));                     \
+        CHECK(n == strlen(text) && strcmp(out, (text)) == 0);                  \
     } while (0)
 
 // --- layout ------------------------------------------------------------------
@@ -195,16 +195,16 @@ static void test_encode_overflow(void)
 {
     struct InEntity v = {.name = "n", .has.nick = true};
     memset(v.nick, 'x', sizeof v.nick);
-    REJECTS(in_encode_entity(&v, out, sizeof out), IN_ERR_RANGE);
+    REJECTS(in_encode_entity(out, sizeof out, &v), IN_ERR_RANGE);
 
     v = (struct InEntity){.name = "n", .has.ids = true, .ids.n = 3};
-    REJECTS(in_encode_entity(&v, out, sizeof out), IN_ERR_RANGE);
+    REJECTS(in_encode_entity(out, sizeof out, &v), IN_ERR_RANGE);
 
     v = (struct InEntity){.name = "n", .has.digest = true, .digest.n = 7};
-    REJECTS(in_encode_entity(&v, out, sizeof out), IN_ERR_RANGE);
+    REJECTS(in_encode_entity(out, sizeof out, &v), IN_ERR_RANGE);
 
     v = (struct InEntity){.name = "n", .has.stats = true, .stats.n = 3};
-    REJECTS(in_encode_entity(&v, out, sizeof out), IN_ERR_RANGE);
+    REJECTS(in_encode_entity(out, sizeof out, &v), IN_ERR_RANGE);
 }
 
 static void test_recursion_union_map(void)

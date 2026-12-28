@@ -435,7 +435,7 @@ static void test_roundtrip_tool(void)
     struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &data, &scratch, &tool);
 
-    size_t need = mcp_encode_tool(&tool, out, sizeof out);
+    size_t need = mcp_encode_tool(out, sizeof out, &tool);
     CHECK(need > 0 && need < sizeof out);
     out[need] = 0;
 
@@ -465,7 +465,7 @@ static void test_open_object_survives_a_round_trip(void)
     struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &data, &scratch, &tool);
 
-    size_t need = mcp_encode_tool(&tool, out, sizeof out);
+    size_t need = mcp_encode_tool(out, sizeof out, &tool);
     out[need] = 0;
 
     CHECK(strstr(out, "\"properties\"") != NULL);
@@ -499,7 +499,7 @@ static void test_roundtrip_union_and_array(void)
     struct McpCallToolResult r = {0};
     mcp_decode_call_tool_result(buf, len, &data, &scratch, &r);
 
-    size_t need = mcp_encode_call_tool_result(&r, out, sizeof out);
+    size_t need = mcp_encode_call_tool_result(out, sizeof out, &r);
     out[need] = 0;
 
     struct Arena p2 = arena(data_mem, sizeof data_mem);
@@ -516,7 +516,7 @@ static void test_roundtrip_union_and_array(void)
     CHECK(memcmp(back.content.v[1].image_content.data.p, "hi", 2) == 0);
 }
 
-static void test_encoder_reports_length_without_writing(void)
+static void test_encoder_behaves_like_snprintf(void)
 {
     const char *msg = "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\"}}";
     LOAD(msg);
@@ -524,23 +524,24 @@ static void test_encoder_reports_length_without_writing(void)
     struct McpTool tool = {0};
     mcp_decode_tool(buf, len, &data, &scratch, &tool);
 
-    size_t need = mcp_encode_tool(&tool, NULL, 0);
-    CHECK(need > 0);
+    size_t need = mcp_encode_tool(NULL, 0, &tool);
+    CHECK(mcp_encode_tool(out, sizeof out, &tool) == need && strlen(out) == need);
 
-    // A short buffer reports the same length and writes only what fits.
-    char    small[8];
-    memset(small, 0x7f, sizeof small);
-    size_t  again_need = mcp_encode_tool(&tool, small, sizeof small);
-    CHECK(again_need == need);
-    CHECK(small[0] == '{');
-    CHECK((unsigned char)small[sizeof small - 1] != 0x7f || need <= sizeof small);
+    for (size_t cap = 0; cap <= need + 2; cap++) {
+        char   small[128];
+        size_t kept = cap <= need ? cap - 1 : need;
+        memset(small, 0x7f, sizeof small);
+        CHECK(mcp_encode_tool(small, cap, &tool) == need);
+        if (cap) CHECK(strlen(small) == kept && !memcmp(small, out, kept));
+        CHECK(small[cap] == 0x7f);
+    }
 }
 
 // The encoder supplies the constants jsonrpc and method.
 static void test_pinned_members(void)
 {
     struct McpToolListChangedNotification note = {0};
-    out[mcp_encode_tool_list_changed_notification(&note, out, sizeof out)] = 0;
+    out[mcp_encode_tool_list_changed_notification(out, sizeof out, &note)] = 0;
     const char *want =
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}";
     CHECK(strcmp(out, want) == 0);
@@ -583,7 +584,7 @@ static void test_encode_refuses_an_unset_union(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        size_t n = mcp_encode_call_tool_result_response(&res, out, sizeof out);
+        size_t n = mcp_encode_call_tool_result_response(out, sizeof out, &res);
         failures++;
         fprintf(stderr, "\n  encoded an unset union as %.*s", (int)n, out);
     } else {
@@ -601,7 +602,7 @@ static void test_encode_refuses_a_union_with_no_branch(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        size_t n = mcp_encode_primitive_schema_definition(&v, out, sizeof out);
+        size_t n = mcp_encode_primitive_schema_definition(out, sizeof out, &v);
         failures++;
         fprintf(stderr, "\n  encoded an empty union as %.*s", (int)n, out);
     } else {
@@ -662,7 +663,7 @@ int main(void)
     current_test = "test_roundtrip_union_and_array";
     test_roundtrip_union_and_array();
     current_test = "test_encoder_reports_length_without_writing";
-    test_encoder_reports_length_without_writing();
+    test_encoder_behaves_like_snprintf();
     current_test = "test_pinned_members";
     test_pinned_members();
     current_test = "test_encode_refuses_an_unset_union";

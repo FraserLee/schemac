@@ -11,12 +11,10 @@
 static char line[1 << 16];
 static char out[1 << 16];
 
-// The encoder returns the required length even on truncation.
 static void emit(size_t n)
 {
     assert(n < sizeof out);
-    out[n] = '\n';
-    fwrite(out, 1, n + 1, stdout);
+    puts(out);
     fflush(stdout);
 }
 
@@ -33,7 +31,7 @@ static void reply_discover(struct McpRequestId id)
                    .capabilities      = {.has.tools = true}},
     };
 
-    emit(mcp_encode_discover_result_response(&res, out, sizeof out));
+    emit(mcp_encode_discover_result_response(out, sizeof out, &res));
 }
 
 static void reply_tools(struct McpRequestId id)
@@ -57,7 +55,7 @@ static void reply_tools(struct McpRequestId id)
                    .tools      = {&add, 1}},
     };
 
-    emit(mcp_encode_list_tools_result_response(&res, out, sizeof out));
+    emit(mcp_encode_list_tools_result_response(out, sizeof out, &res));
 }
 
 static void reply_call(const struct McpCallToolRequest *req,
@@ -92,7 +90,7 @@ static void reply_call(const struct McpCallToolRequest *req,
         .content    = {&content, 1},
     };
 
-    emit(mcp_encode_call_tool_result_response(&res, out, sizeof out));
+    emit(mcp_encode_call_tool_result_response(out, sizeof out, &res));
 }
 
 int main(void)

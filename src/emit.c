@@ -3996,10 +3996,10 @@ static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(b, "size_t %S(const struct %S *v, char *out, size_t cap)\n{\n",
+        sb_fmt(b, "size_t %S(char *out, size_t cap, const struct %S *v)\n{\n",
                schemac_entry(ir, a, "encode", t->name), t->name);
         sb_cstr(b, "    struct Schemac__Enc e = schemac__enc(out, cap);\n");
-        sb_fmt(b, "    %S(&e, v);\n    return e.len;\n}\n\n", enc_fn(&n, id));
+        sb_fmt(b, "    %S(&e, v);\n    return schemac__enc_end(&e);\n}\n\n", enc_fn(&n, id));
     }
 }
 
@@ -4697,7 +4697,7 @@ Str emit_header(Ir *ir, Arena *a)
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
         if (!t->is_def || !schemac_has_fn(t)) continue;
-        sb_fmt(&e.b, "size_t %S(const struct %S *v, char *out, size_t cap);\n",
+        sb_fmt(&e.b, "size_t %S(char *out, size_t cap, const struct %S *v);\n",
                schemac_entry(ir, a, "encode", t->name), t->name);
     }
 

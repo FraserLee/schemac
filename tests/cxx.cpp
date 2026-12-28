@@ -28,7 +28,7 @@ int main()
     CHECK(strcmp(tool.name, "t") == 0);
     CHECK(strcmp(tool.title, "T") == 0);
 
-    size_t need = mcp_encode_tool(&tool, out, sizeof out);
+    size_t need = mcp_encode_tool(out, sizeof out, &tool);
     McpTool again = {};
     mcp_decode_tool(out, need, &data, &scratch, &again);
     CHECK(strcmp(again.name, tool.name) == 0);

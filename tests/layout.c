@@ -32,20 +32,20 @@ int main(void)
     struct McpTool  tool    = {0};
     mcp_decode_tool(buf, len, &data, &scratch, &tool);
 
-    size_t need = mcp_encode_tool(&tool, out, sizeof out);
+    size_t need = mcp_encode_tool(out, sizeof out, &tool);
     check_layout(need, "{ \"inputSchema\": { \"type\": \"object\"\n"
                        "                 }\n"
                        ", \"name\": \"t\"\n"
                        ", \"title\": \"T\"\n"
                        "}");
-    CHECK(mcp_encode_tool(&tool, NULL, 0) == need);
+    CHECK(mcp_encode_tool(NULL, 0, &tool) == need);
 
     struct KeysBag bag = {0};
-    check_layout(keys_encode_bag(&bag, out, sizeof out), "{ }");
+    check_layout(keys_encode_bag(out, sizeof out, &bag), "{ }");
 
     len = (size_t)snprintf(buf, sizeof buf, "{\"a\":\"x\",\"y\":\"z\",\"bb\":2}");
     keys_decode_bag(buf, len, &data, &scratch, &bag);
-    check_layout(keys_encode_bag(&bag, out, sizeof out),
+    check_layout(keys_encode_bag(out, sizeof out, &bag),
                  "{ \"a\": \"x\"\n, \"bb\": 2\n, \"y\": \"z\"\n}");
 
     return check_report();

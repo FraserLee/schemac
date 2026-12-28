@@ -61,13 +61,13 @@ static void test_typed_extras(void)
     CHECK(strcmp(v.extra.v[0].v, "x") == 0);
     CHECK(strcmp(v.extra.v[1].k, "other") == 0);
 
-    size_t need = ex_encode_labelled(&v, out, sizeof out);
+    size_t need = ex_encode_labelled(out, sizeof out, &v);
     out[need] = 0;
     CHECK(strcmp(out, "{\"name\":\"n\",\"vendor\":\"x\",\"other\":\"y\"}") == 0);
 
     // An extra key matching a declared member would produce a duplicate.
     v.extra.v[0].k = "name";
-    REJECTS(ex_encode_labelled(&v, out, sizeof out));
+    REJECTS(ex_encode_labelled(out, sizeof out, &v));
     CHECK(last_err == EX_ERR_DUPLICATE);
 }
 
@@ -113,7 +113,7 @@ static void test_absent_null_and_value(void)
         CHECK(!v.maybe);
         CHECK(v.is_null.maybe);
 
-        size_t need = ex_encode_bounded(&v, out, sizeof out);
+        size_t need = ex_encode_bounded(out, sizeof out, &v);
         out[need] = 0;
         CHECK(strstr(out, "\"maybe\":null") != NULL);
     }
@@ -158,7 +158,7 @@ static void test_tuple(void)
     CHECK(v.rest.v[0] == 1);
     CHECK(v.rest.v[1] == 0);
 
-    size_t need = ex_encode_tuple(&v, out, sizeof out);
+    size_t need = ex_encode_tuple(out, sizeof out, &v);
     out[need] = 0;
     CHECK(strcmp(out, "[\"head\",7,true,false]") == 0);
 
@@ -170,20 +170,20 @@ static void test_tuple(void)
         CHECK(strcmp(v._0, "head") == 0);
         CHECK(v._1 == 0);
         CHECK(v.rest.n == 0);
-        need = ex_encode_tuple(&v, out, sizeof out);
+        need = ex_encode_tuple(out, sizeof out, &v);
         CHECK(need == 8 && memcmp(out, "[\"head\"]", 8) == 0);
     }
     REJECTS(decode_empty_tuple());
     CHECK(last_err == EX_ERR_RANGE);
 
     v.n = 0;
-    REJECTS(ex_encode_tuple(&v, out, sizeof out));
+    REJECTS(ex_encode_tuple(out, sizeof out, &v));
     CHECK(last_err == EX_ERR_RANGE && strcmp(last_what, "Tuple") == 0);
     v.n = 3;
-    REJECTS(ex_encode_tuple(&v, out, sizeof out));
+    REJECTS(ex_encode_tuple(out, sizeof out, &v));
     v.n = 1;
     v.rest.n = 1;
-    REJECTS(ex_encode_tuple(&v, out, sizeof out));
+    REJECTS(ex_encode_tuple(out, sizeof out, &v));
     CHECK(last_err == EX_ERR_RANGE);
 }
 
@@ -216,7 +216,7 @@ static void test_pattern_properties(void)
         CHECK(v.extra.n == 1);
         CHECK(strcmp(v.extra.v[0].k, "n") == 0 && v.extra.v[0].v == 5);
 
-        encode_into(ex_encode_routes(&v, out, sizeof out));
+        encode_into(ex_encode_routes(out, sizeof out, &v));
         CHECK(strcmp(out, "{\"id\":\"a\",\"x-trace\":\"t\",\"x-b\":\"u\","
                           "\"x-c\":\"w\",\"n\":5}") == 0);
     }
@@ -240,7 +240,7 @@ static void test_pattern_properties(void)
         ex_decode_overlap(buf, len, &data, &scratch, &v);
         CHECK(v.pattern.n == 2 && v.pattern.v[0].v == 1 && v.pattern.v[1].v == -2);
         CHECK(v.pattern_2.n == 1 && strcmp(v.pattern_2.v[0].k, "cb") == 0);
-        encode_into(ex_encode_overlap(&v, out, sizeof out));
+        encode_into(ex_encode_overlap(out, sizeof out, &v));
         CHECK(strcmp(out, "{\"ab\":1,\"a\":-2,\"cb\":5}") == 0);
     }
     {
@@ -297,7 +297,7 @@ static void test_pattern_properties(void)
         ex_decode_echoed(buf, len, &data, &scratch, &v);
         CHECK(v.pattern.n == 2);
         v.pattern.v[0].v = "9";
-        encode_into(ex_encode_echoed(&v, out, sizeof out));
+        encode_into(ex_encode_echoed(out, sizeof out, &v));
         CHECK(strcmp(out, "{\"a\":\"1\",\"xy\":\"9\",\"xz\":\"3\",\"q\":[1]}") == 0);
     }
 
@@ -318,7 +318,7 @@ static void test_pattern_properties(void)
         struct ExSifted v = {0};
         ex_decode_sifted(buf, len, &data, &scratch, &v);
         CHECK(v.n == 2 && strcmp(v.v[1].k, "ef") == 0);
-        encode_into(ex_encode_sifted(&v, out, sizeof out));
+        encode_into(ex_encode_sifted(out, sizeof out, &v));
         CHECK(strcmp(out, "{\"ab\":1,\"ef\":3}") == 0);
     }
 }
@@ -411,7 +411,7 @@ static void test_null_is_a_branch(void)
         ex_decode_maybe(buf, len, &data, &scratch, &v);
         CHECK(v.kind == EX_MAYBE_STRING);
         CHECK(strcmp(v.string, "here") == 0);
-        size_t need = ex_encode_maybe(&v, out, sizeof out);
+        size_t need = ex_encode_maybe(out, sizeof out, &v);
         out[need] = 0;
         CHECK(strcmp(out, "\"here\"") == 0);
     }
@@ -420,7 +420,7 @@ static void test_null_is_a_branch(void)
         struct ExMaybe v = {0};
         ex_decode_maybe(buf, len, &data, &scratch, &v);
         CHECK(v.kind == EX_MAYBE_NULL);
-        size_t need = ex_encode_maybe(&v, out, sizeof out);
+        size_t need = ex_encode_maybe(out, sizeof out, &v);
         out[need] = 0;
         CHECK(strcmp(out, "null") == 0);
     }
@@ -430,7 +430,7 @@ static void test_null_is_a_branch(void)
         ex_decode_maybe_items(buf, len, &data, &scratch, &v);
         CHECK(v.n == 3);
         CHECK(v.v[1].kind == EX_MAYBE_ITEMS_ITEM_NULL);
-        size_t need = ex_encode_maybe_items(&v, out, sizeof out);
+        size_t need = ex_encode_maybe_items(out, sizeof out, &v);
         out[need] = 0;
         CHECK(strcmp(out, "[1,null,3]") == 0);
     }
@@ -473,7 +473,7 @@ static void test_hostile_schema_text(void)
 
     // Check escaped output keys against a literal; decoding modified the input.
     {
-        size_t n = ex_encode_hostile(&v, out, sizeof out);
+        size_t n = ex_encode_hostile(out, sizeof out, &v);
         CHECK(n < sizeof out);
         out[n] = 0;
         CHECK(strcmp(out,
@@ -501,7 +501,7 @@ static void test_hostile_enum_nul_round_trips(void)
     CHECK(v.has.quoted);
     CHECK(v.quoted == EX_HOSTILE_QUOTED_NUL_U0000A);
 
-    size_t n = ex_encode_hostile(&v, out, sizeof out);
+    size_t n = ex_encode_hostile(out, sizeof out, &v);
     CHECK(n < sizeof out);
     out[n] = 0;
     CHECK(strlen(out) == n);
@@ -524,7 +524,7 @@ static void test_enum_zero_is_unset(void)
     checks++;
     trapped = 1;
     if (setjmp(trap) == 0) {
-        size_t n = ex_encode_hostile(&v, out, sizeof out);
+        size_t n = ex_encode_hostile(out, sizeof out, &v);
         failures++;
         fprintf(stderr, "\n  encoded an unset enum as %.*s", (int)n, out);
     } else {
@@ -551,11 +551,11 @@ static void test_pinned_members(void)
     }
     {
         struct ExPinned v = {.name = "n", .has.maybe = true};
-        size_t n = ex_encode_pinned(&v, out, sizeof out);
+        size_t n = ex_encode_pinned(out, sizeof out, &v);
         out[n] = 0;
         CHECK(strcmp(out, full) == 0);
         v.has.maybe = false;
-        n = ex_encode_pinned(&v, out, sizeof out);
+        n = ex_encode_pinned(out, sizeof out, &v);
         out[n] = 0;
         CHECK(strcmp(out, "{\"kind\":\"pin\",\"code\":-7,\"ratio\":0.5,"
                           "\"one\":\"only\",\"none\":null,\"nested\":{\"v\":1},"
@@ -590,7 +590,7 @@ static void test_tag_only_branch(void)
         struct ExBeast v = {0};
         ex_decode_beast(buf, len, &data, &scratch, &v);
         CHECK(v.kind == EX_BEAST_GOBLIN);
-        size_t n = ex_encode_beast(&v, out, sizeof out);
+        size_t n = ex_encode_beast(out, sizeof out, &v);
         out[n] = 0;
         CHECK(strcmp(out, "{\"kind\":\"goblin\"}") == 0);
     }
@@ -818,7 +818,7 @@ static void test_compound_const_and_mixed_enum(void)
         LOAD("{\"shape\":{ \"b\" : [2,3], \"a\":1},\"any\":\"a\"}");
         struct ExFixed v = {0};
         ex_decode_fixed(buf, len, &data, &scratch, &v);
-        size_t n = ex_encode_fixed(&v, out, sizeof out);
+        size_t n = ex_encode_fixed(out, sizeof out, &v);
         out[n] = 0;
         CHECK(strcmp(out, "{\"shape\":{\"a\":1,\"b\":[2,3]},\"any\":\"a\"}") == 0);
     }
@@ -1082,7 +1082,7 @@ static void test_recursion_is_bounded(void)
     size_t len = nested("{\"next\":", "{}", "}", SCHEMAC_MAX_DEPTH - 1);
     struct ExChain chain = {0};
     ex_decode_chain(buf, len, &data, &scratch, &chain);
-    CHECK(ex_encode_chain(&chain, out, sizeof out) == len);
+    CHECK(ex_encode_chain(out, sizeof out, &chain) == len);
 
     len = nested("{\"next\":", "{}", "}", SCHEMAC_MAX_DEPTH);
     REJECTS(ex_decode_chain(buf, len, &data, &scratch, &chain));
@@ -1091,7 +1091,7 @@ static void test_recursion_is_bounded(void)
     len = nested("[", "null", "]", SCHEMAC_MAX_DEPTH);
     struct ExNest nest = {0};
     ex_decode_nest(buf, len, &data, &scratch, &nest);
-    CHECK(ex_encode_nest(&nest, out, sizeof out) == len);
+    CHECK(ex_encode_nest(out, sizeof out, &nest) == len);
 
     len = nested("[", "null", "]", SCHEMAC_MAX_DEPTH + 1);
     REJECTS(ex_decode_nest(buf, len, &data, &scratch, &nest));
@@ -1099,7 +1099,7 @@ static void test_recursion_is_bounded(void)
 
     // A caller can build what no document decodes to.
     struct ExChain loop = {.next = &loop};
-    REJECTS(ex_encode_chain(&loop, out, sizeof out));
+    REJECTS(ex_encode_chain(out, sizeof out, &loop));
     CHECK(last_err == EX_ERR_DEPTH && strcmp(last_what, "Chain") == 0);
 }
 
