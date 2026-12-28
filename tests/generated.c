@@ -733,6 +733,130 @@ static void test_deep_validation(void)
 #endif
 }
 
+// --- key dispatch ------------------------------------------------------------
+
+// Keys no single byte tells apart, and undeclared keys that hash like declared ones.
+
+static void test_closed_declared(void)
+{
+    struct GenClosed v;
+    DECODE(closed, "{\"abd\":[\"q\"],\"bbc\":3,\"abc\":\"s\"}", &v);
+    CHECK(strcmp(v.abc, "s") == 0);
+    CHECK(v.bbc == 3);
+    CHECK(v.abd.n == 1 && strcmp(v.abd.v[0], "q") == 0);
+}
+
+// "x" dispatches to "a". "zc" and "bz" miss "bb" and fall through to "bc".
+static void test_lengths_skips_lookalikes(void)
+{
+    struct GenLengths v;
+    DECODE(lengths, "{\"x\":{\"y\":[1]},\"zc\":\"t\",\"bz\":[1],\"a\":\"s\",\"bb\":3,"
+                    "\"bc\":[\"q\"]}", &v);
+    CHECK(strcmp(v.a, "s") == 0);
+    CHECK(v.bb == 3);
+    CHECK(v.bc.n == 1 && strcmp(v.bc.v[0], "q") == 0);
+}
+
+// "abz" and "acc" match "a?". "zzz" falls through to "bbc".
+static void test_open_skips_lookalikes(void)
+{
+    struct GenOpen v;
+    DECODE(open, "{\"abz\":{\"x\":[1]},\"zzz\":[true],\"abc\":\"s\",\"bbc\":3,"
+                 "\"abd\":[\"q\"],\"acc\":null}", &v);
+    CHECK(strcmp(v.abc, "s") == 0);
+    CHECK(v.bbc == 3);
+    CHECK(v.abd.n == 1 && strcmp(v.abd.v[0], "q") == 0);
+}
+
+static void test_bag_keeps_lookalikes(void)
+{
+    struct GenBag v;
+    DECODE(bag, "{\"x\":\"t\",\"a\":\"s\",\"zb\":\"u\"}", &v);
+    CHECK(strcmp(v.a, "s") == 0);
+    CHECK(!v.has.bb);
+    CHECK(v.extra.n == 2);
+    CHECK(strcmp(v.extra.v[0].k, "x") == 0 && strcmp(v.extra.v[0].v, "t") == 0);
+    CHECK(strcmp(v.extra.v[1].k, "zb") == 0 && strcmp(v.extra.v[1].v, "u") == 0);
+}
+
+static void test_routes_keep_lookalikes(void)
+{
+    struct GenRouted v;
+    DECODE(routed, "{\"zbc\":\"t\",\"abc\":\"s\"}", &v);
+    CHECK(strcmp(v.abc, "s") == 0);
+    CHECK(!v.has.bbc);
+    CHECK(v.pattern.n == 1 && strcmp(v.pattern.v[0].k, "zbc") == 0);
+}
+
+static void test_integers_by_value(void)
+{
+    struct GenNumbers v;
+    DECODE(numbers, "{\"i\":-9007199254740993.0,\"u\":1844674407370955161.5E+1,\"w\":4e2,\"c\":7.0}", &v);
+    CHECK(v.i == -9007199254740993);
+    CHECK(v.u == UINT64_MAX);
+    CHECK(v.w == 400);
+    CHECK(v.has.c);
+
+    ENCODES(numbers, &v, "{\"i\":-9007199254740993,\"u\":18446744073709551615,"
+                         "\"w\":400,\"c\":7}");
+}
+
+static void test_short_prefix(void)
+{
+    static const char *const text[] = {"[]", "[\"a\"]", "[\"a\",2]", "[\"a\",2,\"k\"]",
+                                       "[\"a\",2,\"k\",4,5]"};
+    for (uint32_t i = 0; i < 5; i++) {
+        struct GenPrefix v;
+        memset(&v, 0xbe, sizeof v);
+        DECODE(prefix, text[i], &v);
+        CHECK(v.n == (i < 3 ? i : 3));
+        CHECK(i ? strcmp(v._0, "a") == 0 : !v._0);
+        CHECK(v._1 == (i > 1 ? 2 : 0));
+        CHECK(v.rest.n == (i == 4 ? 2 : 0));
+        ENCODES(prefix, &v, text[i]);
+    }
+}
+
+// Two values alike for 128 bytes.
+static void test_enum_values_alike_for_long(void)
+{
+    const char *text = "{\"n\":1,\"far\":\""
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "c\"}";
+    struct GenRepeats v;
+    DECODE(repeats, text, &v);
+    ENCODES(repeats, &v, text);
+}
+
+#if !SCHEMAC_VALIDATE
+static void test_the_last_duplicate_wins(void)
+{
+    struct GenRepeats v;
+    DECODE(repeats, "{\"n\":null,\"n\":5}", &v);
+    CHECK(!v.is_null.n && v.n == 5);
+}
+#endif
+
+#if SCHEMAC_VALIDATE
+static void test_closed_rejects_lookalikes(void)
+{
+    struct GenClosed v;
+    REJECTS(DECODE(closed, "{\"abc\":\"s\",\"abz\":\"t\"}", &v), GEN_ERR_UNKNOWN);
+    REJECTS(DECODE(closed, "{\"zbc\":1}", &v), GEN_ERR_UNKNOWN);
+}
+
+// The last key read, "fives", is as long as either tag.
+static void test_nested_tag_is_absent(void)
+{
+    struct GenNested v;
+    DECODE(nested, "{\"fives\":1,\"in\":{\"tag\":\"gamma\"}}", &v);
+    CHECK(v.kind == GEN_NESTED_IN_1);
+    REJECTS(DECODE(nested, "{\"fives\":1}", &v), GEN_ERR_AMBIGUOUS);
+    REJECTS(DECODE(nested, "{\"in\":{\"fives\":1}}", &v), GEN_ERR_AMBIGUOUS);
+}
+#endif
+
 int main(void)
 {
     test_typed_extras();
@@ -766,6 +890,21 @@ int main(void)
     test_typeless();
     test_composition();
     test_deep_validation();
+
+    test_closed_declared();
+    test_lengths_skips_lookalikes();
+    test_open_skips_lookalikes();
+    test_bag_keeps_lookalikes();
+    test_routes_keep_lookalikes();
+    test_integers_by_value();
+    test_short_prefix();
+    test_enum_values_alike_for_long();
+#if SCHEMAC_VALIDATE
+    test_closed_rejects_lookalikes();
+    test_nested_tag_is_absent();
+#else
+    test_the_last_duplicate_wins();
+#endif
 
     return check_report();
 }

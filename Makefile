@@ -15,7 +15,7 @@ TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_two_versions build/cxx17 build/cxx20 \
            build/mcp_choose build/generated build/generated_trusted build/meta build/two_headers \
-           build/with_runtime build/keys build/keys_trusted \
+           build/with_runtime \
            build/inline build/inline_trusted \
            build/members build/members_trusted \
            build/rx_match build/rx_cxx17 build/rx_cxx20 build/rx_sim build/rx_diff
@@ -129,7 +129,7 @@ build/mcp_traffic: tests/mcp_traffic.c tests/mcp_tools_list.json $(MCP)
 build/mcp_trusted: tests/mcp_traffic.c tests/mcp_tools_list.json $(MCP)
 	$(TESTCC) -DSCHEMAC_VALIDATE=0 -I$(dir $(MCP)) -o $@ tests/mcp_traffic.c
 
-build/mcp_layout: tests/layout.c $(MCP) build/keys.h
+build/mcp_layout: tests/layout.c $(MCP) build/gen.h
 	$(TESTCC) -DSCHEMAC_PRETTY -I$(dir $(MCP)) -Ibuild -o $@ tests/layout.c
 
 build/mcp_choose: tests/choose.c $(MCP)
@@ -207,15 +207,6 @@ build/generated: tests/generated.c build/gen.h
 
 build/generated_trusted: tests/generated.c build/gen.h
 	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ $<
-
-build/keys.h: build/schemac tests/keys.json
-	./build/schemac -p Keys -o build tests/keys.json
-
-build/keys: tests/keys.c build/keys.h
-	$(TESTCC) -Ibuild -o $@ tests/keys.c
-
-build/keys_trusted: tests/keys.c build/keys.h
-	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ tests/keys.c
 
 # Values stored in place, under validation and without it.
 build/in.h: build/schemac tests/inline.json

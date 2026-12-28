@@ -1,8 +1,8 @@
 // Elm layout aligns members with the opening delimiter and uses leading separators.
 #define MCP_IMPLEMENTATION
-#define KEYS_IMPLEMENTATION
+#define GEN_IMPLEMENTATION
 #define SCHEMAC_DEFAULTS
-#include "keys.h"
+#include "gen.h"
 #include "mcp.h"
 
 #include <stdio.h>
@@ -40,12 +40,12 @@ int main(void)
                        "}");
     CHECK(mcp_encode_tool(NULL, 0, &tool) == need);
 
-    struct KeysBag bag = {0};
-    check_layout(keys_encode_bag(out, sizeof out, &bag), "{ }");
+    struct GenBag bag = {0};
+    check_layout(gen_encode_bag(out, sizeof out, &bag), "{ }");
 
     len = (size_t)snprintf(buf, sizeof buf, "{\"a\":\"x\",\"y\":\"z\",\"bb\":2}");
-    keys_decode_bag(buf, len, &data, &scratch, &bag);
-    check_layout(keys_encode_bag(out, sizeof out, &bag),
+    gen_decode_bag(buf, len, &data, &scratch, &bag);
+    check_layout(gen_encode_bag(out, sizeof out, &bag),
                  "{ \"a\": \"x\"\n, \"bb\": 2\n, \"y\": \"z\"\n}");
 
     return check_report();
