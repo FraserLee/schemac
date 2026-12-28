@@ -3807,7 +3807,7 @@ static const char schemac_c[] = {
     , 0
 };
 
-// Emit //#opt ... //#end blocks only when their symbol is referenced.
+// Emit //#opt ... //#end blocks, which nest, only when their symbol is referenced.
 // Start with generated code and unconditional runtime text, then follow
 // references transitively. Matching includes comments, so avoid mentioning
 // optional symbols in unconditional comments.
@@ -3844,6 +3844,11 @@ static const char *line_end(const char *p)
 {
     while (*p && *p != '\n') p++;
     return *p ? p + 1 : p;
+}
+
+static bool starts(const char *p, const char *lit)
+{
+    return strncmp(p, lit, strlen(lit)) == 0;
 }
 
 // Match markers only at the start of a line.
@@ -3887,14 +3892,33 @@ static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
         o->mark = p;
         o->sym  = (Str){(char *)name, (nl > name && nl[-1] == '\n' ? nl - 1 : nl) - name};
         o->beg  = nl;
-        o->end  = at_line_start(src, nl, "//#end");
-        if (!o->end)
-            die("runtime: //#opt %.*s has no //#end", (int)o->sym.n, o->sym.p);
+        o->end  = nl;
+        for (int32_t open = 1; open; ) {
+            o->end = at_line_start(src, o->end, "//#");
+            if (!o->end)
+                die("runtime: //#opt %.*s has no //#end", (int)o->sym.n, o->sym.p);
+            open += starts(o->end, "//#opt ") - starts(o->end, "//#end");
+            if (open) o->end++;
+        }
         o->after = line_end(o->end);
         o->want  = false;
-        p = o->after;
+        p = nl;
     }
     return n;
+}
+
+// [beg, end) less the blocks inside it.
+static Str outside_opts(Arena *a, const Opt *opts, int32_t n, const char *beg,
+                        const char *end)
+{
+    Sb b = sb_new(a);
+    for (const char *p = beg; p < end; ) {
+        const Opt *o = NULL;
+        for (int32_t i = 0; i < n && !o; i++) if (opts[i].mark == p) o = &opts[i];
+        if (o) p = o->after;
+        else   sb_ch(&b, *p++);
+    }
+    return sb_done(&b, a);
 }
 
 static bool is_own(const char *p)
@@ -3992,12 +4016,7 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
     // Seed from generated code and unconditional runtime text.
     Sb fixed = sb_new(a);
     for (int32_t k = 0; k < n_src; k++)
-        for (const char *p = srcs[k]; *p;) {
-            const Opt *o = NULL;
-            for (int32_t i = 0; i < n; i++) if (opts[i].mark == p) o = &opts[i];
-            if (o) { p = o->after; continue; }
-            sb_ch(&fixed, *p++);
-        }
+        sb_str(&fixed, outside_opts(a, opts, n, srcs[k], srcs[k] + strlen(srcs[k])));
     Str always = sb_done(&fixed, a);
 
     for (int32_t i = 0; i < n; i++) {
@@ -4005,20 +4024,22 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
         opts[i].want = find(code.p, code.p + code.n, want) ||
                        find(always.p, always.p + always.n, opts[i].sym);
     }
+    // A block inside one that is left out seeds nothing, as it is not emitted either.
+    bool *read = New(a, bool, n);
     for (bool again = true; again; ) {
         again = false;
         for (int32_t i = 0; i < n; i++) {
-            if (!opts[i].want) continue;
+            bool out = !opts[i].want || read[i];
+            for (int32_t j = 0; j < i && !out; j++)
+                out = !opts[j].want && opts[j].beg <= opts[i].mark &&
+                      opts[i].mark < opts[j].end;
+            if (out) continue;
+            read[i] = again = true;
+            Str body = outside_opts(a, opts, n, opts[i].beg, opts[i].end);
             for (int32_t j = 0; j < n; j++)
-                if (!opts[j].want && find(opts[i].beg, opts[i].end, opts[j].sym))
-                    opts[j].want = again = true;
+                opts[j].want |= find(body.p, body.p + body.n, opts[j].sym) != NULL;
         }
     }
-}
-
-static bool starts(const char *p, const char *lit)
-{
-    return strncmp(p, lit, strlen(lit)) == 0;
 }
 
 // Past the prototype at p, or p itself. A header defines its functions in order,
