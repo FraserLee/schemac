@@ -273,6 +273,8 @@ static void test_pretty(void)
     DECODE(bag, "{\"a\":\"x\",\"y\":\"z\",\"bb\":2}", &bag);
     api_encode_bag(out, sizeof out, &bag);
     CHECK(strcmp(out, "{ \"a\": \"x\"\n, \"bb\": 2\n, \"y\": \"z\"\n}") == 0);
+    api_encode_bag(out, sizeof out, &(struct ApiBag){0});
+    CHECK(strcmp(out, "{}") == 0);
 }
 #endif
 
