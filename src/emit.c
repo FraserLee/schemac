@@ -1122,7 +1122,7 @@ static Str hex(Checks *c, uint64_t v)
 
 static Str name_of(Checks *c, const char *what, TypeId id)
 {
-    Str name = ir_at(c->ir, id)->name;
+    Str name = ir_at(c->ir, id)->fn;
     return name.n ? str_fmt(c->a, "%S_%s_%S", c->nm.fn, what, bare_name(c->ir, name))
                   : str_fmt(c->a, "%S_%s%d", c->nm.fn, what, (int)id);
 }

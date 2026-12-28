@@ -218,6 +218,7 @@ rt          branches-that-check               {"list":["a"]} -> !SCHEMA
 rt          branches-that-check               {"module":"UMD"} -> !PATTERN
 rt          branches-that-check               {"paint":"blue"} -> !SCHEMA
 rt          branches-that-check               {"paint":"beige"} -> !SCHEMA
+rt          branches-that-check               {"tint":"blue"} -> !SCHEMA
 rt          branches-that-check               {"port":0} -> !RANGE
 rt          branches-that-check               {"items":["a","b"]} -> !SCHEMA
 rt          members-beside-union              {"own":{"id":1,"note":"n","a":"x"}} -> {"own":{"id":1,"note":"n","a":"x"}}

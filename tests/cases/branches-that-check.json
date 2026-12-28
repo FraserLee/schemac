@@ -3,6 +3,7 @@
   "list":{"type":"array","items":{"type":"string"},"oneOf":[{"minItems":2},{"maxItems":0}]},
   "module":{"type":"string","anyOf":[{"pattern":"^[Cc]ommon"},{"enum":["CommonJS","AMD"]}]},
   "paint":{"type":"string","oneOf":[{"$ref":"#/$defs/Color"},{"pattern":"^b"},{"type":"string","pattern":"e$"}]},
+  "tint":{"oneOf":[{"type":"string","$ref":"#/$defs/Color"},{"type":"string","pattern":"^b"}]},
   "named":{"type":"string","anyOf":[{"schemac-identifier":"hex","pattern":"^#"},{"minLength":3},{"maxLength":0}]},
   "port":{"type":["string","integer"],"oneOf":[{"enum":["auto"]},{"type":"integer","minimum":1}]},
   "items":{"type":"array","anyOf":[{"items":{"type":"integer"}},{"not":{"minItems":2}}]}}}
