@@ -44,26 +44,29 @@
 // --- types -------------------------------------------------------------------
 #include <stdint.h>
 
-struct Range {
-    int64_t _0;
-    int64_t _1;
-};
-
-struct Named {
-    const char *_0;
-    double _1;
-    bool _2;
-
-    uint8_t n; // leading positions present
-};
-
 // Each prefixItems entry maps to a struct field.
 struct Tuple {
-    struct Range range;
-    struct Named named;
+    struct Range {
+        int64_t _0;
+        int64_t _1;
+    } range;
+
+    struct Named {
+        const char *_0;
+        double _1;
+        bool _2;
+
+        uint8_t n; // leading positions present
+    } named;
 
     struct { bool named : 1; } has;
 };
+
+// Expose nested types for C++.
+#ifdef __cplusplus
+using Range = Tuple::Range;
+using Named = Tuple::Named;
+#endif
 
 // --- decode and encode -------------------------------------------------------
 #include <stddef.h>
@@ -104,6 +107,15 @@ size_t encode_Tuple(char *out, size_t cap, const struct Tuple *v);
 // --- runtime -----------------------------------------------------------------
 
 #include <string.h>
+
+// C++ knows a nested struct by an alias, which takes no keyword.
+#ifndef SCHEMAC__STRUCT
+#  ifdef __cplusplus
+#    define SCHEMAC__STRUCT
+#  else
+#    define SCHEMAC__STRUCT struct
+#  endif
+#endif
 
 #ifndef SCHEMAC__SHARED
 #define SCHEMAC__SHARED
@@ -974,7 +986,7 @@ void schemac_tuple_enc_fail_hook(const char *what, enum Err err) {
 #endif
 
 static void schemac__tuple_dec_Range(
-    struct Schemac__Dec *d, struct Range *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT Range *out
 ) {
     if (!schemac__tuple_more(d, 0, ']'))
         SCHEMAC__TUPLE_FAIL(d->p, TUPLE_ERR_MISSING);
@@ -987,7 +999,7 @@ static void schemac__tuple_dec_Range(
 }
 
 static void schemac__tuple_dec_Named(
-    struct Schemac__Dec *d, struct Named *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT Named *out
 ) {
     memset(out, 0, sizeof *out);
     uint32_t i = 0;
@@ -1037,7 +1049,7 @@ static void schemac__tuple_dec_Tuple(
 }
 
 static void schemac__tuple_enc_Range(
-    struct Schemac__Enc *e, const struct Range *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT Range *v
 ) {
     schemac__json(e, "[", 1);
     schemac__json(e, ",", 1);
@@ -1048,7 +1060,7 @@ static void schemac__tuple_enc_Range(
 }
 
 static void schemac__tuple_enc_Named(
-    struct Schemac__Enc *e, const struct Named *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT Named *v
 ) {
     if (v->n > 3)
         SCHEMAC__TUPLE_ENC_FAIL("Named", TUPLE_ERR_RANGE);

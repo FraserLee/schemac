@@ -2650,14 +2650,12 @@ struct Mcp20250618BooleanSchema {
     struct { bool default_ : 1; } has;
 };
 
-struct Mcp20250618CallToolRequest_Params {
-    struct Raw arguments;
-    const char *name;
-};
-
 // Used by the client to invoke a tool provided by the server.
 struct Mcp20250618CallToolRequest {
-    struct Mcp20250618CallToolRequest_Params params;
+    struct Mcp20250618CallToolRequest_Params {
+        struct Raw arguments;
+        const char *name;
+    } params;
 };
 
 // Text provided to or from an LLM.
@@ -2854,19 +2852,6 @@ struct Mcp20250618RequestId {
     };
 };
 
-struct Mcp20250618CancelledNotification_Params {
-
-    // An optional string describing the reason for the cancellation. This MAY be
-    // logged or presented to the user.
-    const char *reason;
-
-    // The ID of the request to cancel.
-    //
-    // This MUST correspond to the ID of a request previously issued in the same
-    // direction.
-    struct Mcp20250618RequestId requestId;
-};
-
 // This notification can be sent by either side to indicate that it is cancelling
 // a previously-issued request.
 //
@@ -2879,16 +2864,18 @@ struct Mcp20250618CancelledNotification_Params {
 //
 // A client MUST NOT attempt to cancel its `initialize` request.
 struct Mcp20250618CancelledNotification {
-    struct Mcp20250618CancelledNotification_Params params;
-};
+    struct Mcp20250618CancelledNotification_Params {
 
-// Present if the client supports listing roots.
-struct Mcp20250618ClientCapabilities_Roots {
+        // An optional string describing the reason for the cancellation. This MAY be
+        // logged or presented to the user.
+        const char *reason;
 
-    // Whether the client supports notifications for changes to the roots list.
-    bool listChanged;
-
-    struct { bool listChanged : 1; } has;
+        // The ID of the request to cancel.
+        //
+        // This MUST correspond to the ID of a request previously issued in the same
+        // direction.
+        struct Mcp20250618RequestId requestId;
+    } params;
 };
 
 // Capabilities a client may support. Known capabilities are defined here, in
@@ -2903,7 +2890,13 @@ struct Mcp20250618ClientCapabilities {
     struct { struct { const char *k; struct Raw v; } *v; uint32_t n; } experimental;
 
     // Present if the client supports listing roots.
-    struct Mcp20250618ClientCapabilities_Roots roots;
+    struct Mcp20250618ClientCapabilities_Roots {
+
+        // Whether the client supports notifications for changes to the roots list.
+        bool listChanged;
+
+        struct { bool listChanged : 1; } has;
+    } roots;
 
     // Present if the client supports sampling from an LLM.
     struct Raw sampling;
@@ -2944,29 +2937,27 @@ struct Mcp20250618ProgressToken {
     };
 };
 
-struct Mcp20250618ProgressNotification_Params {
-
-    // An optional message describing the current progress.
-    const char *message;
-
-    // The progress thus far. This should increase every time progress is made, even
-    // if the total is unknown.
-    double progress;
-
-    // The progress token which was given in the initial request, used to associate
-    // this notification with the request that is proceeding.
-    struct Mcp20250618ProgressToken progressToken;
-
-    // Total number of items to process (or total progress required), if known.
-    double total;
-
-    struct { bool total : 1; } has;
-};
-
 // An out-of-band notification used to inform the receiver of a progress update
 // for a long-running request.
 struct Mcp20250618ProgressNotification {
-    struct Mcp20250618ProgressNotification_Params params;
+    struct Mcp20250618ProgressNotification_Params {
+
+        // An optional message describing the current progress.
+        const char *message;
+
+        // The progress thus far. This should increase every time progress is made, even
+        // if the total is unknown.
+        double progress;
+
+        // The progress token which was given in the initial request, used to associate
+        // this notification with the request that is proceeding.
+        struct Mcp20250618ProgressToken progressToken;
+
+        // Total number of items to process (or total progress required), if known.
+        double total;
+
+        struct { bool total : 1; } has;
+    } params;
 };
 
 // A notification from the client to the server, informing it that the list of
@@ -3025,27 +3016,23 @@ struct Mcp20250618InitializeRequest {
     } params;
 };
 
-// See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
-// for notes on `_meta` usage.
-struct Mcp20250618PingRequest_ParamsMeta {
-
-    // If specified, the caller is requesting out-of-band progress notifications
-    // for this request (as represented by notifications/progress). The value of
-    // this parameter is an opaque token that will be attached to any subsequent
-    // notifications. The receiver is not obligated to provide these notifications.
-    struct Mcp20250618ProgressToken progressToken;
-
-    // original JSON object
-    struct Raw raw;
-
-    struct { bool progressToken : 1; } has;
-};
-
 struct Mcp20250618PingRequest_Params {
 
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
-    struct Mcp20250618PingRequest_ParamsMeta _meta;
+    struct Mcp20250618PingRequest_ParamsMeta {
+
+        // If specified, the caller is requesting out-of-band progress notifications
+        // for this request (as represented by notifications/progress). The value of
+        // this parameter is an opaque token that will be attached to any subsequent
+        // notifications. The receiver is not obligated to provide these notifications.
+        struct Mcp20250618ProgressToken progressToken;
+
+        // original JSON object
+        struct Raw raw;
+
+        struct { bool progressToken : 1; } has;
+    } _meta;
 
     // original JSON object
     struct Raw raw;
@@ -3113,18 +3100,16 @@ struct Mcp20250618ListPromptsRequest {
     struct { bool params : 1; } has;
 };
 
-struct Mcp20250618GetPromptRequest_Params {
-
-    // Arguments to use for templating the prompt.
-    struct { struct { const char *k; const char *v; } *v; uint32_t n; } arguments;
-
-    // The name of the prompt or prompt template.
-    const char *name;
-};
-
 // Used by the client to get a prompt provided by the server.
 struct Mcp20250618GetPromptRequest {
-    struct Mcp20250618GetPromptRequest_Params params;
+    struct Mcp20250618GetPromptRequest_Params {
+
+        // Arguments to use for templating the prompt.
+        struct { struct { const char *k; const char *v; } *v; uint32_t n; } arguments;
+
+        // The name of the prompt or prompt template.
+        const char *name;
+    } params;
 };
 
 // Sent from the client to request a list of tools the server has.
@@ -3156,13 +3141,6 @@ struct Mcp20250618SetLevelRequest {
     } params;
 };
 
-// Additional, optional context for completions
-struct Mcp20250618CompleteRequest_ParamsContext {
-
-    // Previously-resolved variables in a URI template or prompt.
-    struct { struct { const char *k; const char *v; } *v; uint32_t n; } arguments;
-};
-
 // Identifies a prompt.
 struct Mcp20250618PromptReference {
 
@@ -3187,36 +3165,37 @@ struct Mcp20250618ResourceTemplateReference {
     const char *uri;
 };
 
-struct Mcp20250618CompleteRequest_ParamsRef {
-    enum Mcp20250618CompleteRequest_ParamsRefKind : uint8_t {
-        MCP20250618_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = 1,
-        MCP20250618_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE,
-    } kind;
-
-    union {
-        struct Mcp20250618PromptReference prompt_reference;
-        struct Mcp20250618ResourceTemplateReference resource_template_reference;
-    };
-};
-
-struct Mcp20250618CompleteRequest_Params {
-
-    // The argument's information
-    struct {
-        const char *name;
-        const char *value;
-    } argument;
-
-    // Additional, optional context for completions
-    struct Mcp20250618CompleteRequest_ParamsContext context;
-    struct Mcp20250618CompleteRequest_ParamsRef ref;
-
-    struct { bool context : 1; } has;
-};
-
 // A request from the client to the server, to ask for completion options.
 struct Mcp20250618CompleteRequest {
-    struct Mcp20250618CompleteRequest_Params params;
+    struct Mcp20250618CompleteRequest_Params {
+
+        // The argument's information
+        struct {
+            const char *name;
+            const char *value;
+        } argument;
+
+        // Additional, optional context for completions
+        struct Mcp20250618CompleteRequest_ParamsContext {
+
+            // Previously-resolved variables in a URI template or prompt.
+            struct { struct { const char *k; const char *v; } *v; uint32_t n; } arguments;
+        } context;
+
+        struct Mcp20250618CompleteRequest_ParamsRef {
+            enum Mcp20250618CompleteRequest_ParamsRefKind : uint8_t {
+                MCP20250618_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = 1,
+                MCP20250618_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE,
+            } kind;
+
+            union {
+                struct Mcp20250618PromptReference prompt_reference;
+                struct Mcp20250618ResourceTemplateReference resource_template_reference;
+            };
+        } ref;
+
+        struct { bool context : 1; } has;
+    } params;
 };
 
 struct Mcp20250618ClientRequest {
@@ -3367,29 +3346,28 @@ struct Mcp20250618ClientResult {
     };
 };
 
-struct Mcp20250618CompleteResult_Completion {
-
-    // Indicates whether there are additional completion options beyond those provided
-    // in the current response, even if the exact total is unknown.
-    bool hasMore;
-
-    // The total number of completion options available. This can exceed the number
-    // of values actually sent in the response.
-    int64_t total;
-
-    // An array of completion values. Must not exceed 100 items.
-    struct { const char **v; uint32_t n; } values;
-
-    struct { bool hasMore : 1; bool total : 1; } has;
-};
-
 // The server's response to a completion/complete request
 struct Mcp20250618CompleteResult {
 
     // See [General fields: `_meta`](/specification/2025-06-18/basic/index#meta)
     // for notes on `_meta` usage.
     struct Raw _meta;
-    struct Mcp20250618CompleteResult_Completion completion;
+
+    struct Mcp20250618CompleteResult_Completion {
+
+        // Indicates whether there are additional completion options beyond those provided
+        // in the current response, even if the exact total is unknown.
+        bool hasMore;
+
+        // The total number of completion options available. This can exceed the number
+        // of values actually sent in the response.
+        int64_t total;
+
+        // An array of completion values. Must not exceed 100 items.
+        struct { const char **v; uint32_t n; } values;
+
+        struct { bool hasMore : 1; bool total : 1; } has;
+    } completion;
 };
 
 // Describes a message issued to or received from an LLM API.
@@ -3464,46 +3442,44 @@ struct Mcp20250618ModelPreferences {
              bool speedPriority : 1; } has;
 };
 
-struct Mcp20250618CreateMessageRequest_Params {
-
-    // A request to include context from one or more MCP servers (including the caller),
-    // to be attached to the prompt. The client MAY ignore this request.
-    enum Mcp20250618CreateMessageRequest_ParamsIncludeContext : uint8_t {
-        MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = 1, // "allServers"
-        MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE, // "none"
-        MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER, // "thisServer"
-    } includeContext;
-
-    // The requested maximum number of tokens to sample (to prevent runaway completions).
-    //
-    // The client MAY choose to sample fewer tokens than the requested maximum.
-    int64_t maxTokens;
-    struct { struct Mcp20250618SamplingMessage *v; uint32_t n; } messages;
-
-    // Optional metadata to pass through to the LLM provider. The format of this
-    // metadata is provider-specific.
-    struct Raw metadata;
-
-    // The server's preferences for which model to select. The client MAY ignore
-    // these preferences.
-    struct Mcp20250618ModelPreferences modelPreferences;
-    struct { const char **v; uint32_t n; } stopSequences;
-
-    // An optional system prompt the server wants to use for sampling. The client
-    // MAY modify or omit this prompt.
-    const char *systemPrompt;
-    double temperature;
-
-    struct { bool includeContext : 1; bool modelPreferences : 1;
-             bool temperature : 1; } has;
-};
-
 // A request from the server to sample an LLM via the client. The client has
 // full discretion over which model to select. The client should also inform
 // the user before beginning sampling, to allow them to inspect the request (human
 // in the loop) and decide whether to approve it.
 struct Mcp20250618CreateMessageRequest {
-    struct Mcp20250618CreateMessageRequest_Params params;
+    struct Mcp20250618CreateMessageRequest_Params {
+
+        // A request to include context from one or more MCP servers (including the caller),
+        // to be attached to the prompt. The client MAY ignore this request.
+        enum Mcp20250618CreateMessageRequest_ParamsIncludeContext : uint8_t {
+            MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = 1, // "allServers"
+            MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE, // "none"
+            MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER, // "thisServer"
+        } includeContext;
+
+        // The requested maximum number of tokens to sample (to prevent runaway completions).
+        //
+        // The client MAY choose to sample fewer tokens than the requested maximum.
+        int64_t maxTokens;
+        struct { struct Mcp20250618SamplingMessage *v; uint32_t n; } messages;
+
+        // Optional metadata to pass through to the LLM provider. The format of this
+        // metadata is provider-specific.
+        struct Raw metadata;
+
+        // The server's preferences for which model to select. The client MAY ignore
+        // these preferences.
+        struct Mcp20250618ModelPreferences modelPreferences;
+        struct { const char **v; uint32_t n; } stopSequences;
+
+        // An optional system prompt the server wants to use for sampling. The client
+        // MAY modify or omit this prompt.
+        const char *systemPrompt;
+        double temperature;
+
+        struct { bool includeContext : 1; bool modelPreferences : 1;
+                 bool temperature : 1; } has;
+    } params;
 };
 
 // Mcp20250618Cursor is const char *.
@@ -3601,36 +3577,6 @@ struct Mcp20250618GetPromptResult {
     struct { struct Mcp20250618PromptMessage *v; uint32_t n; } messages;
 };
 
-// Present if the server offers any prompt templates.
-struct Mcp20250618ServerCapabilities_Prompts {
-
-    // Whether this server supports notifications for changes to the prompt list.
-    bool listChanged;
-
-    struct { bool listChanged : 1; } has;
-};
-
-// Present if the server offers any resources to read.
-struct Mcp20250618ServerCapabilities_Resources {
-
-    // Whether this server supports notifications for changes to the resource list.
-    bool listChanged;
-
-    // Whether this server supports subscribing to resource updates.
-    bool subscribe;
-
-    struct { bool listChanged : 1; bool subscribe : 1; } has;
-};
-
-// Present if the server offers any tools to call.
-struct Mcp20250618ServerCapabilities_Tools {
-
-    // Whether this server supports notifications for changes to the tool list.
-    bool listChanged;
-
-    struct { bool listChanged : 1; } has;
-};
-
 // Capabilities that a server may support. Known capabilities are defined here,
 // in this schema, but this is not a closed set: any server can define its own,
 // additional capabilities.
@@ -3646,13 +3592,34 @@ struct Mcp20250618ServerCapabilities {
     struct Raw logging;
 
     // Present if the server offers any prompt templates.
-    struct Mcp20250618ServerCapabilities_Prompts prompts;
+    struct Mcp20250618ServerCapabilities_Prompts {
+
+        // Whether this server supports notifications for changes to the prompt list.
+        bool listChanged;
+
+        struct { bool listChanged : 1; } has;
+    } prompts;
 
     // Present if the server offers any resources to read.
-    struct Mcp20250618ServerCapabilities_Resources resources;
+    struct Mcp20250618ServerCapabilities_Resources {
+
+        // Whether this server supports notifications for changes to the resource list.
+        bool listChanged;
+
+        // Whether this server supports subscribing to resource updates.
+        bool subscribe;
+
+        struct { bool listChanged : 1; bool subscribe : 1; } has;
+    } resources;
 
     // Present if the server offers any tools to call.
-    struct Mcp20250618ServerCapabilities_Tools tools;
+    struct Mcp20250618ServerCapabilities_Tools {
+
+        // Whether this server supports notifications for changes to the tool list.
+        bool listChanged;
+
+        struct { bool listChanged : 1; } has;
+    } tools;
 
     struct { bool prompts : 1; bool resources : 1; bool tools : 1; } has;
 };
@@ -3680,23 +3647,22 @@ struct Mcp20250618InitializeResult {
     struct Mcp20250618Implementation serverInfo;
 };
 
-struct Mcp20250618JSONRPCError_Error {
-
-    // The error type that occurred.
-    int64_t code;
-
-    // Additional information about the error. The value of this member is defined
-    // by the sender (e.g. detailed error information, nested errors etc.).
-    struct Raw data;
-
-    // A short description of the error. The message SHOULD be limited to a concise
-    // single sentence.
-    const char *message;
-};
-
 // A response to a request that indicates an error occurred.
 struct Mcp20250618JSONRPCError {
-    struct Mcp20250618JSONRPCError_Error error;
+    struct Mcp20250618JSONRPCError_Error {
+
+        // The error type that occurred.
+        int64_t code;
+
+        // Additional information about the error. The value of this member is defined
+        // by the sender (e.g. detailed error information, nested errors etc.).
+        struct Raw data;
+
+        // A short description of the error. The message SHOULD be limited to a concise
+        // single sentence.
+        const char *message;
+    } error;
+
     struct Mcp20250618RequestId id;
 };
 
@@ -3983,20 +3949,6 @@ struct Mcp20250618ToolAnnotations {
              bool openWorldHint : 1; bool readOnlyHint : 1; } has;
 };
 
-// A JSON Schema object defining the expected parameters for the tool.
-struct Mcp20250618Tool_InputSchema {
-    struct { struct { const char *k; struct Raw v; } *v; uint32_t n; } properties;
-    struct { const char **v; uint32_t n; } required;
-};
-
-// An optional JSON Schema object defining the structure of the tool's output
-// returned in
-// the structuredContent field of a CallToolResult.
-struct Mcp20250618Tool_OutputSchema {
-    struct { struct { const char *k; struct Raw v; } *v; uint32_t n; } properties;
-    struct { const char **v; uint32_t n; } required;
-};
-
 // Definition for a tool the client can call.
 struct Mcp20250618Tool {
 
@@ -4016,7 +3968,10 @@ struct Mcp20250618Tool {
     const char *description;
 
     // A JSON Schema object defining the expected parameters for the tool.
-    struct Mcp20250618Tool_InputSchema inputSchema;
+    struct Mcp20250618Tool_InputSchema {
+        struct { struct { const char *k; struct Raw v; } *v; uint32_t n; } properties;
+        struct { const char **v; uint32_t n; } required;
+    } inputSchema;
 
     // Intended for programmatic or logical use, but used as a display name in past
     // specs or fallback (if title isn't present).
@@ -4025,7 +3980,10 @@ struct Mcp20250618Tool {
     // An optional JSON Schema object defining the structure of the tool's output
     // returned in
     // the structuredContent field of a CallToolResult.
-    struct Mcp20250618Tool_OutputSchema outputSchema;
+    struct Mcp20250618Tool_OutputSchema {
+        struct { struct { const char *k; struct Raw v; } *v; uint32_t n; } properties;
+        struct { const char **v; uint32_t n; } required;
+    } outputSchema;
 
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
@@ -4053,24 +4011,22 @@ struct Mcp20250618ListToolsResult {
     struct { struct Mcp20250618Tool *v; uint32_t n; } tools;
 };
 
-struct Mcp20250618LoggingMessageNotification_Params {
-
-    // The data to be logged, such as a string message or an object. Any JSON serializable
-    // type is allowed here.
-    struct Raw data;
-
-    // The severity of this log message.
-    enum Mcp20250618LoggingLevel level;
-
-    // An optional name of the logger issuing this message.
-    const char *logger;
-};
-
 // Notification of a log message passed from server to client. If no logging/setLevel
 // request has been sent from the client, the server MAY decide which messages
 // to send automatically.
 struct Mcp20250618LoggingMessageNotification {
-    struct Mcp20250618LoggingMessageNotification_Params params;
+    struct Mcp20250618LoggingMessageNotification_Params {
+
+        // The data to be logged, such as a string message or an object. Any JSON serializable
+        // type is allowed here.
+        struct Raw data;
+
+        // The severity of this log message.
+        enum Mcp20250618LoggingLevel level;
+
+        // An optional name of the logger issuing this message.
+        const char *logger;
+    } params;
 };
 
 struct Mcp20250618Notification {
@@ -4231,7 +4187,7 @@ struct Mcp20250618ServerResult {
     };
 };
 
-// Expose nested enum tags for C++.
+// Expose nested types for C++.
 #ifdef __cplusplus
 #  if 202002L <= __cplusplus
 using enum Mcp20250618ContentBlock::Mcp20250618ContentBlockKind;
@@ -4240,12 +4196,12 @@ using enum Mcp20250618RequestId::Mcp20250618RequestIdKind;
 using enum Mcp20250618ClientNotification::Mcp20250618ClientNotificationKind;
 using enum Mcp20250618ProgressToken::Mcp20250618ProgressTokenKind;
 using enum Mcp20250618ClientRequest::Mcp20250618ClientRequestKind;
-using enum Mcp20250618CompleteRequest_ParamsRef::Mcp20250618CompleteRequest_ParamsRefKind;
+using enum Mcp20250618CompleteRequest::Mcp20250618CompleteRequest_Params::Mcp20250618CompleteRequest_ParamsRef::Mcp20250618CompleteRequest_ParamsRefKind;
 using enum Mcp20250618ClientResult::Mcp20250618ClientResultKind;
 using enum Mcp20250618Content::Mcp20250618ContentKind;
 using enum Mcp20250618ElicitResult::Mcp20250618ElicitResult_Action;
 using enum Mcp20250618ElicitResult_Content::Mcp20250618ElicitResult_ContentKind;
-using enum Mcp20250618CreateMessageRequest_Params::Mcp20250618CreateMessageRequest_ParamsIncludeContext;
+using enum Mcp20250618CreateMessageRequest::Mcp20250618CreateMessageRequest_Params::Mcp20250618CreateMessageRequest_ParamsIncludeContext;
 using enum Mcp20250618PrimitiveSchemaDefinition::Mcp20250618PrimitiveSchemaDefinitionKind;
 using enum Mcp20250618StringSchema::Mcp20250618StringSchema_Format;
 using enum Mcp20250618NumberSchema::Mcp20250618NumberSchema_Type;
@@ -4288,9 +4244,9 @@ static constexpr Mcp20250618ClientRequest::Mcp20250618ClientRequestKind
     MCP20250618_CLIENT_REQUEST_CALL_TOOL_REQUEST = Mcp20250618ClientRequest::MCP20250618_CLIENT_REQUEST_CALL_TOOL_REQUEST,
     MCP20250618_CLIENT_REQUEST_SET_LEVEL_REQUEST = Mcp20250618ClientRequest::MCP20250618_CLIENT_REQUEST_SET_LEVEL_REQUEST,
     MCP20250618_CLIENT_REQUEST_COMPLETE_REQUEST = Mcp20250618ClientRequest::MCP20250618_CLIENT_REQUEST_COMPLETE_REQUEST;
-static constexpr Mcp20250618CompleteRequest_ParamsRef::Mcp20250618CompleteRequest_ParamsRefKind
-    MCP20250618_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = Mcp20250618CompleteRequest_ParamsRef::MCP20250618_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE,
-    MCP20250618_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE = Mcp20250618CompleteRequest_ParamsRef::MCP20250618_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE;
+static constexpr Mcp20250618CompleteRequest::Mcp20250618CompleteRequest_Params::Mcp20250618CompleteRequest_ParamsRef::Mcp20250618CompleteRequest_ParamsRefKind
+    MCP20250618_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = Mcp20250618CompleteRequest::Mcp20250618CompleteRequest_Params::Mcp20250618CompleteRequest_ParamsRef::MCP20250618_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE,
+    MCP20250618_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE = Mcp20250618CompleteRequest::Mcp20250618CompleteRequest_Params::Mcp20250618CompleteRequest_ParamsRef::MCP20250618_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE;
 static constexpr Mcp20250618ClientResult::Mcp20250618ClientResultKind
     MCP20250618_CLIENT_RESULT_EMPTY_RESULT = Mcp20250618ClientResult::MCP20250618_CLIENT_RESULT_EMPTY_RESULT,
     MCP20250618_CLIENT_RESULT_CREATE_MESSAGE_RESULT = Mcp20250618ClientResult::MCP20250618_CLIENT_RESULT_CREATE_MESSAGE_RESULT,
@@ -4308,10 +4264,10 @@ static constexpr Mcp20250618ElicitResult_Content::Mcp20250618ElicitResult_Conten
     MCP20250618_ELICIT_RESULT_CONTENT_STRING = Mcp20250618ElicitResult_Content::MCP20250618_ELICIT_RESULT_CONTENT_STRING,
     MCP20250618_ELICIT_RESULT_CONTENT_INTEGER = Mcp20250618ElicitResult_Content::MCP20250618_ELICIT_RESULT_CONTENT_INTEGER,
     MCP20250618_ELICIT_RESULT_CONTENT_BOOLEAN = Mcp20250618ElicitResult_Content::MCP20250618_ELICIT_RESULT_CONTENT_BOOLEAN;
-static constexpr Mcp20250618CreateMessageRequest_Params::Mcp20250618CreateMessageRequest_ParamsIncludeContext
-    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = Mcp20250618CreateMessageRequest_Params::MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS,
-    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE = Mcp20250618CreateMessageRequest_Params::MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE,
-    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER = Mcp20250618CreateMessageRequest_Params::MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER;
+static constexpr Mcp20250618CreateMessageRequest::Mcp20250618CreateMessageRequest_Params::Mcp20250618CreateMessageRequest_ParamsIncludeContext
+    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = Mcp20250618CreateMessageRequest::Mcp20250618CreateMessageRequest_Params::MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS,
+    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE = Mcp20250618CreateMessageRequest::Mcp20250618CreateMessageRequest_Params::MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE,
+    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER = Mcp20250618CreateMessageRequest::Mcp20250618CreateMessageRequest_Params::MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER;
 static constexpr Mcp20250618PrimitiveSchemaDefinition::Mcp20250618PrimitiveSchemaDefinitionKind
     MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_STRING_SCHEMA = Mcp20250618PrimitiveSchemaDefinition::MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_STRING_SCHEMA,
     MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_NUMBER_SCHEMA = Mcp20250618PrimitiveSchemaDefinition::MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_NUMBER_SCHEMA,
@@ -4355,22 +4311,40 @@ static constexpr Mcp20250618ServerResult::Mcp20250618ServerResultKind
     MCP20250618_SERVER_RESULT_CALL_TOOL_RESULT = Mcp20250618ServerResult::MCP20250618_SERVER_RESULT_CALL_TOOL_RESULT,
     MCP20250618_SERVER_RESULT_COMPLETE_RESULT = Mcp20250618ServerResult::MCP20250618_SERVER_RESULT_COMPLETE_RESULT;
 #  endif
+using Mcp20250618CallToolRequest_Params = Mcp20250618CallToolRequest::Mcp20250618CallToolRequest_Params;
 using Mcp20250618ContentBlockKind = Mcp20250618ContentBlock::Mcp20250618ContentBlockKind;
 using Mcp20250618EmbeddedResource_ResourceKind = Mcp20250618EmbeddedResource_Resource::Mcp20250618EmbeddedResource_ResourceKind;
+using Mcp20250618CancelledNotification_Params = Mcp20250618CancelledNotification::Mcp20250618CancelledNotification_Params;
 using Mcp20250618RequestIdKind = Mcp20250618RequestId::Mcp20250618RequestIdKind;
+using Mcp20250618ClientCapabilities_Roots = Mcp20250618ClientCapabilities::Mcp20250618ClientCapabilities_Roots;
 using Mcp20250618ClientNotificationKind = Mcp20250618ClientNotification::Mcp20250618ClientNotificationKind;
+using Mcp20250618ProgressNotification_Params = Mcp20250618ProgressNotification::Mcp20250618ProgressNotification_Params;
 using Mcp20250618ProgressTokenKind = Mcp20250618ProgressToken::Mcp20250618ProgressTokenKind;
 using Mcp20250618ClientRequestKind = Mcp20250618ClientRequest::Mcp20250618ClientRequestKind;
-using Mcp20250618CompleteRequest_ParamsRefKind = Mcp20250618CompleteRequest_ParamsRef::Mcp20250618CompleteRequest_ParamsRefKind;
+using Mcp20250618PingRequest_ParamsMeta = Mcp20250618PingRequest_Params::Mcp20250618PingRequest_ParamsMeta;
+using Mcp20250618GetPromptRequest_Params = Mcp20250618GetPromptRequest::Mcp20250618GetPromptRequest_Params;
+using Mcp20250618CompleteRequest_Params = Mcp20250618CompleteRequest::Mcp20250618CompleteRequest_Params;
+using Mcp20250618CompleteRequest_ParamsContext = Mcp20250618CompleteRequest::Mcp20250618CompleteRequest_Params::Mcp20250618CompleteRequest_ParamsContext;
+using Mcp20250618CompleteRequest_ParamsRef = Mcp20250618CompleteRequest::Mcp20250618CompleteRequest_Params::Mcp20250618CompleteRequest_ParamsRef;
+using Mcp20250618CompleteRequest_ParamsRefKind = Mcp20250618CompleteRequest::Mcp20250618CompleteRequest_Params::Mcp20250618CompleteRequest_ParamsRef::Mcp20250618CompleteRequest_ParamsRefKind;
 using Mcp20250618ClientResultKind = Mcp20250618ClientResult::Mcp20250618ClientResultKind;
 using Mcp20250618ContentKind = Mcp20250618Content::Mcp20250618ContentKind;
 using Mcp20250618ElicitResult_Action = Mcp20250618ElicitResult::Mcp20250618ElicitResult_Action;
 using Mcp20250618ElicitResult_ContentKind = Mcp20250618ElicitResult_Content::Mcp20250618ElicitResult_ContentKind;
-using Mcp20250618CreateMessageRequest_ParamsIncludeContext = Mcp20250618CreateMessageRequest_Params::Mcp20250618CreateMessageRequest_ParamsIncludeContext;
+using Mcp20250618CompleteResult_Completion = Mcp20250618CompleteResult::Mcp20250618CompleteResult_Completion;
+using Mcp20250618CreateMessageRequest_Params = Mcp20250618CreateMessageRequest::Mcp20250618CreateMessageRequest_Params;
+using Mcp20250618CreateMessageRequest_ParamsIncludeContext = Mcp20250618CreateMessageRequest::Mcp20250618CreateMessageRequest_Params::Mcp20250618CreateMessageRequest_ParamsIncludeContext;
 using Mcp20250618PrimitiveSchemaDefinitionKind = Mcp20250618PrimitiveSchemaDefinition::Mcp20250618PrimitiveSchemaDefinitionKind;
 using Mcp20250618StringSchema_Format = Mcp20250618StringSchema::Mcp20250618StringSchema_Format;
 using Mcp20250618NumberSchema_Type = Mcp20250618NumberSchema::Mcp20250618NumberSchema_Type;
+using Mcp20250618ServerCapabilities_Prompts = Mcp20250618ServerCapabilities::Mcp20250618ServerCapabilities_Prompts;
+using Mcp20250618ServerCapabilities_Resources = Mcp20250618ServerCapabilities::Mcp20250618ServerCapabilities_Resources;
+using Mcp20250618ServerCapabilities_Tools = Mcp20250618ServerCapabilities::Mcp20250618ServerCapabilities_Tools;
+using Mcp20250618JSONRPCError_Error = Mcp20250618JSONRPCError::Mcp20250618JSONRPCError_Error;
 using Mcp20250618JSONRPCMessageKind = Mcp20250618JSONRPCMessage::Mcp20250618JSONRPCMessageKind;
+using Mcp20250618Tool_InputSchema = Mcp20250618Tool::Mcp20250618Tool_InputSchema;
+using Mcp20250618Tool_OutputSchema = Mcp20250618Tool::Mcp20250618Tool_OutputSchema;
+using Mcp20250618LoggingMessageNotification_Params = Mcp20250618LoggingMessageNotification::Mcp20250618LoggingMessageNotification_Params;
 using Mcp20250618ServerNotificationKind = Mcp20250618ServerNotification::Mcp20250618ServerNotificationKind;
 using Mcp20250618ServerRequestKind = Mcp20250618ServerRequest::Mcp20250618ServerRequestKind;
 using Mcp20250618ServerResultKind = Mcp20250618ServerResult::Mcp20250618ServerResultKind;
@@ -5214,6 +5188,15 @@ static inline void heap_free(struct Arena *a) {
 // --- runtime -----------------------------------------------------------------
 
 #include <string.h>
+
+// C++ knows a nested struct by an alias, which takes no keyword.
+#ifndef SCHEMAC__STRUCT
+#  ifdef __cplusplus
+#    define SCHEMAC__STRUCT
+#  else
+#    define SCHEMAC__STRUCT struct
+#  endif
+#endif
 
 #ifndef SCHEMAC__SHARED
 #define SCHEMAC__SHARED
@@ -6860,7 +6843,8 @@ static void schemac__mcp20250618_dec_BooleanSchema(
 }
 
 static void schemac__mcp20250618_dec_CallToolRequest_Params(
-    struct Schemac__Dec *d, struct Mcp20250618CallToolRequest_Params *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618CallToolRequest_Params *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -7232,7 +7216,8 @@ static void schemac__mcp20250618_dec_RequestId(
 }
 
 static void schemac__mcp20250618_dec_CancelledNotification_Params(
-    struct Schemac__Dec *d, struct Mcp20250618CancelledNotification_Params *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618CancelledNotification_Params *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -7281,7 +7266,8 @@ static void schemac__mcp20250618_dec_CancelledNotification(
 }
 
 static void schemac__mcp20250618_dec_ClientCapabilities_Roots(
-    struct Schemac__Dec *d, struct Mcp20250618ClientCapabilities_Roots *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618ClientCapabilities_Roots *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -7415,7 +7401,8 @@ static void schemac__mcp20250618_dec_ProgressToken(
 }
 
 static void schemac__mcp20250618_dec_ProgressNotification_Params(
-    struct Schemac__Dec *d, struct Mcp20250618ProgressNotification_Params *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618ProgressNotification_Params *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -7604,7 +7591,8 @@ static void schemac__mcp20250618_dec_InitializeRequest(
 }
 
 static void schemac__mcp20250618_dec_PingRequest_ParamsMeta(
-    struct Schemac__Dec *d, struct Mcp20250618PingRequest_ParamsMeta *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618PingRequest_ParamsMeta *out
 ) {
     memset(out, 0, sizeof *out);
     out->raw = schemac__mcp20250618_keep(d);
@@ -7891,7 +7879,8 @@ static void schemac__mcp20250618_dec_ListPromptsRequest(
 }
 
 static void schemac__mcp20250618_dec_GetPromptRequest_Params(
-    struct Schemac__Dec *d, struct Mcp20250618GetPromptRequest_Params *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618GetPromptRequest_Params *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -8039,7 +8028,8 @@ static void schemac__mcp20250618_dec_SetLevelRequest(
 }
 
 static void schemac__mcp20250618_dec_CompleteRequest_ParamsContext(
-    struct Schemac__Dec *d, struct Mcp20250618CompleteRequest_ParamsContext *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618CompleteRequest_ParamsContext *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -8122,7 +8112,8 @@ static void schemac__mcp20250618_dec_ResourceTemplateReference(
 }
 
 static void schemac__mcp20250618_dec_CompleteRequest_ParamsRef(
-    struct Schemac__Dec *d, struct Mcp20250618CompleteRequest_ParamsRef *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618CompleteRequest_ParamsRef *out
 ) {
     schemac__ws(d);
     const char *tag = schemac__mcp20250618_peek_tag(d, "type", 4);
@@ -8140,7 +8131,8 @@ static void schemac__mcp20250618_dec_CompleteRequest_ParamsRef(
 }
 
 static void schemac__mcp20250618_dec_CompleteRequest_Params(
-    struct Schemac__Dec *d, struct Mcp20250618CompleteRequest_Params *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618CompleteRequest_Params *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -8527,7 +8519,8 @@ static void schemac__mcp20250618_dec_ClientResult(
 }
 
 static void schemac__mcp20250618_dec_CompleteResult_Completion(
-    struct Schemac__Dec *d, struct Mcp20250618CompleteResult_Completion *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618CompleteResult_Completion *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -8690,7 +8683,8 @@ static void schemac__mcp20250618_dec_ModelPreferences(
 }
 
 static void schemac__mcp20250618_dec_CreateMessageRequest_Params(
-    struct Schemac__Dec *d, struct Mcp20250618CreateMessageRequest_Params *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618CreateMessageRequest_Params *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -9168,7 +9162,8 @@ static void schemac__mcp20250618_dec_GetPromptResult(
 }
 
 static void schemac__mcp20250618_dec_ServerCapabilities_Prompts(
-    struct Schemac__Dec *d, struct Mcp20250618ServerCapabilities_Prompts *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618ServerCapabilities_Prompts *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -9187,7 +9182,8 @@ static void schemac__mcp20250618_dec_ServerCapabilities_Prompts(
 }
 
 static void schemac__mcp20250618_dec_ServerCapabilities_Resources(
-    struct Schemac__Dec *d, struct Mcp20250618ServerCapabilities_Resources *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618ServerCapabilities_Resources *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -9211,7 +9207,8 @@ static void schemac__mcp20250618_dec_ServerCapabilities_Resources(
 }
 
 static void schemac__mcp20250618_dec_ServerCapabilities_Tools(
-    struct Schemac__Dec *d, struct Mcp20250618ServerCapabilities_Tools *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT Mcp20250618ServerCapabilities_Tools *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -9329,7 +9326,7 @@ static void schemac__mcp20250618_dec_InitializeResult(
 }
 
 static void schemac__mcp20250618_dec_JSONRPCError_Error(
-    struct Schemac__Dec *d, struct Mcp20250618JSONRPCError_Error *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT Mcp20250618JSONRPCError_Error *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -9875,7 +9872,7 @@ static void schemac__mcp20250618_dec_ToolAnnotations(
 }
 
 static void schemac__mcp20250618_dec_Tool_InputSchema(
-    struct Schemac__Dec *d, struct Mcp20250618Tool_InputSchema *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT Mcp20250618Tool_InputSchema *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -9926,7 +9923,7 @@ static void schemac__mcp20250618_dec_Tool_InputSchema(
 }
 
 static void schemac__mcp20250618_dec_Tool_OutputSchema(
-    struct Schemac__Dec *d, struct Mcp20250618Tool_OutputSchema *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT Mcp20250618Tool_OutputSchema *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -10069,7 +10066,7 @@ static void schemac__mcp20250618_dec_ListToolsResult(
 
 static void schemac__mcp20250618_dec_LoggingMessageNotification_Params(
     struct Schemac__Dec *d,
-    struct Mcp20250618LoggingMessageNotification_Params *out
+    SCHEMAC__STRUCT Mcp20250618LoggingMessageNotification_Params *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -10642,7 +10639,8 @@ static void schemac__mcp20250618_enc_BooleanSchema(
 }
 
 static void schemac__mcp20250618_enc_CallToolRequest_Params(
-    struct Schemac__Enc *e, const struct Mcp20250618CallToolRequest_Params *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20250618CallToolRequest_Params *v
 ) {
     schemac__json(e, "{", 1);
     schemac__mcp20250618_enc_opt_raw(e, ",\"arguments\":", 13, v->arguments);
@@ -10818,7 +10816,7 @@ static void schemac__mcp20250618_enc_RequestId(
 
 static void schemac__mcp20250618_enc_CancelledNotification_Params(
     struct Schemac__Enc *e,
-    const struct Mcp20250618CancelledNotification_Params *v
+    const SCHEMAC__STRUCT Mcp20250618CancelledNotification_Params *v
 ) {
     schemac__json(e, "{", 1);
     schemac__mcp20250618_enc_opt_str(e, ",\"reason\":", 10, v->reason);
@@ -10836,7 +10834,8 @@ static void schemac__mcp20250618_enc_CancelledNotification(
 }
 
 static void schemac__mcp20250618_enc_ClientCapabilities_Roots(
-    struct Schemac__Enc *e, const struct Mcp20250618ClientCapabilities_Roots *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20250618ClientCapabilities_Roots *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.listChanged) {
@@ -10908,7 +10907,7 @@ static void schemac__mcp20250618_enc_ProgressToken(
 
 static void schemac__mcp20250618_enc_ProgressNotification_Params(
     struct Schemac__Enc *e,
-    const struct Mcp20250618ProgressNotification_Params *v
+    const SCHEMAC__STRUCT Mcp20250618ProgressNotification_Params *v
 ) {
     schemac__json(e, "{", 1);
     schemac__mcp20250618_enc_opt_str(e, ",\"message\":", 11, v->message);
@@ -10988,7 +10987,8 @@ static void schemac__mcp20250618_enc_InitializeRequest(
 }
 
 static void schemac__mcp20250618_enc_PingRequest_ParamsMeta(
-    struct Schemac__Enc *e, const struct Mcp20250618PingRequest_ParamsMeta *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20250618PingRequest_ParamsMeta *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.progressToken) {
@@ -11093,7 +11093,8 @@ static void schemac__mcp20250618_enc_ListPromptsRequest(
 }
 
 static void schemac__mcp20250618_enc_GetPromptRequest_Params(
-    struct Schemac__Enc *e, const struct Mcp20250618GetPromptRequest_Params *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20250618GetPromptRequest_Params *v
 ) {
     schemac__json(e, "{", 1);
     if (v->arguments.v) {
@@ -11159,7 +11160,7 @@ static void schemac__mcp20250618_enc_SetLevelRequest(
 
 static void schemac__mcp20250618_enc_CompleteRequest_ParamsContext(
     struct Schemac__Enc *e,
-    const struct Mcp20250618CompleteRequest_ParamsContext *v
+    const SCHEMAC__STRUCT Mcp20250618CompleteRequest_ParamsContext *v
 ) {
     schemac__json(e, "{", 1);
     if (v->arguments.v) {
@@ -11193,7 +11194,8 @@ static void schemac__mcp20250618_enc_ResourceTemplateReference(
 }
 
 static void schemac__mcp20250618_enc_CompleteRequest_ParamsRef(
-    struct Schemac__Enc *e, const struct Mcp20250618CompleteRequest_ParamsRef *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20250618CompleteRequest_ParamsRef *v
 ) {
     switch (v->kind) {
     case MCP20250618_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE:
@@ -11208,7 +11210,8 @@ static void schemac__mcp20250618_enc_CompleteRequest_ParamsRef(
 }
 
 static void schemac__mcp20250618_enc_CompleteRequest_Params(
-    struct Schemac__Enc *e, const struct Mcp20250618CompleteRequest_Params *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20250618CompleteRequest_Params *v
 ) {
     schemac__json(e, "{\"argument\":{\"name\":", 20);
     schemac__mcp20250618_enc_req_str(e, "name", v->argument.name);
@@ -11415,7 +11418,8 @@ static void schemac__mcp20250618_enc_ClientResult(
 }
 
 static void schemac__mcp20250618_enc_CompleteResult_Completion(
-    struct Schemac__Enc *e, const struct Mcp20250618CompleteResult_Completion *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20250618CompleteResult_Completion *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.hasMore) {
@@ -11500,7 +11504,7 @@ static void schemac__mcp20250618_enc_ModelPreferences(
 
 static void schemac__mcp20250618_enc_CreateMessageRequest_Params(
     struct Schemac__Enc *e,
-    const struct Mcp20250618CreateMessageRequest_Params *v
+    const SCHEMAC__STRUCT Mcp20250618CreateMessageRequest_Params *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.includeContext) {
@@ -11730,7 +11734,7 @@ static void schemac__mcp20250618_enc_GetPromptResult(
 
 static void schemac__mcp20250618_enc_ServerCapabilities_Prompts(
     struct Schemac__Enc *e,
-    const struct Mcp20250618ServerCapabilities_Prompts *v
+    const SCHEMAC__STRUCT Mcp20250618ServerCapabilities_Prompts *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.listChanged) {
@@ -11742,7 +11746,7 @@ static void schemac__mcp20250618_enc_ServerCapabilities_Prompts(
 
 static void schemac__mcp20250618_enc_ServerCapabilities_Resources(
     struct Schemac__Enc *e,
-    const struct Mcp20250618ServerCapabilities_Resources *v
+    const SCHEMAC__STRUCT Mcp20250618ServerCapabilities_Resources *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.listChanged) {
@@ -11757,7 +11761,8 @@ static void schemac__mcp20250618_enc_ServerCapabilities_Resources(
 }
 
 static void schemac__mcp20250618_enc_ServerCapabilities_Tools(
-    struct Schemac__Enc *e, const struct Mcp20250618ServerCapabilities_Tools *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20250618ServerCapabilities_Tools *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.listChanged) {
@@ -11814,7 +11819,8 @@ static void schemac__mcp20250618_enc_InitializeResult(
 }
 
 static void schemac__mcp20250618_enc_JSONRPCError_Error(
-    struct Schemac__Enc *e, const struct Mcp20250618JSONRPCError_Error *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20250618JSONRPCError_Error *v
 ) {
     schemac__json(e, "{\"code\":", 8);
     schemac__mcp20250618_enc_i64(e, v->code);
@@ -12053,7 +12059,7 @@ static void schemac__mcp20250618_enc_ToolAnnotations(
 }
 
 static void schemac__mcp20250618_enc_Tool_InputSchema(
-    struct Schemac__Enc *e, const struct Mcp20250618Tool_InputSchema *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT Mcp20250618Tool_InputSchema *v
 ) {
     schemac__json(e, "{", 1);
     if (v->properties.v) {
@@ -12078,7 +12084,8 @@ static void schemac__mcp20250618_enc_Tool_InputSchema(
 }
 
 static void schemac__mcp20250618_enc_Tool_OutputSchema(
-    struct Schemac__Enc *e, const struct Mcp20250618Tool_OutputSchema *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20250618Tool_OutputSchema *v
 ) {
     schemac__json(e, "{", 1);
     if (v->properties.v) {
@@ -12142,7 +12149,7 @@ static void schemac__mcp20250618_enc_ListToolsResult(
 
 static void schemac__mcp20250618_enc_LoggingMessageNotification_Params(
     struct Schemac__Enc *e,
-    const struct Mcp20250618LoggingMessageNotification_Params *v
+    const SCHEMAC__STRUCT Mcp20250618LoggingMessageNotification_Params *v
 ) {
     schemac__json(e, "{", 1);
     if (!v->data.p)

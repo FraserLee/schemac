@@ -84,39 +84,39 @@ struct Cancel {
     const char *reason;
 };
 
-struct Request {
-    enum RequestKind : uint8_t {
-        REQUEST_INITIALIZE = 1,
-        REQUEST_CALL_TOOL,
-        REQUEST_CANCEL,
-    } kind;
-
-    union {
-        struct Initialize initialize;
-        struct CallTool call_tool;
-        struct Cancel cancel;
-    };
-};
-
 // Each branch has a distinct constant tag.
 struct Tagged {
     int64_t id;
-    struct Request request;
+
+    struct Request {
+        enum RequestKind : uint8_t {
+            REQUEST_INITIALIZE = 1,
+            REQUEST_CALL_TOOL,
+            REQUEST_CANCEL,
+        } kind;
+
+        union {
+            struct Initialize initialize;
+            struct CallTool call_tool;
+            struct Cancel cancel;
+        };
+    } request;
 
     struct { bool id : 1; } has;
 };
 
-// Expose nested enum tags for C++.
+// Expose nested types for C++.
 #ifdef __cplusplus
 #  if 202002L <= __cplusplus
-using enum Request::RequestKind;
+using enum Tagged::Request::RequestKind;
 #  else
-static constexpr Request::RequestKind
-    REQUEST_INITIALIZE = Request::REQUEST_INITIALIZE,
-    REQUEST_CALL_TOOL = Request::REQUEST_CALL_TOOL,
-    REQUEST_CANCEL = Request::REQUEST_CANCEL;
+static constexpr Tagged::Request::RequestKind
+    REQUEST_INITIALIZE = Tagged::Request::REQUEST_INITIALIZE,
+    REQUEST_CALL_TOOL = Tagged::Request::REQUEST_CALL_TOOL,
+    REQUEST_CANCEL = Tagged::Request::REQUEST_CANCEL;
 #  endif
-using RequestKind = Request::RequestKind;
+using Request = Tagged::Request;
+using RequestKind = Tagged::Request::RequestKind;
 #endif
 
 // --- decode and encode -------------------------------------------------------
@@ -166,6 +166,15 @@ size_t encode_Tagged(char *out, size_t cap, const struct Tagged *v);
 // --- runtime -----------------------------------------------------------------
 
 #include <string.h>
+
+// C++ knows a nested struct by an alias, which takes no keyword.
+#ifndef SCHEMAC__STRUCT
+#  ifdef __cplusplus
+#    define SCHEMAC__STRUCT
+#  else
+#    define SCHEMAC__STRUCT struct
+#  endif
+#endif
 
 #ifndef SCHEMAC__SHARED
 #define SCHEMAC__SHARED
@@ -987,7 +996,7 @@ static void schemac__tagged_dec_Cancel(
 }
 
 static void schemac__tagged_dec_Request(
-    struct Schemac__Dec *d, struct Request *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT Request *out
 ) {
     schemac__ws(d);
     const char *tag = schemac__tagged_peek_tag(d, "method", 6);
@@ -1068,7 +1077,7 @@ static void schemac__tagged_enc_Cancel(
 }
 
 static void schemac__tagged_enc_Request(
-    struct Schemac__Enc *e, const struct Request *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT Request *v
 ) {
     switch (v->kind) {
     case REQUEST_INITIALIZE:

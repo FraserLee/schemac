@@ -66,37 +66,37 @@ struct Rect {
     double h;
 };
 
-struct Geometry {
-    enum GeometryKind : uint8_t {
-        GEOMETRY_CIRCLE = 1,
-        GEOMETRY_RECT,
-        GEOMETRY_STRING,
-    } kind;
-
-    union {
-        struct Circle circle;
-        struct Rect rect;
-        const char *string;
-    };
-};
-
 // Each shape maps to a union branch.
 struct Shape {
     const char *name;
-    struct Geometry geometry;
+
+    struct Geometry {
+        enum GeometryKind : uint8_t {
+            GEOMETRY_CIRCLE = 1,
+            GEOMETRY_RECT,
+            GEOMETRY_STRING,
+        } kind;
+
+        union {
+            struct Circle circle;
+            struct Rect rect;
+            const char *string;
+        };
+    } geometry;
 };
 
-// Expose nested enum tags for C++.
+// Expose nested types for C++.
 #ifdef __cplusplus
 #  if 202002L <= __cplusplus
-using enum Geometry::GeometryKind;
+using enum Shape::Geometry::GeometryKind;
 #  else
-static constexpr Geometry::GeometryKind
-    GEOMETRY_CIRCLE = Geometry::GEOMETRY_CIRCLE,
-    GEOMETRY_RECT = Geometry::GEOMETRY_RECT,
-    GEOMETRY_STRING = Geometry::GEOMETRY_STRING;
+static constexpr Shape::Geometry::GeometryKind
+    GEOMETRY_CIRCLE = Shape::Geometry::GEOMETRY_CIRCLE,
+    GEOMETRY_RECT = Shape::Geometry::GEOMETRY_RECT,
+    GEOMETRY_STRING = Shape::Geometry::GEOMETRY_STRING;
 #  endif
-using GeometryKind = Geometry::GeometryKind;
+using Geometry = Shape::Geometry;
+using GeometryKind = Shape::Geometry::GeometryKind;
 #endif
 
 // --- decode and encode -------------------------------------------------------
@@ -143,6 +143,15 @@ size_t encode_Shape(char *out, size_t cap, const struct Shape *v);
 // --- runtime -----------------------------------------------------------------
 
 #include <string.h>
+
+// C++ knows a nested struct by an alias, which takes no keyword.
+#ifndef SCHEMAC__STRUCT
+#  ifdef __cplusplus
+#    define SCHEMAC__STRUCT
+#  else
+#    define SCHEMAC__STRUCT struct
+#  endif
+#endif
 
 #ifndef SCHEMAC__SHARED
 #define SCHEMAC__SHARED
@@ -991,7 +1000,7 @@ static void schemac__shape_dec_Rect(struct Schemac__Dec *d, struct Rect *out) {
 }
 
 static void schemac__shape_dec_Geometry(
-    struct Schemac__Dec *d, struct Geometry *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT Geometry *out
 ) {
     schemac__ws(d);
     switch (*d->p) {
@@ -1062,7 +1071,7 @@ static void schemac__shape_enc_Rect(
 }
 
 static void schemac__shape_enc_Geometry(
-    struct Schemac__Enc *e, const struct Geometry *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT Geometry *v
 ) {
     switch (v->kind) {
     case GEOMETRY_CIRCLE:

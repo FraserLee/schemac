@@ -4289,31 +4289,16 @@ struct McpJSONObject {
     uint32_t n;
 };
 
-// Present if the client supports elicitation from the server.
-struct McpClientCapabilities_Elicitation {
-    struct McpJSONObject form;
-    struct McpJSONObject url;
-};
-
-// Present if the client supports sampling from an LLM.
-struct McpClientCapabilities_Sampling {
-
-    // Whether the client supports context inclusion via `includeContext` parameter.
-    // If not declared, servers SHOULD only use `includeContext: "none"` (or omit
-    // it).
-    struct McpJSONObject context;
-
-    // Whether the client supports tool use via `tools` and `toolChoice` parameters.
-    struct McpJSONObject tools;
-};
-
 // Capabilities a client may support. Known capabilities are defined here, in
 // this schema, but this is not a closed set: any client can define its own,
 // additional capabilities.
 struct McpClientCapabilities {
 
     // Present if the client supports elicitation from the server.
-    struct McpClientCapabilities_Elicitation elicitation;
+    struct McpClientCapabilities_Elicitation {
+        struct McpJSONObject form;
+        struct McpJSONObject url;
+    } elicitation;
 
     // Experimental, non-standard capabilities that the client supports.
     struct { struct { const char *k; struct McpJSONObject v; } *v; uint32_t n; } experimental;
@@ -4331,7 +4316,16 @@ struct McpClientCapabilities {
     struct Raw roots;
 
     // Present if the client supports sampling from an LLM.
-    struct McpClientCapabilities_Sampling sampling;
+    struct McpClientCapabilities_Sampling {
+
+        // Whether the client supports context inclusion via `includeContext` parameter.
+        // If not declared, servers SHOULD only use `includeContext: "none"` (or omit
+        // it).
+        struct McpJSONObject context;
+
+        // Whether the client supports tool use via `tools` and `toolChoice` parameters.
+        struct McpJSONObject tools;
+    } sampling;
 
     struct { bool elicitation : 1; bool sampling : 1; } has;
 };
@@ -4992,51 +4986,6 @@ struct McpToolAnnotations {
              bool openWorldHint : 1; bool readOnlyHint : 1; } has;
 };
 
-// A JSON Schema object defining the expected parameters for the tool.
-//
-// Tool arguments are always JSON objects, so `type: "object"` is required at
-// the root.
-// Beyond that, any JSON Schema 2020-12 keyword may appear alongside `type` —
-// including
-// composition keywords (`oneOf`, `anyOf`, `allOf`, `not`), conditional keywords
-// (`if`/`then`/`else`), reference keywords (`$ref`, `$defs`, `$anchor`), and
-// any other
-// standard validation or annotation keywords.
-//
-// When using composition keywords, declare `properties` at the schema root and
-// keep the
-// branches to presence assertions such as `required`. A subschema that fails
-// on a type
-// error is indistinguishable from one that does not apply, so type constraints
-// placed
-// inside `oneOf` branches are not enforced for whichever branch does not match.
-//
-// Property schemas may carry an `x-mcp-header` annotation to mirror the
-// argument value into an HTTP header on the Streamable HTTP transport. See
-// the Streamable HTTP transport specification for the validity and
-// extraction rules.
-//
-// Defaults to JSON Schema 2020-12 when no explicit `$schema` is provided.
-struct McpTool_InputSchema {
-    const char *_schema;
-
-    // original JSON object
-    struct Raw raw;
-};
-
-// An optional JSON Schema object defining the structure of the tool's output
-// returned in
-// the structuredContent field of a {@link CallToolResult}. This can be any valid
-// JSON Schema 2020-12.
-//
-// Defaults to JSON Schema 2020-12 when no explicit `$schema` is provided.
-struct McpTool_OutputSchema {
-    const char *_schema;
-
-    // original JSON object
-    struct Raw raw;
-};
-
 // Definition for a tool the client can call.
 struct McpTool {
     struct Raw _meta;
@@ -5089,7 +5038,12 @@ struct McpTool {
     // extraction rules.
     //
     // Defaults to JSON Schema 2020-12 when no explicit `$schema` is provided.
-    struct McpTool_InputSchema inputSchema;
+    struct McpTool_InputSchema {
+        const char *_schema;
+
+        // original JSON object
+        struct Raw raw;
+    } inputSchema;
 
     // Intended for programmatic or logical use, but used as a display name in past
     // specs or fallback (if title isn't present).
@@ -5101,7 +5055,12 @@ struct McpTool {
     // JSON Schema 2020-12.
     //
     // Defaults to JSON Schema 2020-12 when no explicit `$schema` is provided.
-    struct McpTool_OutputSchema outputSchema;
+    struct McpTool_OutputSchema {
+        const char *_schema;
+
+        // original JSON object
+        struct Raw raw;
+    } outputSchema;
 
     // Intended for UI and end-user contexts — optimized to be human-readable and
     // easily understood,
@@ -5176,10 +5135,6 @@ struct McpCreateMessageRequest {
     struct McpCreateMessageRequestParams params;
 };
 
-struct McpListRootsRequest_Params {
-    struct Raw _meta;
-};
-
 // Sent from the server to request a list of root URIs from the client. Roots
 // allow
 // servers to ask for specific directories or files to operate on. A common example
@@ -5192,7 +5147,9 @@ struct McpListRootsRequest_Params {
 // structure or access specific locations that the client has permission to read
 // from.
 struct McpListRootsRequest {
-    struct McpListRootsRequest_Params params;
+    struct McpListRootsRequest_Params {
+        struct Raw _meta;
+    } params;
 
     struct { bool params : 1; } has;
 };
@@ -5371,14 +5328,6 @@ struct McpPrimitiveSchemaDefinition {
     };
 };
 
-// A restricted subset of JSON Schema.
-// Only top-level properties are allowed, without nesting.
-struct McpElicitRequestFormParams_RequestedSchema {
-    const char *_schema;
-    struct { struct { const char *k; struct McpPrimitiveSchemaDefinition v; } *v; uint32_t n; } properties;
-    struct { const char **v; uint32_t n; } required;
-};
-
 // The parameters for a request to elicit non-sensitive information from the
 // user via a form in the client.
 struct McpElicitRequestFormParams {
@@ -5388,7 +5337,11 @@ struct McpElicitRequestFormParams {
 
     // A restricted subset of JSON Schema.
     // Only top-level properties are allowed, without nesting.
-    struct McpElicitRequestFormParams_RequestedSchema requestedSchema;
+    struct McpElicitRequestFormParams_RequestedSchema {
+        const char *_schema;
+        struct { struct { const char *k; struct McpPrimitiveSchemaDefinition v; } *v; uint32_t n; } properties;
+        struct { const char **v; uint32_t n; } required;
+    } requestedSchema;
 
     struct { bool mode : 1; } has;
 };
@@ -5467,23 +5420,22 @@ struct McpInputRequiredResult {
     struct { bool _meta : 1; } has;
 };
 
-struct McpCallToolResultResponse_Result {
-    enum McpCallToolResultResponse_ResultKind : uint8_t {
-        MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = 1,
-        MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT,
-    } kind;
-
-    union {
-        struct McpInputRequiredResult input_required_result;
-        struct McpCallToolResult call_tool_result;
-    };
-};
-
 // A successful response from the server for a {@link CallToolRequesttools/call}
 // request.
 struct McpCallToolResultResponse {
     struct McpRequestId id;
-    struct McpCallToolResultResponse_Result result;
+
+    struct McpCallToolResultResponse_Result {
+        enum McpCallToolResultResponse_ResultKind : uint8_t {
+            MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = 1,
+            MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT,
+        } kind;
+
+        union {
+            struct McpInputRequiredResult input_required_result;
+            struct McpCallToolResult call_tool_result;
+        };
+    } result;
 };
 
 // Extends {@link MetaObject} with additional notification-specific fields. All
@@ -5667,13 +5619,6 @@ struct McpListToolsRequest {
     struct McpPaginatedRequestParams params;
 };
 
-// Additional, optional context for completions
-struct McpCompleteRequestParams_Context {
-
-    // Previously-resolved variables in a URI template or prompt.
-    struct { struct { const char *k; const char *v; } *v; uint32_t n; } arguments;
-};
-
 // Identifies a prompt.
 struct McpPromptReference {
 
@@ -5698,18 +5643,6 @@ struct McpResourceTemplateReference {
     const char *uri;
 };
 
-struct McpCompleteRequestParams_Ref {
-    enum McpCompleteRequestParams_RefKind : uint8_t {
-        MCP_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = 1,
-        MCP_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE,
-    } kind;
-
-    union {
-        struct McpPromptReference prompt_reference;
-        struct McpResourceTemplateReference resource_template_reference;
-    };
-};
-
 // Parameters for a `completion/complete` request.
 struct McpCompleteRequestParams {
     struct McpRequestMetaObject _meta;
@@ -5721,8 +5654,23 @@ struct McpCompleteRequestParams {
     } argument;
 
     // Additional, optional context for completions
-    struct McpCompleteRequestParams_Context context;
-    struct McpCompleteRequestParams_Ref ref;
+    struct McpCompleteRequestParams_Context {
+
+        // Previously-resolved variables in a URI template or prompt.
+        struct { struct { const char *k; const char *v; } *v; uint32_t n; } arguments;
+    } context;
+
+    struct McpCompleteRequestParams_Ref {
+        enum McpCompleteRequestParams_RefKind : uint8_t {
+            MCP_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = 1,
+            MCP_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE,
+        } kind;
+
+        union {
+            struct McpPromptReference prompt_reference;
+            struct McpResourceTemplateReference resource_template_reference;
+        };
+    } ref;
 
     struct { bool context : 1; } has;
 };
@@ -5782,27 +5730,26 @@ struct McpResult {
     struct { bool _meta : 1; } has;
 };
 
-struct McpCompleteResult_Completion {
-
-    // Indicates whether there are additional completion options beyond those provided
-    // in the current response, even if the exact total is unknown.
-    bool hasMore;
-
-    // The total number of completion options available. This can exceed the number
-    // of values actually sent in the response.
-    int64_t total;
-
-    // An array of completion values. Must not exceed 100 items.
-    struct { const char **v; uint32_t n; } values;
-
-    struct { bool hasMore : 1; bool total : 1; } has;
-};
-
 // The result returned by the server for a {@link CompleteRequestcompletion/complete}
 // request.
 struct McpCompleteResult {
     struct McpResultMetaObject _meta;
-    struct McpCompleteResult_Completion completion;
+
+    struct McpCompleteResult_Completion {
+
+        // Indicates whether there are additional completion options beyond those provided
+        // in the current response, even if the exact total is unknown.
+        bool hasMore;
+
+        // The total number of completion options available. This can exceed the number
+        // of values actually sent in the response.
+        int64_t total;
+
+        // An array of completion values. Must not exceed 100 items.
+        struct { const char **v; uint32_t n; } values;
+
+        struct { bool hasMore : 1; bool total : 1; } has;
+    } completion;
 
     // Indicates the type of the result, which allows the client to determine
     // how to parse the result object.
@@ -5825,36 +5772,6 @@ struct McpCompleteResultResponse {
 
 // McpCursor is const char *.
 // An opaque token used to represent a cursor for pagination.
-// Present if the server offers any prompt templates.
-struct McpServerCapabilities_Prompts {
-
-    // Whether this server supports notifications for changes to the prompt list.
-    bool listChanged;
-
-    struct { bool listChanged : 1; } has;
-};
-
-// Present if the server offers any resources to read.
-struct McpServerCapabilities_Resources {
-
-    // Whether this server supports notifications for changes to the resource list.
-    bool listChanged;
-
-    // Whether this server supports subscribing to resource updates.
-    bool subscribe;
-
-    struct { bool listChanged : 1; bool subscribe : 1; } has;
-};
-
-// Present if the server offers any tools to call.
-struct McpServerCapabilities_Tools {
-
-    // Whether this server supports notifications for changes to the tool list.
-    bool listChanged;
-
-    struct { bool listChanged : 1; } has;
-};
-
 // Capabilities that a server may support. Known capabilities are defined here,
 // in this schema, but this is not a closed set: any server can define its own,
 // additional capabilities.
@@ -5878,13 +5795,34 @@ struct McpServerCapabilities {
     struct McpJSONObject logging;
 
     // Present if the server offers any prompt templates.
-    struct McpServerCapabilities_Prompts prompts;
+    struct McpServerCapabilities_Prompts {
+
+        // Whether this server supports notifications for changes to the prompt list.
+        bool listChanged;
+
+        struct { bool listChanged : 1; } has;
+    } prompts;
 
     // Present if the server offers any resources to read.
-    struct McpServerCapabilities_Resources resources;
+    struct McpServerCapabilities_Resources {
+
+        // Whether this server supports notifications for changes to the resource list.
+        bool listChanged;
+
+        // Whether this server supports subscribing to resource updates.
+        bool subscribe;
+
+        struct { bool listChanged : 1; bool subscribe : 1; } has;
+    } resources;
 
     // Present if the server offers any tools to call.
-    struct McpServerCapabilities_Tools tools;
+    struct McpServerCapabilities_Tools {
+
+        // Whether this server supports notifications for changes to the tool list.
+        bool listChanged;
+
+        struct { bool listChanged : 1; } has;
+    } tools;
 
     struct { bool prompts : 1; bool resources : 1; bool tools : 1; } has;
 };
@@ -6013,34 +5951,22 @@ struct McpGetPromptResult {
     struct { bool _meta : 1; } has;
 };
 
-struct McpGetPromptResultResponse_Result {
-    enum McpGetPromptResultResponse_ResultKind : uint8_t {
-        MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = 1,
-        MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_GET_PROMPT_RESULT,
-    } kind;
-
-    union {
-        struct McpInputRequiredResult input_required_result;
-        struct McpGetPromptResult get_prompt_result;
-    };
-};
-
 // A successful response from the server for a {@link GetPromptRequestprompts/get}
 // request.
 struct McpGetPromptResultResponse {
     struct McpRequestId id;
-    struct McpGetPromptResultResponse_Result result;
-};
 
-struct McpHeaderMismatchError_Error {
+    struct McpGetPromptResultResponse_Result {
+        enum McpGetPromptResultResponse_ResultKind : uint8_t {
+            MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = 1,
+            MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_GET_PROMPT_RESULT,
+        } kind;
 
-    // Additional information about the error. The value of this member is defined
-    // by the sender (e.g. detailed error information, nested errors etc.).
-    struct Raw data;
-
-    // A short description of the error. The message SHOULD be limited to a concise
-    // single sentence.
-    const char *message;
+        union {
+            struct McpInputRequiredResult input_required_result;
+            struct McpGetPromptResult get_prompt_result;
+        };
+    } result;
 };
 
 // Returned when a server rejects a request because the values in the HTTP
@@ -6048,7 +5974,17 @@ struct McpHeaderMismatchError_Error {
 // because required headers are missing or malformed. For HTTP, the response
 // status code MUST be `400 Bad Request`.
 struct McpHeaderMismatchError {
-    struct McpHeaderMismatchError_Error error;
+    struct McpHeaderMismatchError_Error {
+
+        // Additional information about the error. The value of this member is defined
+        // by the sender (e.g. detailed error information, nested errors etc.).
+        struct Raw data;
+
+        // A short description of the error. The message SHOULD be limited to a concise
+        // single sentence.
+        const char *message;
+    } error;
+
     struct McpRequestId id;
 
     struct { bool id : 1; } has;
@@ -6759,23 +6695,22 @@ struct McpReadResourceResult {
     struct { bool _meta : 1; } has;
 };
 
-struct McpReadResourceResultResponse_Result {
-    enum McpReadResourceResultResponse_ResultKind : uint8_t {
-        MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = 1,
-        MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_READ_RESOURCE_RESULT,
-    } kind;
-
-    union {
-        struct McpInputRequiredResult input_required_result;
-        struct McpReadResourceResult read_resource_result;
-    };
-};
-
 // A successful response from the server for a {@link ReadResourceRequestresources/read}
 // request.
 struct McpReadResourceResultResponse {
     struct McpRequestId id;
-    struct McpReadResourceResultResponse_Result result;
+
+    struct McpReadResourceResultResponse_Result {
+        enum McpReadResourceResultResponse_ResultKind : uint8_t {
+            MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = 1,
+            MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_READ_RESOURCE_RESULT,
+        } kind;
+
+        union {
+            struct McpInputRequiredResult input_required_result;
+            struct McpReadResourceResult read_resource_result;
+        };
+    } result;
 };
 
 // The contents of a specific resource or sub-resource.
@@ -7015,7 +6950,7 @@ struct McpUnsupportedProtocolVersionError {
     struct { bool id : 1; } has;
 };
 
-// Expose nested enum tags for C++.
+// Expose nested types for C++.
 #ifdef __cplusplus
 #  if 202002L <= __cplusplus
 using enum McpIcon::McpIcon_Theme;
@@ -7030,7 +6965,7 @@ using enum McpEmbeddedResource_Resource::McpEmbeddedResource_ResourceKind;
 using enum McpSamplingMessageContentBlock::McpSamplingMessageContentBlockKind;
 using enum McpElicitResult::McpElicitResult_Action;
 using enum McpElicitResult_Content::McpElicitResult_ContentKind;
-using enum McpCallToolResultResponse_Result::McpCallToolResultResponse_ResultKind;
+using enum McpCallToolResultResponse::McpCallToolResultResponse_Result::McpCallToolResultResponse_ResultKind;
 using enum McpInputRequest::McpInputRequestKind;
 using enum McpCreateMessageRequestParams::McpCreateMessageRequestParams_IncludeContext;
 using enum McpToolChoice::McpToolChoice_Mode;
@@ -7039,13 +6974,13 @@ using enum McpPrimitiveSchemaDefinition::McpPrimitiveSchemaDefinitionKind;
 using enum McpStringSchema::McpStringSchema_Format;
 using enum McpNumberSchema::McpNumberSchema_Type;
 using enum McpClientRequest::McpClientRequestKind;
-using enum McpCompleteRequestParams_Ref::McpCompleteRequestParams_RefKind;
+using enum McpCompleteRequestParams::McpCompleteRequestParams_Ref::McpCompleteRequestParams_RefKind;
 using enum McpEnumSchema::McpEnumSchemaKind;
-using enum McpGetPromptResultResponse_Result::McpGetPromptResultResponse_ResultKind;
+using enum McpGetPromptResultResponse::McpGetPromptResultResponse_Result::McpGetPromptResultResponse_ResultKind;
 using enum McpJSONRPCMessage::McpJSONRPCMessageKind;
 using enum McpJSONRPCResponse::McpJSONRPCResponseKind;
 using enum McpMultiSelectEnumSchema::McpMultiSelectEnumSchemaKind;
-using enum McpReadResourceResultResponse_Result::McpReadResourceResultResponse_ResultKind;
+using enum McpReadResourceResultResponse::McpReadResourceResultResponse_Result::McpReadResourceResultResponse_ResultKind;
 using enum McpServerNotification::McpServerNotificationKind;
 using enum McpServerResult::McpServerResultKind;
 using enum McpSingleSelectEnumSchema::McpSingleSelectEnumSchemaKind;
@@ -7100,9 +7035,9 @@ static constexpr McpElicitResult::McpElicitResult_Action
 static constexpr McpElicitResult_Content::McpElicitResult_ContentKind
     MCP_ELICIT_RESULT_CONTENT_ARRAY = McpElicitResult_Content::MCP_ELICIT_RESULT_CONTENT_ARRAY,
     MCP_ELICIT_RESULT_CONTENT_JSON_VALUE_ALT = McpElicitResult_Content::MCP_ELICIT_RESULT_CONTENT_JSON_VALUE_ALT;
-static constexpr McpCallToolResultResponse_Result::McpCallToolResultResponse_ResultKind
-    MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = McpCallToolResultResponse_Result::MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT,
-    MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT = McpCallToolResultResponse_Result::MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT;
+static constexpr McpCallToolResultResponse::McpCallToolResultResponse_Result::McpCallToolResultResponse_ResultKind
+    MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = McpCallToolResultResponse::McpCallToolResultResponse_Result::MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT,
+    MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT = McpCallToolResultResponse::McpCallToolResultResponse_Result::MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_CALL_TOOL_RESULT;
 static constexpr McpInputRequest::McpInputRequestKind
     MCP_INPUT_REQUEST_CREATE_MESSAGE_REQUEST = McpInputRequest::MCP_INPUT_REQUEST_CREATE_MESSAGE_REQUEST,
     MCP_INPUT_REQUEST_LIST_ROOTS_REQUEST = McpInputRequest::MCP_INPUT_REQUEST_LIST_ROOTS_REQUEST,
@@ -7146,18 +7081,18 @@ static constexpr McpClientRequest::McpClientRequestKind
     MCP_CLIENT_REQUEST_LIST_TOOLS_REQUEST = McpClientRequest::MCP_CLIENT_REQUEST_LIST_TOOLS_REQUEST,
     MCP_CLIENT_REQUEST_CALL_TOOL_REQUEST = McpClientRequest::MCP_CLIENT_REQUEST_CALL_TOOL_REQUEST,
     MCP_CLIENT_REQUEST_COMPLETE_REQUEST = McpClientRequest::MCP_CLIENT_REQUEST_COMPLETE_REQUEST;
-static constexpr McpCompleteRequestParams_Ref::McpCompleteRequestParams_RefKind
-    MCP_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = McpCompleteRequestParams_Ref::MCP_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE,
-    MCP_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE = McpCompleteRequestParams_Ref::MCP_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE;
+static constexpr McpCompleteRequestParams::McpCompleteRequestParams_Ref::McpCompleteRequestParams_RefKind
+    MCP_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE = McpCompleteRequestParams::McpCompleteRequestParams_Ref::MCP_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE,
+    MCP_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE = McpCompleteRequestParams::McpCompleteRequestParams_Ref::MCP_COMPLETE_REQUEST_PARAMS_REF_RESOURCE_TEMPLATE_REFERENCE;
 static constexpr McpEnumSchema::McpEnumSchemaKind
     MCP_ENUM_SCHEMA_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA = McpEnumSchema::MCP_ENUM_SCHEMA_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA,
     MCP_ENUM_SCHEMA_TITLED_SINGLE_SELECT_ENUM_SCHEMA = McpEnumSchema::MCP_ENUM_SCHEMA_TITLED_SINGLE_SELECT_ENUM_SCHEMA,
     MCP_ENUM_SCHEMA_UNTITLED_MULTI_SELECT_ENUM_SCHEMA = McpEnumSchema::MCP_ENUM_SCHEMA_UNTITLED_MULTI_SELECT_ENUM_SCHEMA,
     MCP_ENUM_SCHEMA_TITLED_MULTI_SELECT_ENUM_SCHEMA = McpEnumSchema::MCP_ENUM_SCHEMA_TITLED_MULTI_SELECT_ENUM_SCHEMA,
     MCP_ENUM_SCHEMA_LEGACY_TITLED_ENUM_SCHEMA = McpEnumSchema::MCP_ENUM_SCHEMA_LEGACY_TITLED_ENUM_SCHEMA;
-static constexpr McpGetPromptResultResponse_Result::McpGetPromptResultResponse_ResultKind
-    MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = McpGetPromptResultResponse_Result::MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT,
-    MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_GET_PROMPT_RESULT = McpGetPromptResultResponse_Result::MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_GET_PROMPT_RESULT;
+static constexpr McpGetPromptResultResponse::McpGetPromptResultResponse_Result::McpGetPromptResultResponse_ResultKind
+    MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = McpGetPromptResultResponse::McpGetPromptResultResponse_Result::MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT,
+    MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_GET_PROMPT_RESULT = McpGetPromptResultResponse::McpGetPromptResultResponse_Result::MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_GET_PROMPT_RESULT;
 static constexpr McpJSONRPCMessage::McpJSONRPCMessageKind
     MCP_JSONRPC_MESSAGE_JSONRPC_REQUEST = McpJSONRPCMessage::MCP_JSONRPC_MESSAGE_JSONRPC_REQUEST,
     MCP_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION = McpJSONRPCMessage::MCP_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION,
@@ -7169,9 +7104,9 @@ static constexpr McpJSONRPCResponse::McpJSONRPCResponseKind
 static constexpr McpMultiSelectEnumSchema::McpMultiSelectEnumSchemaKind
     MCP_MULTI_SELECT_ENUM_SCHEMA_UNTITLED_MULTI_SELECT_ENUM_SCHEMA = McpMultiSelectEnumSchema::MCP_MULTI_SELECT_ENUM_SCHEMA_UNTITLED_MULTI_SELECT_ENUM_SCHEMA,
     MCP_MULTI_SELECT_ENUM_SCHEMA_TITLED_MULTI_SELECT_ENUM_SCHEMA = McpMultiSelectEnumSchema::MCP_MULTI_SELECT_ENUM_SCHEMA_TITLED_MULTI_SELECT_ENUM_SCHEMA;
-static constexpr McpReadResourceResultResponse_Result::McpReadResourceResultResponse_ResultKind
-    MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = McpReadResourceResultResponse_Result::MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT,
-    MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_READ_RESOURCE_RESULT = McpReadResourceResultResponse_Result::MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_READ_RESOURCE_RESULT;
+static constexpr McpReadResourceResultResponse::McpReadResourceResultResponse_Result::McpReadResourceResultResponse_ResultKind
+    MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT = McpReadResourceResultResponse::McpReadResourceResultResponse_Result::MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT,
+    MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_READ_RESOURCE_RESULT = McpReadResourceResultResponse::McpReadResourceResultResponse_Result::MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_READ_RESOURCE_RESULT;
 static constexpr McpServerNotification::McpServerNotificationKind
     MCP_SERVER_NOTIFICATION_CANCELLED_NOTIFICATION = McpServerNotification::MCP_SERVER_NOTIFICATION_CANCELLED_NOTIFICATION,
     MCP_SERVER_NOTIFICATION_PROGRESS_NOTIFICATION = McpServerNotification::MCP_SERVER_NOTIFICATION_PROGRESS_NOTIFICATION,
@@ -7200,8 +7135,10 @@ static constexpr McpSingleSelectEnumSchema::McpSingleSelectEnumSchemaKind
 #  endif
 using McpIcon_Theme = McpIcon::McpIcon_Theme;
 using McpRequestIdKind = McpRequestId::McpRequestIdKind;
+using McpClientCapabilities_Elicitation = McpClientCapabilities::McpClientCapabilities_Elicitation;
 using McpJSONValueKind = McpJSONValue::McpJSONValueKind;
 using McpJSONValue_AltKind = McpJSONValue_Alt::McpJSONValue_AltKind;
+using McpClientCapabilities_Sampling = McpClientCapabilities::McpClientCapabilities_Sampling;
 using McpProgressTokenKind = McpProgressToken::McpProgressTokenKind;
 using McpInputResponseKind = McpInputResponse::McpInputResponseKind;
 using McpContentKind = McpContent::McpContentKind;
@@ -7210,22 +7147,36 @@ using McpEmbeddedResource_ResourceKind = McpEmbeddedResource_Resource::McpEmbedd
 using McpSamplingMessageContentBlockKind = McpSamplingMessageContentBlock::McpSamplingMessageContentBlockKind;
 using McpElicitResult_Action = McpElicitResult::McpElicitResult_Action;
 using McpElicitResult_ContentKind = McpElicitResult_Content::McpElicitResult_ContentKind;
-using McpCallToolResultResponse_ResultKind = McpCallToolResultResponse_Result::McpCallToolResultResponse_ResultKind;
+using McpCallToolResultResponse_Result = McpCallToolResultResponse::McpCallToolResultResponse_Result;
+using McpCallToolResultResponse_ResultKind = McpCallToolResultResponse::McpCallToolResultResponse_Result::McpCallToolResultResponse_ResultKind;
 using McpInputRequestKind = McpInputRequest::McpInputRequestKind;
 using McpCreateMessageRequestParams_IncludeContext = McpCreateMessageRequestParams::McpCreateMessageRequestParams_IncludeContext;
 using McpToolChoice_Mode = McpToolChoice::McpToolChoice_Mode;
+using McpTool_InputSchema = McpTool::McpTool_InputSchema;
+using McpTool_OutputSchema = McpTool::McpTool_OutputSchema;
+using McpListRootsRequest_Params = McpListRootsRequest::McpListRootsRequest_Params;
 using McpElicitRequestParamsKind = McpElicitRequestParams::McpElicitRequestParamsKind;
+using McpElicitRequestFormParams_RequestedSchema = McpElicitRequestFormParams::McpElicitRequestFormParams_RequestedSchema;
 using McpPrimitiveSchemaDefinitionKind = McpPrimitiveSchemaDefinition::McpPrimitiveSchemaDefinitionKind;
 using McpStringSchema_Format = McpStringSchema::McpStringSchema_Format;
 using McpNumberSchema_Type = McpNumberSchema::McpNumberSchema_Type;
 using McpClientRequestKind = McpClientRequest::McpClientRequestKind;
-using McpCompleteRequestParams_RefKind = McpCompleteRequestParams_Ref::McpCompleteRequestParams_RefKind;
+using McpCompleteRequestParams_Context = McpCompleteRequestParams::McpCompleteRequestParams_Context;
+using McpCompleteRequestParams_Ref = McpCompleteRequestParams::McpCompleteRequestParams_Ref;
+using McpCompleteRequestParams_RefKind = McpCompleteRequestParams::McpCompleteRequestParams_Ref::McpCompleteRequestParams_RefKind;
+using McpCompleteResult_Completion = McpCompleteResult::McpCompleteResult_Completion;
+using McpServerCapabilities_Prompts = McpServerCapabilities::McpServerCapabilities_Prompts;
+using McpServerCapabilities_Resources = McpServerCapabilities::McpServerCapabilities_Resources;
+using McpServerCapabilities_Tools = McpServerCapabilities::McpServerCapabilities_Tools;
 using McpEnumSchemaKind = McpEnumSchema::McpEnumSchemaKind;
-using McpGetPromptResultResponse_ResultKind = McpGetPromptResultResponse_Result::McpGetPromptResultResponse_ResultKind;
+using McpGetPromptResultResponse_Result = McpGetPromptResultResponse::McpGetPromptResultResponse_Result;
+using McpGetPromptResultResponse_ResultKind = McpGetPromptResultResponse::McpGetPromptResultResponse_Result::McpGetPromptResultResponse_ResultKind;
+using McpHeaderMismatchError_Error = McpHeaderMismatchError::McpHeaderMismatchError_Error;
 using McpJSONRPCMessageKind = McpJSONRPCMessage::McpJSONRPCMessageKind;
 using McpJSONRPCResponseKind = McpJSONRPCResponse::McpJSONRPCResponseKind;
 using McpMultiSelectEnumSchemaKind = McpMultiSelectEnumSchema::McpMultiSelectEnumSchemaKind;
-using McpReadResourceResultResponse_ResultKind = McpReadResourceResultResponse_Result::McpReadResourceResultResponse_ResultKind;
+using McpReadResourceResultResponse_Result = McpReadResourceResultResponse::McpReadResourceResultResponse_Result;
+using McpReadResourceResultResponse_ResultKind = McpReadResourceResultResponse::McpReadResourceResultResponse_Result::McpReadResourceResultResponse_ResultKind;
 using McpServerNotificationKind = McpServerNotification::McpServerNotificationKind;
 using McpServerResultKind = McpServerResult::McpServerResultKind;
 using McpSingleSelectEnumSchemaKind = McpSingleSelectEnumSchema::McpSingleSelectEnumSchemaKind;
@@ -8435,6 +8386,15 @@ static inline void heap_free(struct Arena *a) {
 // --- runtime -----------------------------------------------------------------
 
 #include <string.h>
+
+// C++ knows a nested struct by an alias, which takes no keyword.
+#ifndef SCHEMAC__STRUCT
+#  ifdef __cplusplus
+#    define SCHEMAC__STRUCT
+#  else
+#    define SCHEMAC__STRUCT struct
+#  endif
+#endif
 
 #ifndef SCHEMAC__SHARED
 #define SCHEMAC__SHARED
@@ -10569,7 +10529,8 @@ static void schemac__mcp_dec_JSONObject(
 }
 
 static void schemac__mcp_dec_ClientCapabilities_Elicitation(
-    struct Schemac__Dec *d, struct McpClientCapabilities_Elicitation *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT McpClientCapabilities_Elicitation *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -10591,7 +10552,7 @@ static void schemac__mcp_dec_ClientCapabilities_Elicitation(
 }
 
 static void schemac__mcp_dec_ClientCapabilities_Sampling(
-    struct Schemac__Dec *d, struct McpClientCapabilities_Sampling *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT McpClientCapabilities_Sampling *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -11704,7 +11665,7 @@ static void schemac__mcp_dec_ToolAnnotations(
 }
 
 static void schemac__mcp_dec_Tool_InputSchema(
-    struct Schemac__Dec *d, struct McpTool_InputSchema *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT McpTool_InputSchema *out
 ) {
     memset(out, 0, sizeof *out);
     out->raw = schemac__mcp_keep(d);
@@ -11730,7 +11691,7 @@ static void schemac__mcp_dec_Tool_InputSchema(
 }
 
 static void schemac__mcp_dec_Tool_OutputSchema(
-    struct Schemac__Dec *d, struct McpTool_OutputSchema *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT McpTool_OutputSchema *out
 ) {
     memset(out, 0, sizeof *out);
     out->raw = schemac__mcp_keep(d);
@@ -11932,7 +11893,7 @@ static void schemac__mcp_dec_CreateMessageRequest(
 }
 
 static void schemac__mcp_dec_ListRootsRequest_Params(
-    struct Schemac__Dec *d, struct McpListRootsRequest_Params *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT McpListRootsRequest_Params *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -12517,7 +12478,7 @@ static void schemac__mcp_dec_PrimitiveSchemaDefinition(
 
 static void schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(
     struct Schemac__Dec *d,
-    struct McpElicitRequestFormParams_RequestedSchema *out
+    SCHEMAC__STRUCT McpElicitRequestFormParams_RequestedSchema *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -12750,7 +12711,8 @@ static void schemac__mcp_dec_InputRequiredResult(
 }
 
 static void schemac__mcp_dec_CallToolResultResponse_Result(
-    struct Schemac__Dec *d, struct McpCallToolResultResponse_Result *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT McpCallToolResultResponse_Result *out
 ) {
     schemac__ws(d);
     static const char *const keys[] = {"_meta", "inputRequests", "requestState", "resultType", "content", "isError", "structuredContent"};
@@ -13329,7 +13291,8 @@ static void schemac__mcp_dec_ListToolsRequest(
 }
 
 static void schemac__mcp_dec_CompleteRequestParams_Context(
-    struct Schemac__Dec *d, struct McpCompleteRequestParams_Context *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT McpCompleteRequestParams_Context *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -13412,7 +13375,7 @@ static void schemac__mcp_dec_ResourceTemplateReference(
 }
 
 static void schemac__mcp_dec_CompleteRequestParams_Ref(
-    struct Schemac__Dec *d, struct McpCompleteRequestParams_Ref *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT McpCompleteRequestParams_Ref *out
 ) {
     schemac__ws(d);
     const char *tag = schemac__mcp_peek_tag(d, "type", 4);
@@ -13601,7 +13564,7 @@ static void schemac__mcp_dec_Result(
 }
 
 static void schemac__mcp_dec_CompleteResult_Completion(
-    struct Schemac__Dec *d, struct McpCompleteResult_Completion *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT McpCompleteResult_Completion *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -13700,7 +13663,7 @@ static void schemac__mcp_dec_CompleteResultResponse(
 }
 
 static void schemac__mcp_dec_ServerCapabilities_Prompts(
-    struct Schemac__Dec *d, struct McpServerCapabilities_Prompts *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT McpServerCapabilities_Prompts *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -13719,7 +13682,7 @@ static void schemac__mcp_dec_ServerCapabilities_Prompts(
 }
 
 static void schemac__mcp_dec_ServerCapabilities_Resources(
-    struct Schemac__Dec *d, struct McpServerCapabilities_Resources *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT McpServerCapabilities_Resources *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -13743,7 +13706,7 @@ static void schemac__mcp_dec_ServerCapabilities_Resources(
 }
 
 static void schemac__mcp_dec_ServerCapabilities_Tools(
-    struct Schemac__Dec *d, struct McpServerCapabilities_Tools *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT McpServerCapabilities_Tools *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -14074,7 +14037,8 @@ static void schemac__mcp_dec_GetPromptResult(
 }
 
 static void schemac__mcp_dec_GetPromptResultResponse_Result(
-    struct Schemac__Dec *d, struct McpGetPromptResultResponse_Result *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT McpGetPromptResultResponse_Result *out
 ) {
     schemac__ws(d);
     static const char *const keys[] = {"_meta", "inputRequests", "requestState", "resultType", "description", "messages"};
@@ -14122,7 +14086,7 @@ static void schemac__mcp_dec_GetPromptResultResponse(
 }
 
 static void schemac__mcp_dec_HeaderMismatchError_Error(
-    struct Schemac__Dec *d, struct McpHeaderMismatchError_Error *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT McpHeaderMismatchError_Error *out
 ) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
@@ -15600,7 +15564,8 @@ static void schemac__mcp_dec_ReadResourceResult(
 }
 
 static void schemac__mcp_dec_ReadResourceResultResponse_Result(
-    struct Schemac__Dec *d, struct McpReadResourceResultResponse_Result *out
+    struct Schemac__Dec *d,
+    SCHEMAC__STRUCT McpReadResourceResultResponse_Result *out
 ) {
     schemac__ws(d);
     static const char *const keys[] = {"_meta", "inputRequests", "requestState", "resultType", "cacheScope", "contents", "ttlMs"};
@@ -16431,7 +16396,8 @@ static void schemac__mcp_enc_JSONObject(
 }
 
 static void schemac__mcp_enc_ClientCapabilities_Elicitation(
-    struct Schemac__Enc *e, const struct McpClientCapabilities_Elicitation *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpClientCapabilities_Elicitation *v
 ) {
     schemac__json(e, "{", 1);
     if (v->form.v) {
@@ -16446,7 +16412,8 @@ static void schemac__mcp_enc_ClientCapabilities_Elicitation(
 }
 
 static void schemac__mcp_enc_ClientCapabilities_Sampling(
-    struct Schemac__Enc *e, const struct McpClientCapabilities_Sampling *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpClientCapabilities_Sampling *v
 ) {
     schemac__json(e, "{", 1);
     if (v->context.v) {
@@ -17046,7 +17013,7 @@ static void schemac__mcp_enc_ToolAnnotations(
 }
 
 static void schemac__mcp_enc_Tool_InputSchema(
-    struct Schemac__Enc *e, const struct McpTool_InputSchema *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT McpTool_InputSchema *v
 ) {
     schemac__json(e, "{", 1);
     schemac__mcp_enc_opt_str(e, ",\"$schema\":", 11, v->_schema);
@@ -17058,7 +17025,7 @@ static void schemac__mcp_enc_Tool_InputSchema(
 }
 
 static void schemac__mcp_enc_Tool_OutputSchema(
-    struct Schemac__Enc *e, const struct McpTool_OutputSchema *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT McpTool_OutputSchema *v
 ) {
     schemac__json(e, "{", 1);
     schemac__mcp_enc_opt_str(e, ",\"$schema\":", 11, v->_schema);
@@ -17170,7 +17137,7 @@ static void schemac__mcp_enc_CreateMessageRequest(
 }
 
 static void schemac__mcp_enc_ListRootsRequest_Params(
-    struct Schemac__Enc *e, const struct McpListRootsRequest_Params *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT McpListRootsRequest_Params *v
 ) {
     schemac__json(e, "{", 1);
     schemac__mcp_enc_opt_raw(e, ",\"_meta\":", 9, v->_meta);
@@ -17438,7 +17405,7 @@ static void schemac__mcp_enc_PrimitiveSchemaDefinition(
 
 static void schemac__mcp_enc_ElicitRequestFormParams_RequestedSchema(
     struct Schemac__Enc *e,
-    const struct McpElicitRequestFormParams_RequestedSchema *v
+    const SCHEMAC__STRUCT McpElicitRequestFormParams_RequestedSchema *v
 ) {
     schemac__json(e, "{", 1);
     schemac__mcp_enc_opt_str(e, ",\"$schema\":", 11, v->_schema);
@@ -17559,7 +17526,8 @@ static void schemac__mcp_enc_InputRequiredResult(
 }
 
 static void schemac__mcp_enc_CallToolResultResponse_Result(
-    struct Schemac__Enc *e, const struct McpCallToolResultResponse_Result *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpCallToolResultResponse_Result *v
 ) {
     switch (v->kind) {
     case MCP_CALL_TOOL_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT:
@@ -17791,7 +17759,8 @@ static void schemac__mcp_enc_ListToolsRequest(
 }
 
 static void schemac__mcp_enc_CompleteRequestParams_Context(
-    struct Schemac__Enc *e, const struct McpCompleteRequestParams_Context *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpCompleteRequestParams_Context *v
 ) {
     schemac__json(e, "{", 1);
     if (v->arguments.v) {
@@ -17825,7 +17794,8 @@ static void schemac__mcp_enc_ResourceTemplateReference(
 }
 
 static void schemac__mcp_enc_CompleteRequestParams_Ref(
-    struct Schemac__Enc *e, const struct McpCompleteRequestParams_Ref *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpCompleteRequestParams_Ref *v
 ) {
     switch (v->kind) {
     case MCP_COMPLETE_REQUEST_PARAMS_REF_PROMPT_REFERENCE:
@@ -17924,7 +17894,8 @@ static void schemac__mcp_enc_Result(
 }
 
 static void schemac__mcp_enc_CompleteResult_Completion(
-    struct Schemac__Enc *e, const struct McpCompleteResult_Completion *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpCompleteResult_Completion *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.hasMore) {
@@ -17971,7 +17942,8 @@ static void schemac__mcp_enc_CompleteResultResponse(
 }
 
 static void schemac__mcp_enc_ServerCapabilities_Prompts(
-    struct Schemac__Enc *e, const struct McpServerCapabilities_Prompts *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpServerCapabilities_Prompts *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.listChanged) {
@@ -17982,7 +17954,8 @@ static void schemac__mcp_enc_ServerCapabilities_Prompts(
 }
 
 static void schemac__mcp_enc_ServerCapabilities_Resources(
-    struct Schemac__Enc *e, const struct McpServerCapabilities_Resources *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpServerCapabilities_Resources *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.listChanged) {
@@ -17997,7 +17970,7 @@ static void schemac__mcp_enc_ServerCapabilities_Resources(
 }
 
 static void schemac__mcp_enc_ServerCapabilities_Tools(
-    struct Schemac__Enc *e, const struct McpServerCapabilities_Tools *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT McpServerCapabilities_Tools *v
 ) {
     schemac__json(e, "{", 1);
     if (v->has.listChanged) {
@@ -18166,7 +18139,8 @@ static void schemac__mcp_enc_GetPromptResult(
 }
 
 static void schemac__mcp_enc_GetPromptResultResponse_Result(
-    struct Schemac__Enc *e, const struct McpGetPromptResultResponse_Result *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpGetPromptResultResponse_Result *v
 ) {
     switch (v->kind) {
     case MCP_GET_PROMPT_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT:
@@ -18191,7 +18165,8 @@ static void schemac__mcp_enc_GetPromptResultResponse(
 }
 
 static void schemac__mcp_enc_HeaderMismatchError_Error(
-    struct Schemac__Enc *e, const struct McpHeaderMismatchError_Error *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpHeaderMismatchError_Error *v
 ) {
     schemac__json(e, "{\"code\":-32020", 14);
     schemac__mcp_enc_opt_raw(e, ",\"data\":", 8, v->data);
@@ -18816,7 +18791,8 @@ static void schemac__mcp_enc_ReadResourceResult(
 }
 
 static void schemac__mcp_enc_ReadResourceResultResponse_Result(
-    struct Schemac__Enc *e, const struct McpReadResourceResultResponse_Result *v
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT McpReadResourceResultResponse_Result *v
 ) {
     switch (v->kind) {
     case MCP_READ_RESOURCE_RESULT_RESPONSE_RESULT_INPUT_REQUIRED_RESULT:

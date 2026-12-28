@@ -65,33 +65,32 @@ struct Detailed {
     const char *note;
 };
 
-struct Result {
-    enum ResultKind : uint8_t {
-        RESULT_PLAIN = 1,
-        RESULT_DETAILED,
-    } kind;
-
-    union {
-        struct Plain plain;
-        struct Detailed detailed;
-    };
-};
-
 // A result without note matches both branches.
 struct Override {
-    struct Result result;
+    struct Result {
+        enum ResultKind : uint8_t {
+            RESULT_PLAIN = 1,
+            RESULT_DETAILED,
+        } kind;
+
+        union {
+            struct Plain plain;
+            struct Detailed detailed;
+        };
+    } result;
 };
 
-// Expose nested enum tags for C++.
+// Expose nested types for C++.
 #ifdef __cplusplus
 #  if 202002L <= __cplusplus
-using enum Result::ResultKind;
+using enum Override::Result::ResultKind;
 #  else
-static constexpr Result::ResultKind
-    RESULT_PLAIN = Result::RESULT_PLAIN,
-    RESULT_DETAILED = Result::RESULT_DETAILED;
+static constexpr Override::Result::ResultKind
+    RESULT_PLAIN = Override::Result::RESULT_PLAIN,
+    RESULT_DETAILED = Override::Result::RESULT_DETAILED;
 #  endif
-using ResultKind = Result::ResultKind;
+using Result = Override::Result;
+using ResultKind = Override::Result::ResultKind;
 #endif
 
 // --- decode and encode -------------------------------------------------------
@@ -210,6 +209,15 @@ struct Raw { const char *p; uint32_t n; };
 #endif
 
 #include <string.h>
+
+// C++ knows a nested struct by an alias, which takes no keyword.
+#ifndef SCHEMAC__STRUCT
+#  ifdef __cplusplus
+#    define SCHEMAC__STRUCT
+#  else
+#    define SCHEMAC__STRUCT struct
+#  endif
+#endif
 
 #ifndef SCHEMAC__SHARED
 #define SCHEMAC__SHARED
@@ -1109,7 +1117,7 @@ static void schemac__override_dec_Detailed(
 }
 
 static void schemac__override_dec_Result(
-    struct Schemac__Dec *d, struct Result *out
+    struct Schemac__Dec *d, SCHEMAC__STRUCT Result *out
 ) {
     static const struct Schemac__OverrideBranch of[] = {
         {1, 0x0, 0x2, 0x1, NULL}, {2, 0x0, 0x0, 0x3, NULL},
@@ -1193,7 +1201,7 @@ static void schemac__override_enc_Detailed(
 }
 
 static void schemac__override_enc_Result(
-    struct Schemac__Enc *e, const struct Result *v
+    struct Schemac__Enc *e, const SCHEMAC__STRUCT Result *v
 ) {
     switch (v->kind) {
     case RESULT_PLAIN:

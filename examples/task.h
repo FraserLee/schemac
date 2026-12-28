@@ -53,7 +53,7 @@ struct Task {
     struct { bool priority : 1; } has;
 };
 
-// Expose nested enum tags for C++.
+// Expose nested types for C++.
 #ifdef __cplusplus
 #  if 202002L <= __cplusplus
 using enum Task::State;
