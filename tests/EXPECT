@@ -236,6 +236,8 @@ noident     null-told-once                    is_null
 rt          null-told-once                    {"v":null,"z":null,"o":null} -> {"v":null,"z":null,"o":null}
 rt          null-told-once                    {"v":1,"z":null} -> {"v":1,"z":null}
 rt          null-told-once                    {"z":null} -> !MISSING
+rt          null-told-once                    {"v":1,"z":null,"both":null} -> !SCHEMA
+rt          null-told-once                    {"v":1,"z":null,"never":null} -> !SCHEMA
 noident     never-present                     gone
 noident     never-present                     ref
 noident     never-present                     z

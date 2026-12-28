@@ -1,1 +1,2 @@
-{"type":"object","required":["v","z"],"properties":{"v":{"type":["string","integer","null"]},"z":{"type":"null"},"o":{"type":["boolean","integer","null"],"nullable":true}}}
+{"type":"object","required":["v","z"],"properties":{"v":{"type":["string","integer","null"]},"z":{"type":"null"},"o":{"type":["boolean","integer","null"],"nullable":true},
+  "both":{"oneOf":[{"type":"null"},{"type":["string","null"]}]},"never":{"anyOf":[{"type":"null","not":{}},{"type":"integer"}]}}}

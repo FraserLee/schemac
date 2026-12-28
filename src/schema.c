@@ -1492,6 +1492,8 @@ static void store(L *l, TypeId id, const struct JsObject *o, const struct JsSche
     l->stored = s;
 }
 
+static unsigned shape_kinds(L *l, TypeId id);
+
 // The branch beside null in a union of two, or NO_TYPE.
 static TypeId beside_null(L *l, TypeId id)
 {
@@ -1501,9 +1503,11 @@ static TypeId beside_null(L *l, TypeId id)
     TypeId other = NO_TYPE;
     bool   saw_null = false;
     for (int32_t i = 0; i < 2; i++) {
-        if (ir_at(l->ir, t->un.variants[i].type)->kind == T_NULL) saw_null = true;
+        const Type *v = ir_at(l->ir, t->un.variants[i].type);
+        if (v->kind == T_NULL && !v->n_asserts) saw_null = true;
         else other = t->un.variants[i].type;
     }
+    if (t->un.one && other && shape_kinds(l, other) & TOK_NULL) return NO_TYPE; // both take it
     return saw_null ? other : NO_TYPE;
 }
 
