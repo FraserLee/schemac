@@ -1959,12 +1959,10 @@ static unsigned shape_kinds(L *l, TypeId id)
     return 0;
 }
 
-// A type with assertions, or an enum without null, must see the null itself.
+// OpenAPI 3.0's nullable, where the layout does not already say null for itself.
 static bool takes_null(L *l, const struct JsObject *o, TypeId id)
 {
-    return o->nullable /* OpenAPI 3.0 */ ||
-           (type_is(o, JS_SIMPLE_TYPES_NULL) && !ir_at(l->ir, id)->n_asserts &&
-            shape_kinds(l, id) & TOK_NULL);
+    return o->nullable && (ir_at(l->ir, id)->n_asserts || !(shape_kinds(l, id) & TOK_NULL));
 }
 
 static bool only_type(L *l, struct JsSchema *s, Str base, unsigned shape, int depth)

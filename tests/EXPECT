@@ -231,6 +231,10 @@ rt          union-in-union                    {"value":false,"words":null,"alike
 rt          union-in-union                    {"words":"c"} -> !RANGE
 rt          union-in-union                    {"alike":"xy"} -> !RANGE
 rt          union-in-union                    {"typed":"c"} -> !RANGE
+noident     null-told-once                    is_null
+rt          null-told-once                    {"v":null,"z":null,"o":null} -> {"v":null,"z":null,"o":null}
+rt          null-told-once                    {"v":1,"z":null} -> {"v":1,"z":null}
+rt          null-told-once                    {"z":null} -> !MISSING
 rt          members-beside-union              {"own":{"id":1,"note":"n","a":"x"}} -> {"own":{"id":1,"note":"n","a":"x"}}
 rt          members-beside-union              {"own":{"b":2,"id":1}} -> {"own":{"id":1,"b":2}}
 rt          members-beside-union              {"own":{"a":"x"}} -> !AMBIGUOUS

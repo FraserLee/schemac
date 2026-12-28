@@ -1,0 +1,1 @@
+{"type":"object","required":["v","z"],"properties":{"v":{"type":["string","integer","null"]},"z":{"type":"null"},"o":{"type":["boolean","integer","null"],"nullable":true}}}
