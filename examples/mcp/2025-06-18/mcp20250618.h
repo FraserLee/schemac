@@ -5460,12 +5460,19 @@ static inline bool schemac__mcp20250618_more(
     return true;
 }
 
+// Move to the first container scanned at or after the cursor.
+static inline void schemac__mcp20250618_seek(struct Schemac__Dec *d) {
+    uint32_t p = (uint32_t)(d->p - d->base);
+    while (d->count_at < d->count_n && d->counts[d->count_at].at < p) d->count_at++;
+}
+
 // Saved parse and count cursors for rereading a value.
 struct Schemac__Mcp20250618Mark { char *p; uint32_t count_at; };
 
 static inline struct Schemac__Mcp20250618Mark schemac__mcp20250618_mark(
     struct Schemac__Dec *d
 ) {
+    schemac__mcp20250618_seek(d); // now, or each element of an array would start from the first
     struct Schemac__Mcp20250618Mark m = {d->p, d->count_at};
     return m;
 }
@@ -5817,9 +5824,8 @@ static struct Schemac__Count schemac__mcp20250618_scan(struct Schemac__Dec *d) {
 static struct Schemac__Count schemac__mcp20250618_container(
     struct Schemac__Dec *d
 ) {
-    uint32_t want = (uint32_t)(d->p - d->base);
-    while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
-    if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
+    schemac__mcp20250618_seek(d);
+    if (d->count_at < d->count_n && d->counts[d->count_at].at == (uint32_t)(d->p - d->base))
         return d->counts[d->count_at];
     uint32_t slot = d->count_at = d->count_n;
     struct Schemac__Count c = schemac__mcp20250618_scan(d);

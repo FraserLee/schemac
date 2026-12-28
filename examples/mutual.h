@@ -351,6 +351,12 @@ static inline bool schemac__mutual_more(
     return true;
 }
 
+// Move to the first container scanned at or after the cursor.
+static inline void schemac__mutual_seek(struct Schemac__Dec *d) {
+    uint32_t p = (uint32_t)(d->p - d->base);
+    while (d->count_at < d->count_n && d->counts[d->count_at].at < p) d->count_at++;
+}
+
 #define SCHEMAC__MUTUAL_SPARE(n) SCHEMAC__MUTUAL_NEW(d->scratch, char, (n))
 
 #ifndef SCHEMAC__SHARED_IMPL
@@ -671,9 +677,8 @@ static struct Schemac__Count schemac__mutual_scan(struct Schemac__Dec *d) {
 }
 
 static struct Schemac__Count schemac__mutual_container(struct Schemac__Dec *d) {
-    uint32_t want = (uint32_t)(d->p - d->base);
-    while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
-    if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
+    schemac__mutual_seek(d);
+    if (d->count_at < d->count_n && d->counts[d->count_at].at == (uint32_t)(d->p - d->base))
         return d->counts[d->count_at];
     uint32_t slot = d->count_at = d->count_n;
     struct Schemac__Count c = schemac__mutual_scan(d);

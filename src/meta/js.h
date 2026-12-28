@@ -543,6 +543,12 @@ static inline bool schemac__js_more(
     return true;
 }
 
+// Move to the first container scanned at or after the cursor.
+static inline void schemac__js_seek(struct Schemac__Dec *d) {
+    uint32_t p = (uint32_t)(d->p - d->base);
+    while (d->count_at < d->count_n && d->counts[d->count_at].at < p) d->count_at++;
+}
+
 // A key lasts until the next one, and may lack a NUL. Copy it to data.
 static inline const char *schemac__js_key_cstr(
     struct Schemac__Dec *d, const char *k
@@ -874,9 +880,8 @@ static struct Schemac__Count schemac__js_scan(struct Schemac__Dec *d) {
 }
 
 static struct Schemac__Count schemac__js_container(struct Schemac__Dec *d) {
-    uint32_t want = (uint32_t)(d->p - d->base);
-    while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
-    if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
+    schemac__js_seek(d);
+    if (d->count_at < d->count_n && d->counts[d->count_at].at == (uint32_t)(d->p - d->base))
         return d->counts[d->count_at];
     uint32_t slot = d->count_at = d->count_n;
     struct Schemac__Count c = schemac__js_scan(d);
