@@ -265,7 +265,10 @@ static void emit_int(Sb *b, Wide v)
 // a tuple that counts its positions
 static bool is_short(const Type *t) { return t->tup.min_items < t->tup.n; }
 
-// Return the nullable-pointer suffix ("", ".p", or ".v") for self-tracking members, or
+// Always write applied defaults: the reader's default can differ.
+static bool is_always_written(const Field *f) { return f->required || f->apply_default; }
+
+// Return the suffix ("", ".p", ".v" or ".kind") of what is zero in an absent member, or
 // null if a presence bit is required.
 // Null pointers mark absent spans; present empty spans have nonnull pointers.
 // Inline structs, and members with no storage, need presence bits.
@@ -281,6 +284,9 @@ static const char *absent_at(Ir *ir, const Field *f)
     case T_RAW:   return ".p";
     case T_ARRAY:
     case T_MAP:   return ".v";
+    // The encoder refuses zero itself where one must be written.
+    case T_ENUM:  return is_always_written(f) ? nullptr : "";
+    case T_UNION: return is_always_written(f) ? nullptr : ".kind";
     default:      return nullptr;
     }
 }
@@ -3689,9 +3695,6 @@ static void emit_routed(N *n, TypeId id)
     sb_cstr(n->b, "    return false;\n}\n\n");
 }
 
-// Always write applied defaults: the reader's default can differ.
-static bool is_always_written(const Field *f) { return f->required || f->apply_default; }
-
 // Runtime functions that write a member and test for its absence.
 static const char *const writers[] = {"enc_opt_str", "enc_req_str", "enc_opt_raw", "enc_req_raw"};
 
@@ -3743,7 +3746,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
             continue;
         }
 
-        // NULL means absent. A present empty span has a nonnull pointer.
+        // Zero means absent. A present empty span has a nonnull pointer.
         if (!always && !at)
             sb_fmt(n->b, "%sif (%Shas.%S) {\n", ind, m, f->cname);
         else if (!always && f->nullable)

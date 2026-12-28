@@ -4149,8 +4149,6 @@ struct McpIcon {
         MCP_ICON_THEME_DARK = 1, // "dark"
         MCP_ICON_THEME_LIGHT,    // "light"
     } theme;
-
-    struct { bool theme : 1; } has;
 };
 
 // Describes the MCP implementation.
@@ -4396,9 +4394,7 @@ struct McpRequestMetaObject {
     // subsequent notifications. The receiver is not obligated to provide these notifications.
     struct McpProgressToken progressToken;
 
-    struct { bool io_modelcontextprotocol_clientInfo : 1;
-             bool io_modelcontextprotocol_logLevel : 1;
-             bool progressToken : 1; } has;
+    struct { bool io_modelcontextprotocol_clientInfo : 1; } has;
 };
 
 // Text provided to or from an LLM.
@@ -4922,8 +4918,6 @@ struct McpToolChoice {
         MCP_TOOL_CHOICE_MODE_NONE,     // "none"
         MCP_TOOL_CHOICE_MODE_REQUIRED, // "required"
     } mode;
-
-    struct { bool mode : 1; } has;
 };
 
 // Additional properties describing a {@link Tool} to clients.
@@ -5107,8 +5101,8 @@ struct McpCreateMessageRequestParams {
     // is not declared.
     struct { struct McpTool *v; uint32_t n; } tools;
 
-    struct { bool includeContext : 1; bool modelPreferences : 1;
-             bool temperature : 1; bool toolChoice : 1; } has;
+    struct { bool modelPreferences : 1; bool temperature : 1;
+             bool toolChoice : 1; } has;
 };
 
 // A request from the server to sample an LLM via the client. The client has
@@ -5153,7 +5147,7 @@ struct McpStringSchema {
     int64_t minLength;
     const char *title;
 
-    struct { bool format : 1; bool maxLength : 1; bool minLength : 1; } has;
+    struct { bool maxLength : 1; bool minLength : 1; } has;
 };
 
 struct McpNumberSchema {
@@ -5428,8 +5422,6 @@ struct McpNotificationMetaObject {
     // The value is the JSON-RPC ID of the `subscriptions/listen` request that
     // opened the stream.
     struct McpRequestId io_modelcontextprotocol_subscriptionId;
-
-    struct { bool io_modelcontextprotocol_subscriptionId : 1; } has;
 };
 
 // Parameters for a `notifications/cancelled` notification.
@@ -5950,8 +5942,6 @@ struct McpHeaderMismatchError {
     } error;
 
     struct McpRequestId id;
-
-    struct { bool id : 1; } has;
 };
 
 // Base interface to add `icons` property.
@@ -6029,8 +6019,6 @@ struct McpInvalidRequestError {
 struct McpJSONRPCErrorResponse {
     struct McpError error;
     struct McpRequestId id;
-
-    struct { bool id : 1; } has;
 };
 
 // A request that expects a response.
@@ -6508,8 +6496,6 @@ struct McpMissingRequiredClientCapabilityError {
         const char *message;
     } error;
     struct McpRequestId id;
-
-    struct { bool id : 1; } has;
 };
 
 struct McpMultiSelectEnumSchema {
@@ -6902,8 +6888,6 @@ struct McpUnsupportedProtocolVersionError {
         const char *message;
     } error;
     struct McpRequestId id;
-
-    struct { bool id : 1; } has;
 };
 
 // Expose nested types for C++.
@@ -10270,7 +10254,6 @@ static void schemac__mcp_dec_Icon(struct Schemac__Dec *d, struct McpIcon *out) {
                 else
                     SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
             }
-            out->has.theme = true;
             break;
         case 3:
             if (!schemac__mcp_is(k, "src", 3, &seen, 2)) goto unknown;
@@ -10648,7 +10631,6 @@ static void schemac__mcp_dec_RequestMetaObject(
                 else
                     SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
             }
-            out->has.io_modelcontextprotocol_logLevel = true;
             break;
         case 39:
             if (!schemac__mcp_is(k, "io.modelcontextprotocol/protocolVersion", 39, &seen, 3)) goto unknown;
@@ -10657,7 +10639,6 @@ static void schemac__mcp_dec_RequestMetaObject(
         case 13:
             if (!schemac__mcp_is(k, "progressToken", 13, &seen, 4)) goto unknown;
             schemac__mcp_dec_ProgressToken(d, &out->progressToken);
-            out->has.progressToken = true;
             break;
         default:
         unknown:
@@ -11573,7 +11554,6 @@ static void schemac__mcp_dec_ToolChoice(
                 else
                     SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
             }
-            out->has.mode = true;
             break;
         default:
         unknown:
@@ -11747,7 +11727,6 @@ static void schemac__mcp_dec_CreateMessageRequestParams(
                 else
                     SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
             }
-            out->has.includeContext = true;
             break;
         case 9:
             if (!schemac__mcp_is(k, "maxTokens", 9, &seen, 1)) goto unknown;
@@ -11924,7 +11903,6 @@ static void schemac__mcp_dec_StringSchema(
                 else
                     SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
             }
-            out->has.format = true;
             break;
         case 9:
             if (k[1] == 'a') {
@@ -12725,7 +12703,6 @@ static void schemac__mcp_dec_NotificationMetaObject(
         case 38:
             if (!schemac__mcp_is(k, "io.modelcontextprotocol/subscriptionId", 38, &seen, 0)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->io_modelcontextprotocol_subscriptionId);
-            out->has.io_modelcontextprotocol_subscriptionId = true;
             break;
         default:
         unknown:
@@ -14088,7 +14065,6 @@ static void schemac__mcp_dec_HeaderMismatchError(
         case 2:
             if (!schemac__mcp_is(k, "id", 2, &seen, 1)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
-            out->has.id = true;
             break;
         case 7:
             if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 2)) goto unknown;
@@ -14271,7 +14247,6 @@ static void schemac__mcp_dec_JSONRPCErrorResponse(
         case 2:
             if (!schemac__mcp_is(k, "id", 2, &seen, 1)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
-            out->has.id = true;
             break;
         case 7:
             if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 2)) goto unknown;
@@ -15182,7 +15157,6 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
         case 2:
             if (!schemac__mcp_is(k, "id", 2, &seen, 1)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
-            out->has.id = true;
             break;
         case 7:
             if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 2)) goto unknown;
@@ -16086,7 +16060,6 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError(
         case 2:
             if (!schemac__mcp_is(k, "id", 2, &seen, 1)) goto unknown;
             schemac__mcp_dec_RequestId(d, &out->id);
-            out->has.id = true;
             break;
         case 7:
             if (!schemac__mcp_is(k, "jsonrpc", 7, &seen, 2)) goto unknown;
@@ -16205,7 +16178,7 @@ static void schemac__mcp_enc_Icon(
     }
     schemac__json(e, ",\"src\":", 7);
     schemac__mcp_enc_req_str(e, "Icon.src", v->src);
-    if (v->has.theme) {
+    if (v->theme) {
         schemac__json(e, ",\"theme\":", 9);
         switch (v->theme) {
         case MCP_ICON_THEME_DARK:  schemac__put(e, "\"dark\"", 6); break;
@@ -16443,7 +16416,7 @@ static void schemac__mcp_enc_RequestMetaObject(
         schemac__json(e, ",\"io.modelcontextprotocol/clientInfo\":", 38);
         schemac__mcp_enc_Implementation(e, &v->io_modelcontextprotocol_clientInfo);
     }
-    if (v->has.io_modelcontextprotocol_logLevel) {
+    if (v->io_modelcontextprotocol_logLevel) {
         schemac__json(e, ",\"io.modelcontextprotocol/logLevel\":", 36);
         switch (v->io_modelcontextprotocol_logLevel) {
         case MCP_LOGGING_LEVEL_ALERT:
@@ -16468,7 +16441,7 @@ static void schemac__mcp_enc_RequestMetaObject(
     }
     schemac__json(e, ",\"io.modelcontextprotocol/protocolVersion\":", 43);
     schemac__mcp_enc_req_str(e, "RequestMetaObject.io.modelcontextprotocol/protocolVersion", v->io_modelcontextprotocol_protocolVersion);
-    if (v->has.progressToken) {
+    if (v->progressToken.kind) {
         schemac__json(e, ",\"progressToken\":", 17);
         schemac__mcp_enc_ProgressToken(e, &v->progressToken);
     }
@@ -16928,7 +16901,7 @@ static void schemac__mcp_enc_ToolChoice(
     struct Schemac__Enc *e, const struct McpToolChoice *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->has.mode) {
+    if (v->mode) {
         schemac__json(e, ",\"mode\":", 8);
         switch (v->mode) {
         case MCP_TOOL_CHOICE_MODE_AUTO:
@@ -17025,7 +16998,7 @@ static void schemac__mcp_enc_CreateMessageRequestParams(
     struct Schemac__Enc *e, const struct McpCreateMessageRequestParams *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->has.includeContext) {
+    if (v->includeContext) {
         schemac__json(e, ",\"includeContext\":", 18);
         switch (v->includeContext) {
         case MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS:
@@ -17117,7 +17090,7 @@ static void schemac__mcp_enc_StringSchema(
     schemac__json(e, "{", 1);
     schemac__mcp_enc_opt_str(e, ",\"default\":", 11, v->default_);
     schemac__mcp_enc_opt_str(e, ",\"description\":", 15, v->description);
-    if (v->has.format) {
+    if (v->format) {
         schemac__json(e, ",\"format\":", 10);
         switch (v->format) {
         case MCP_STRING_SCHEMA_FORMAT_DATE:
@@ -17511,7 +17484,7 @@ static void schemac__mcp_enc_NotificationMetaObject(
     struct Schemac__Enc *e, const struct McpNotificationMetaObject *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->has.io_modelcontextprotocol_subscriptionId) {
+    if (v->io_modelcontextprotocol_subscriptionId.kind) {
         schemac__json(e, ",\"io.modelcontextprotocol/subscriptionId\":", 42);
         schemac__mcp_enc_RequestId(e, &v->io_modelcontextprotocol_subscriptionId);
     }
@@ -18136,7 +18109,7 @@ static void schemac__mcp_enc_HeaderMismatchError(
 ) {
     schemac__json(e, "{\"error\":", 9);
     schemac__mcp_enc_HeaderMismatchError_Error(e, &v->error);
-    if (v->has.id) {
+    if (v->id.kind) {
         schemac__json(e, ",\"id\":", 6);
         schemac__mcp_enc_RequestId(e, &v->id);
     }
@@ -18206,7 +18179,7 @@ static void schemac__mcp_enc_JSONRPCErrorResponse(
 ) {
     schemac__json(e, "{\"error\":", 9);
     schemac__mcp_enc_Error(e, &v->error);
-    if (v->has.id) {
+    if (v->id.kind) {
         schemac__json(e, ",\"id\":", 6);
         schemac__mcp_enc_RequestId(e, &v->id);
     }
@@ -18601,7 +18574,7 @@ static void schemac__mcp_enc_MissingRequiredClientCapabilityError(
     schemac__json(e, "},\"message\":", 12);
     schemac__mcp_enc_req_str(e, "message", v->error.message);
     schemac__json(e, "}", 1);
-    if (v->has.id) {
+    if (v->id.kind) {
         schemac__json(e, ",\"id\":", 6);
         schemac__mcp_enc_RequestId(e, &v->id);
     }
@@ -19001,7 +18974,7 @@ static void schemac__mcp_enc_UnsupportedProtocolVersionError(
     schemac__json(e, "]},\"message\":", 13);
     schemac__mcp_enc_req_str(e, "message", v->error.message);
     schemac__json(e, "}", 1);
-    if (v->has.id) {
+    if (v->id.kind) {
         schemac__json(e, ",\"id\":", 6);
         schemac__mcp_enc_RequestId(e, &v->id);
     }

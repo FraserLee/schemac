@@ -2420,8 +2420,6 @@ struct Mcp20241105PingRequest_Params {
         // this parameter is an opaque token that will be attached to any subsequent
         // notifications. The receiver is not obligated to provide these notifications.
         struct Mcp20241105ProgressToken progressToken;
-
-        struct { bool progressToken : 1; } has;
     } _meta;
 
     // original JSON object
@@ -2800,8 +2798,7 @@ struct Mcp20241105CreateMessageRequest {
         const char *systemPrompt;
         double temperature;
 
-        struct { bool includeContext : 1; bool modelPreferences : 1;
-                 bool temperature : 1; } has;
+        struct { bool modelPreferences : 1; bool temperature : 1; } has;
     } params;
 };
 
@@ -6244,7 +6241,6 @@ static void schemac__mcp20241105_dec_PingRequest_ParamsMeta(
         case 13:
             if (!schemac__mcp20241105_is(k, "progressToken", 13, &seen, 0)) goto unknown;
             schemac__mcp20241105_dec_ProgressToken(d, &out->progressToken);
-            out->has.progressToken = true;
             break;
         default:
         unknown:
@@ -7230,7 +7226,6 @@ static void schemac__mcp20241105_dec_CreateMessageRequest_Params(
                 else
                     SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
             }
-            out->has.includeContext = true;
             break;
         case 9:
             if (!schemac__mcp20241105_is(k, "maxTokens", 9, &seen, 1)) goto unknown;
@@ -8984,7 +8979,7 @@ static void schemac__mcp20241105_enc_PingRequest_ParamsMeta(
     const SCHEMAC__STRUCT Mcp20241105PingRequest_ParamsMeta *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->has.progressToken) {
+    if (v->progressToken.kind) {
         schemac__json(e, ",\"progressToken\":", 17);
         schemac__mcp20241105_enc_ProgressToken(e, &v->progressToken);
     }
@@ -9420,7 +9415,7 @@ static void schemac__mcp20241105_enc_CreateMessageRequest_Params(
     const SCHEMAC__STRUCT Mcp20241105CreateMessageRequest_Params *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->has.includeContext) {
+    if (v->includeContext) {
         schemac__json(e, ",\"includeContext\":", 18);
         switch (v->includeContext) {
         case MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS:

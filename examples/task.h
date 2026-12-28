@@ -49,8 +49,6 @@ struct Task {
         PRIORITY_LOW = 1, // "low"
         PRIORITY_HIGH,    // "high"
     } priority;
-
-    struct { bool priority : 1; } has;
 };
 
 // Expose nested types for C++.
@@ -749,7 +747,6 @@ static void schemac__task_dec_Task(struct Schemac__Dec *d, struct Task *out) {
                 else
                     SCHEMAC__TASK_FAIL(s, TASK_ERR_ENUM);
             }
-            out->has.priority = true;
             break;
         default:
             if (SCHEMAC_VALIDATE) SCHEMAC__TASK_FAIL(k, TASK_ERR_UNKNOWN);
@@ -772,7 +769,7 @@ static void schemac__task_enc_Task(
     case STATE_FAILED:  schemac__put(e, "\"failed\"", 8); break;
     default: SCHEMAC__TASK_ENC_FAIL("State", TASK_ERR_MISSING);
     }
-    if (v->has.priority) {
+    if (v->priority) {
         schemac__json(e, ",\"priority\":", 12);
         switch (v->priority) {
         case PRIORITY_LOW:  schemac__put(e, "\"low\"", 5); break;

@@ -160,15 +160,13 @@ struct JsObject {
 
     struct { struct { const char *k; struct Raw v; } *v; uint32_t n; } extra;
 
-    struct { bool type : 1; bool multipleOf : 1; bool maximum : 1;
-             bool exclusiveMaximum : 1; bool minimum : 1;
-             bool exclusiveMinimum : 1; bool maxLength : 1;
+    struct { bool multipleOf : 1; bool maximum : 1; bool exclusiveMaximum : 1;
+             bool minimum : 1; bool exclusiveMinimum : 1; bool maxLength : 1;
              bool minLength : 1; bool maxItems : 1; bool minItems : 1;
              bool uniqueItems : 1; bool maxContains : 1; bool minContains : 1;
              bool maxProperties : 1; bool minProperties : 1;
              bool deprecated : 1; bool readOnly : 1; bool writeOnly : 1;
-             bool nullable : 1; bool discriminator : 1;
-             bool x_kubernetes_int_or_string : 1;
+             bool nullable : 1; bool x_kubernetes_int_or_string : 1;
              bool x_kubernetes_preserve_unknown_fields : 1;
              bool schemac_inline : 1; bool schemac_inline_size : 1;
              bool schemac_indirect : 1; bool schemac_apply_default : 1;
@@ -2110,7 +2108,6 @@ static void schemac__js_dec_Object(
             if (k[1] == 'y') {
                 if (!schemac__js_is(k, "type", 4, &seen[0], 26)) goto unknown;
                 schemac__js_dec_Object_Type(d, &out->type);
-                out->has.type = true;
                 break;
             }
             if (!schemac__js_is(k, "enum", 4, &seen[0], 28)) goto unknown;
@@ -2494,7 +2491,6 @@ static void schemac__js_dec_Object(
             }
             if (!schemac__js_is(k, "discriminator", 13, &seen[0], 62)) goto unknown;
             schemac__js_dec_Object_Discriminator(d, &out->discriminator);
-            out->has.discriminator = true;
             break;
         case 2:
             if (!schemac__js_is(k, "if", 2, &seen[0], 17)) goto unknown;
@@ -2856,7 +2852,7 @@ static void schemac__js_enc_Object(
         schemac__json(e, ",\"unevaluatedProperties\":", 25);
         schemac__js_enc_Schema(e, v->unevaluatedProperties);
     }
-    if (v->has.type) {
+    if (v->type.kind) {
         schemac__json(e, ",\"type\":", 8);
         schemac__js_enc_Object_Type(e, &v->type);
     }
@@ -3002,7 +2998,7 @@ static void schemac__js_enc_Object(
         schemac__json(e, ",\"nullable\":", 12);
         schemac__js_enc_bool(e, v->nullable);
     }
-    if (v->has.discriminator) {
+    if (v->discriminator.kind) {
         schemac__json(e, ",\"discriminator\":", 17);
         schemac__js_enc_Object_Discriminator(e, &v->discriminator);
     }

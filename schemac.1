@@ -60,9 +60,10 @@ or
 lists, and a slice of key/value pairs for any others.
 Untyped values retain their raw JSON.
 .Pp
-Optional fields use a null pointer or a
+An absent optional field is a null pointer, an enum or union tag of zero,
+or has its
 .Va has
-bit to mark absence.
+bit clear.
 Nullable fields may also have an
 .Va is_null
 bit.

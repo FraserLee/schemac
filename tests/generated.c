@@ -192,9 +192,6 @@ static void test_encoder_refuses(void)
     CHECK(strcmp(err_what, "Message") == 0);
 
     struct ApiEntity e = {};
-    e.has.tone = true;
-    FAILS(api_encode_entity(out, sizeof out, &e), API_ERR_MISSING);
-    e.has.tone = false;
     e.has.scores = true;
     e.scores.n = 5;
     FAILS(api_encode_entity(out, sizeof out, &e), API_ERR_RANGE);

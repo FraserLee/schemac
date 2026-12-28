@@ -1689,7 +1689,6 @@ static struct JsSchema *with_type(L *l, const struct JsObject *o, unsigned kinds
 
     struct JsSchema *s     = object_schema(l->a, o);
     struct JsObject *typed = s->object;
-    typed->has.type        = true;
     if (n == 1) {
         typed->type.kind         = JS_OBJECT_TYPE_SIMPLE_TYPES;
         typed->type.simple_types = v[0];
@@ -1738,7 +1737,6 @@ static TypeId lower_kind(L *l, const struct JsObject *o, enum JsSimpleTypes k,
     struct JsObject *v = New(l->a, struct JsObject, 1);
     v->type     = (struct JsObject_Type){.kind = JS_OBJECT_TYPE_SIMPLE_TYPES,
                                          .simple_types = k};
-    v->has.type = true;
     if (k == JS_SIMPLE_TYPES_STRING) {
         v->minLength     = o->minLength;
         v->maxLength     = o->maxLength;

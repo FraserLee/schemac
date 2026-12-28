@@ -166,7 +166,6 @@ Save this as main.c and run cc -std=c23 main.c && ./a.out.
 
         task.state = STATE_RUNNING;
         task.priority = PRIORITY_HIGH;
-        task.has.priority = true;
 
         char out[128];
         encode_Task(out, sizeof out, &task);
@@ -181,5 +180,5 @@ following NDEBUG by default).
 Decoders read one value from text that ends with a NUL, and return its length.
 They change the text, and the result points into it.
 
-Optional pointers use NULL for absence.
+Absent optional pointers are NULL, and absent enums and unions are 0.
 Other optional fields use 'has'-bits.

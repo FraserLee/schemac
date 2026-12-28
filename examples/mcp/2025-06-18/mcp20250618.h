@@ -3012,8 +3012,6 @@ struct Mcp20250618PingRequest_Params {
 
         // original JSON object
         struct Raw raw;
-
-        struct { bool progressToken : 1; } has;
     } _meta;
 
     // original JSON object
@@ -3444,8 +3442,7 @@ struct Mcp20250618CreateMessageRequest {
         const char *systemPrompt;
         double temperature;
 
-        struct { bool includeContext : 1; bool modelPreferences : 1;
-                 bool temperature : 1; } has;
+        struct { bool modelPreferences : 1; bool temperature : 1; } has;
     } params;
 };
 
@@ -3465,7 +3462,7 @@ struct Mcp20250618StringSchema {
     int64_t minLength;
     const char *title;
 
-    struct { bool format : 1; bool maxLength : 1; bool minLength : 1; } has;
+    struct { bool maxLength : 1; bool minLength : 1; } has;
 };
 
 struct Mcp20250618NumberSchema {
@@ -7548,7 +7545,6 @@ static void schemac__mcp20250618_dec_PingRequest_ParamsMeta(
         case 13:
             if (!schemac__mcp20250618_is(k, "progressToken", 13, &seen, 0)) goto unknown;
             schemac__mcp20250618_dec_ProgressToken(d, &out->progressToken);
-            out->has.progressToken = true;
             break;
         default:
         unknown:
@@ -8649,7 +8645,6 @@ static void schemac__mcp20250618_dec_CreateMessageRequest_Params(
                 else
                     SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
             }
-            out->has.includeContext = true;
             break;
         case 9:
             if (!schemac__mcp20250618_is(k, "maxTokens", 9, &seen, 1)) goto unknown;
@@ -8760,7 +8755,6 @@ static void schemac__mcp20250618_dec_StringSchema(
                 else
                     SCHEMAC__MCP20250618_FAIL(s, MCP20250618_ERR_ENUM);
             }
-            out->has.format = true;
             break;
         case 9:
             if (k[1] == 'a') {
@@ -10937,7 +10931,7 @@ static void schemac__mcp20250618_enc_PingRequest_ParamsMeta(
     const SCHEMAC__STRUCT Mcp20250618PingRequest_ParamsMeta *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->has.progressToken) {
+    if (v->progressToken.kind) {
         schemac__json(e, ",\"progressToken\":", 17);
         schemac__mcp20250618_enc_ProgressToken(e, &v->progressToken);
     }
@@ -11453,7 +11447,7 @@ static void schemac__mcp20250618_enc_CreateMessageRequest_Params(
     const SCHEMAC__STRUCT Mcp20250618CreateMessageRequest_Params *v
 ) {
     schemac__json(e, "{", 1);
-    if (v->has.includeContext) {
+    if (v->includeContext) {
         schemac__json(e, ",\"includeContext\":", 18);
         switch (v->includeContext) {
         case MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS:
@@ -11510,7 +11504,7 @@ static void schemac__mcp20250618_enc_StringSchema(
 ) {
     schemac__json(e, "{", 1);
     schemac__mcp20250618_enc_opt_str(e, ",\"description\":", 15, v->description);
-    if (v->has.format) {
+    if (v->format) {
         schemac__json(e, ",\"format\":", 10);
         switch (v->format) {
         case MCP20250618_STRING_SCHEMA_FORMAT_DATE:
