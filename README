@@ -1,54 +1,38 @@
 schemac -- JSON Schema to C23
 
-schemac compiles a JSON Schema 2020-12 document into one header with C
-types, decoders, encoders and the runtime. See schemac(1) for differences
-from the specification.
+schemac compiles a JSON Schema into a C header with types, encoders, and
+decoders.
 
-Build with GNU make and a C23 compiler that supports #embed.
+Build with GNU make and a C23 compiler:
 
     make
     ./build/schemac examples/task.json
 
-Save this as main.c and run cc -std=c23 main.c && ./a.out.
-
-    #define TASK_IMPLEMENTATION
-    #define SCHEMAC_DEFAULTS
-    #define SCHEMAC_VALIDATE 1
-    #include "task.h"
-    #include <stdio.h>
-
-    int main(void)
-    {
-        char json[] = "{\"state\":\"pending\"}";
-        struct Task task;
-        decode_Task(json, sizeof json - 1, &task);
-
-        task.state = STATE_RUNNING;
-        task.priority = PRIORITY_HIGH;
-        task.has.priority = true;
-
-        char out[128];
-        encode_Task(out, sizeof out, &task);
-        puts(out);
-    }
-
-Define TASK_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS
-aborts on errors, and provides heap arenas. For untrusted input, set
-SCHEMAC_VALIDATE to 1 explicitly. NDEBUG disables validation by default.
-
-Decoding overwrites the input. Keep the buffer alive while using the
-result. Decoders take arenas only if the schema needs them: data holds
-part of the result, so keep it too; scratch can be reused. Encoding works
-like snprintf: it writes at most the given size, NUL included, and
-returns the full length without it.
-
-Optional pointers use NULL for absence. Other optional fields use has
-bits. In this example, setting priority alone leaves it out of the JSON.
-
-Schema to C
+Performance
 -----------
 
-examples/monster.json, abbreviated. The schemac- keywords set the C layout.
+Measured on an Apple M4 Pro. Parse times include validation and decoding (CPU
+time). Load covers startup, schema loading, one 60 KB decode and exit (wall
+time). Peak is measured excluding the input buffer (think: streaming).
+
+                     load time  222B parse  60KB parse  peak             output
+    schemac             1.6 ms    140 ns       34 us    24 KB  schema-typed | C structs
+    datamodel-codegen   110 ms   1800 ns      170 us   320 KB  schema-typed | pydantic models
+    go-jsonschema       4.6 ms   7600 ns     2200 us  1100 KB  schema-typed | Go structs
+    quicktype           1.7 ms   2000 ns      180 us   190 KB       partial | C (cJSON data)
+    Ajv (Node)           53 ms    650 ns      110 us    84 KB       generic | JS objects
+    jsonschema (Rust)   3.0 ms    670 ns      130 us   400 KB       generic | serde DOM
+    valijson            2.8 ms   2400 ns      260 us   140 KB       generic | RapidJSON DOM
+    fastjsonschema       26 ms   3300 ns      270 us   230 KB       generic | Python dicts
+    jsonschema (Python)  52 ms  48000 ns     2700 us   230 KB       generic | Python dicts
+    RapidJSON SAX       6.1 ms   2300 ns      550 us   2.7 KB  n/a (validates only)
+
+
+Example Schema to C
+-------------------
+
+examples/monster.json, abbreviated. The 'schemac-' keywords are optional extra
+info about the intended C layout.
 
     {
         "properties": {
@@ -154,22 +138,39 @@ for recursive types and examples/mcp/client.c for JSON-RPC.
 
     man ./schemac.1
 
-Performance
------------
 
-Measured on an Apple M4 Pro. Parse times include validation and decoding (CPU
-time). Load covers startup, schema loading, one 60 KB decode and exit (wall
-time). Peak is measured excluding the input buffer (think: streaming).
+Save this as main.c and run cc -std=c23 main.c && ./a.out.
 
-                     load time  222B parse  60KB parse  peak             output
-    schemac             1.6 ms    140 ns       34 us    24 KB  schema-typed | C structs
-    datamodel-codegen   110 ms   1800 ns      170 us   320 KB  schema-typed | pydantic models
-    go-jsonschema       4.6 ms   7600 ns     2200 us  1100 KB  schema-typed | Go structs
-    quicktype           1.7 ms   2000 ns      180 us   190 KB       partial | C (cJSON data)
-    Ajv (Node)           53 ms    650 ns      110 us    84 KB       generic | JS objects
-    jsonschema (Rust)   3.0 ms    670 ns      130 us   400 KB       generic | serde DOM
-    valijson            2.8 ms   2400 ns      260 us   140 KB       generic | RapidJSON DOM
-    fastjsonschema       26 ms   3300 ns      270 us   230 KB       generic | Python dicts
-    jsonschema (Python)  52 ms  48000 ns     2700 us   230 KB       generic | Python dicts
-    RapidJSON SAX       6.1 ms   2300 ns      550 us   2.7 KB  n/a (validates only)
+    #define TASK_IMPLEMENTATION
+    #define SCHEMAC_DEFAULTS
+    #define SCHEMAC_VALIDATE 1
+    #include "task.h"
+    #include <stdio.h>
 
+    int main(void)
+    {
+        char json[] = "{\"state\":\"pending\"}";
+        struct Task task;
+        decode_Task(json, sizeof json - 1, &task);
+
+        task.state = STATE_RUNNING;
+        task.priority = PRIORITY_HIGH;
+        task.has.priority = true;
+
+        char out[128];
+        encode_Task(out, sizeof out, &task);
+        puts(out);
+    }
+
+Define TASK_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS
+aborts on errors, and provides heap arenas. For untrusted input, set
+SCHEMAC_VALIDATE to 1 explicitly. NDEBUG disables validation by default.
+
+Decoding overwrites the input. Keep the buffer alive while using the
+result. Decoders take arenas only if the schema needs them: data holds
+part of the result, so keep it too; scratch can be reused. Encoding works
+like snprintf: it writes at most the given size, NUL included, and
+returns the full length without it.
+
+Optional pointers use NULL for absence. Other optional fields use has
+bits. In this example, setting priority alone leaves it out of the JSON.
