@@ -12,7 +12,7 @@ SRC     := $(filter-out src/runtime.c,$(wildcard src/*.c))
 RUNTIME := src/runtime.h src/runtime.c
 LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
-GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
+GENBIN  := build/mcp build/mcp_trusted build/mcp_layout \
            build/mcp_two_versions build/cxx17 build/cxx20 \
            build/mcp_choose build/generated build/generated_trusted build/meta build/two_headers \
            build/with_runtime \
@@ -123,11 +123,11 @@ cases: build/schemac
 build/mcp_two_versions: tests/mcp_two_versions.c $(MCP) $(MCP_2025)
 	$(TESTCC) -I$(dir $(MCP)) -I$(dir $(MCP_2025)) -o $@ $<
 
-build/mcp_traffic: tests/mcp_traffic.c tests/mcp_tools_list.json $(MCP)
-	$(TESTCC) -I$(dir $(MCP)) -o $@ tests/mcp_traffic.c
+build/mcp: tests/mcp.c tests/mcp_tools_list.json $(MCP)
+	$(TESTCC) -I$(dir $(MCP)) -o $@ tests/mcp.c
 
-build/mcp_trusted: tests/mcp_traffic.c tests/mcp_tools_list.json $(MCP)
-	$(TESTCC) -DSCHEMAC_VALIDATE=0 -I$(dir $(MCP)) -o $@ tests/mcp_traffic.c
+build/mcp_trusted: tests/mcp.c tests/mcp_tools_list.json $(MCP)
+	$(TESTCC) -DSCHEMAC_VALIDATE=0 -I$(dir $(MCP)) -o $@ tests/mcp.c
 
 build/mcp_layout: tests/layout.c $(MCP) build/gen.h
 	$(TESTCC) -DSCHEMAC_PRETTY -I$(dir $(MCP)) -Ibuild -o $@ tests/layout.c
