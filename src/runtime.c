@@ -1529,91 +1529,78 @@ SCHEMAC__API void schemac__enc_bytes(
 
 //#opt schemac__raw_copy
 // Raw spans have no NUL terminator.
-SCHEMAC__API const char *schemac__raw_ws(const char *p, const char *end) {
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
-        p++;
-    return p;
-}
-
 static const char *schemac__raw_quote(const char *p, const char *end) {
     for (p++; (p = schemac__run(p, end, false, false)) < end && *p != '"'; p++)
         if (p + 1 < end) p++;
     return p;
 }
 
-// Check structure and strings only. Assume valid scalar tokens, and what e has seen.
-static bool schemac__raw_ok(const struct Schemac__Enc *e, const char *p, const char *end) {
-    char close[SCHEMAC_MAX_DEPTH];
-    int  depth = 0;
+// Step past whitespace, and first copy what precedes it.
+static inline const char *schemac__raw_ws(
+    struct Schemac__Enc *e, const char **from, const char *p, const char *end
+) {
+    const char *q = schemac__ws_end(p, end);
+    if (q == p) return p;
+    schemac__put(e, *from, (size_t)(p - *from));
+    return *from = q;
+}
+
+// Copy a value without the whitespace between its tokens, less what other has seen.
+// Return its end, or null if its structure or a string is malformed. Assume valid
+// scalars. Outside it, depth containers are open.
+static const char *schemac__raw_copy(
+    struct Schemac__Enc *e, const char *p, const char *end,
+    const struct Schemac__Enc *other, int depth
+) {
+    char        close[SCHEMAC_MAX_DEPTH];
+    int         outer = depth;
+    const char *from  = p;
     for (;;) {
-        p = schemac__raw_ws(p, end);
-        if (depth && close[depth - 1] == '}') {
-            if (p == end || *p != '"') return false;
+        p = schemac__raw_ws(e, &from, p, end);
+        if (depth > outer && close[depth - 1] == '}') {
+            if (p == end || *p != '"') return NULL;
             p = schemac__raw_quote(p, end);
-            if (p == end) return false;
-            p = schemac__raw_ws(p + 1, end);
-            if (p == end || *p != ':') return false;
-            p = schemac__raw_ws(p + 1, end);
+            if (p == end) return NULL;
+            p = schemac__raw_ws(e, &from, p + 1, end);
+            if (p == end || *p != ':') return NULL;
+            p = schemac__raw_ws(e, &from, p + 1, end);
         }
-        if (p == end) return false;
-        if (p == e->seen) {
-            p = e->seen_end;
+        if (p == end) return NULL;
+        if (other && p == other->seen) {
+            schemac__put(e, from, (size_t)(p - from));
+            p = from = other->seen_end;
         } else if (*p == '"') {
             p = schemac__raw_quote(p, end);
-            if (p == end) return false;
+            if (p == end) return NULL;
             p++;
         } else if (*p == '{' || *p == '[') {
-            if (depth == SCHEMAC_MAX_DEPTH) return false;
+            if (depth == SCHEMAC_MAX_DEPTH) return NULL;
             close[depth++] = *p == '{' ? '}' : ']';
-            p = schemac__raw_ws(p + 1, end);
+            p = schemac__raw_ws(e, &from, p + 1, end);
             if (p == end || *p != close[depth - 1]) continue;
             p++;
             depth--;
         } else {
             const char *was = p;
             while (p < end && !strchr(" \t\n\r,:]}", *p)) p++;
-            if (p == was) return false;
+            if (p == was) return NULL;
         }
-        for (;;) {
-            p = schemac__raw_ws(p, end);
-            if (!depth) return p == end;
-            if (p == end) return false;
+        for (;; p++, depth--) {
+            if (depth == outer) {
+                schemac__put(e, from, (size_t)(p - from));
+                return p;
+            }
+            p = schemac__raw_ws(e, &from, p, end);
+            if (p == end) return NULL;
             if (*p != close[depth - 1]) break;
-            p++;
-            depth--;
         }
-        if (*p != ',') return false;
+        if (*p != ',') return NULL;
         p++;
     }
 }
 
-static void schemac__raw_check(const struct Schemac__Enc *e, struct Raw r) {
-    if (SCHEMAC_VALIDATE && (!r.n || !schemac__raw_ok(e, r.p, r.p + r.n)))
-        SCHEMAC__ENC_FAIL("a raw span", SCHEMAC_ERR_SYNTAX);
-}
-
-// Strip whitespace outside strings to keep each value on one line. Omit
-// what other has seen.
-static const char *schemac__raw_copy(
-    struct Schemac__Enc *e, const char *p, const char *end,
-    const struct Schemac__Enc *other
-) {
-    for (int depth = 0; p < end; p++) {
-        if (other && p == other->seen && (p = other->seen_end) >= end) break;
-        char c = *p;
-        if (c == '"') {
-            const char *q = schemac__raw_quote(p, end);
-            q += q < end;
-            schemac__put(e, p, (size_t)(q - p));
-            p = q - 1;
-            continue;
-        }
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') continue;
-        if (!depth && (c == ',' || c == '}' || c == ']')) break;
-        depth += (c == '{' || c == '[') - (c == '}' || c == ']');
-        schemac__putc(e, c);
-    }
-    return p;
+static inline void schemac__raw_check(bool ok) {
+    if (SCHEMAC_VALIDATE && !ok) SCHEMAC__ENC_FAIL("a raw span", SCHEMAC_ERR_SYNTAX);
 }
 //#end
 
@@ -1622,8 +1609,9 @@ static const char *schemac__raw_copy(
 SCHEMAC__API void schemac__enc_raw(
     struct Schemac__Enc *e, struct Raw r
 ) {
-    schemac__raw_check(e, r);
-    schemac__raw_copy(e, r.p, r.p + r.n, NULL);
+    const char *end = r.n ? r.p + r.n : r.p;
+    const char *p   = schemac__raw_copy(e, r.p, end, NULL, 0);
+    schemac__raw_check(p && schemac__ws_end(p, end) == end);
 }
 //#end
 
@@ -1858,6 +1846,7 @@ SCHEMAC__API int32_t schemac__val_next(struct Schemac__ValStr *s) {
     uint32_t cp = schemac__hex4(s->p);
     s->p += 4;
     if (cp >= 0xD800 && cp <= 0xDBFF) {
+        if (s->end - s->p < 6) SCHEMAC__FAIL(s->p, SCHEMAC_ERR_UTF8);
         cp = 0x10000 + ((cp - 0xD800) << 10) +
              (schemac__hex4(s->p + 2) - 0xDC00);
         s->p += 6;
@@ -1918,16 +1907,19 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                                          const char *),
                                           const void *self) {
     if (!r.n) return;
-    schemac__raw_check(e, r);
-    const char *end = r.p + r.n, *p = schemac__raw_ws(r.p, end);
-    if (p == end || *p != '{') return;
-
     struct Schemac__Enc sink = {}; // discard members already encoded
-    for (p = schemac__raw_ws(p + 1, end); p < end && *p == '"';) {
+    const char *end = r.p + r.n, *p = schemac__ws_end(r.p, end);
+    if (p == end || *p != '{') {
+        p = schemac__raw_copy(&sink, p, end, NULL, 0);
+        schemac__raw_check(p && schemac__ws_end(p, end) == end);
+        return;
+    }
+    p = schemac__ws_end(p + 1, end);
+    while (p < end && *p == '"') {
         const char *key = p;
         p = schemac__raw_quote(p, end);
-        p += p < end;
-        uint32_t key_n = (uint32_t)(p - key);
+        schemac__raw_check(p < end);
+        uint32_t key_n = (uint32_t)(++p - key);
 
         // Compare decoded keys to catch escaped spellings.
         bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
@@ -1940,13 +1932,17 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
             schemac__put(e, key, key_n);
             schemac__json(e, ":", 1);
         }
-        p = schemac__raw_ws(p, end);
-        p = schemac__raw_ws(p + (p < end), end);
-        p = schemac__raw_copy(held ? &sink : e, p, end, held ? e : NULL);
-        p = schemac__raw_ws(p, end);
-        if (p == end || *p != ',') return;
-        p = schemac__raw_ws(p + 1, end);
+        p = schemac__ws_end(p, end);
+        schemac__raw_check(p < end && *p == ':');
+        p = schemac__raw_copy(held ? &sink : e, schemac__ws_end(p + 1, end), end,
+                              held ? e : NULL, 1);
+        schemac__raw_check(p);
+        p = schemac__ws_end(p, end);
+        if (p == end || *p != ',') break;
+        p = schemac__ws_end(p + 1, end);
+        schemac__raw_check(p < end && *p == '"');
     }
+    schemac__raw_check(p < end && *p == '}' && schemac__ws_end(p + 1, end) == end);
 }
 //#end
 

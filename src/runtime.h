@@ -165,7 +165,9 @@ static inline struct Schemac__Dec schemac__dec(
 #define SCHEMAC__HIGHS UINT64_C(0x8080808080808080)
 
 // Skip whitespace, and quickly where it is indentation.
-[[gnu::noinline, maybe_unused]] static char *schemac__ws_run(char *p, char *end) {
+[[gnu::noinline, maybe_unused]] static char *schemac__ws_run(
+    const char *p, const char *end
+) {
     for (; p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'); p++)
         for (uint64_t v; end - p > 8 && p[1] == ' '; p += 8) {
             memcpy(&v, p + 1, 8);
@@ -173,12 +175,12 @@ static inline struct Schemac__Dec schemac__dec(
             if (v && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) p += __builtin_ctzll(v) >> 3;
             if (v) break;
         }
-    return p;
+    return (char *)p;
 }
 
-static inline char *schemac__ws_end(char *p, char *end) {
-    if (p >= end || (unsigned char)*p > ' ') return p;
-    if (*p == ' ' && end - p > 1 && (unsigned char)p[1] > ' ') return p + 1;
+static inline char *schemac__ws_end(const char *p, const char *end) {
+    if (p >= end || (unsigned char)*p > ' ') return (char *)p;
+    if (*p == ' ' && end - p > 1 && (unsigned char)p[1] > ' ') return (char *)p + 1;
     return schemac__ws_run(p, end);
 }
 
