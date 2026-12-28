@@ -267,6 +267,8 @@ typedef struct {
 typedef struct {
     TypeKind  kind;
     Str       name; // C type name; empty while inline
+    Str       fn; // names its functions: name, unless that is borrowed
+    TypeId    like; // the earlier type whose C type serves this one too, or NO_TYPE
     Str       entry; // pair struct's name; empty while inline
     Str       doc;
     Str       path; // where it was first found

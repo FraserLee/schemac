@@ -1,0 +1,14 @@
+{"$defs":{
+    "U":{"anyOf":[{"type":"integer"},{"type":"string"}]},
+    "T":{"type":"array","prefixItems":[{"type":"integer"},{"type":"string"}],"items":{"type":"string"},"minItems":2},
+    "E":{"enum":["a","b"]},
+    "Fixed":{"$ref":"#/$defs/U","maxLength":9},
+    "Tree":{"type":"object","properties":{"u":{"$ref":"#/$defs/Leaves","maxItems":1},"v":{"$ref":"#/$defs/Leaves"}}},
+    "Leaves":{"anyOf":[{"type":"integer"},{"type":"array","items":{"$ref":"#/$defs/Tree"}}]}},
+"type":"object","properties":{
+    "any":{"$ref":"#/$defs/U"},
+    "deep":{"$ref":"#/$defs/Leaves"},
+    "few":{"$ref":"#/$defs/T","maxItems":3},
+    "not_b":{"$ref":"#/$defs/E","not":{"const":"b"}},
+    "short":{"$ref":"#/$defs/U","maxLength":3},
+    "short_too":{"$ref":"#/properties/short","maxLength":2}}}

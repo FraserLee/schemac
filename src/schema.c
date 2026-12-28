@@ -3669,6 +3669,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     struct JsSchema *shape = node, *target, *rest = New(l->a, struct JsSchema, MAX_HOPS);
     uint32_t         n_rest = 0;
     Str              ref;
+    TypeId           like = NO_TYPE;
     for (int hops = 0; !shape->object->properties.v; hops++) {
         const struct JsObject *by = shape->object;
         if (by->allOf.v && merges_object(l, shape, base)) break;
@@ -3677,7 +3678,8 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
         if (!(target = one_ref(l, shape, &base, &ref))) break;
         if (hops == MAX_HOPS) die("references nested too deep");
         // The target first, so that what is inside it is named after it.
-        lower(l, target, ref, base);
+        TypeId named = lower(l, target, ref, base);
+        if (!hops) like = named;
         if (!has_storage(use)) node = target, use = keywords(target);
         struct JsSchema *copy = object_schema(l->a, keywords(target)), *beside;
         set_storage(copy->object, use);
@@ -3707,6 +3709,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
 
     TypeId id = lower_type(l, shape, path, base);
     *slot     = id;
+    if (like < id) ir_at(l->ir, id)->like = like;
     if (use->schemac_inline || use->has.schemac_inline_size) store(l, id, shape->object, node);
     return id;
 }

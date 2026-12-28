@@ -545,13 +545,19 @@ static void emit_union(E *e, TypeId id)
     sb_cstr(&e->b, any ? "    };\n};\n\n" : "};\n\n");
 }
 
+// Whether t declares a C type of its own, and of this kind.
+static bool declares(const Type *t, TypeKind kind)
+{
+    return t->kind == kind && t->name.n && !t->like;
+}
+
 // C++17 needs individual constants. C++20 supports using enum.
 static void emit_cxx_tags(E *e)
 {
     Ir     *ir = e->ir;
     int32_t n  = 0;
     for (TypeId id = 1; id < (TypeId)ir->n; id++)
-        n += ir->types[id].kind == T_UNION && ir->types[id].name.n;
+        n += declares(&ir->types[id], T_UNION);
     if (!n) return;
 
     sb_cstr(&e->b,
@@ -560,14 +566,14 @@ static void emit_cxx_tags(E *e)
         "#  if 202002L <= __cplusplus\n");
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->kind != T_UNION || !t->name.n) continue;
+        if (!declares(t, T_UNION)) continue;
         sb_fmt(&e->b, "using enum %S::%SKind;\n", t->name, t->name);
     }
 
     sb_cstr(&e->b, "#  else\n");
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->kind != T_UNION || !t->name.n) continue;
+        if (!declares(t, T_UNION)) continue;
         Str up = schemac_screaming(e->a, schemac_bare(ir, t->name));
         sb_fmt(&e->b, "static constexpr %S::%SKind\n", t->name, t->name);
         for (int32_t i = 0; i < t->un.n; i++) {
@@ -581,7 +587,7 @@ static void emit_cxx_tags(E *e)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->kind != T_UNION || !t->name.n) continue;
+        if (!declares(t, T_UNION)) continue;
         sb_fmt(&e->b, "using %SKind = %S::%SKind;\n", t->name, t->name, t->name);
     }
     sb_cstr(&e->b, "#endif\n");
@@ -607,7 +613,7 @@ static void settle_enumerators(E *e)
     uint64_t n   = 1, cap = 16;
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->name.n) n += t->kind == T_ENUM ? t->en.n : t->kind == T_UNION ? t->un.n : 0;
+        n += declares(t, T_ENUM) ? t->en.n : declares(t, T_UNION) ? t->un.n : 0;
     }
     while (cap < 2 * n) cap *= 2;
     Taken used = {New(e->a, Str, cap), cap - 1};
@@ -615,7 +621,7 @@ static void settle_enumerators(E *e)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!t->name.n || (t->kind != T_ENUM && t->kind != T_UNION)) continue;
+        if (!declares(t, T_ENUM) && !declares(t, T_UNION)) continue;
         Str up = str_cat(e->a, e->tag, schemac_screaming(e->a, schemac_bare(ir, t->name)));
         for (int32_t i = 0; i < (t->kind == T_ENUM ? t->en.n : t->un.n); i++) {
             Str *name = t->kind == T_ENUM ? &t->en.names[i] : &t->un.variants[i].cname;
@@ -633,6 +639,14 @@ static void settle_enumerators(E *e)
                 *name = sb_done(&b, e->a);
             }
         }
+    }
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id], *like = &ir->types[t->like];
+        if (!t->like) continue;
+        if (t->kind == T_ENUM) t->en.names = like->en.names;
+        for (int32_t i = 0; t->kind == T_UNION && i < t->un.n; i++)
+            t->un.variants[i].cname = like->un.variants[i].cname;
     }
 }
 
@@ -759,6 +773,10 @@ static void emit_def(E *e, TypeId id)
     Type *t = ir_at(e->ir, id);
     if (t->name.n == 0) return;
     e->done[id] = true;
+    if (t->like) {
+        emit_def(e, t->like);
+        return;
+    }
     emit_deps(e, id);
 
     switch (t->kind) {
@@ -1709,7 +1727,7 @@ static Str hex64(D *d, uint64_t v)
 static Str dec_fn(D *d, TypeId id)
 {
     Type *t = ir_at(d->ir, id);
-    return fmt(d, "$_dec_@", d->fn, schemac_bare(d->ir, t->name));
+    return fmt(d, "$_dec_@", d->fn, schemac_bare(d->ir, t->fn));
 }
 
 static Str addr(D *d, Str lv)
@@ -3359,7 +3377,7 @@ static void write_json(N *n, const char *ind, Str text)
 
 static Str enc_fn(N *n, TypeId id)
 {
-    return join(n, "$_enc_@", n->fn, schemac_bare(n->ir, ir_at(n->ir, id)->name));
+    return join(n, "$_enc_@", n->fn, schemac_bare(n->ir, ir_at(n->ir, id)->fn));
 }
 
 // --- encoding: leaves --------------------------------------------------------

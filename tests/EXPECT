@@ -292,6 +292,18 @@ rt          allof-lays-out-ref                {"few":[1,2,3]} -> !SCHEMA
 rt          allof-lays-out-ref                {"both":[0]} -> !SCHEMA
 rt          allof-lays-out-ref                {"warm":"blue"} -> !SCHEMA
 rt          allof-lays-out-ref                {"nest":[[[],[]]]} -> !SCHEMA
+# A constraint beside a reference is checked, and leaves the C type to what it names.
+ident       ref-constrained                   SC_U_STRING
+noident     ref-constrained                   SC_SHORT_STRING
+noident     ref-constrained                   SC_SHORT_TOO_STRING
+noident     ref-constrained                   SC_NOT_B_A
+ident       ref-constrained                   SC_FIXED_STRING
+rt          ref-constrained                   {"any":"long","short":"abc","few":[1,"b","c"],"not_b":"a","deep":7} -> {"any":"long","deep":7,"few":[1,"b","c"],"not_b":"a","short":"abc"}
+rt          ref-constrained                   {"short":"long"} -> !SCHEMA
+rt          ref-constrained                   {"short_too":"abc"} -> !SCHEMA
+rt          ref-constrained                   {"few":[1,"b","c","d"]} -> !RANGE
+rt          ref-constrained                   {"not_b":"b"} -> !SCHEMA
+rt          ref-constrained                   {"deep":[{"u":[{},{}]}]} -> !SCHEMA
 bug:rt      number-round-trip                 {"x":2.4899999999999997e1} -> {"x":24.899999999999995}
 
 # Union selection and overlapping patterns

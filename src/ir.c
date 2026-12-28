@@ -623,6 +623,59 @@ static Str entry_name(Ir *ir, TypeId id, Str bag, TypeId val)
     return numbered(ir, sb_done(&b, ir->a), id);
 }
 
+// Whether two members are declared alike. Composites are where they are one type.
+static bool same_member(Ir *ir, TypeId a, bool a_boxed, TypeId b, bool b_boxed)
+{
+    if (a_boxed != b_boxed) return false;
+    if (a == b) return true;
+    const Type *t = ir_at(ir, a), *u = ir_at(ir, b);
+    if (t->kind != u->kind || t->cap != u->cap || ir_stores(ir, a) != ir_stores(ir, b))
+        return false;
+    switch (t->kind) {
+    case T_INT:
+    case T_NUM:   return t->num.repr == u->num.repr;
+    case T_NULL:
+    case T_BOOL:
+    case T_STR:
+    case T_BYTES:
+    case T_RAW:   return true;
+    default:      return false;
+    }
+}
+
+// Whether two enums, unions or tuples would be declared alike but for their names. A
+// cycle orders its declarations around each type in it, so none there stands in.
+static bool same_ctype(Ir *ir, const Type *t, const Type *u)
+{
+    if (t->kind != u->kind || t->in_cycle || u->in_cycle) return false;
+    switch (t->kind) {
+    case T_ENUM:
+        if (t->en.n != u->en.n) return false;
+        for (int32_t i = 0; i < t->en.n; i++)
+            if (!str_eq(t->en.values[i], u->en.values[i])) return false;
+        return true;
+    case T_UNION:
+        if (t->un.n != u->un.n) return false;
+        for (int32_t i = 0; i < t->un.n; i++) {
+            const Variant *v = &t->un.variants[i], *w = &u->un.variants[i];
+            if (!str_eq(v->cname, w->cname) ||
+                !same_member(ir, v->type, v->boxed, w->type, w->boxed)) return false;
+        }
+        return true;
+    case T_TUPLE:
+        if (t->tup.n != u->tup.n || t->tup.rest != u->tup.rest ||
+            (t->tup.min_items < t->tup.n) != (u->tup.min_items < u->tup.n)) return false;
+        for (int32_t i = 0; i < t->tup.n; i++) {
+            const Field *f = &t->tup.fields[i], *g = &u->tup.fields[i];
+            if (!str_eq(f->cname, g->cname) ||
+                !same_member(ir, f->type, f->boxed, g->type, g->boxed)) return false;
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
 void ir_assign_names(Ir *ir)
 {
     bool *held = New(ir->a, bool, ir->n);
@@ -748,6 +801,15 @@ void ir_assign_names(Ir *ir)
         bool entry = t->is_def && t->uses == 1 &&
                      (t->kind == T_STRUCT || t->kind == T_TUPLE);
         if (!held[id] && !entry && !ir_stores(ir, id)) t->name = (Str){0};
+        t->fn = t->name;
+    }
+
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        Type *t = &ir->types[id], *like = &ir->types[t->like];
+        if (name_is_fixed(t) || !t->name.n || !like->name.n || !same_ctype(ir, t, like))
+            t->like = NO_TYPE;
+        else
+            t->name = like->name;
     }
 }
 
