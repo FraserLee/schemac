@@ -3315,16 +3315,6 @@ struct Mcp20250618ListRootsResult {
     struct { struct Mcp20250618Root *v; uint32_t n; } roots;
 };
 
-// The user action in response to the elicitation.
-// - "accept": User submitted the form/confirmed the action
-// - "decline": User explicitly declined the action
-// - "cancel": User dismissed without making an explicit choice
-enum Mcp20250618ElicitResult_Action : uint8_t {
-    MCP20250618_ELICIT_RESULT_ACTION_ACCEPT = 1, // "accept"
-    MCP20250618_ELICIT_RESULT_ACTION_CANCEL,     // "cancel"
-    MCP20250618_ELICIT_RESULT_ACTION_DECLINE,    // "decline"
-};
-
 struct Mcp20250618ElicitResult_Content {
     enum Mcp20250618ElicitResult_ContentKind : uint8_t {
         MCP20250618_ELICIT_RESULT_CONTENT_STRING = 1,
@@ -3350,7 +3340,11 @@ struct Mcp20250618ElicitResult {
     // - "accept": User submitted the form/confirmed the action
     // - "decline": User explicitly declined the action
     // - "cancel": User dismissed without making an explicit choice
-    enum Mcp20250618ElicitResult_Action action;
+    enum Mcp20250618ElicitResult_Action : uint8_t {
+        MCP20250618_ELICIT_RESULT_ACTION_ACCEPT = 1, // "accept"
+        MCP20250618_ELICIT_RESULT_ACTION_CANCEL,     // "cancel"
+        MCP20250618_ELICIT_RESULT_ACTION_DECLINE,    // "decline"
+    } action;
 
     // The submitted form data, only present when action is "accept".
     // Contains values matching the requested schema.
@@ -3396,14 +3390,6 @@ struct Mcp20250618CompleteResult {
     // for notes on `_meta` usage.
     struct Raw _meta;
     struct Mcp20250618CompleteResult_Completion completion;
-};
-
-// A request to include context from one or more MCP servers (including the caller),
-// to be attached to the prompt. The client MAY ignore this request.
-enum Mcp20250618CreateMessageRequest_ParamsIncludeContext : uint8_t {
-    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = 1, // "allServers"
-    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE, // "none"
-    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER, // "thisServer"
 };
 
 // Describes a message issued to or received from an LLM API.
@@ -3482,7 +3468,11 @@ struct Mcp20250618CreateMessageRequest_Params {
 
     // A request to include context from one or more MCP servers (including the caller),
     // to be attached to the prompt. The client MAY ignore this request.
-    enum Mcp20250618CreateMessageRequest_ParamsIncludeContext includeContext;
+    enum Mcp20250618CreateMessageRequest_ParamsIncludeContext : uint8_t {
+        MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = 1, // "allServers"
+        MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE, // "none"
+        MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER, // "thisServer"
+    } includeContext;
 
     // The requested maximum number of tokens to sample (to prevent runaway completions).
     //
@@ -3518,16 +3508,16 @@ struct Mcp20250618CreateMessageRequest {
 
 // Mcp20250618Cursor is const char *.
 // An opaque token used to represent a cursor for pagination.
-enum Mcp20250618StringSchema_Format : uint8_t {
-    MCP20250618_STRING_SCHEMA_FORMAT_DATE = 1,  // "date"
-    MCP20250618_STRING_SCHEMA_FORMAT_DATE_TIME, // "date-time"
-    MCP20250618_STRING_SCHEMA_FORMAT_EMAIL,     // "email"
-    MCP20250618_STRING_SCHEMA_FORMAT_URI,       // "uri"
-};
-
 struct Mcp20250618StringSchema {
     const char *description;
-    enum Mcp20250618StringSchema_Format format;
+
+    enum Mcp20250618StringSchema_Format : uint8_t {
+        MCP20250618_STRING_SCHEMA_FORMAT_DATE = 1,  // "date"
+        MCP20250618_STRING_SCHEMA_FORMAT_DATE_TIME, // "date-time"
+        MCP20250618_STRING_SCHEMA_FORMAT_EMAIL,     // "email"
+        MCP20250618_STRING_SCHEMA_FORMAT_URI,       // "uri"
+    } format;
+
     int64_t maxLength;
     int64_t minLength;
     const char *title;
@@ -3535,17 +3525,16 @@ struct Mcp20250618StringSchema {
     struct { bool format : 1; bool maxLength : 1; bool minLength : 1; } has;
 };
 
-enum Mcp20250618NumberSchema_Type : uint8_t {
-    MCP20250618_NUMBER_SCHEMA_TYPE_INTEGER = 1, // "integer"
-    MCP20250618_NUMBER_SCHEMA_TYPE_NUMBER,      // "number"
-};
-
 struct Mcp20250618NumberSchema {
     const char *description;
     double maximum;
     double minimum;
     const char *title;
-    enum Mcp20250618NumberSchema_Type type;
+
+    enum Mcp20250618NumberSchema_Type : uint8_t {
+        MCP20250618_NUMBER_SCHEMA_TYPE_INTEGER = 1, // "integer"
+        MCP20250618_NUMBER_SCHEMA_TYPE_NUMBER,      // "number"
+    } type;
 
     struct { bool maximum : 1; bool minimum : 1; } has;
 };
@@ -4254,8 +4243,12 @@ using enum Mcp20250618ClientRequest::Mcp20250618ClientRequestKind;
 using enum Mcp20250618CompleteRequest_ParamsRef::Mcp20250618CompleteRequest_ParamsRefKind;
 using enum Mcp20250618ClientResult::Mcp20250618ClientResultKind;
 using enum Mcp20250618Content::Mcp20250618ContentKind;
+using enum Mcp20250618ElicitResult::Mcp20250618ElicitResult_Action;
 using enum Mcp20250618ElicitResult_Content::Mcp20250618ElicitResult_ContentKind;
+using enum Mcp20250618CreateMessageRequest_Params::Mcp20250618CreateMessageRequest_ParamsIncludeContext;
 using enum Mcp20250618PrimitiveSchemaDefinition::Mcp20250618PrimitiveSchemaDefinitionKind;
+using enum Mcp20250618StringSchema::Mcp20250618StringSchema_Format;
+using enum Mcp20250618NumberSchema::Mcp20250618NumberSchema_Type;
 using enum Mcp20250618JSONRPCMessage::Mcp20250618JSONRPCMessageKind;
 using enum Mcp20250618ServerNotification::Mcp20250618ServerNotificationKind;
 using enum Mcp20250618ServerRequest::Mcp20250618ServerRequestKind;
@@ -4307,15 +4300,31 @@ static constexpr Mcp20250618Content::Mcp20250618ContentKind
     MCP20250618_CONTENT_TEXT_CONTENT = Mcp20250618Content::MCP20250618_CONTENT_TEXT_CONTENT,
     MCP20250618_CONTENT_IMAGE_CONTENT = Mcp20250618Content::MCP20250618_CONTENT_IMAGE_CONTENT,
     MCP20250618_CONTENT_AUDIO_CONTENT = Mcp20250618Content::MCP20250618_CONTENT_AUDIO_CONTENT;
+static constexpr Mcp20250618ElicitResult::Mcp20250618ElicitResult_Action
+    MCP20250618_ELICIT_RESULT_ACTION_ACCEPT = Mcp20250618ElicitResult::MCP20250618_ELICIT_RESULT_ACTION_ACCEPT,
+    MCP20250618_ELICIT_RESULT_ACTION_CANCEL = Mcp20250618ElicitResult::MCP20250618_ELICIT_RESULT_ACTION_CANCEL,
+    MCP20250618_ELICIT_RESULT_ACTION_DECLINE = Mcp20250618ElicitResult::MCP20250618_ELICIT_RESULT_ACTION_DECLINE;
 static constexpr Mcp20250618ElicitResult_Content::Mcp20250618ElicitResult_ContentKind
     MCP20250618_ELICIT_RESULT_CONTENT_STRING = Mcp20250618ElicitResult_Content::MCP20250618_ELICIT_RESULT_CONTENT_STRING,
     MCP20250618_ELICIT_RESULT_CONTENT_INTEGER = Mcp20250618ElicitResult_Content::MCP20250618_ELICIT_RESULT_CONTENT_INTEGER,
     MCP20250618_ELICIT_RESULT_CONTENT_BOOLEAN = Mcp20250618ElicitResult_Content::MCP20250618_ELICIT_RESULT_CONTENT_BOOLEAN;
+static constexpr Mcp20250618CreateMessageRequest_Params::Mcp20250618CreateMessageRequest_ParamsIncludeContext
+    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = Mcp20250618CreateMessageRequest_Params::MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS,
+    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE = Mcp20250618CreateMessageRequest_Params::MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE,
+    MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER = Mcp20250618CreateMessageRequest_Params::MCP20250618_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER;
 static constexpr Mcp20250618PrimitiveSchemaDefinition::Mcp20250618PrimitiveSchemaDefinitionKind
     MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_STRING_SCHEMA = Mcp20250618PrimitiveSchemaDefinition::MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_STRING_SCHEMA,
     MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_NUMBER_SCHEMA = Mcp20250618PrimitiveSchemaDefinition::MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_NUMBER_SCHEMA,
     MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_BOOLEAN_SCHEMA = Mcp20250618PrimitiveSchemaDefinition::MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_BOOLEAN_SCHEMA,
     MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_ENUM_SCHEMA = Mcp20250618PrimitiveSchemaDefinition::MCP20250618_PRIMITIVE_SCHEMA_DEFINITION_ENUM_SCHEMA;
+static constexpr Mcp20250618StringSchema::Mcp20250618StringSchema_Format
+    MCP20250618_STRING_SCHEMA_FORMAT_DATE = Mcp20250618StringSchema::MCP20250618_STRING_SCHEMA_FORMAT_DATE,
+    MCP20250618_STRING_SCHEMA_FORMAT_DATE_TIME = Mcp20250618StringSchema::MCP20250618_STRING_SCHEMA_FORMAT_DATE_TIME,
+    MCP20250618_STRING_SCHEMA_FORMAT_EMAIL = Mcp20250618StringSchema::MCP20250618_STRING_SCHEMA_FORMAT_EMAIL,
+    MCP20250618_STRING_SCHEMA_FORMAT_URI = Mcp20250618StringSchema::MCP20250618_STRING_SCHEMA_FORMAT_URI;
+static constexpr Mcp20250618NumberSchema::Mcp20250618NumberSchema_Type
+    MCP20250618_NUMBER_SCHEMA_TYPE_INTEGER = Mcp20250618NumberSchema::MCP20250618_NUMBER_SCHEMA_TYPE_INTEGER,
+    MCP20250618_NUMBER_SCHEMA_TYPE_NUMBER = Mcp20250618NumberSchema::MCP20250618_NUMBER_SCHEMA_TYPE_NUMBER;
 static constexpr Mcp20250618JSONRPCMessage::Mcp20250618JSONRPCMessageKind
     MCP20250618_JSONRPC_MESSAGE_JSONRPC_REQUEST = Mcp20250618JSONRPCMessage::MCP20250618_JSONRPC_MESSAGE_JSONRPC_REQUEST,
     MCP20250618_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION = Mcp20250618JSONRPCMessage::MCP20250618_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION,
@@ -4355,8 +4364,12 @@ using Mcp20250618ClientRequestKind = Mcp20250618ClientRequest::Mcp20250618Client
 using Mcp20250618CompleteRequest_ParamsRefKind = Mcp20250618CompleteRequest_ParamsRef::Mcp20250618CompleteRequest_ParamsRefKind;
 using Mcp20250618ClientResultKind = Mcp20250618ClientResult::Mcp20250618ClientResultKind;
 using Mcp20250618ContentKind = Mcp20250618Content::Mcp20250618ContentKind;
+using Mcp20250618ElicitResult_Action = Mcp20250618ElicitResult::Mcp20250618ElicitResult_Action;
 using Mcp20250618ElicitResult_ContentKind = Mcp20250618ElicitResult_Content::Mcp20250618ElicitResult_ContentKind;
+using Mcp20250618CreateMessageRequest_ParamsIncludeContext = Mcp20250618CreateMessageRequest_Params::Mcp20250618CreateMessageRequest_ParamsIncludeContext;
 using Mcp20250618PrimitiveSchemaDefinitionKind = Mcp20250618PrimitiveSchemaDefinition::Mcp20250618PrimitiveSchemaDefinitionKind;
+using Mcp20250618StringSchema_Format = Mcp20250618StringSchema::Mcp20250618StringSchema_Format;
+using Mcp20250618NumberSchema_Type = Mcp20250618NumberSchema::Mcp20250618NumberSchema_Type;
 using Mcp20250618JSONRPCMessageKind = Mcp20250618JSONRPCMessage::Mcp20250618JSONRPCMessageKind;
 using Mcp20250618ServerNotificationKind = Mcp20250618ServerNotification::Mcp20250618ServerNotificationKind;
 using Mcp20250618ServerRequestKind = Mcp20250618ServerRequest::Mcp20250618ServerRequestKind;

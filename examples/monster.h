@@ -80,14 +80,12 @@ struct Slime {
     struct { bool splits_into : 1; } has;
 };
 
-enum Skeleton_Weapon : uint8_t {
-    SKELETON_WEAPON_SWORD = 1, // "sword"
-    SKELETON_WEAPON_BOW,       // "bow"
-    SKELETON_WEAPON_STAFF,     // "staff"
-};
-
 struct Skeleton {
-    enum Skeleton_Weapon weapon;
+    enum Skeleton_Weapon : uint8_t {
+        SKELETON_WEAPON_SWORD = 1, // "sword"
+        SKELETON_WEAPON_BOW,       // "bow"
+        SKELETON_WEAPON_STAFF,     // "staff"
+    } weapon;
 };
 
 struct Species {
@@ -118,13 +116,19 @@ struct Monster {
 // Expose nested enum tags for C++.
 #ifdef __cplusplus
 #  if 202002L <= __cplusplus
+using enum Skeleton::Skeleton_Weapon;
 using enum Species::SpeciesKind;
 #  else
+static constexpr Skeleton::Skeleton_Weapon
+    SKELETON_WEAPON_SWORD = Skeleton::SKELETON_WEAPON_SWORD,
+    SKELETON_WEAPON_BOW = Skeleton::SKELETON_WEAPON_BOW,
+    SKELETON_WEAPON_STAFF = Skeleton::SKELETON_WEAPON_STAFF;
 static constexpr Species::SpeciesKind
     SPECIES_SLIME = Species::SPECIES_SLIME,
     SPECIES_GOBLIN = Species::SPECIES_GOBLIN,
     SPECIES_SKELETON = Species::SPECIES_SKELETON;
 #  endif
+using Skeleton_Weapon = Skeleton::Skeleton_Weapon;
 using SpeciesKind = Species::SpeciesKind;
 #endif
 

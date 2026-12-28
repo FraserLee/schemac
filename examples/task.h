@@ -36,25 +36,41 @@
 // --- types -------------------------------------------------------------------
 #include <stdint.h>
 
-enum State : uint8_t {
-    STATE_PENDING = 1, // "pending"
-    STATE_RUNNING,     // "running"
-    STATE_DONE,        // "done"
-    STATE_FAILED,      // "failed"
-};
-
-enum Priority : uint8_t {
-    PRIORITY_LOW = 1, // "low"
-    PRIORITY_HIGH,    // "high"
-};
-
 // Task state and optional priority.
 struct Task {
-    enum State state;
-    enum Priority priority;
+    enum State : uint8_t {
+        STATE_PENDING = 1, // "pending"
+        STATE_RUNNING,     // "running"
+        STATE_DONE,        // "done"
+        STATE_FAILED,      // "failed"
+    } state;
+
+    enum Priority : uint8_t {
+        PRIORITY_LOW = 1, // "low"
+        PRIORITY_HIGH,    // "high"
+    } priority;
 
     struct { bool priority : 1; } has;
 };
+
+// Expose nested enum tags for C++.
+#ifdef __cplusplus
+#  if 202002L <= __cplusplus
+using enum Task::State;
+using enum Task::Priority;
+#  else
+static constexpr Task::State
+    STATE_PENDING = Task::STATE_PENDING,
+    STATE_RUNNING = Task::STATE_RUNNING,
+    STATE_DONE = Task::STATE_DONE,
+    STATE_FAILED = Task::STATE_FAILED;
+static constexpr Task::Priority
+    PRIORITY_LOW = Task::PRIORITY_LOW,
+    PRIORITY_HIGH = Task::PRIORITY_HIGH;
+#  endif
+using State = Task::State;
+using Priority = Task::Priority;
+#endif
 
 // --- decode and encode -------------------------------------------------------
 #include <stddef.h>

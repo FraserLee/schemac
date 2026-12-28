@@ -2731,14 +2731,6 @@ struct Mcp20241105CompleteResult {
     struct Mcp20241105CompleteResult_Completion completion;
 };
 
-// A request to include context from one or more MCP servers (including the caller),
-// to be attached to the prompt. The client MAY ignore this request.
-enum Mcp20241105CreateMessageRequest_ParamsIncludeContext : uint8_t {
-    MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = 1, // "allServers"
-    MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE, // "none"
-    MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER, // "thisServer"
-};
-
 // Describes a message issued to or received from an LLM API.
 struct Mcp20241105SamplingMessage {
     struct Mcp20241105Content content;
@@ -2815,7 +2807,11 @@ struct Mcp20241105CreateMessageRequest_Params {
 
     // A request to include context from one or more MCP servers (including the caller),
     // to be attached to the prompt. The client MAY ignore this request.
-    enum Mcp20241105CreateMessageRequest_ParamsIncludeContext includeContext;
+    enum Mcp20241105CreateMessageRequest_ParamsIncludeContext : uint8_t {
+        MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = 1, // "allServers"
+        MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE, // "none"
+        MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER, // "thisServer"
+    } includeContext;
 
     // The maximum number of tokens to sample, as requested by the server. The client
     // MAY choose to sample fewer tokens than requested.
@@ -3367,6 +3363,7 @@ using enum Mcp20241105ClientRequest::Mcp20241105ClientRequestKind;
 using enum Mcp20241105CompleteRequest_ParamsRef::Mcp20241105CompleteRequest_ParamsRefKind;
 using enum Mcp20241105ClientResult::Mcp20241105ClientResultKind;
 using enum Mcp20241105Content::Mcp20241105ContentKind;
+using enum Mcp20241105CreateMessageRequest_Params::Mcp20241105CreateMessageRequest_ParamsIncludeContext;
 using enum Mcp20241105JSONRPCMessage::Mcp20241105JSONRPCMessageKind;
 using enum Mcp20241105ServerNotification::Mcp20241105ServerNotificationKind;
 using enum Mcp20241105ServerRequest::Mcp20241105ServerRequestKind;
@@ -3414,6 +3411,10 @@ static constexpr Mcp20241105ClientResult::Mcp20241105ClientResultKind
 static constexpr Mcp20241105Content::Mcp20241105ContentKind
     MCP20241105_CONTENT_TEXT_CONTENT = Mcp20241105Content::MCP20241105_CONTENT_TEXT_CONTENT,
     MCP20241105_CONTENT_IMAGE_CONTENT = Mcp20241105Content::MCP20241105_CONTENT_IMAGE_CONTENT;
+static constexpr Mcp20241105CreateMessageRequest_Params::Mcp20241105CreateMessageRequest_ParamsIncludeContext
+    MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = Mcp20241105CreateMessageRequest_Params::MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS,
+    MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE = Mcp20241105CreateMessageRequest_Params::MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE,
+    MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER = Mcp20241105CreateMessageRequest_Params::MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER;
 static constexpr Mcp20241105JSONRPCMessage::Mcp20241105JSONRPCMessageKind
     MCP20241105_JSONRPC_MESSAGE_JSONRPC_REQUEST = Mcp20241105JSONRPCMessage::MCP20241105_JSONRPC_MESSAGE_JSONRPC_REQUEST,
     MCP20241105_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION = Mcp20241105JSONRPCMessage::MCP20241105_JSONRPC_MESSAGE_JSONRPC_NOTIFICATION,
@@ -3452,6 +3453,7 @@ using Mcp20241105ClientRequestKind = Mcp20241105ClientRequest::Mcp20241105Client
 using Mcp20241105CompleteRequest_ParamsRefKind = Mcp20241105CompleteRequest_ParamsRef::Mcp20241105CompleteRequest_ParamsRefKind;
 using Mcp20241105ClientResultKind = Mcp20241105ClientResult::Mcp20241105ClientResultKind;
 using Mcp20241105ContentKind = Mcp20241105Content::Mcp20241105ContentKind;
+using Mcp20241105CreateMessageRequest_ParamsIncludeContext = Mcp20241105CreateMessageRequest_Params::Mcp20241105CreateMessageRequest_ParamsIncludeContext;
 using Mcp20241105JSONRPCMessageKind = Mcp20241105JSONRPCMessage::Mcp20241105JSONRPCMessageKind;
 using Mcp20241105ServerNotificationKind = Mcp20241105ServerNotification::Mcp20241105ServerNotificationKind;
 using Mcp20241105ServerRequestKind = Mcp20241105ServerRequest::Mcp20241105ServerRequestKind;

@@ -4117,16 +4117,6 @@ struct McpBooleanSchema {
     struct { bool default_ : 1; } has;
 };
 
-// Optional specifier for the theme this icon is designed for. `"light"` indicates
-// the icon is designed to be used with a light background, and `"dark"` indicates
-// the icon is designed to be used with a dark background.
-//
-// If not provided, the client should assume the icon can be used with any theme.
-enum McpIcon_Theme : uint8_t {
-    MCP_ICON_THEME_DARK = 1, // "dark"
-    MCP_ICON_THEME_LIGHT,    // "light"
-};
-
 // An optionally-sized icon that can be displayed in a user interface.
 struct McpIcon {
 
@@ -4158,7 +4148,10 @@ struct McpIcon {
     // the icon is designed to be used with a dark background.
     //
     // If not provided, the client should assume the icon can be used with any theme.
-    enum McpIcon_Theme theme;
+    enum McpIcon_Theme : uint8_t {
+        MCP_ICON_THEME_DARK = 1, // "dark"
+        MCP_ICON_THEME_LIGHT,    // "light"
+    } theme;
 
     struct { bool theme : 1; } has;
 };
@@ -4711,16 +4704,6 @@ struct McpListRootsResult {
     struct { struct McpRoot *v; uint32_t n; } roots;
 };
 
-// The user action in response to the elicitation.
-// - `"accept"`: User submitted the form/confirmed the action
-// - `"decline"`: User explicitly declined the action
-// - `"cancel"`: User dismissed without making an explicit choice
-enum McpElicitResult_Action : uint8_t {
-    MCP_ELICIT_RESULT_ACTION_ACCEPT = 1, // "accept"
-    MCP_ELICIT_RESULT_ACTION_CANCEL,     // "cancel"
-    MCP_ELICIT_RESULT_ACTION_DECLINE,    // "decline"
-};
-
 struct McpJSONValue_Alt {
     enum McpJSONValue_AltKind : uint8_t {
         MCP_JSON_VALUE_ALT_STRING = 1,
@@ -4755,7 +4738,11 @@ struct McpElicitResult {
     // - `"accept"`: User submitted the form/confirmed the action
     // - `"decline"`: User explicitly declined the action
     // - `"cancel"`: User dismissed without making an explicit choice
-    enum McpElicitResult_Action action;
+    enum McpElicitResult_Action : uint8_t {
+        MCP_ELICIT_RESULT_ACTION_ACCEPT = 1, // "accept"
+        MCP_ELICIT_RESULT_ACTION_CANCEL,     // "cancel"
+        MCP_ELICIT_RESULT_ACTION_DECLINE,    // "decline"
+    } action;
 
     // The submitted form data, only present when action is `"accept"` and mode was
     // `"form"`.
@@ -4870,21 +4857,6 @@ struct McpCallToolResult {
     struct { bool _meta : 1; bool isError : 1; } has;
 };
 
-// A request to include context from one or more MCP servers (including the caller),
-// to be attached to the prompt.
-// The client MAY ignore this request.
-//
-// Default is `"none"`. The values `"thisServer"` and `"allServers"` are deprecated
-// (SEP-2596): servers SHOULD
-// omit this field or use `"none"`, and SHOULD only use the deprecated values
-// if the client declares
-// {@link ClientCapabilities.sampling.context}.
-enum McpCreateMessageRequestParams_IncludeContext : uint8_t {
-    MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = 1, // "allServers"
-    MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE, // "none"
-    MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER, // "thisServer"
-};
-
 // Describes a message issued to or received from an LLM API.
 struct McpSamplingMessage {
     struct Raw _meta;
@@ -4958,16 +4930,6 @@ struct McpModelPreferences {
              bool speedPriority : 1; } has;
 };
 
-// Controls the tool use ability of the model:
-// - `"auto"`: Model decides whether to use tools (default)
-// - `"required"`: Model MUST use at least one tool before completing
-// - `"none"`: Model MUST NOT use any tools
-enum McpToolChoice_Mode : uint8_t {
-    MCP_TOOL_CHOICE_MODE_AUTO = 1, // "auto"
-    MCP_TOOL_CHOICE_MODE_NONE,     // "none"
-    MCP_TOOL_CHOICE_MODE_REQUIRED, // "required"
-};
-
 // Controls tool selection behavior for sampling requests.
 struct McpToolChoice {
 
@@ -4975,7 +4937,11 @@ struct McpToolChoice {
     // - `"auto"`: Model decides whether to use tools (default)
     // - `"required"`: Model MUST use at least one tool before completing
     // - `"none"`: Model MUST NOT use any tools
-    enum McpToolChoice_Mode mode;
+    enum McpToolChoice_Mode : uint8_t {
+        MCP_TOOL_CHOICE_MODE_AUTO = 1, // "auto"
+        MCP_TOOL_CHOICE_MODE_NONE,     // "none"
+        MCP_TOOL_CHOICE_MODE_REQUIRED, // "required"
+    } mode;
 
     struct { bool mode : 1; } has;
 };
@@ -5161,7 +5127,11 @@ struct McpCreateMessageRequestParams {
     // omit this field or use `"none"`, and SHOULD only use the deprecated values
     // if the client declares
     // {@link ClientCapabilities.sampling.context}.
-    enum McpCreateMessageRequestParams_IncludeContext includeContext;
+    enum McpCreateMessageRequestParams_IncludeContext : uint8_t {
+        MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = 1, // "allServers"
+        MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE, // "none"
+        MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER, // "thisServer"
+    } includeContext;
 
     // The requested maximum number of tokens to sample (to prevent runaway completions).
     //
@@ -5227,27 +5197,22 @@ struct McpListRootsRequest {
     struct { bool params : 1; } has;
 };
 
-enum McpStringSchema_Format : uint8_t {
-    MCP_STRING_SCHEMA_FORMAT_DATE = 1,  // "date"
-    MCP_STRING_SCHEMA_FORMAT_DATE_TIME, // "date-time"
-    MCP_STRING_SCHEMA_FORMAT_EMAIL,     // "email"
-    MCP_STRING_SCHEMA_FORMAT_URI,       // "uri"
-};
-
 struct McpStringSchema {
     const char *default_;
     const char *description;
-    enum McpStringSchema_Format format;
+
+    enum McpStringSchema_Format : uint8_t {
+        MCP_STRING_SCHEMA_FORMAT_DATE = 1,  // "date"
+        MCP_STRING_SCHEMA_FORMAT_DATE_TIME, // "date-time"
+        MCP_STRING_SCHEMA_FORMAT_EMAIL,     // "email"
+        MCP_STRING_SCHEMA_FORMAT_URI,       // "uri"
+    } format;
+
     int64_t maxLength;
     int64_t minLength;
     const char *title;
 
     struct { bool format : 1; bool maxLength : 1; bool minLength : 1; } has;
-};
-
-enum McpNumberSchema_Type : uint8_t {
-    MCP_NUMBER_SCHEMA_TYPE_INTEGER = 1, // "integer"
-    MCP_NUMBER_SCHEMA_TYPE_NUMBER,      // "number"
 };
 
 struct McpNumberSchema {
@@ -5256,7 +5221,11 @@ struct McpNumberSchema {
     double maximum;
     double minimum;
     const char *title;
-    enum McpNumberSchema_Type type;
+
+    enum McpNumberSchema_Type : uint8_t {
+        MCP_NUMBER_SCHEMA_TYPE_INTEGER = 1, // "integer"
+        MCP_NUMBER_SCHEMA_TYPE_NUMBER,      // "number"
+    } type;
 
     struct { bool default_ : 1; bool maximum : 1; bool minimum : 1; } has;
 };
@@ -7049,6 +7018,7 @@ struct McpUnsupportedProtocolVersionError {
 // Expose nested enum tags for C++.
 #ifdef __cplusplus
 #  if 202002L <= __cplusplus
+using enum McpIcon::McpIcon_Theme;
 using enum McpRequestId::McpRequestIdKind;
 using enum McpJSONValue::McpJSONValueKind;
 using enum McpJSONValue_Alt::McpJSONValue_AltKind;
@@ -7058,11 +7028,16 @@ using enum McpContent::McpContentKind;
 using enum McpContentBlock::McpContentBlockKind;
 using enum McpEmbeddedResource_Resource::McpEmbeddedResource_ResourceKind;
 using enum McpSamplingMessageContentBlock::McpSamplingMessageContentBlockKind;
+using enum McpElicitResult::McpElicitResult_Action;
 using enum McpElicitResult_Content::McpElicitResult_ContentKind;
 using enum McpCallToolResultResponse_Result::McpCallToolResultResponse_ResultKind;
 using enum McpInputRequest::McpInputRequestKind;
+using enum McpCreateMessageRequestParams::McpCreateMessageRequestParams_IncludeContext;
+using enum McpToolChoice::McpToolChoice_Mode;
 using enum McpElicitRequestParams::McpElicitRequestParamsKind;
 using enum McpPrimitiveSchemaDefinition::McpPrimitiveSchemaDefinitionKind;
+using enum McpStringSchema::McpStringSchema_Format;
+using enum McpNumberSchema::McpNumberSchema_Type;
 using enum McpClientRequest::McpClientRequestKind;
 using enum McpCompleteRequestParams_Ref::McpCompleteRequestParams_RefKind;
 using enum McpEnumSchema::McpEnumSchemaKind;
@@ -7075,6 +7050,9 @@ using enum McpServerNotification::McpServerNotificationKind;
 using enum McpServerResult::McpServerResultKind;
 using enum McpSingleSelectEnumSchema::McpSingleSelectEnumSchemaKind;
 #  else
+static constexpr McpIcon::McpIcon_Theme
+    MCP_ICON_THEME_DARK = McpIcon::MCP_ICON_THEME_DARK,
+    MCP_ICON_THEME_LIGHT = McpIcon::MCP_ICON_THEME_LIGHT;
 static constexpr McpRequestId::McpRequestIdKind
     MCP_REQUEST_ID_STRING = McpRequestId::MCP_REQUEST_ID_STRING,
     MCP_REQUEST_ID_INTEGER = McpRequestId::MCP_REQUEST_ID_INTEGER;
@@ -7115,6 +7093,10 @@ static constexpr McpSamplingMessageContentBlock::McpSamplingMessageContentBlockK
     MCP_SAMPLING_MESSAGE_CONTENT_BLOCK_AUDIO_CONTENT = McpSamplingMessageContentBlock::MCP_SAMPLING_MESSAGE_CONTENT_BLOCK_AUDIO_CONTENT,
     MCP_SAMPLING_MESSAGE_CONTENT_BLOCK_TOOL_USE_CONTENT = McpSamplingMessageContentBlock::MCP_SAMPLING_MESSAGE_CONTENT_BLOCK_TOOL_USE_CONTENT,
     MCP_SAMPLING_MESSAGE_CONTENT_BLOCK_TOOL_RESULT_CONTENT = McpSamplingMessageContentBlock::MCP_SAMPLING_MESSAGE_CONTENT_BLOCK_TOOL_RESULT_CONTENT;
+static constexpr McpElicitResult::McpElicitResult_Action
+    MCP_ELICIT_RESULT_ACTION_ACCEPT = McpElicitResult::MCP_ELICIT_RESULT_ACTION_ACCEPT,
+    MCP_ELICIT_RESULT_ACTION_CANCEL = McpElicitResult::MCP_ELICIT_RESULT_ACTION_CANCEL,
+    MCP_ELICIT_RESULT_ACTION_DECLINE = McpElicitResult::MCP_ELICIT_RESULT_ACTION_DECLINE;
 static constexpr McpElicitResult_Content::McpElicitResult_ContentKind
     MCP_ELICIT_RESULT_CONTENT_ARRAY = McpElicitResult_Content::MCP_ELICIT_RESULT_CONTENT_ARRAY,
     MCP_ELICIT_RESULT_CONTENT_JSON_VALUE_ALT = McpElicitResult_Content::MCP_ELICIT_RESULT_CONTENT_JSON_VALUE_ALT;
@@ -7125,6 +7107,14 @@ static constexpr McpInputRequest::McpInputRequestKind
     MCP_INPUT_REQUEST_CREATE_MESSAGE_REQUEST = McpInputRequest::MCP_INPUT_REQUEST_CREATE_MESSAGE_REQUEST,
     MCP_INPUT_REQUEST_LIST_ROOTS_REQUEST = McpInputRequest::MCP_INPUT_REQUEST_LIST_ROOTS_REQUEST,
     MCP_INPUT_REQUEST_ELICIT_REQUEST = McpInputRequest::MCP_INPUT_REQUEST_ELICIT_REQUEST;
+static constexpr McpCreateMessageRequestParams::McpCreateMessageRequestParams_IncludeContext
+    MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS = McpCreateMessageRequestParams::MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS,
+    MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE = McpCreateMessageRequestParams::MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE,
+    MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER = McpCreateMessageRequestParams::MCP_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER;
+static constexpr McpToolChoice::McpToolChoice_Mode
+    MCP_TOOL_CHOICE_MODE_AUTO = McpToolChoice::MCP_TOOL_CHOICE_MODE_AUTO,
+    MCP_TOOL_CHOICE_MODE_NONE = McpToolChoice::MCP_TOOL_CHOICE_MODE_NONE,
+    MCP_TOOL_CHOICE_MODE_REQUIRED = McpToolChoice::MCP_TOOL_CHOICE_MODE_REQUIRED;
 static constexpr McpElicitRequestParams::McpElicitRequestParamsKind
     MCP_ELICIT_REQUEST_PARAMS_ELICIT_REQUEST_FORM_PARAMS = McpElicitRequestParams::MCP_ELICIT_REQUEST_PARAMS_ELICIT_REQUEST_FORM_PARAMS,
     MCP_ELICIT_REQUEST_PARAMS_ELICIT_REQUEST_URL_PARAMS = McpElicitRequestParams::MCP_ELICIT_REQUEST_PARAMS_ELICIT_REQUEST_URL_PARAMS;
@@ -7137,6 +7127,14 @@ static constexpr McpPrimitiveSchemaDefinition::McpPrimitiveSchemaDefinitionKind
     MCP_PRIMITIVE_SCHEMA_DEFINITION_UNTITLED_MULTI_SELECT_ENUM_SCHEMA = McpPrimitiveSchemaDefinition::MCP_PRIMITIVE_SCHEMA_DEFINITION_UNTITLED_MULTI_SELECT_ENUM_SCHEMA,
     MCP_PRIMITIVE_SCHEMA_DEFINITION_TITLED_MULTI_SELECT_ENUM_SCHEMA = McpPrimitiveSchemaDefinition::MCP_PRIMITIVE_SCHEMA_DEFINITION_TITLED_MULTI_SELECT_ENUM_SCHEMA,
     MCP_PRIMITIVE_SCHEMA_DEFINITION_LEGACY_TITLED_ENUM_SCHEMA = McpPrimitiveSchemaDefinition::MCP_PRIMITIVE_SCHEMA_DEFINITION_LEGACY_TITLED_ENUM_SCHEMA;
+static constexpr McpStringSchema::McpStringSchema_Format
+    MCP_STRING_SCHEMA_FORMAT_DATE = McpStringSchema::MCP_STRING_SCHEMA_FORMAT_DATE,
+    MCP_STRING_SCHEMA_FORMAT_DATE_TIME = McpStringSchema::MCP_STRING_SCHEMA_FORMAT_DATE_TIME,
+    MCP_STRING_SCHEMA_FORMAT_EMAIL = McpStringSchema::MCP_STRING_SCHEMA_FORMAT_EMAIL,
+    MCP_STRING_SCHEMA_FORMAT_URI = McpStringSchema::MCP_STRING_SCHEMA_FORMAT_URI;
+static constexpr McpNumberSchema::McpNumberSchema_Type
+    MCP_NUMBER_SCHEMA_TYPE_INTEGER = McpNumberSchema::MCP_NUMBER_SCHEMA_TYPE_INTEGER,
+    MCP_NUMBER_SCHEMA_TYPE_NUMBER = McpNumberSchema::MCP_NUMBER_SCHEMA_TYPE_NUMBER;
 static constexpr McpClientRequest::McpClientRequestKind
     MCP_CLIENT_REQUEST_DISCOVER_REQUEST = McpClientRequest::MCP_CLIENT_REQUEST_DISCOVER_REQUEST,
     MCP_CLIENT_REQUEST_LIST_RESOURCES_REQUEST = McpClientRequest::MCP_CLIENT_REQUEST_LIST_RESOURCES_REQUEST,
@@ -7200,6 +7198,7 @@ static constexpr McpSingleSelectEnumSchema::McpSingleSelectEnumSchemaKind
     MCP_SINGLE_SELECT_ENUM_SCHEMA_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA = McpSingleSelectEnumSchema::MCP_SINGLE_SELECT_ENUM_SCHEMA_UNTITLED_SINGLE_SELECT_ENUM_SCHEMA,
     MCP_SINGLE_SELECT_ENUM_SCHEMA_TITLED_SINGLE_SELECT_ENUM_SCHEMA = McpSingleSelectEnumSchema::MCP_SINGLE_SELECT_ENUM_SCHEMA_TITLED_SINGLE_SELECT_ENUM_SCHEMA;
 #  endif
+using McpIcon_Theme = McpIcon::McpIcon_Theme;
 using McpRequestIdKind = McpRequestId::McpRequestIdKind;
 using McpJSONValueKind = McpJSONValue::McpJSONValueKind;
 using McpJSONValue_AltKind = McpJSONValue_Alt::McpJSONValue_AltKind;
@@ -7209,11 +7208,16 @@ using McpContentKind = McpContent::McpContentKind;
 using McpContentBlockKind = McpContentBlock::McpContentBlockKind;
 using McpEmbeddedResource_ResourceKind = McpEmbeddedResource_Resource::McpEmbeddedResource_ResourceKind;
 using McpSamplingMessageContentBlockKind = McpSamplingMessageContentBlock::McpSamplingMessageContentBlockKind;
+using McpElicitResult_Action = McpElicitResult::McpElicitResult_Action;
 using McpElicitResult_ContentKind = McpElicitResult_Content::McpElicitResult_ContentKind;
 using McpCallToolResultResponse_ResultKind = McpCallToolResultResponse_Result::McpCallToolResultResponse_ResultKind;
 using McpInputRequestKind = McpInputRequest::McpInputRequestKind;
+using McpCreateMessageRequestParams_IncludeContext = McpCreateMessageRequestParams::McpCreateMessageRequestParams_IncludeContext;
+using McpToolChoice_Mode = McpToolChoice::McpToolChoice_Mode;
 using McpElicitRequestParamsKind = McpElicitRequestParams::McpElicitRequestParamsKind;
 using McpPrimitiveSchemaDefinitionKind = McpPrimitiveSchemaDefinition::McpPrimitiveSchemaDefinitionKind;
+using McpStringSchema_Format = McpStringSchema::McpStringSchema_Format;
+using McpNumberSchema_Type = McpNumberSchema::McpNumberSchema_Type;
 using McpClientRequestKind = McpClientRequest::McpClientRequestKind;
 using McpCompleteRequestParams_RefKind = McpCompleteRequestParams_Ref::McpCompleteRequestParams_RefKind;
 using McpEnumSchemaKind = McpEnumSchema::McpEnumSchemaKind;
