@@ -1,0 +1,6 @@
+{"type": "object", "required": ["set", "list", "pair", "rest"], "properties": {
+    "set":  {"type": "object", "additionalProperties": {"const": true}},
+    "list": {"type": "array", "items": {"const": "x"}},
+    "pair": {"type": "array", "items": {"const": 7}, "minItems": 2, "maxItems": 2, "schemac-inline": true},
+    "rest": {"type": "array", "prefixItems": [{"type": "integer"}], "items": {"const": 0}, "minItems": 1}
+}, "additionalProperties": false}

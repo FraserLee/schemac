@@ -33,7 +33,7 @@
       {"type": "object", "required": ["id", "method"], "properties": {"id": {"type": "integer"}, "method": {"type": "string"}}},
       {"type": "object", "required": ["method"], "properties": {"method": {"type": "string"}}},
       {"type": "object", "required": ["id", "result"], "properties": {"id": {"type": "integer"}, "result": {"type": "string"}}}]},
-    "HTTPServer": {"type": "object", "properties": {"on": {"type": "array", "items": {"const": "a"}},
+    "HTTPServer": {"type": "object", "properties": {"on": {"type": "array", "items": {"enum": ["a", "c"]}},
       "at": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "string"}], "minItems": 1}}}
   }
 }

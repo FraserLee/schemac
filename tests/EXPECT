@@ -731,6 +731,13 @@ ident       required-closed                   w
 rt          required-closed:Spelled           {"q":2,"p":1} -> {"p":1,"q":2}
 rt          required-closed:Spelled           {"p":1,"q":2,"r":3} -> !UNKNOWN
 says        required-split                    additionalProperties rejects x
+# Containers of one fixed value store only its keys, or how many there are.
+noident     fixed-elements                    bool
+noident     fixed-elements                    pair
+rt          fixed-elements                    {"set":{"a":true,"b":true},"list":["x","x"],"pair":[7,7],"rest":[1,0,0]} -> {"set":{"a":true,"b":true},"list":["x","x"],"pair":[7,7],"rest":[1,0,0]}
+rt          fixed-elements                    {"set":{},"list":[],"pair":[7],"rest":[1]} -> !RANGE
+rt          fixed-elements                    {"set":{"a":false},"list":[],"pair":[7,7],"rest":[1]} -> !ENUM
+rt          fixed-elements                    {"set":{},"list":["y"],"pair":[7,7],"rest":[1]} -> !ENUM
 
 # What tests/generated.c calls
 

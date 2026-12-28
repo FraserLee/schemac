@@ -282,7 +282,7 @@ static const char *absent_at(Ir *ir, const Field *f)
     case T_STR:   return "";
     case T_BYTES:
     case T_RAW:   return ".p";
-    case T_ARRAY:
+    case T_ARRAY: return ir_stores(ir, t->arr.elem) ? ".v" : nullptr;
     case T_MAP:   return ".v";
     // The encoder refuses zero itself where one must be written.
     case T_ENUM:  return is_always_written(f) ? nullptr : "";
@@ -367,8 +367,19 @@ static void emit_pairs(E *e, Str entry, TypeId val, bool boxed, Str name,
         return;
     }
     sb_cstr(&e->b, "struct { const char *k; ");
-    emit_member(e, val, boxed, S("v"), indent);
-    sb_fmt(&e->b, "; } %S;", name);
+    if (ir_stores(e->ir, val)) {
+        emit_member(e, val, boxed, S("v"), indent);
+        sb_cstr(&e->b, "; ");
+    }
+    sb_fmt(&e->b, "} %S;", name);
+}
+
+// Declare where an array's elements are, unless all are one fixed value.
+static void emit_elems(E *e, const Type *t, const char *indent)
+{
+    if (!ir_stores(e->ir, t->arr.elem)) return;
+    emit_member(e, t->arr.elem, t->boxed, storage(e, t), indent);
+    sb_cstr(&e->b, "; ");
 }
 
 static bool emit_ref(E *e, TypeId id, const char *indent)
@@ -404,8 +415,8 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
     case T_RAW:   sb_cstr(&e->b, "struct Raw");               return false;
     case T_ARRAY:
         sb_cstr(&e->b, "struct { ");
-        emit_member(e, t->arr.elem, t->boxed, storage(e, t), indent);
-        sb_fmt(&e->b, "; uint%d_t n; }", (int)count_bits(t->cap));
+        emit_elems(e, t, indent);
+        sb_fmt(&e->b, "uint%d_t n; }", (int)count_bits(t->cap));
         return false;
     case T_MAP:
         sb_cstr(&e->b, "struct { ");
@@ -600,8 +611,11 @@ static void emit_tuple(E *e, TypeId id, const char *in)
     }
     if (t->tup.rest != NO_TYPE) {
         sb_fmt(&e->b, "\n%s// items after prefixItems\n%sstruct { ", in, in);
-        emit_decl(e, t->tup.rest, S("*v"), in);
-        sb_cstr(&e->b, "; uint32_t n; } rest;\n");
+        if (ir_stores(e->ir, t->tup.rest)) {
+            emit_decl(e, t->tup.rest, S("*v"), in);
+            sb_cstr(&e->b, "; ");
+        }
+        sb_cstr(&e->b, "uint32_t n; } rest;\n");
     }
     if (is_short(t))
         sb_fmt(&e->b, "\n%suint%d_t n; // leading positions present\n", in,
@@ -611,8 +625,8 @@ static void emit_tuple(E *e, TypeId id, const char *in)
 
 static void emit_slice(E *e, const Type *t, const char *in)
 {
-    sb_cstr(&e->b, in);
     if (t->kind == T_MAP) {
+        sb_cstr(&e->b, in);
         if (t->map.key.n) {
             sb_cstr(&e->b, "// ");
             emit_comment(&e->b, t->map.key);
@@ -620,9 +634,12 @@ static void emit_slice(E *e, const Type *t, const char *in)
         }
         emit_pairs(e, t->entry, t->map.val, t->boxed, storage(e, t), in);
         sb_ch(&e->b, '\n');
-    } else {
+    } else if (ir_stores(e->ir, t->arr.elem)) {
+        sb_cstr(&e->b, in);
         emit_member(e, t->arr.elem, t->boxed, storage(e, t), in);
         sb_cstr(&e->b, ";\n");
+    } else if (t->exact) {
+        emit_nothing(e, in);
     }
     if (!t->exact) sb_fmt(&e->b, "%suint%d_t n;\n", in, (int)count_bits(t->cap));
 }
@@ -774,9 +791,13 @@ static void emit_entry(E *e, const Type *t, Str entry, TypeId val)
 {
     if (!entry.n) return;
     emit_dep(e, t, val, false);
-    sb_fmt(&e->b, "struct %S {\n    const char *k;\n    ", entry);
-    emit_decl(e, val, S("v"), "    ");
-    sb_cstr(&e->b, ";\n};\n\n");
+    sb_fmt(&e->b, "struct %S {\n    const char *k;\n", entry);
+    if (ir_stores(e->ir, val)) {
+        sb_cstr(&e->b, "    ");
+        emit_decl(e, val, S("v"), "    ");
+        sb_cstr(&e->b, ";\n");
+    }
+    sb_cstr(&e->b, "};\n\n");
 }
 
 // Members held by value must be defined first.
@@ -2074,13 +2095,15 @@ static bool allocates(D *d, TypeId id)
     case T_STR: case T_BYTES: case T_ENUM:
         return d->keeps;
     case T_ARRAY:
-        return !t->cap || t->boxed || allocates(d, t->arr.elem);
+        return (!t->cap && ir_stores(d->ir, t->arr.elem)) || t->boxed ||
+               allocates(d, t->arr.elem);
     case T_MAP:
         return !t->cap || t->boxed || d->keeps || allocates(d, t->map.val);
     case T_TUPLE:
         for (int32_t i = 0; i < t->tup.n; i++)
             if (t->tup.fields[i].boxed || allocates(d, t->tup.fields[i].type)) return true;
-        return t->tup.rest != NO_TYPE;
+        return t->tup.rest != NO_TYPE &&
+               (ir_stores(d->ir, t->tup.rest) || allocates(d, t->tup.rest));
     case T_STRUCT: // with bags, their arena is also where keys are unescaped
         for (int32_t i = 0; i < t->st.n; i++) {
             Field *f = &t->st.fields[i];
@@ -2102,9 +2125,11 @@ static bool counted(D *d, const Type *t)
 {
     if (t->cap) return false;
     switch (t->kind) {
-    case T_ARRAY: return t->boxed || allocates(d, t->arr.elem);
+    case T_ARRAY: return t->boxed || (ir_stores(d->ir, t->arr.elem) &&
+                                      allocates(d, t->arr.elem));
     case T_MAP:   return t->boxed || d->keeps || allocates(d, t->map.val);
-    case T_TUPLE: return t->tup.rest != NO_TYPE && allocates(d, t->tup.rest);
+    case T_TUPLE: return t->tup.rest != NO_TYPE && ir_stores(d->ir, t->tup.rest) &&
+                         allocates(d, t->tup.rest);
     default:      return false;
     }
 }
@@ -2167,7 +2192,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     Str   m    = dot(d, lv), i = loop_index(d);
     Str   v    = is_c_array(t) ? lv : fmt(d, "$v", m, (Str){0});
     Str   deep = fmt(d, "$    ", str_from(ind), (Str){0});
-    bool  many = counted(d, t);
+    bool  many = counted(d, t), stores = ir_stores(d->ir, t->arr.elem);
 
     if (many) {
         sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
@@ -2176,7 +2201,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     check_unique(d, t->arr.unique, ind);
     depth_open(d, t, ind);
     // Allocate even empty arrays to distinguish [] from absence.
-    if (!t->cap) {
+    if (!t->cap && stores) {
         Type *e = ir_at(d->ir, t->arr.elem);
         sb_fmt(d->b, "%s%S = %S_NEW(d->data, ", ind, v, d->mac);
         if (is_c_array(e)) sb_fmt(d->b, "__typeof__(*%S)", v);
@@ -2190,7 +2215,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     } else {
         sb_fmt(d->b, "%suint32_t %S = 0;\n", ind, i);
         sb_fmt(d->b, "%sfor (; %S_more(d, %S, ']'); %S++) {\n", ind, d->fn, i, i);
-        make_room(d, t, v, i, deep.p);
+        if (t->cap || stores) make_room(d, t, v, i, deep.p);
     }
     d->loops++;
     decode_member(d, t->arr.elem, t->boxed, fmt(d, "$[@]", v, i), deep.p, true);
@@ -2251,15 +2276,16 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%sif (%S%S_more(d, %d, ']'))\n%s    %S_FAIL(d->p, %S_ERR_RANGE);\n", ind,
                full, d->fn, (int)t->tup.n, ind, d->mac, d->screaming);
     } else {
-        Str v = fmt(d, "$rest.v", m, (Str){0});
-        if (rest)
+        Str  v      = fmt(d, "$rest.v", m, (Str){0});
+        bool stores = rest && ir_stores(d->ir, t->tup.rest);
+        if (stores)
             sb_fmt(d->b, "%s%S = %S_NEW(d->data, __typeof__(*%S), ", ind, v, d->mac, v);
         if (many) sb_fmt(d->b, "n > %d ? n - %d : 0);\n", (int)t->tup.n, (int)t->tup.n);
-        else if (rest) sb_cstr(d->b, "0);\n");
+        else if (stores) sb_cstr(d->b, "0);\n");
         sb_fmt(d->b, "%sfor (; %S%S_more(d, %S, ']'); %S++) {\n", ind, full, d->fn, i, i);
         if (rest) {
             Str at = str_fmt(d->a, "%S - %d", i, (int)t->tup.n);
-            make_room(d, t, v, many ? i : at, deep.p);
+            if (stores) make_room(d, t, v, many ? i : at, deep.p);
             d->loops++;
             decode_into(d, t->tup.rest, fmt(d, "$[@]", v, at), deep.p, true);
             d->loops--;
@@ -3120,6 +3146,10 @@ static void decode_pinned(D *d, TypeId id, const char *ind)
         sb_cstr(d->b, "{\n");
         decode_tuple(d, id, (Str){0}, in);
         break;
+    case T_ARRAY:
+        sb_cstr(d->b, "{\n");
+        decode_array(d, id, (Str){0}, in);
+        break;
     default:
         die("no pinned decoder for %.*s", (int)t->path.n, t->path.p);
     }
@@ -3863,6 +3893,9 @@ static void encode_pinned(N *n, TypeId id, const char *ind)
         return;
     case T_TUPLE:
         encode_tuple(n, id, (Str){0}, ind);
+        return;
+    case T_ARRAY:
+        encode_array(n, id, (Str){0}, ind);
         return;
     case T_NULL: sb_cstr(&lit, "null"); break;
     case T_ENUM:

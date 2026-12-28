@@ -267,6 +267,7 @@ bool ir_stores(Ir *ir, TypeId id)
                 ir_stores(ir, f->type)) return true;
         }
         return false;
+    case T_ARRAY: return !t->exact || t->boxed || ir_stores(ir, t->arr.elem);
     case T_TUPLE:
         if (t->in_cycle || t->tup.rest != NO_TYPE || t->tup.min_items < t->tup.n)
             return true;
@@ -716,16 +717,6 @@ static void nest_types(Ir *ir, const bool *laid_out)
 
 void ir_assign_names(Ir *ir)
 {
-    bool *held = New(ir->a, bool, ir->n);
-    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        Type *t = &ir->types[id];
-        if (t->kind == T_STRUCT) {
-            held[t->st.extra] = true;
-            for (int32_t i = 0; i < t->st.n_routes; i++) held[t->st.routes[i].type] = true;
-        }
-        if (t->kind == T_TUPLE) held[t->tup.rest] = true;
-    }
-
     // Name a member's struct, so that a caller can pass it on.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         const Type  *t = &ir->types[id];
@@ -743,7 +734,6 @@ void ir_assign_names(Ir *ir)
         TypeId elem = t->kind == T_ARRAY ? t->arr.elem
                     : t->kind == T_MAP   ? t->map.val : NO_TYPE;
         if (elem == NO_TYPE) continue;
-        held[elem] = true;
         // Name composite elements so repeated declarations denote the same C type.
         switch (ir->types[elem].kind) {
         case T_STRUCT:
@@ -765,7 +755,7 @@ void ir_assign_names(Ir *ir)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!wants_name(t, laid_out[id]) || (!t->is_def && !held[id] && !ir_stores(ir, id))) {
+        if (!wants_name(t, laid_out[id]) || (!t->is_def && !ir_stores(ir, id))) {
             t->name = (Str){0};
             continue;
         }
@@ -849,7 +839,7 @@ void ir_assign_names(Ir *ir)
         // One that nothing refers to is there to be decoded itself.
         bool entry = t->is_def && t->uses == 1 &&
                      (t->kind == T_STRUCT || t->kind == T_TUPLE);
-        if (!held[id] && !entry && !ir_stores(ir, id)) t->name = (Str){0};
+        if (!entry && !ir_stores(ir, id)) t->name = (Str){0};
         t->fn = t->name;
     }
 
