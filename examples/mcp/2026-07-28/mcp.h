@@ -9352,10 +9352,14 @@ static const double schemac__mcp_pow10_exact[] = {
 #ifdef __SIZEOF_INT128__
     if (mant >> 53 && exp >= -21 && exp <= 19) { // v is rounded already
         Schemac__McpU128 ten = (Schemac__McpU128)schemac__mcp_pow10_exact[exp < 0 ? -exp : exp];
-        if (exp < 0) { // keep 64 bits or so of the quotient, and whether there are more
-            int           s = 64 + __builtin_clzll(mant);
-            Schemac__McpU128 n = (Schemac__McpU128)mant << s, q = n / ten;
-            v = (double)(q | (q * ten != n)) / (double)((Schemac__McpU128)1 << s);
+        if (exp < 0) { // v / ten is less than 1.5 ulp off, so start one below it
+            uint64_t u, one = (uint64_t)1 << 53;
+            v /= schemac__mcp_pow10_exact[-exp];
+            memcpy(&u, &v, 8);
+            u--; // and step up while past the midpoint to the next, or at it and odd
+            while (((u * 2 % one + one + 1) * ten * 128 - u % 2 -
+                    ((Schemac__McpU128)mant << (1083 - (u >> 52)))) >> 127) u++;
+            memcpy(&v, &u, 8);
         } else v = (double)(mant * ten);
         exp = 0;
     }
