@@ -2,10 +2,10 @@
 #define SCHEMAC_DEFAULTS
 #ifdef RUNTIME_FIRST
 #include "runtime.h"
-#include "ex.h"
+#include "gen.h"
 #else
-#define EX_IMPLEMENTATION
-#include "ex.h"
+#define GEN_IMPLEMENTATION
+#include "gen.h"
 #include "runtime.h"
 #endif
 
@@ -22,8 +22,8 @@ int main(void)
 {
     struct Arena data = heap(), scratch = heap();
     char buf[] = "{\"name\":\"n\"}";
-    struct ExLabelled v = {0};
-    ex_decode_labelled(buf, sizeof buf - 1, &data, &scratch, &v);
+    struct GenLabelled v = {0};
+    gen_decode_labelled(buf, sizeof buf - 1, &data, &scratch, &v);
     CHECK(strcmp(v.name, "n") == 0);
 
     char key[] = "\"k\":";

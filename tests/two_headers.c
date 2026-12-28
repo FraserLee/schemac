@@ -1,7 +1,7 @@
 // Check two generated implementations for symbol collisions.
 #define MCP_IMPLEMENTATION
-#define EX_IMPLEMENTATION
-#include "ex.h"
+#define GEN_IMPLEMENTATION
+#include "gen.h"
 #include "mcp.h"
 
 #include <stdio.h>
@@ -9,9 +9,9 @@
 #include <string.h>
 
 void schemac_mcp_fail_hook(const char *at, enum McpErr err)    { (void)at; (void)err; abort(); }
-void schemac_ex_fail_hook(const char *at, enum ExErr err)      { (void)at; (void)err; abort(); }
+void schemac_gen_fail_hook(const char *at, enum GenErr err)      { (void)at; (void)err; abort(); }
 void schemac_mcp_enc_fail_hook(const char *w, enum McpErr err) { (void)w; (void)err; abort(); }
-void schemac_ex_enc_fail_hook(const char *w, enum ExErr err)   { (void)w; (void)err; abort(); }
+void schemac_gen_enc_fail_hook(const char *w, enum GenErr err)   { (void)w; (void)err; abort(); }
 
 static int  hex4(int x)       { return x; }
 static void scan_ws(void)     { }

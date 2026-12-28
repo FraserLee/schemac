@@ -14,7 +14,7 @@ LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_two_versions build/cxx17 build/cxx20 \
-           build/mcp_choose build/extras build/meta build/two_headers \
+           build/mcp_choose build/generated build/meta build/two_headers \
            build/with_runtime build/keys build/keys_trusted \
            build/inline build/inline_trusted \
            build/members build/members_trusted \
@@ -199,11 +199,11 @@ build/val/mv.stamp: build/test_compiler examples/mcp/2026-07-28/schema.json
 build/test_val: tests/test_val.c build/val/vt.stamp build/val/mv.stamp | build
 	$(TESTCC) -Ibuild/val -Itests -o $@ tests/test_val.c
 
-build/ex.h: build/schemac tests/extras.json
-	./build/schemac -p Ex -o build tests/extras.json
+build/gen.h: build/schemac tests/generated.json
+	./build/schemac -p Gen -o build tests/generated.json
 
-build/extras: tests/extras.c build/ex.h
-	$(TESTCC) -Ibuild -o $@ tests/extras.c
+build/generated: tests/generated.c build/gen.h
+	$(TESTCC) -Ibuild -o $@ $<
 
 build/keys.h: build/schemac tests/keys.json
 	./build/schemac -p Keys -o build tests/keys.json
@@ -239,16 +239,16 @@ build/meta: tests/meta.c src/meta/js.h
 # Serialize readers of src/meta/js.h with bootstrap under -j.
 $(TESTBIN) build/meta: | bootstrap
 
-build/with_runtime: tests/with_runtime.c build/ex.h $(RUNTIME)
+build/with_runtime: tests/with_runtime.c build/gen.h $(RUNTIME)
 	$(CC) $(STD) -fsyntax-only -DRUNTIME_FIRST -Ibuild -Isrc $<
 	$(TESTCC) -Ibuild -Isrc -o $@ $< src/runtime.c
 
 # Inspect the object to exclude C runtime and sanitizer symbols.
-build/two_headers: tests/two_headers.c $(MCP) build/ex.h
+build/two_headers: tests/two_headers.c $(MCP) build/gen.h
 	$(TESTCC) -Ibuild -I$(dir $(MCP)) -c -o $@.o tests/two_headers.c
 	$(TESTCC) -o $@ $@.o
 	@nm -g $@.o | awk '$$2 == "T" {print $$3}' \
-		| grep -vE '^_?((mcp|ex)_(decode|encode)_.*|schemac_(mcp|ex)_(enc_)?fail_hook|main)$$' \
+		| grep -vE '^_?((mcp|gen)_(decode|encode)_.*|schemac_(mcp|gen)_(enc_)?fail_hook|main)$$' \
 		| sed 's/^/  leaked: /' > build/two_headers.leaks; \
 	if [ -s build/two_headers.leaks ]; then \
 		cat build/two_headers.leaks; \
