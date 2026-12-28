@@ -4642,7 +4642,8 @@ struct Schemac__Dec {
     struct Schemac__Count *counts;
     uint32_t count_n, count_cap, count_at;
     struct Schemac__Open *open;
-    uint32_t open_cap;
+    uint32_t open_cap, verdict_cap;
+    uint8_t *verdicts; // by container, then recursive type: 0 unknown, 1 no, 2 yes
 
     uint32_t keep_depth; // preserve input while nonzero
     uint32_t len, nuls;  // of the last string or key: bytes, and \u0000 kept
@@ -5135,16 +5136,13 @@ static void schemac__mcp_scan(struct Schemac__Dec *d) {
 
 static struct Schemac__Count *schemac__mcp_container(struct Schemac__Dec *d) {
     uint32_t want = (uint32_t)(d->p - d->base);
-
-    while (d->count_at < d->count_n && d->counts[d->count_at].at < want)
-        d->count_at++;
+    while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
     if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
         return &d->counts[d->count_at];
 
-    uint32_t slot = d->count_n;
+    uint32_t slot = d->count_at = d->count_n;
     schemac__mcp_scan(d);
     if (slot == d->count_n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX); // a scalar
-    d->count_at = slot;
     return &d->counts[slot];
 }
 
@@ -5414,27 +5412,31 @@ static const double schemac__mcp_pow10_exact[] = {
     if (d->len != n || memcmp(got, s, n) != 0) SCHEMAC__MCP_FAIL(got, MCP_ERR_ENUM);
 }
 
-// Read a key and its colon. Keys may lack a NUL terminator, and have their
-// length in d->len. Escaped keys use scratch.
+// Decode a string, quotes included, but leave the input be. It may lack a NUL
+// terminator, and has its length in d->len.
+static inline char *schemac__mcp_text(
+    struct Schemac__Dec *d, char *p, const char *end
+) {
+    uint32_t n = (uint32_t)(end - p);
+    d->len = n - 2;
+    if (!memchr(p, '\\', n)) return p + 1;
+
+    struct Schemac__Dec tmp = *d;
+    tmp.p   = (char *)memcpy(SCHEMAC__MCP_NEW(d->scratch, char, n), p, n);
+    tmp.end = tmp.p + n;
+    p       = schemac__mcp_str(&tmp);
+    d->len  = tmp.len;
+    return p;
+}
+
+// Read a key and its colon.
 [[maybe_unused]] static char *schemac__mcp_key(struct Schemac__Dec *d) {
     schemac__ws(d);
-    char *start = d->p;
-    d->p = schemac__mcp_str_end(start, d->end);
-    uint32_t n = (uint32_t)(d->p - start); // both quotes included
+    char *start = d->p, *end = schemac__mcp_str_end(start, d->end);
+    d->p = end;
     schemac__ws(d);
     schemac__mcp_byte(d, ':');
-    d->len = n - 2;
-    if (!memchr(start, '\\', n)) return start + 1;
-
-    // Unescape in scratch to preserve the input.
-    char *copy = SCHEMAC__MCP_NEW(d->scratch, char, n);
-    memcpy(copy, start, n);
-    struct Schemac__Dec tmp = *d;
-    tmp.p   = copy;
-    tmp.end = copy + n;
-    copy    = schemac__mcp_str(&tmp);
-    d->len  = tmp.len;
-    return copy;
+    return schemac__mcp_text(d, start, end);
 }
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
@@ -5474,12 +5476,12 @@ static const double schemac__mcp_pow10_exact[] = {
         schemac__ws(d);
         if (d->len == key_n && memcmp(k, key, key_n) == 0 &&
             d->p < d->end && *d->p == '"') {
-            tag = d->p + 1;
+            tag = schemac__mcp_text(d, d->p, schemac__mcp_str_end(d->p, d->end));
             break;
         }
         schemac__mcp_skip(d);
     }
-    d->len = tag ? (uint32_t)(schemac__mcp_str_end(d->p, d->end) - tag - 1) : 0;
+    if (!tag) d->len = 0;
     schemac__mcp_release(d, m);
     return tag;
 }
