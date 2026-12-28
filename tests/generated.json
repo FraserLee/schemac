@@ -1,829 +1,583 @@
 {
-  "$defs": {
-    "Labelled": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "name"
-      ],
-      "additionalProperties": {
-        "type": "string"
-      }
-    },
-    "Chain": {
-      "description": "Recursive through nothing but itself.",
-      "type": "object",
-      "properties": {
-        "next": {
-          "$ref": "#/$defs/Chain"
-        }
-      }
-    },
-    "Nest": {
-      "type": "array",
-      "prefixItems": [
-        {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Nest"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      ],
-      "items": false
-    },
-    "Bounded": {
-      "type": "object",
-      "properties": {
-        "score": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 10
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$defs": {
+        "Labelled": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+            "additionalProperties": {"type": "string"}
         },
-        "tags": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "maxItems": 3
+        "Chain": {
+            "description": "Recursive through nothing but itself.",
+            "type": "object",
+            "properties": {"next": {"$ref": "#/$defs/Chain"}}
         },
-        "small": {
-          "type": "integer",
-          "format": "int32"
+        "Nest": {
+            "type": "array",
+            "prefixItems": [
+                {
+                    "anyOf": [{"$ref": "#/$defs/Nest"}, {"type": "null"}]
+                }
+            ],
+            "items": false
         },
-        "when": {
-          "type": "integer",
-          "format": "unix-time"
-        },
-        "maybe": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "score"
-      ]
-    },
-    "Tuple": {
-      "type": "array",
-      "prefixItems": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "integer"
-        }
-      ],
-      "items": {
-        "type": "boolean"
-      },
-      "minItems": 1
-    },
-    "Patterns": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        }
-      },
-      "patternProperties": {
-        "^x-": {
-          "type": "string"
-        }
-      }
-    },
-    "Routes": {
-      "type": "object",
-      "properties": { "id": { "type": "string" } },
-      "patternProperties": { "^x-": { "type": "string" } },
-      "additionalProperties": { "type": "integer" }
-    },
-    "Overlap": {
-      "type": "object",
-      "patternProperties": {
-        "^a": { "type": "integer" },
-        "b$": { "type": "integer", "minimum": 0 }
-      },
-      "additionalProperties": false
-    },
-    "Claimed": {
-      "description": "Patterns overlap each other and a declared key.",
-      "type": "object",
-      "properties": { "x-id": { "type": "string" } },
-      "patternProperties": {
-        "^x-": { "type": "string", "maxLength": 3 },
-        "n$":  { "type": "string", "minLength": 2 }
-      }
-    },
-    "Echoed": {
-      "type": "object",
-      "properties": { "a": { "type": "string" } },
-      "patternProperties": { "^x": { "type": "string" } },
-      "additionalProperties": true
-    },
-    "Words": {
-      "type": "object",
-      "patternProperties": { "^[a-z]+$": { "type": "integer" } },
-      "additionalProperties": false
-    },
-    "Sifted": {
-      "type": "object",
-      "patternProperties": { "^[a-z]+$": { "type": "integer" } }
-    },
-    "Terse": {
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "tally": {
-          "type": "object",
-          "patternProperties": { "^[a-z]": { "type": "integer" } },
-          "additionalProperties": false,
-          "propertyNames": { "type": "string", "maxLength": 3 }
-        }
-      },
-      "propertyNames": { "type": "string", "maxLength": 5 }
-    },
-    "Coded": {
-      "type": "object",
-      "properties": {
-        "b": { "type": "string", "format": "byte", "pattern": "^Z", "maxLength": 8 }
-      }
-    },
-    "Negated": {
-      "type": "object",
-      "properties": {
-        "a": {
-          "type": "string"
-        }
-      },
-      "not": {
-        "required": [
-          "a"
-        ]
-      }
-    },
-    "Contains": {
-      "type": "array",
-      "items": {
-        "type": "integer"
-      },
-      "contains": {
-        "minimum": 5
-      },
-      "minContains": 1,
-      "maxContains": 3
-    },
-    "Unique": {
-      "type": "object",
-      "properties": {
-        "names": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "uniqueItems": true
-        },
-        "scores": {
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "uniqueItems": true
-        },
-        "rows": {
-          "type": "array",
-          "items": {
+        "Bounded": {
             "type": "object",
             "properties": {
-              "a": {
-                "type": "integer"
-              },
-              "b": {
-                "type": "integer"
-              }
-            }
-          },
-          "uniqueItems": true
-        },
-        "mixed": {
-          "type": "array",
-          "uniqueItems": true
-        },
-        "dups": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "pair": {
-          "description": "uniqueItems also checks the fixed prefix.",
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "integer"
+                "score": {"type": "integer", "minimum": 1, "maximum": 10},
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "maxItems": 3
+                },
+                "small": {"type": "integer", "format": "int32"},
+                "when": {"type": "integer", "format": "unix-time"},
+                "maybe": {"type": ["string", "null"]}
             },
-            {
-              "type": "integer"
-            }
-          ],
-          "uniqueItems": true
-        }
-      }
-    },
-    "PropNames": {
-      "type": "object",
-      "propertyNames": {
-        "pattern": "^[a-z]+$"
-      },
-      "additionalProperties": {
-        "type": "integer"
-      }
-    },
-    "Uneval": {
-      "type": "object",
-      "properties": {
-        "a": {
-          "type": "string"
-        }
-      },
-      "unevaluatedProperties": false
-    },
-    "NumEnum": {
-      "type": "integer",
-      "enum": [
-        1,
-        2,
-        3
-      ]
-    },
-    "MixedEnum": {
-      "enum": [
-        "a",
-        1,
-        true,
-        null
-      ]
-    },
-    "ConstNum": {
-      "const": 42
-    },
-    "ConstObj": {
-      "const": {
-        "a": 1
-      }
-    },
-    "DepReq": {
-      "type": "object",
-      "properties": {
-        "a": {
-          "type": "string"
+            "required": ["score"]
         },
-        "b": {
-          "type": "string"
-        }
-      },
-      "dependentRequired": {
-        "a": [
-          "b"
-        ]
-      }
-    },
-    "Limits": {
-      "type": "object",
-      "properties": {
-        "half": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "exclusiveMaximum": 10,
-          "multipleOf": 0.5
+        "Tuple": {
+            "type": "array",
+            "prefixItems": [{"type": "string"}, {"type": "integer"}],
+            "items": {"type": "boolean"},
+            "minItems": 1
         },
-        "even": {
-          "type": "integer",
-          "multipleOf": 2
+        "Patterns": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "patternProperties": {"^x-": {"type": "string"}}
         },
-        "name": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 5
+        "Routes": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "patternProperties": {"^x-": {"type": "string"}},
+            "additionalProperties": {"type": "integer"}
         },
-        "blob": {
-          "type": "string",
-          "format": "byte",
-          "minLength": 4,
-          "maxLength": 8
-        },
-        "tag": {
-          "type": "string",
-          "pattern": "^x-"
-        }
-      },
-      "required": [
-        "half",
-        "even",
-        "name"
-      ],
-      "additionalProperties": false
-    },
-    "Fixed": {
-      "type": "object",
-      "properties": {
-        "shape": {
-          "const": {
-            "a": 1,
-            "b": [
-              2,
-              3
-            ]
-          }
-        },
-        "any": {
-          "enum": [
-            "a",
-            1,
-            true,
-            null
-          ]
-        }
-      },
-      "required": [
-        "shape",
-        "any"
-      ],
-      "additionalProperties": false
-    },
-    "Picked": {
-      "type": "object",
-      "properties": {
-        "grade": {
-          "type": "integer",
-          "enum": [
-            1,
-            2,
-            3
-          ]
-        },
-        "ratio": {
-          "type": "number",
-          "enum": [
-            0.5,
-            1.5
-          ]
-        },
-        "flag": {
-          "const": true
-        }
-      },
-      "required": [
-        "grade",
-        "ratio",
-        "flag"
-      ],
-      "additionalProperties": false
-    },
-    "Counted": {
-      "type": "object",
-      "properties": {
-        "a": {
-          "type": "string"
-        }
-      },
-      "minProperties": 2,
-      "maxProperties": 3
-    },
-    "Bounds": {
-      "type": "number",
-      "exclusiveMinimum": 0,
-      "exclusiveMaximum": 10,
-      "multipleOf": 0.5
-    },
-    "Strs": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 8,
-      "pattern": "^a"
-    },
-    "Content": {
-      "type": "string",
-      "contentEncoding": "base64",
-      "contentMediaType": "image/png"
-    },
-    "Cond": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string"
-        }
-      },
-      "if": {
-        "properties": {
-          "kind": {
-            "const": "x"
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "xdata": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "xdata"
-        ]
-      },
-      "else": {
-        "properties": {
-          "ydata": {
-            "type": "integer"
-          }
-        }
-      }
-    },
-    "Maybe": {
-      "description": "Nullable array and map elements need a union tag.",
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "MaybeItems": {
-      "type": "array",
-      "items": {
-        "anyOf": [
-          {
-            "type": "integer"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      }
-    },
-    "NullPositions": {
-      "type": "object",
-      "properties": {
-        "member": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "vals": {
-          "type": "object",
-          "additionalProperties": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "narrow": {
-          "type": "integer",
-          "format": "int32"
-        }
-      }
-    },
-    "Negations": {
-      "type": "object",
-      "properties": {
-        "notx": {"type": "string", "not": {"const": "x"}},
-        "neither": {"type": "integer", "not": {"enum": [1, 2]}},
-        "never": false,
-        "nota": {"type": "string", "not": {"type": "string", "pattern": "^a"}},
-        "deep": {"type": "array", "not": {"type": "array", "items": {"type": "string"}}}
-      }
-    },
-    "Typeless": {
-      "type": "object",
-      "properties": {
-        "min": {"minimum": 5},
-        "pat": {"pattern": "^a"},
-        "len": {"maxLength": 2},
-        "both": {"minimum": 0, "maxLength": 1},
-        "cfg": {"type": "object"},
-        "need": {"type": "object", "required": ["a"]},
-        "count": {"type": "object", "minProperties": 2},
-        "list": {"items": {"type": "integer"}}
-      }
-    },
-    "Rules": {
-      "type": "object",
-      "properties": {
-        "dict": {"type": "object", "additionalProperties": {"type": "integer"}, "required": ["k"]},
-        "held": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x", "y"]}
-      }
-    },
-    "Conditions": {
-      "type": "object",
-      "properties": {
-        "pet": {
-          "type": "object",
-          "properties": {"kind": {"type": "string"}, "bark": {"type": "string"}, "purr": {"type": "integer"}},
-          "required": ["kind"],
-          "if": {"properties": {"kind": {"const": "dog"}}},
-          "then": {"required": ["bark"]},
-          "else": {"required": ["purr"]}
-        },
-        "only": {"type": "integer", "if": {"minimum": 10}, "then": {"multipleOf": 5}},
-        "deps": {
-          "type": "object",
-          "properties": {"card": {"type": "string"}, "billing": {"type": "string"}},
-          "dependentSchemas": {"card": {"required": ["billing"]}}
-        },
-        "some": {"type": "array", "items": {"type": "integer"}, "contains": {"minimum": 5}},
-        "few": {"type": "array", "contains": {"type": "string"}, "minContains": 2, "maxContains": 3},
-        "none": {"type": "array", "contains": {"type": "string"}, "minContains": 0, "maxContains": 0},
-        "maybe": {"type": ["array", "null"], "contains": {"type": "integer"}}
-      }
-    },
-    "CBase": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
-    "CPos": {"type": "integer", "minimum": 0},
-    "Composed": {
-      "type": "object",
-      "properties": {
-        "short": {"type": "string", "allOf": [{"maxLength": 2}]},
-        "short2": {"allOf": [{"type": "string"}, {"maxLength": 2}]},
-        "small": {"type": "integer", "allOf": [{"maximum": 5}]},
-        "both": {"allOf": [{"minimum": 1}, {"maximum": 3}]},
-        "capped": {"$ref": "#/$defs/CPos", "maximum": 10},
-        "nope": {"$ref": "#/$defs/CPos", "not": {"const": 7}},
-        "merged": {"allOf": [{"$ref": "#/$defs/CBase"}, {"properties": {"name": {"type": "string"}}}]},
-        "clash": {"allOf": [{"properties": {"a": {"type": "string"}}}, {"properties": {"a": {"maxLength": 3}}}]},
-        "branch": {"type": "object", "properties": {"kind": {"type": "string"}},
-                   "if": {"properties": {"kind": {"const": "s"}}},
-                   "then": {"properties": {"v": {"type": "string"}}},
-                   "else": {"properties": {"v": {"type": "integer"}}}},
-        "nmin": {"type": ["integer", "null"], "minimum": 0},
-        "nstr": {"type": ["string", "null"], "maxLength": 2},
-        "nobj": {"type": ["object", "null"], "allOf": [{"properties": {"a": {"type": "integer"}}}]}
-      }
-    },
-    "Hostile": {
-      "description": "Schema text is also C.\rA carriage return ends a comment line, a trailing backslash \\\nsplices the next one in, and */ closes a block comment.",
-      "type": "object",
-      "properties": {
-        "a\"b": {
-          "type": "string",
-          "description": "a quote \" in the name, and a trailing one \\"
-        },
-        "back\\slash": {
-          "type": "string"
-        },
-        "a*/ int injected; /*b": {
-          "type": "string"
-        },
-        "quoted": {
-          "enum": [
-            "dq \"",
-            "sq '",
-            "nl \na",
-            "bs \\",
-            "end */",
-            "nul \u0000a",
-            "del a",
-            "café"
-          ]
-        },
-        "tied": {
-          "description": "The discriminator byte needs a C escape.",
-          "enum": [
-            "q'x",
-            "q\\x",
-            "qax"
-          ]
-        },
-        "defaulted": {
-          "type": "string",
-          "default": "x\" */ \\"
-        }
-      },
-      "required": [
-        "a\"b",
-        "a*/ int injected; /*b"
-      ]
-    },
-    "Pinned": {
-      "description": "Only optional constants need a presence bit.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "const": "pin"
-        },
-        "code": {
-          "const": -7
-        },
-        "ratio": {
-          "const": 0.5
-        },
-        "one": {
-          "enum": [
-            "only"
-          ]
-        },
-        "none": {
-          "type": "null"
-        },
-        "nested": {
-          "type": "object",
-          "properties": {
-            "v": {
-              "const": 1
-            }
-          },
-          "required": [
-            "v"
-          ]
-        },
-        "maybe": {
-          "const": "here"
-        },
-        "name": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind",
-        "code",
-        "ratio",
-        "one",
-        "none",
-        "nested",
-        "name"
-      ]
-    },
-    "Beast": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "const": "goblin"
-            }
-          },
-          "required": [
-            "kind"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "const": "slime"
+        "Overlap": {
+            "type": "object",
+            "patternProperties": {
+                "^a": {"type": "integer"},
+                "b$": {"type": "integer", "minimum": 0}
             },
-            "size": {
-              "type": "integer"
+            "additionalProperties": false
+        },
+        "Claimed": {
+            "description": "Patterns overlap each other and a declared key.",
+            "type": "object",
+            "properties": {"x-id": {"type": "string"}},
+            "patternProperties": {
+                "^x-": {"type": "string", "maxLength": 3},
+                "n$": {"type": "string", "minLength": 2}
             }
-          },
-          "required": [
-            "kind",
-            "size"
-          ]
-        }
-      ]
-    },
-    "Spread": {
-      "type": "object",
-      "anyOf": [
-        {
-          "properties": {
-            "k": {
-              "type": "integer"
+        },
+        "Echoed": {
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+            "patternProperties": {"^x": {"type": "string"}},
+            "additionalProperties": true
+        },
+        "Words": {
+            "type": "object",
+            "patternProperties": {"^[a-z]+$": {"type": "integer"}},
+            "additionalProperties": false
+        },
+        "Sifted": {
+            "type": "object",
+            "patternProperties": {"^[a-z]+$": {"type": "integer"}}
+        },
+        "Terse": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "tally": {
+                    "type": "object",
+                    "patternProperties": {"^[a-z]": {"type": "integer"}},
+                    "additionalProperties": false,
+                    "propertyNames": {"type": "string", "maxLength": 3}
+                }
             },
-            "c": {
-              "$ref": "#/$defs/Spread"
-            }
-          },
-          "required": [
-            "k"
-          ]
+            "propertyNames": {"type": "string", "maxLength": 5}
         },
-        {
-          "properties": {
-            "q": {
-              "type": "string"
+        "Coded": {
+            "type": "object",
+            "properties": {
+                "b": {
+                    "type": "string",
+                    "format": "byte",
+                    "pattern": "^Z",
+                    "maxLength": 8
+                }
             }
-          },
-          "required": [
-            "q"
-          ]
-        }
-      ],
-      "unevaluatedProperties": false
-    },
-    "Guarded": {
-      "type": "object",
-      "properties": {
-        "k": {
-          "type": "integer"
-        }
-      },
-      "if": {
-        "properties": {
-          "c": {
-            "$ref": "#/$defs/Guarded"
-          }
         },
-        "required": [
-          "c"
-        ]
-      },
-      "then": {
-        "required": [
-          "k"
-        ]
-      },
-      "unevaluatedProperties": {
-        "$ref": "#/$defs/Guarded"
-      }
-    },
-    "Doubled": {
-      "type": "object",
-      "properties": {
-        "k": {
-          "type": "integer"
+        "Negated": {
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+            "not": {"required": ["a"]}
         },
-        "c": {
-          "$ref": "#/$defs/Doubled"
-        }
-      },
-      "allOf": [
-        {
-          "patternProperties": {
-            "^c$": {
-              "$ref": "#/$defs/Doubled"
-            }
-          }
-        }
-      ]
-    },
-    "Ping": {
-      "type": "object",
-      "properties": {
-        "k": {
-          "type": "integer"
+        "Contains": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "contains": {"minimum": 5},
+            "minContains": 1,
+            "maxContains": 3
         },
-        "c": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/Ping"
+        "Unique": {
+            "type": "object",
+            "properties": {
+                "names": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "uniqueItems": true
+                },
+                "scores": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "uniqueItems": true
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "a": {"type": "integer"},
+                            "b": {"type": "integer"}
+                        }
+                    },
+                    "uniqueItems": true
+                },
+                "mixed": {"type": "array", "uniqueItems": true},
+                "dups": {"type": "array", "items": {"type": "string"}},
+                "pair": {
+                    "description": "uniqueItems also checks the fixed prefix.",
+                    "type": "array",
+                    "prefixItems": [{"type": "integer"}, {"type": "integer"}],
+                    "uniqueItems": true
+                }
             }
-          ],
-          "not": {
-            "not": {
-              "$ref": "#/$defs/Pong"
-            }
-          }
-        }
-      },
-      "required": [
-        "k"
-      ]
-    },
-    "Pong": {
-      "type": "object",
-      "properties": {
-        "k": {
-          "type": "number"
         },
-        "c": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/Pong"
+        "PropNames": {
+            "type": "object",
+            "propertyNames": {"pattern": "^[a-z]+$"},
+            "additionalProperties": {"type": "integer"}
+        },
+        "Uneval": {
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+            "unevaluatedProperties": false
+        },
+        "NumEnum": {
+            "type": "integer",
+            "enum": [1, 2, 3]
+        },
+        "MixedEnum": {
+            "enum": ["a", 1, true, null]
+        },
+        "ConstNum": {
+            "const": 42
+        },
+        "ConstObj": {
+            "const": {"a": 1}
+        },
+        "DepReq": {
+            "type": "object",
+            "properties": {"a": {"type": "string"}, "b": {"type": "string"}},
+            "dependentRequired": {"a": ["b"]}
+        },
+        "Limits": {
+            "type": "object",
+            "properties": {
+                "half": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 10,
+                    "multipleOf": 0.5
+                },
+                "even": {"type": "integer", "multipleOf": 2},
+                "name": {"type": "string", "minLength": 2, "maxLength": 5},
+                "blob": {
+                    "type": "string",
+                    "format": "byte",
+                    "minLength": 4,
+                    "maxLength": 8
+                },
+                "tag": {"type": "string", "pattern": "^x-"}
+            },
+            "required": ["half", "even", "name"],
+            "additionalProperties": false
+        },
+        "Fixed": {
+            "type": "object",
+            "properties": {
+                "shape": {
+                    "const": {"a": 1, "b": [2, 3]}
+                },
+                "any": {"enum": ["a", 1, true, null]}
+            },
+            "required": ["shape", "any"],
+            "additionalProperties": false
+        },
+        "Picked": {
+            "type": "object",
+            "properties": {
+                "grade": {"type": "integer", "enum": [1, 2, 3]},
+                "ratio": {"type": "number", "enum": [0.5, 1.5]},
+                "flag": {"const": true}
+            },
+            "required": ["grade", "ratio", "flag"],
+            "additionalProperties": false
+        },
+        "Counted": {
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+            "minProperties": 2,
+            "maxProperties": 3
+        },
+        "Bounds": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 10,
+            "multipleOf": 0.5
+        },
+        "Strs": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8,
+            "pattern": "^a"
+        },
+        "Content": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png"
+        },
+        "Cond": {
+            "type": "object",
+            "properties": {"kind": {"type": "string"}},
+            "if": {
+                "properties": {"kind": {"const": "x"}}
+            },
+            "then": {
+                "properties": {"xdata": {"type": "string"}},
+                "required": ["xdata"]
+            },
+            "else": {
+                "properties": {"ydata": {"type": "integer"}}
             }
-          ],
-          "not": {
-            "not": {
-              "$ref": "#/$defs/Ping"
+        },
+        "Maybe": {
+            "description": "Nullable array and map elements need a union tag.",
+            "anyOf": [{"type": "string"}, {"type": "null"}]
+        },
+        "MaybeItems": {
+            "type": "array",
+            "items": {
+                "anyOf": [{"type": "integer"}, {"type": "null"}]
             }
-          }
+        },
+        "NullPositions": {
+            "type": "object",
+            "properties": {
+                "member": {"type": ["string", "null"]},
+                "items": {
+                    "type": "array",
+                    "items": {"type": ["string", "null"]}
+                },
+                "vals": {
+                    "type": "object",
+                    "additionalProperties": {"type": ["integer", "null"]}
+                },
+                "narrow": {"type": "integer", "format": "int32"}
+            }
+        },
+        "Negations": {
+            "type": "object",
+            "properties": {
+                "notx": {"type": "string", "not": {"const": "x"}},
+                "neither": {
+                    "type": "integer",
+                    "not": {"enum": [1, 2]}
+                },
+                "never": false,
+                "nota": {"type": "string", "not": {"type": "string", "pattern": "^a"}},
+                "deep": {
+                    "type": "array",
+                    "not": {"type": "array", "items": {"type": "string"}}
+                }
+            }
+        },
+        "Typeless": {
+            "type": "object",
+            "properties": {
+                "min": {"minimum": 5},
+                "pat": {"pattern": "^a"},
+                "len": {"maxLength": 2},
+                "both": {"minimum": 0, "maxLength": 1},
+                "cfg": {"type": "object"},
+                "need": {"type": "object", "required": ["a"]},
+                "count": {"type": "object", "minProperties": 2},
+                "list": {"items": {"type": "integer"}}
+            }
+        },
+        "Rules": {
+            "type": "object",
+            "properties": {
+                "dict": {
+                    "type": "object",
+                    "additionalProperties": {"type": "integer"},
+                    "required": ["k"]
+                },
+                "held": {
+                    "type": "object",
+                    "properties": {"x": {"type": "integer"}},
+                    "required": ["x", "y"]
+                }
+            }
+        },
+        "Conditions": {
+            "type": "object",
+            "properties": {
+                "pet": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"type": "string"},
+                        "bark": {"type": "string"},
+                        "purr": {"type": "integer"}
+                    },
+                    "required": ["kind"],
+                    "if": {
+                        "properties": {"kind": {"const": "dog"}}
+                    },
+                    "then": {"required": ["bark"]},
+                    "else": {"required": ["purr"]}
+                },
+                "only": {
+                    "type": "integer",
+                    "if": {"minimum": 10},
+                    "then": {"multipleOf": 5}
+                },
+                "deps": {
+                    "type": "object",
+                    "properties": {
+                        "card": {"type": "string"},
+                        "billing": {"type": "string"}
+                    },
+                    "dependentSchemas": {
+                        "card": {"required": ["billing"]}
+                    }
+                },
+                "some": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "contains": {"minimum": 5}
+                },
+                "few": {
+                    "type": "array",
+                    "contains": {"type": "string"},
+                    "minContains": 2,
+                    "maxContains": 3
+                },
+                "none": {
+                    "type": "array",
+                    "contains": {"type": "string"},
+                    "minContains": 0,
+                    "maxContains": 0
+                },
+                "maybe": {"type": ["array", "null"], "contains": {"type": "integer"}}
+            }
+        },
+        "CBase": {
+            "type": "object",
+            "properties": {"id": {"type": "integer"}},
+            "required": ["id"]
+        },
+        "CPos": {
+            "type": "integer",
+            "minimum": 0
+        },
+        "Composed": {
+            "type": "object",
+            "properties": {
+                "short": {
+                    "type": "string",
+                    "allOf": [{"maxLength": 2}]
+                },
+                "short2": {
+                    "allOf": [{"type": "string"}, {"maxLength": 2}]
+                },
+                "small": {
+                    "type": "integer",
+                    "allOf": [{"maximum": 5}]
+                },
+                "both": {
+                    "allOf": [{"minimum": 1}, {"maximum": 3}]
+                },
+                "capped": {"$ref": "#/$defs/CPos", "maximum": 10},
+                "nope": {"$ref": "#/$defs/CPos", "not": {"const": 7}},
+                "merged": {
+                    "allOf": [
+                        {"$ref": "#/$defs/CBase"},
+                        {
+                            "properties": {"name": {"type": "string"}}
+                        }
+                    ]
+                },
+                "clash": {
+                    "allOf": [
+                        {
+                            "properties": {"a": {"type": "string"}}
+                        },
+                        {
+                            "properties": {"a": {"maxLength": 3}}
+                        }
+                    ]
+                },
+                "branch": {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string"}},
+                    "if": {
+                        "properties": {"kind": {"const": "s"}}
+                    },
+                    "then": {
+                        "properties": {"v": {"type": "string"}}
+                    },
+                    "else": {
+                        "properties": {"v": {"type": "integer"}}
+                    }
+                },
+                "nmin": {"type": ["integer", "null"], "minimum": 0},
+                "nstr": {"type": ["string", "null"], "maxLength": 2},
+                "nobj": {
+                    "type": ["object", "null"],
+                    "allOf": [
+                        {
+                            "properties": {"a": {"type": "integer"}}
+                        }
+                    ]
+                }
+            }
+        },
+        "Hostile": {
+            "description": "Schema text is also C.\rA carriage return ends a comment line, a trailing backslash \\\nsplices the next one in, and */ closes a block comment.",
+            "type": "object",
+            "properties": {
+                "a\"b": {
+                    "type": "string",
+                    "description": "a quote \" in the name, and a trailing one \\"
+                },
+                "back\\slash": {"type": "string"},
+                "a*/ int injected; /*b": {"type": "string"},
+                "quoted": {
+                    "enum": [
+                        "dq \"",
+                        "sq '",
+                        "nl \na",
+                        "bs \\",
+                        "end */",
+                        "nul \u0000a",
+                        "del a",
+                        "café"
+                    ]
+                },
+                "tied": {
+                    "description": "The discriminator byte needs a C escape.",
+                    "enum": ["q'x", "q\\x", "qax"]
+                },
+                "defaulted": {"type": "string", "default": "x\" */ \\"}
+            },
+            "required": ["a\"b", "a*/ int injected; /*b"]
+        },
+        "Pinned": {
+            "description": "Only optional constants need a presence bit.",
+            "type": "object",
+            "properties": {
+                "kind": {"const": "pin"},
+                "code": {"const": -7},
+                "ratio": {"const": 0.5},
+                "one": {"enum": ["only"]},
+                "none": {"type": "null"},
+                "nested": {
+                    "type": "object",
+                    "properties": {"v": {"const": 1}},
+                    "required": ["v"]
+                },
+                "maybe": {"const": "here"},
+                "name": {"type": "string"}
+            },
+            "required": ["kind", "code", "ratio", "one", "none", "nested", "name"]
+        },
+        "Beast": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {"kind": {"const": "goblin"}},
+                    "required": ["kind"]
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"const": "slime"},
+                        "size": {"type": "integer"}
+                    },
+                    "required": ["kind", "size"]
+                }
+            ]
+        },
+        "Spread": {
+            "type": "object",
+            "anyOf": [
+                {
+                    "properties": {
+                        "k": {"type": "integer"},
+                        "c": {"$ref": "#/$defs/Spread"}
+                    },
+                    "required": ["k"]
+                },
+                {
+                    "properties": {"q": {"type": "string"}},
+                    "required": ["q"]
+                }
+            ],
+            "unevaluatedProperties": false
+        },
+        "Guarded": {
+            "type": "object",
+            "properties": {"k": {"type": "integer"}},
+            "if": {
+                "properties": {"c": {"$ref": "#/$defs/Guarded"}},
+                "required": ["c"]
+            },
+            "then": {"required": ["k"]},
+            "unevaluatedProperties": {"$ref": "#/$defs/Guarded"}
+        },
+        "Doubled": {
+            "type": "object",
+            "properties": {
+                "k": {"type": "integer"},
+                "c": {"$ref": "#/$defs/Doubled"}
+            },
+            "allOf": [{"patternProperties": {"^c$": {"$ref": "#/$defs/Doubled"}}}]
+        },
+        "Ping": {
+            "type": "object",
+            "properties": {
+                "k": {"type": "integer"},
+                "c": {
+                    "allOf": [{"$ref": "#/$defs/Ping"}],
+                    "not": {"not": {"$ref": "#/$defs/Pong"}}
+                }
+            },
+            "required": ["k"]
+        },
+        "Pong": {
+            "type": "object",
+            "properties": {
+                "k": {"type": "number"},
+                "c": {
+                    "allOf": [{"$ref": "#/$defs/Pong"}],
+                    "not": {"not": {"$ref": "#/$defs/Ping"}}
+                }
+            },
+            "required": ["k"]
         }
-      },
-      "required": [
-        "k"
-      ]
     }
-  }
 }

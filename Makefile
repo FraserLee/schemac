@@ -14,7 +14,7 @@ LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 GENBIN  := build/mcp_traffic build/mcp_trusted build/mcp_layout \
            build/mcp_two_versions build/cxx17 build/cxx20 \
-           build/mcp_choose build/generated build/meta build/two_headers \
+           build/mcp_choose build/generated build/generated_trusted build/meta build/two_headers \
            build/with_runtime build/keys build/keys_trusted \
            build/inline build/inline_trusted \
            build/members build/members_trusted \
@@ -204,6 +204,9 @@ build/gen.h: build/schemac tests/generated.json
 
 build/generated: tests/generated.c build/gen.h
 	$(TESTCC) -Ibuild -o $@ $<
+
+build/generated_trusted: tests/generated.c build/gen.h
+	$(TESTCC) -DSCHEMAC_VALIDATE=0 -Ibuild -o $@ $<
 
 build/keys.h: build/schemac tests/keys.json
 	./build/schemac -p Keys -o build tests/keys.json
