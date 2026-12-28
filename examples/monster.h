@@ -25,12 +25,8 @@
         "name": {"type": "string", "maxLength": 31, "schemac-inline": true},
         "health": {"type": "integer", "format": "uint32"},
         "position": {
-            "properties": {
-                "x": {"type": "number", "format": "float"},
-                "y": {"type": "number", "format": "float"},
-                "z": {"type": "number", "format": "float"}
-            },
-            "required": ["x", "y", "z"]
+            "additionalProperties": {"type": "number", "format": "float"},
+            "required": ["x", "y", "z"], "maxProperties": 3
         },
         "resistances": {
             "additionalProperties": {"type": "number", "format": "float"},
@@ -156,6 +152,7 @@ enum Err {
     MONSTER_ERR_UTF8,
     MONSTER_ERR_TYPE,
     MONSTER_ERR_MISSING, // missing required member
+    MONSTER_ERR_UNKNOWN, // undeclared member in a closed object
     MONSTER_ERR_ENUM,
     MONSTER_ERR_RANGE,
     MONSTER_ERR_AMBIGUOUS, // cannot select a union branch
@@ -373,6 +370,18 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
         SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
     return true;
+}
+
+// Require the key k to be name, and set its bit in seen. Validation rejects
+// duplicates; without it, k is not compared and the last value wins. Unless told
+// to inline this, gcc calls it.
+[[gnu::always_inline]] static inline void schemac__monster_must_be(
+    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+) {
+    if (!schemac__spells(k, name, n)) SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_UNKNOWN);
+    if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
+        SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_DUPLICATE);
+    *seen |= UINT64_C(1) << bit;
 }
 
 static inline void schemac__monster_byte(struct Schemac__Dec *d, char c) {
@@ -1258,20 +1267,20 @@ static void schemac__monster_dec_Monster(
                     switch (d->len) {
                     case 1:
                         if (k[0] == 'x') {
-                            if (!schemac__monster_is(k, "x", 1, &seen, 0)) goto unknown_1;
+                            schemac__monster_must_be(k, "x", 1, &seen, 0);
                             out->position.x = (float)schemac__monster_real(d, 32);
                             break;
                         }
                         if (k[0] == 'y') {
-                            if (!schemac__monster_is(k, "y", 1, &seen, 1)) goto unknown_1;
+                            schemac__monster_must_be(k, "y", 1, &seen, 1);
                             out->position.y = (float)schemac__monster_real(d, 32);
                             break;
                         }
-                        if (!schemac__monster_is(k, "z", 1, &seen, 2)) goto unknown_1;
+                        schemac__monster_must_be(k, "z", 1, &seen, 2);
                         out->position.z = (float)schemac__monster_real(d, 32);
                         break;
                     default:
-                    unknown_1:
+                        if (SCHEMAC_VALIDATE) SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_UNKNOWN);
                         schemac__monster_skip(d);
                     }
                 }
