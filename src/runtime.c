@@ -334,9 +334,8 @@ static struct Schemac__Count schemac__scan(struct Schemac__Dec *d) {
 
 static struct Schemac__Count schemac__container(struct Schemac__Dec *d) {
 //#opt d->counts
-    uint32_t want = (uint32_t)(d->p - d->base);
-    while (d->count_at < d->count_n && d->counts[d->count_at].at < want) d->count_at++;
-    if (d->count_at < d->count_n && d->counts[d->count_at].at == want)
+    schemac__seek(d);
+    if (d->count_at < d->count_n && d->counts[d->count_at].at == (uint32_t)(d->p - d->base))
         return d->counts[d->count_at];
     uint32_t slot = d->count_at = d->count_n;
 //#end

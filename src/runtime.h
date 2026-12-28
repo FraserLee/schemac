@@ -409,11 +409,22 @@ SCHEMAC__API char *schemac__first_key(struct Schemac__Dec *d);
 SCHEMAC__API char *schemac__next_key(struct Schemac__Dec *d);
 //#end
 
+//#opt d->counts
+// Move to the first container scanned at or after the cursor.
+static inline void schemac__seek(struct Schemac__Dec *d) {
+    uint32_t p = (uint32_t)(d->p - d->base);
+    while (d->count_at < d->count_n && d->counts[d->count_at].at < p) d->count_at++;
+}
+//#end
+
 //#opt schemac__mark
 // Saved parse and count cursors for rereading a value.
 struct Schemac__Mark { char *p; uint32_t count_at; };
 
 static inline struct Schemac__Mark schemac__mark(struct Schemac__Dec *d) {
+//#opt d->counts
+    schemac__seek(d); // now, or each element of an array would start from the first
+//#end
     struct Schemac__Mark m = {d->p, d->count_at};
     return m;
 }
