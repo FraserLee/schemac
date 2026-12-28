@@ -3148,12 +3148,20 @@ static void declare_required(L *l, Acc *acc, const Decl *typed, int32_t n_typed,
     }
 }
 
-// Whether maxProperties leaves no room beside the required members, all declared.
-static bool is_full(const Acc *acc)
+// Whether maxProperties leaves no room beside the required members, all declared, whose
+// fields check all that patterns ask of them.
+static bool is_full(Arena *a, const Acc *acc)
 {
     if (!acc->has_max_props || acc->max_props != acc->nreq) return false;
     for (int32_t i = 0; i < acc->nreq; i++)
         if (!declares(acc, acc->required[i])) return false;
+    for (int32_t k = 0; k < acc->npats; k++) {
+        Str pattern = str_of(acc->pat_at[k]);
+        if (rx_check(a, pattern)) return false;
+        for (int32_t i = 0; i < acc->nprops && !vacuous(acc->pat_schema[k]); i++)
+            if (!acc->props[i].from.n && rx_matches(a, pattern, acc->props[i].name))
+                return false;
+    }
     return true;
 }
 
@@ -3171,7 +3179,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         if (unevaluated(acc.additional[i].schema) == U_TYPED)
             typed[n_typed++] = acc.additional[i];
     declare_required(l, &acc, typed, n_typed, path);
-    if (is_full(&acc)) {
+    if (is_full(l->a, &acc)) {
         closed    = true;
         acc.npats = 0;
         if (acc.nprops == acc.nreq) {
