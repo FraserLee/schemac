@@ -341,6 +341,14 @@ static inline void schemac__byte(struct Schemac__Dec *d, char c) {
     d->p++;
 }
 
+//#opt schemac__need
+// At the end of an object, all of want, its required members, must have been seen.
+static inline void schemac__need(struct Schemac__Dec *d, uint64_t seen, uint64_t want) {
+    if (SCHEMAC_VALIDATE && (seen & want) != want)
+        SCHEMAC__FAIL(d->p, SCHEMAC_ERR_MISSING);
+}
+//#end
+
 //#opt schemac__more
 // Step to element or member i and return true, or past the closing bracket and
 // return false.

@@ -1650,6 +1650,8 @@ static void checks_emit(Checks *c, Sb *b)
                name_of(c, "shape", c->loops[i]));
 }
 
+enum { FEW = 3 }; // uses past which a runtime function is worth its definition
+
 // --- decoding ----------------------------------------------------------------
 //
 // Emit one decoder per named type; decode unnamed types inline.
@@ -1665,6 +1667,7 @@ typedef struct {
     // them, or for objects, of themselves.
     bool    *hooked;
     bool     keeps, bags; // whether any object leaves its input be, or has a bag
+    int32_t  needs; // objects with required members
     // Number labels per function because a function can inline the same type twice.
     int32_t label;
     int32_t loops; // open loops over elements, whose indices must differ
@@ -2293,6 +2296,13 @@ static bool admits_undeclared(const Type *t)
     return !t->st.closed || t->st.n_routes;
 }
 
+static bool any_required(const Type *t)
+{
+    for (int32_t i = 0; i < t->st.n; i++)
+        if (t->st.fields[i].required) return true;
+    return false;
+}
+
 // The mask of the members seen, in one variable or in an array of them.
 static Str seen_word(Arena *a, const Type *t, int32_t word)
 {
@@ -2467,8 +2477,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         unknown = sb_done(&b, d->a);
     }
 
-    int32_t n_required = 0;
-    for (int32_t i = 0; i < t->st.n; i++) n_required += t->st.fields[i].required;
     // Track each declared member for both presence and duplicate detection.
     int32_t seen_words = (t->st.n + 63) / 64;
 
@@ -2563,7 +2571,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%s}\n", ind);
 
     // Check required members at object close using the presence mask.
-    if (n_required) {
+    if (any_required(t)) {
         uint64_t *want = New(d->a, uint64_t, seen_words);
         for (int32_t i = 0; i < t->st.n; i++)
             if (t->st.fields[i].required) want[i / 64] |= UINT64_C(1) << (i % 64);
@@ -2577,9 +2585,12 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_ch(d->b, '\n');
         for (int32_t w = 0; w < seen_words; w++) {
             if (!want[w]) continue;
-            Sb c = sb_new(d->a);
-            sb_fmt(&c, "(%S & %S) != %S", seen_word(d->a, t, w), hex64(d, want[w]), hex64(d, want[w]));
-            check(d, ind, sb_done(&c, d->a), S("d->p"), "MISSING");
+            Str seen = seen_word(d->a, t, w), mask = hex64(d, want[w]);
+            if (d->needs > FEW)
+                sb_fmt(d->b, "%s%S_need(d, %S, %S);\n", ind, d->fn, seen, mask);
+            else
+                check(d, ind, str_fmt(d->a, "(%S & %S) != %S", seen, mask, mask), S("d->p"),
+                      "MISSING");
         }
     }
     if (t->st.has_min_props || t->st.has_max_props) {
@@ -3290,6 +3301,7 @@ static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
         d.keeps |= t->kind == T_STRUCT && (t->st.keep_raw || d.hooked[id]);
         hook    |= t->kind == T_STRUCT && d.hooked[id];
         d.bags  |= t->kind == T_STRUCT && (t->st.n_routes || t->st.extra != NO_TYPE);
+        d.needs += t->kind == T_STRUCT && any_required(t);
         if (t->kind == T_STRUCT) {
             Str    *names = NULL;
             int32_t n     = watched(a, t, &names);
@@ -3648,10 +3660,8 @@ static void emit_routed(N *n, TypeId id)
 // Always write applied defaults: the reader's default can differ.
 static bool is_always_written(const Field *f) { return f->required || f->apply_default; }
 
-// Runtime functions that write a member and test for its absence, worth their
-// definition past a few uses.
+// Runtime functions that write a member and test for its absence.
 static const char *const writers[] = {"enc_opt_str", "enc_req_str", "enc_opt_raw", "enc_req_raw"};
-enum { FEW = 3 };
 
 static int member_writer(Ir *ir, const Field *f)
 {
