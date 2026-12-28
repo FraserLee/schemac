@@ -4280,7 +4280,7 @@ static Str squeeze_blanks(Arena *a, Str s)
 static void embed_schema(Sb *b, Str json)
 {
     while (json.n && json.p[json.n - 1] <= ' ') json.n--;
-    sb_cstr(b, "\n/* The schema:\n\n");
+    sb_cstr(b, "\n/* Generated from:\n");
     char prev = 0;
     for (ptrdiff_t i = 0; i < json.n; i++) {
         char c = json.p[i];
@@ -4288,7 +4288,7 @@ static void embed_schema(Sb *b, Str json)
         if (prev == '/' && c == '*')      sb_cstr(b, "\\u002a"), prev = 0;
         else                              sb_ch(b, c), prev = c;
     }
-    sb_cstr(b, "\n\n*/\n");
+    sb_cstr(b, "\n*/\n");
 }
 
 Str emit_header(Ir *ir, Arena *a)
