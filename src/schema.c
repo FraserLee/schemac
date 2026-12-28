@@ -1768,6 +1768,17 @@ static TypeId lower_present(L *l, const char *name, Str path, Str base)
     return lower_checked(l, s, path, base);
 }
 
+// What o's $ref or $dynamicRef names, or null. *base becomes the base URI it is read by.
+static struct JsSchema *follow(L *l, const struct JsObject *o, bool dyn, Str *base)
+{
+    Str ref = str_of(dyn ? o->_dynamicRef : o->_ref), inner;
+    if (!ref.n) return nullptr;
+    struct JsSchema *t = dyn ? refs_find_dynamic(l->refs, ref, &inner)
+                             : refs_find(l->refs, ref, *base, &inner);
+    if (inner.n) *base = inner;
+    return t;
+}
+
 // --- unevaluatedProperties, unevaluatedItems ----------------------------------
 
 // Record which keywords evaluate each member or element and the conditions that
@@ -1851,12 +1862,9 @@ static void walk_obj(L *l, Walk *w, const struct JsObject *o, Str base, uint64_t
     }
 
     for (int dyn = 0; dyn < 2; dyn++) {
-        Str rn = dyn ? str_of(o->_dynamicRef) : str_of(o->_ref);
-        if (!rn.n) continue;
-        Str              inner;
-        struct JsSchema *t = dyn ? refs_find_dynamic(l->refs, rn, &inner)
-                                 : refs_find(l->refs, rn, base, &inner);
-        walk(l, w, t, inner.n ? inner : base, need, deny, depth + 1);
+        Str              at = base;
+        struct JsSchema *t  = follow(l, o, dyn, &at);
+        if (t) walk(l, w, t, at, need, deny, depth + 1);
     }
     for (uint32_t i = 0; i < o->allOf.n; i++)
         walk(l, w, &o->allOf.v[i], base, need, deny, depth + 1);
@@ -2077,12 +2085,9 @@ static void lower_members(L *l, TypeId id, struct JsSchema *node, Str path,
     unsigned               admits = o->type.kind == JS_OBJECT_TYPE_ARRAY ? type_kinds(o)
                                                                          : TOK_OBJ;
     for (int dyn = 0; dyn < 2; dyn++) {
-        Str rn = dyn ? str_of(o->_dynamicRef) : str_of(o->_ref);
-        if (!rn.n) continue;
-        Str              inner;
-        struct JsSchema *t = dyn ? refs_find_dynamic(l->refs, rn, &inner)
-                                 : refs_find(l->refs, rn, base, &inner);
-        Str at = inner.n ? inner : base;
+        Str              rn = str_of(dyn ? o->_dynamicRef : o->_ref), at = base;
+        struct JsSchema *t  = follow(l, o, dyn, &at);
+        if (!t) continue;
         if (merged && !dyn && mergeable(l, t, at, 0, admits)) continue;
         if (!dyn && only_type(l, t, at, shape_kinds(l, id), 0)) continue;
         TypeId on = lower_checked(l, t, rn, at);
@@ -2572,11 +2577,17 @@ static struct JsSchema *member_of(const Prop *p)
     return last;
 }
 
-static void acc_pattern(Arena *a, Acc *acc, const char *at, struct JsSchema *schema,
-                        Str base)
+static int32_t find_pattern(const Acc *acc, const char *at)
 {
     int32_t i = 0;
     while (i < acc->npats && !str_eq(str_of(acc->pat_at[i]), str_of(at))) i++;
+    return i;
+}
+
+static void acc_pattern(Arena *a, Acc *acc, const char *at, struct JsSchema *schema,
+                        Str base)
+{
+    int32_t i = find_pattern(acc, at);
     if (i == acc->npats) {
         GROW(a, acc->pat_at, i);
         GROW(a, acc->pat_schema, i);
@@ -2606,17 +2617,10 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
 
     base = refs_base(l->refs, o, base);
 
-    Str ref = str_of(o->_ref);
-    if (ref.n) {
-        Str       inner;
-        struct JsSchema *target = refs_find(l->refs, ref, base, &inner);
-        collect(l, target, acc, depth + 1, inner, conditional);
-    }
-    Str dref = str_of(o->_dynamicRef);
-    if (dref.n) {
-        Str       inner;
-        struct JsSchema *target = refs_find_dynamic(l->refs, dref, &inner);
-        collect(l, target, acc, depth + 1, inner.n ? inner : base, conditional);
+    for (int dyn = 0; dyn < 2; dyn++) {
+        Str              at = base;
+        struct JsSchema *t  = follow(l, o, dyn, &at);
+        if (t) collect(l, t, acc, depth + 1, at, conditional);
     }
 
     for (uint32_t i = 0; i < o->allOf.n; i++) {
@@ -2737,11 +2741,8 @@ static bool covers(const Acc *a, const Acc *b)
 {
     for (int32_t i = 0; i < b->nprops; i++)
         if (!declares(a, b->props[i].name)) return false;
-    for (int32_t i = 0, k; i < b->npats; i++) {
-        for (k = 0; k < a->npats; k++)
-            if (str_eq(str_of(a->pat_at[k]), str_of(b->pat_at[i]))) break;
-        if (k == a->npats) return false;
-    }
+    for (int32_t i = 0; i < b->npats; i++)
+        if (find_pattern(a, b->pat_at[i]) == a->npats) return false;
     return !b->nadditional || is_closed(b) || (a->nadditional && !is_closed(a));
 }
 
@@ -2752,11 +2753,9 @@ static void find_branches(L *l, struct JsSchema *s, Str base, Acc *found, int de
     const struct JsObject *o = s->object;
     base = refs_base(l->refs, o, base);
     for (int dyn = 0; dyn < 2; dyn++) {
-        Str inner, ref = str_of(dyn ? o->_dynamicRef : o->_ref);
-        if (!ref.n) continue;
-        s = dyn ? refs_find_dynamic(l->refs, ref, &inner)
-                : refs_find(l->refs, ref, base, &inner);
-        find_branches(l, s, inner.n ? inner : base, found, depth + 1);
+        Str              at = base;
+        struct JsSchema *t  = follow(l, o, dyn, &at);
+        if (t) find_branches(l, t, at, found, depth + 1);
     }
     for (uint32_t i = 0; i < o->allOf.n; i++)
         find_branches(l, &o->allOf.v[i], base, found, depth + 1);
@@ -3130,7 +3129,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     Acc acc = {0};
     collect(l, schema, &acc, 0, base, false);
 
-    bool open_bag = false, closed = false;
+    bool open_bag = false, closed = is_closed(&acc);
     TypeId extra  = NO_TYPE;
 
     Route *routes = New(l->a, Route, acc.npats ? acc.npats : 1);
@@ -3146,11 +3145,9 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     }
     Decl   *typed   = New(l->a, Decl, acc.nadditional ? acc.nadditional : 1);
     int32_t n_typed = 0;
-    for (int32_t i = 0; i < acc.nadditional; i++) {
-        Unevaluated says = unevaluated(acc.additional[i].schema);
-        if (says == U_CLOSED) closed = true;
-        if (says == U_TYPED)  typed[n_typed++] = acc.additional[i];
-    }
+    for (int32_t i = 0; i < acc.nadditional; i++)
+        if (unevaluated(acc.additional[i].schema) == U_TYPED)
+            typed[n_typed++] = acc.additional[i];
     if (!closed && n_typed) {
         const Decl *primary;
         extra = lower_member(l, typed, n_typed,
@@ -3460,11 +3457,10 @@ static struct JsSchema *one_ref(L *l, struct JsSchema *node, Str *base, Str *ref
     *ref = str_of(dyn ? o->_dynamicRef : o->_ref);
     if (!ref->n || (dyn && o->_ref)) return nullptr;
 
-    Str              inner;
-    struct JsSchema *target = dyn ? refs_find_dynamic(l->refs, *ref, &inner)
-                                  : refs_find(l->refs, *ref, *base, &inner);
+    Str              at     = *base;
+    struct JsSchema *target = follow(l, o, dyn, &at);
     if (target == node) return nullptr; // a self reference cannot be followed
-    if (inner.n) *base = inner;
+    *base = at;
     return target;
 }
 
