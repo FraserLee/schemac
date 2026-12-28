@@ -759,7 +759,7 @@ typedef struct {
 
     // Track the current node and which constraints its layout enforces.
     const struct JsObject *node;
-    bool                   took_props, took_items, took_own;
+    bool                   took_props, took_items, took_names, took_own;
     Stored   *stored; // newest first
     Pointed  *pointed;
     Defaulted *defaulted;
@@ -1199,6 +1199,14 @@ static Str unquote(Arena *a, struct Raw raw)
         }
     }
     return (Str){out, w};
+}
+
+// Both "\u0000" and "\\u0000" decode to one text.
+static bool tells_nul(Str s)
+{
+    for (ptrdiff_t i = 0; i + 6 <= s.n; i++)
+        if (memcmp(s.p + i, "\\u0000", 6) == 0) return true;
+    return false;
 }
 
 typedef struct { Wide digits; int64_t exp; } Decimal; // digits * 10^exp
@@ -1708,9 +1716,9 @@ static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned ad
     const struct JsObject *o = s->object;
     if ((type_kinds(o) & admits) != admits) return false;
     if (o->const_.p || o->enum_.v || o->anyOf.v || o->oneOf.v || o->not_ || o->if_ ||
-        o->patternProperties.v || o->propertyNames || o->dependentSchemas.v ||
-        o->unevaluatedProperties || array_keywords(o) || o->prefixItems.v ||
-        string_keywords(o) || number_keywords(o) || o->_dynamicRef)
+        o->patternProperties.v || (o->propertyNames && !l->took_names) ||
+        o->dependentSchemas.v || o->unevaluatedProperties || array_keywords(o) ||
+        o->prefixItems.v || string_keywords(o) || number_keywords(o) || o->_dynamicRef)
         return false;
     base = refs_base(l->refs, o, base);
     Str ref = str_of(o->_ref);
@@ -2146,7 +2154,7 @@ static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
         add_assert(l, id, a);
     }
     // Every key is a string, so a schema every string satisfies asks nothing.
-    if (o->propertyNames) {
+    if (o->propertyNames && !l->took_names) {
         TypeId on = lower_checked(l, o->propertyNames,
                                   path_child(l, path, S("propertyNames")), base);
         if (!ir_any_string(l->ir, on))
@@ -2537,6 +2545,11 @@ typedef struct {
     const struct JsObject **additional_in;
     int32_t                 nadditional;
 
+    // The names common to every propertyNames that lists some; vague if one asks for more.
+    Str       *names;
+    int32_t    nnames;
+    bool       listed, vague;
+
     int64_t    min_props, max_props;
     bool       has_min_props, has_max_props;
 
@@ -2601,12 +2614,60 @@ static void acc_pattern(Arena *a, Acc *acc, const char *at, struct JsSchema *sch
     acc->pat_base[i]   = base;
 }
 
+static bool among(const Str *names, int32_t n, Str name)
+{
+    for (int32_t i = 0; i < n; i++)
+        if (str_eq(names[i], name)) return true;
+    return false;
+}
+
 static void acc_require(Arena *a, Acc *acc, Str name)
 {
-    for (int32_t i = 0; i < acc->nreq; i++)
-        if (str_eq(acc->required[i], name)) return;
+    if (among(acc->required, acc->nreq, name)) return;
     GROW(a, acc->required, acc->nreq);
     acc->required[acc->nreq++] = name;
+}
+
+static void acc_list(Arena *a, Acc *acc, const struct Raw *v, uint32_t n)
+{
+    Str    *both = New(a, Str, n ? n : 1);
+    int32_t m    = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (*v[i].p != '"') continue;
+        Str name    = unquote(a, v[i]);
+        acc->vague |= tells_nul(name);
+        if (!acc->listed || among(acc->names, acc->nnames, name)) both[m++] = name;
+    }
+    acc->names  = both;
+    acc->nnames = m;
+    acc->listed = true;
+}
+
+static void collect_names(L *l, const struct JsSchema *s, Acc *acc, int depth, Str base)
+{
+    if (depth > 64) die("subschemas nested too deep");
+    if (s->kind == JS_SCHEMA_BOOLEAN) {
+        if (!s->boolean) acc_list(l->a, acc, nullptr, 0);
+        return;
+    }
+    const struct JsObject *o = s->object;
+    base = refs_base(l->refs, o, base);
+
+    Str              at = base;
+    struct JsSchema *t  = follow(l, o, false, &at);
+    if (t) collect_names(l, t, acc, depth + 1, at);
+    for (uint32_t i = 0; i < o->allOf.n; i++)
+        collect_names(l, &o->allOf.v[i], acc, depth + 1, base);
+
+    if (o->enum_.v)  acc_list(l->a, acc, o->enum_.v, o->enum_.n);
+    if (o->const_.p) acc_list(l->a, acc, &o->const_, 1);
+
+    struct JsObject rest = *o;
+    CLEAR(rest.allOf);
+    CLEAR(rest.enum_);
+    CLEAR(rest.const_);
+    if (type_is(o, JS_SIMPLE_TYPES_STRING)) CLEAR(rest.type);
+    acc->vague |= constrains(&rest) || o->_dynamicRef || o->format;
 }
 
 // Collect conditional branch members as optional regardless of required declarations.
@@ -2651,6 +2712,8 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
         acc->additional[acc->nadditional++]  = (Decl){o->additionalProperties, base, false};
     }
 
+    if (o->propertyNames) collect_names(l, o->propertyNames, acc, 0, base);
+
     // Compositions intersect, so the tightest bound of any member governs.
     if (o->has.minProperties && (!acc->has_min_props || o->minProperties > acc->min_props)) {
         acc->has_min_props = true;
@@ -2679,9 +2742,7 @@ static void collect(L *l, struct JsSchema *schema, Acc *acc, int depth, Str base
 
 static bool is_required(const Acc *acc, Str name)
 {
-    for (int32_t i = 0; i < acc->nreq; i++)
-        if (str_eq(acc->required[i], name)) return true;
-    return false;
+    return among(acc->required, acc->nreq, name);
 }
 
 static bool declares(const Acc *acc, Str name)
@@ -2933,14 +2994,12 @@ static void allow(L *l, Type *t, const struct Raw *v, uint32_t n)
     for (uint32_t i = 0; i < n; i++) t->raw.allowed[i] = (Str){(char *)v[i].p, v[i].n};
 }
 
-// Both "\u0000" and "\\u0000" decode to one text; compare such literals as JSON.
+// Compare literals that tells_nul finds as JSON.
 static void tell_nuls(L *l, TypeId id, const struct Raw *v, uint32_t n, Str path)
 {
     const Type *t   = ir_at(l->ir, id);
     bool        nul = false;
-    for (int32_t i = 0; i < t->en.n; i++)
-        for (ptrdiff_t k = 0; k + 6 <= t->en.values[i].n; k++)
-            nul |= memcmp(t->en.values[i].p + k, "\\u0000", 6) == 0;
+    for (int32_t i = 0; i < t->en.n; i++) nul |= tells_nul(t->en.values[i]);
     if (!nul) return;
     TypeId on = lower_any(l, path);
     allow(l, ir_at(l->ir, on), v, n);
@@ -3126,35 +3185,45 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
     return f ? f : lay;
 }
 
-// Declare the members that required alone names, as the patterns they match type them, or
-// else as additionalProperties does.
-static void declare_required(L *l, Acc *acc, const Decl *typed, int32_t n_typed, Str path)
+// Declare the members that only propertyNames or required names, as the patterns they
+// match type them, or else as additionalProperties does.
+static void declare_named(L *l, Acc *acc, const Str *names, int32_t n, const Decl *typed,
+                          int32_t n_typed, Str path)
 {
-    for (int32_t i = 0; i < acc->nreq; i++) {
-        Str name = acc->required[i], from = {0};
-        if (declares(acc, name)) continue;
+    for (int32_t i = 0; i < n; i++) {
+        Str from = {0};
+        if (declares(acc, names[i])) continue;
         for (int32_t k = 0; k < acc->npats; k++) {
             Str pattern = str_of(acc->pat_at[k]);
-            if (rx_check(l->a, pattern) || !rx_matches(l->a, pattern, name)) continue;
+            if (rx_check(l->a, pattern) || !rx_matches(l->a, pattern, names[i])) continue;
             from = path_child(l, path_child(l, path, S("patternProperties")), pattern);
-            acc_put(l->a, acc, name, acc->pat_schema[k], acc->pat_base[k], false);
+            acc_put(l->a, acc, names[i], acc->pat_schema[k], acc->pat_base[k], false);
         }
         if (!from.n && n_typed) {
             from = path_child(l, path, S("additionalProperties"));
             for (int32_t k = 0; k < n_typed; k++)
-                acc_put(l->a, acc, name, typed[k].schema, typed[k].base, false);
+                acc_put(l->a, acc, names[i], typed[k].schema, typed[k].base, false);
         }
         if (from.n) acc->props[acc->nprops - 1].from = from;
     }
 }
 
-// Whether maxProperties leaves no room beside the required members, all declared, whose
-// fields check all that patterns ask of them.
+static bool declares_all(const Acc *acc, const Str *names, int32_t n)
+{
+    for (int32_t i = 0; i < n; i++)
+        if (!declares(acc, names[i])) return false;
+    return true;
+}
+
+// Whether every key that can occur has a field, which checks all that patterns ask of it.
 static bool is_full(Arena *a, const Acc *acc)
 {
-    if (!acc->has_max_props || acc->max_props != acc->nreq) return false;
-    for (int32_t i = 0; i < acc->nreq; i++)
-        if (!declares(acc, acc->required[i])) return false;
+    bool full = acc->has_max_props && acc->max_props == acc->nreq &&
+                declares_all(acc, acc->required, acc->nreq);
+    full |= acc->listed && acc->nprops &&
+            (is_closed(acc) || declares_all(acc, acc->names, acc->nnames));
+    if (!full) return false;
+
     for (int32_t k = 0; k < acc->npats; k++) {
         Str pattern = str_of(acc->pat_at[k]);
         if (rx_check(a, pattern)) return false;
@@ -3163,6 +3232,14 @@ static bool is_full(Arena *a, const Acc *acc)
                 return false;
     }
     return true;
+}
+
+// Whether propertyNames admits every field.
+static bool admits_fields(const Acc *acc)
+{
+    for (int32_t i = 0; i < acc->nprops && acc->listed; i++)
+        if (!among(acc->names, acc->nnames, acc->props[i].name)) return false;
+    return !acc->vague;
 }
 
 static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str base)
@@ -3178,14 +3255,15 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     for (int32_t i = 0; i < acc.nadditional && !closed; i++)
         if (unevaluated(acc.additional[i].schema) == U_TYPED)
             typed[n_typed++] = acc.additional[i];
-    declare_required(l, &acc, typed, n_typed, path);
+    // Only a map can be stored inline.
+    if (acc.nprops || acc.nreq || !has_storage(keywords(schema)))
+        declare_named(l, &acc, acc.names, acc.nnames, typed, n_typed, path);
+    declare_named(l, &acc, acc.required, acc.nreq, typed, n_typed, path);
     if (is_full(l->a, &acc)) {
-        closed    = true;
-        acc.npats = 0;
-        if (acc.nprops == acc.nreq) {
-            acc.has_max_props = false;
-            acc.has_min_props &= acc.min_props > acc.nreq;
-        }
+        closed             = true;
+        acc.npats          = 0;
+        acc.has_max_props &= acc.max_props < acc.nprops;
+        acc.has_min_props &= acc.min_props > acc.nreq;
     }
 
     Route *routes = New(l->a, Route, acc.npats ? acc.npats : 1);
@@ -3206,11 +3284,11 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     }
     open_bag = acc.nadditional && !closed && !n_typed;
     struct JsSchema *up = keywords(schema)->unevaluatedProperties;
-    if (up && !closed && !acc.nadditional && keywords(schema) == l->node) {
+    if (up && !acc.nadditional && keywords(schema) == l->node) {
         Walk w = walk_node(l, l->node, base, false);
         if (walk_fixed(&w) && !walk_all(&w)) {
             l->took_props = true;
-            switch (unevaluated(up)) {
+            switch (closed ? U_CLOSED : unevaluated(up)) {
             case U_OPEN:   open_bag = true; break;
             case U_CLOSED: closed = true;   break;
             case U_TYPED:
@@ -3219,6 +3297,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             }
         }
     }
+    l->took_names = closed && !acc.npats && admits_fields(&acc);
     bool keep_raw = open_bag || keywords(schema)->x_kubernetes_preserve_unknown_fields;
 
     // additionalProperties only sees adjacent properties and patterns.
@@ -3577,9 +3656,10 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
     }
 
     const struct JsObject *outer = l->node;
-    bool                   props = l->took_props, items = l->took_items, own = l->took_own;
+    bool                   props = l->took_props, items = l->took_items;
+    bool                   names = l->took_names, own = l->took_own;
     l->node       = o;
-    l->took_props = l->took_items = l->took_own = false;
+    l->took_props = l->took_items = l->took_names = l->took_own = false;
     bool merged   = lower_shape(l, id, node, path, base);
     if (merged) keep_hidden(l, id, node, base);
     if (!l->took_own) {
@@ -3592,6 +3672,7 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
     l->node       = outer;
     l->took_props = props;
     l->took_items = items;
+    l->took_names = names;
     return id;
 }
 
