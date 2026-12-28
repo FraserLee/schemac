@@ -3192,6 +3192,7 @@ typedef struct {
     Patterns rx; // the matchers the decoders emit
     Str      tag, screaming, fn, mac, ty;
     int32_t  loops; // open loops over elements, whose indices must differ
+    int32_t  uses[4]; // of the member writers
     // The last statement that write_json emitted, and what it writes.
     ptrdiff_t start, end;
     Sb        json;
@@ -3319,8 +3320,7 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
     Type *t = ir_at(n->ir, id);
     switch (t->kind) {
     case T_BOOL:
-        sb_fmt(n->b, "%sschemac__put(e, %S ? \"true\" : \"false\", %S ? 4 : 5);"
-                     "\n", ind, v, v);
+        sb_fmt(n->b, "%s%S_enc_bool(e, %S);\n", ind, n->fn, v);
         return;
     case T_INT:
         sb_fmt(n->b, "%s%S_enc_%s(e, %S);\n", ind, n->fn,
@@ -3499,6 +3499,21 @@ static void emit_routed(N *n, TypeId id)
 // Always write applied defaults: the reader's default can differ.
 static bool is_always_written(const Field *f) { return f->required || f->apply_default; }
 
+// Runtime functions that write a member and test for its absence, worth their
+// definition past a few uses.
+static const char *const writers[] = {"enc_opt_str", "enc_req_str", "enc_opt_raw", "enc_req_raw"};
+enum { FEW = 3 };
+
+static int member_writer(Ir *ir, const Field *f)
+{
+    if (f->discard || f->nullable || f->boxed || !schemac_absent_at(ir, f)) return -1;
+    switch (ir_at(ir, f->type)->kind) {
+    case T_STR: return is_always_written(f);
+    case T_RAW: return 2 + is_always_written(f);
+    default:    return -1;
+    }
+}
+
 static void encode_struct(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t = ir_at(n->ir, id);
@@ -3519,6 +3534,23 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         Str         inner = always ? str_from(ind)
                                         : join(n, "$    ", str_from(ind), (Str){0});
         const char *at    = schemac_absent_at(n->ir, f);
+        Str         key   = join(n, ",\"$\":", schemac_json(n->a, f->json), (Str){0});
+        Str         value = member(n, m, f->cname, f->boxed);
+        // Unnamed inline structs report the key alone.
+        Str         what  = str_fmt(n->a, t->name.n ? "%Q.%Q" : "%Q%Q",
+                                    schemac_bare(n->ir, t->name), f->json);
+
+        int w = member_writer(n->ir, f);
+        if (w >= 0 && n->uses[w] > FEW) {
+            if (always) {
+                write_json(n, ind, key);
+                sb_fmt(n->b, "%s%S_%s(e, \"%S\", %S);\n", ind, n->fn, writers[w], what, value);
+            } else {
+                sb_fmt(n->b, "%s%S_%s(e, \"%Q\", %d, %S);\n", ind, n->fn, writers[w], key,
+                       (int)key.n, value);
+            }
+            continue;
+        }
 
         // NULL means absent. A present empty span has a nonnull pointer.
         if (!always && !at)
@@ -3533,15 +3565,11 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         if (always && at) {
             sb_fmt(n->b, "%sif (!%S%S%s", ind, m, f->cname, at);
             if (f->nullable) sb_fmt(n->b, " && !%Sis_null.%S", m, f->cname);
-            sb_fmt(n->b, ")\n%s    %S_ENC_FAIL(\"", ind, n->mac);
-            // Report the key alone for unnamed inline structs.
-            if (t->name.n) sb_fmt(n->b, "%Q.", schemac_bare(n->ir, t->name));
-            sb_fmt(n->b, "%Q\", %S_ERR_MISSING);\n", f->json, n->screaming);
+            sb_fmt(n->b, ")\n%s    %S_ENC_FAIL(\"%S\", %S_ERR_MISSING);\n", ind, n->mac,
+                   what, n->screaming);
         }
 
-        write_json(n, inner.p, join(n, ",\"$\":", schemac_json(n->a, f->json), (Str){0}));
-
-        Str value = member(n, m, f->cname, f->boxed);
+        write_json(n, inner.p, key);
         if (f->nullable) {
             // Brace composite encoders so else guards every emitted statement.
             sb_fmt(n->b, "%Sif (%Sis_null.%S) {\n", inner, m, f->cname);
@@ -3689,6 +3717,13 @@ static void emit_encoders(Ir *ir, Arena *a, Sb *b, Patterns rx)
         .screaming = nm.screaming, .fn = nm.fn, .mac = nm.mac, .ty = nm.ty,
         .end = -1, .json = sb_new(a),
     };
+    for (TypeId id = 1; id < (TypeId)ir->n; id++) {
+        const Type *t = &ir->types[id];
+        for (int32_t i = 0; t->kind == T_STRUCT && i < t->st.n; i++) {
+            int w = member_writer(ir, &t->st.fields[i]);
+            if (w >= 0) n.uses[w]++;
+        }
+    }
 
     CodecOrder o = schemac_codec_order(ir, a);
     for (int32_t i = 0; i < o.n; i++)

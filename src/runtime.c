@@ -1440,6 +1440,32 @@ SCHEMAC__API void schemac__enc_inline(
 }
 //#end
 
+//#opt schemac__enc_bool
+SCHEMAC__API void schemac__enc_bool(struct Schemac__Enc *e, bool v) {
+    schemac__put(e, v ? "true" : "false", v ? 4 : 5);
+}
+//#end
+
+//#opt schemac__enc_opt_str
+// key is the member's comma, name and colon, n bytes long.
+SCHEMAC__API void schemac__enc_opt_str(
+    struct Schemac__Enc *e, const char *key, size_t n, const char *s
+) {
+    if (!s) return;
+    schemac__json(e, key, n);
+    schemac__enc_cstr(e, s);
+}
+//#end
+
+//#opt schemac__enc_req_str
+SCHEMAC__API void schemac__enc_req_str(
+    struct Schemac__Enc *e, const char *what, const char *s
+) {
+    if (!s) SCHEMAC__ENC_FAIL(what, SCHEMAC_ERR_MISSING);
+    schemac__enc_cstr(e, s);
+}
+//#end
+
 //#opt schemac__enc_u64
 SCHEMAC__API void schemac__enc_u64(struct Schemac__Enc *e, uint64_t v) {
     char buf[20], *p = buf + sizeof buf;
@@ -1854,6 +1880,25 @@ SCHEMAC__API bool schemac__val_is(const char *p, const char *end,
         }
     }
     return schemac__val_next(&s) < 0;
+}
+//#end
+
+//#opt schemac__enc_opt_raw
+SCHEMAC__API void schemac__enc_opt_raw(
+    struct Schemac__Enc *e, const char *key, size_t n, struct Raw r
+) {
+    if (!r.p) return;
+    schemac__json(e, key, n);
+    schemac__enc_raw(e, r);
+}
+//#end
+
+//#opt schemac__enc_req_raw
+SCHEMAC__API void schemac__enc_req_raw(
+    struct Schemac__Enc *e, const char *what, struct Raw r
+) {
+    if (!r.p) SCHEMAC__ENC_FAIL(what, SCHEMAC_ERR_MISSING);
+    schemac__enc_raw(e, r);
 }
 //#end
 
