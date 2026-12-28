@@ -6,7 +6,7 @@ build=${1:?usage: tests/run.sh <build folder>}
 tests=$(dirname "$0")
 CC=${CC:-cc}
 STD=${STD:--std=c23 -Wall -Wextra -Wpedantic}
-SAN=${SAN:--fsanitize=address,undefined -fno-omit-frame-pointer}
+SAN=${SAN:--fsanitize=address,undefined -fno-sanitize-recover -fno-omit-frame-pointer}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

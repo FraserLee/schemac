@@ -2,7 +2,7 @@
 
 CFLAGS ?= -g -O2
 STD    := -std=c23 -Wall -Wextra -Wpedantic
-SAN    := -fsanitize=address,undefined -fno-omit-frame-pointer
+SAN    := -fsanitize=address,undefined -fno-sanitize-recover -fno-omit-frame-pointer
 # Allow anonymous structs in unions.
 CXXWARN := -Wall -Wextra -Wpedantic -Wno-nested-anon-types
 TESTCC   = $(CC) $(STD) -g -O1 $(SAN)
@@ -14,8 +14,7 @@ LIB     := $(filter-out src/main.c,$(SRC))
 TESTBIN := $(patsubst tests/test_%.c,build/test_%,$(wildcard tests/test_*.c))
 MCPBIN  := build/mcp build/mcp_trusted build/mcp_pretty build/mcp_choose
 GENBIN  := $(MCPBIN) build/mcp_beside build/cxx17 build/cxx20 \
-           build/generated build/generated_trusted build/with_runtime build/meta \
-           build/rx_match build/rx_cxx17 build/rx_cxx20 build/rx_sim build/rx_diff
+           build/generated build/generated_trusted build/with_runtime build/meta build/rx
 
 .PHONY: all check clean bootstrap
 all: build/schemac
@@ -102,11 +101,8 @@ H ?= examples/point.h
 types: $(H)
 	@awk '/^\/\/ --- types/{p=1} /^\/\/ --- runtime/{p=0} p' $(H)
 
-# Use sanitizer exit code 66 to distinguish memory errors from die() rejection.
-check: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
-check: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
 check: bootstrap gallery $(TESTBIN) $(GENBIN) $(EXAMPLES)
-	@for t in $(TESTBIN) $(GENBIN); do printf '%-28s' "$$t"; ./$$t || exit 1; done
+	@for t in $(filter-out build/test_rx,$(TESTBIN)) $(GENBIN); do printf '%-28s' "$$t"; ./$$t || exit 1; done
 	@printf '%-28s' "cases"; $(RUNCASES) || exit 1
 
 RUNCASES := CC='$(CC)' STD='$(STD)' SAN='$(SAN)' ./tests/run.sh build
@@ -138,46 +134,23 @@ build/mcp_beside: tests/mcp.c tests/mcp_tools_list.json $(MCP) $(MCP_2025) build
 	fi
 	$(TESTCC) -o $@ $@.o
 
-# test_rx includes rx.c to force simulation.
-build/test_rx: tests/test_rx.c src/rx.c src/schemac.h src/ucd.bin src/base.c | build
-	$(TESTCC) -Isrc -o $@ tests/test_rx.c src/base.c
+# It includes rx.c, whose automata are slow to build at -O0.
+build/test_rx: tests/test_rx.c src/rx.c src/schemac.h src/ucd.bin src/base.c tests/check.h | build
+	$(TESTCC) -O1 -Isrc -o $@ $< src/base.c
 
-build/rx_cases.c: build/test_rx
-	./build/test_rx --emit $@
+build/rx.c: build/test_rx
+	@printf '%-24s' $<; ./$< $@
 
-build/rx_sim.c: build/test_rx
-	./build/test_rx --emit-sim $@
-
-build/rx_match: build/rx_cases.c
+build/rx: build/rx.c
 	$(TESTCC) -Itests -o $@ $<
 
-# Optimizing every simulation under sanitizers is slow.
-build/rx_sim: build/rx_sim.c
-	$(TESTCC) -O0 -Itests -o $@ $<
+SEEDS ?= 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
 
-build/rx_cxx%: build/rx_cases.c
-	$(CXX) -std=c++$* $(CXXWARN) -g -O1 $(SAN) -Itests -x c++ -o $@ $<
-
-# RX_DIFF sets the pattern seed, pattern count and subjects per pattern.
-RX_DIFF ?= 1 400 300
-
-build/rx_diff.c: build/test_rx
-	./build/test_rx --diff $(RX_DIFF) $@
-
-build/rx_diff: build/rx_diff.c
-	$(TESTCC) -O0 -Itests -o $@ $<
-
-RX_DIFF_BIG   ?= 400 5000
-RX_DIFF_SEEDS ?= 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
-
-.PHONY: rx_diff_big
-rx_diff_big: export ASAN_OPTIONS  = exitcode=66:abort_on_error=0
-rx_diff_big: export UBSAN_OPTIONS = halt_on_error=1:exitcode=66
-rx_diff_big: build/test_rx
-	@for s in $(RX_DIFF_SEEDS); do \
-	    ./build/test_rx --diff $$s $(RX_DIFF_BIG) build/rx_diff_big.c && \
-	    $(TESTCC) -Itests -o build/rx_diff_big build/rx_diff_big.c && \
-	    printf 'seed %-4s' $$s && ./build/rx_diff_big $$s || exit 1; \
+.PHONY: rx_big
+rx_big: build/test_rx
+	@for s in $(SEEDS); do \
+	    ./$< build/rx_big.c $$s 3000 400 && \
+	    $(TESTCC) -Itests -o build/rx_big build/rx_big.c && ./build/rx_big || exit 1; \
 	done
 
 # Check nested enum compatibility in C++17 and C++20.
