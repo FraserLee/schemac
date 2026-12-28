@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/task",
     "description": "Task state and optional priority.",
     "type": "object",
     "properties": {

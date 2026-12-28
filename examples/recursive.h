@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/recursive",
     "description": "A self reference through an array, whose pointer closes the cycle.",
     "type": "object",
     "properties": {

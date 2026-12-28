@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/monster",
     "description": "The kind field selects the species.",
     "properties": {
         "name": {"type": "string", "maxLength": 31, "schemac-inline": true},

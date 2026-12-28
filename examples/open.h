@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/open",
     "description": "Preserve unknown properties as raw JSON.",
     "type": "object",
     "properties": {

@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/scalars",
     "description": "format selects numeric widths. byte decodes base64. An empty schema preserves raw JSON.",
     "type": "object",
     "properties": {

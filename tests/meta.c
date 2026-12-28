@@ -59,7 +59,7 @@ int main(void)
     // Nested schemas exercise $dynamicRef.
     {
         struct JsSchema s = decode(
-            "{\"$id\":\"https://example.com/x\",\"type\":\"object\","
+            "{\"$id\":\"urn:x\",\"type\":\"object\","
             "\"properties\":{\"a\":{\"type\":\"array\","
             "\"items\":{\"anyOf\":[{\"type\":\"integer\"},{\"const\":null}]}}},"
             "\"required\":[\"a\"],\"$defs\":{\"n\":{\"type\":\"null\"}}}");

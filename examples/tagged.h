@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/tagged",
     "description": "Each branch has a distinct constant tag.",
     "type": "object",
     "properties": {

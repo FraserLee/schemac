@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/tuple",
     "description": "Each prefixItems entry maps to a struct field.",
     "type": "object",
     "properties": {

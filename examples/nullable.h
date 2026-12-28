@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/nullable",
     "description": "The decoder tracks absence and null separately.",
     "type": "object",
     "properties": {

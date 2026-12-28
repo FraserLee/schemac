@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/override",
     "description": "A result without note matches both branches.",
     "type": "object",
     "properties": {

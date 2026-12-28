@@ -19,7 +19,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/point",
     "description": "Only the label is optional.",
     "type": "object",
     "properties": {

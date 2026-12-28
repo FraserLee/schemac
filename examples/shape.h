@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/shape",
     "description": "Each shape maps to a union branch.",
     "type": "object",
     "properties": {

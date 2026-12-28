@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/mutual",
     "description": "Two types that reference each other; the array's pointer lets one be defined first.",
     "type": "object",
     "properties": {

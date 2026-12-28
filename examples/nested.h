@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/nested",
     "description": "The decoder sizes each array before allocating it.",
     "type": "object",
     "properties": {

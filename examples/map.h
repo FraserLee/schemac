@@ -19,7 +19,6 @@
 
 /* Generated from:
 {
-    "$id": "https://example.com/map",
     "description": "Each extra property becomes a key/value pair.",
     "type": "object",
     "properties": {
