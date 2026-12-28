@@ -445,7 +445,8 @@ static Str codec_type(Arena *a, const Type *t)
 static bool wants_null(const Field *f) { return f->nullable && !f->discard; }
 
 // Presence bitfields support designated initializers and more than 64 fields.
-static void emit_bank(E *e, const Type *t, const char *name, bool nulls, const char *in)
+static void emit_bank(E *e, const Type *t, const char *name, bool nulls, bool apart,
+                      const char *in)
 {
     bool any = false;
     for (int32_t i = 0; i < t->st.n; i++)
@@ -453,7 +454,7 @@ static void emit_bank(E *e, const Type *t, const char *name, bool nulls, const c
                      : wants_has(e->ir, &t->st.fields[i]);
     if (!any) return;
 
-    sb_fmt(&e->b, "\n%sstruct {", in);
+    sb_fmt(&e->b, "%s%sstruct {", apart ? "\n" : "", in);
     ptrdiff_t start = (ptrdiff_t)strlen(in) + 8, col = start;
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
@@ -502,12 +503,16 @@ static void emit_nothing(E *e, const char *in)
 
 static void emit_struct(E *e, TypeId id, const char *in)
 {
-    Type   *t    = ir_at(e->ir, id);
-    Emitted last = NOT_YET;
+    Type   *t     = ir_at(e->ir, id);
+    Emitted last  = NOT_YET;
+    // Set the bits apart, save in a nested struct that has no other blank line.
+    bool    apart = !t->nested_in || t->st.n_routes || t->st.extra != NO_TYPE ||
+                    t->st.keep_raw;
     for (int32_t i = 0; i < t->st.n; i++) {
         Field *f = &t->st.fields[i];
         if (f->discard || !ir_stores(e->ir, f->type)) continue;
         emit_field(e, f, &last, in);
+        apart |= f->doc.n || last == BLOCK;
         if (f->deprecated)       sb_cstr(&e->b, " // deprecated");
         if (f->read_only)        sb_cstr(&e->b, " // readOnly");
         if (f->write_only)       sb_cstr(&e->b, " // writeOnly");
@@ -534,8 +539,8 @@ static void emit_struct(E *e, TypeId id, const char *in)
     if (!ir_stores(e->ir, id)) emit_nothing(e, in);
 
     // Required nullable members need null bits but no presence bits.
-    emit_bank(e, t, "has", false, in);
-    emit_bank(e, t, "is_null", true, in);
+    emit_bank(e, t, "has", false, apart, in);
+    emit_bank(e, t, "is_null", true, apart, in);
 }
 
 static void emit_union(E *e, const Type *t, const char *in)

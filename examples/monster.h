@@ -100,7 +100,6 @@ struct Monster {
         float x;
         float y;
         float z;
-
         struct { bool z : 1; } has;
     } position;
 
