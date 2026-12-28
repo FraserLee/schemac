@@ -3414,15 +3414,6 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
            bare_name(n->ir, t->name), n->screaming);
     Str fail = sb_done(&d, n->a);
 
-    // A constant has one spelling to write.
-    if (t->en.n == 1) {
-        Str json = to_json(n->a, t->en.values[0]);
-        sb_fmt(n->b, "%sif (%S != %S%S_%S)\n%s    %S\n", ind, v, n->tag, up,
-               t->en.names[0], ind, fail);
-        write_json(n, ind, join(n, "\"$\"", json, (Str){0}));
-        return;
-    }
-
     Str      *body  = New(n->a, Str, t->en.n ? t->en.n : 1);
     ptrdiff_t label = 0, widest = 0;
     for (int32_t i = 0; i < t->en.n; i++) {
