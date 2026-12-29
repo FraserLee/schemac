@@ -4709,11 +4709,6 @@ static char *schemac__mcp20241105_digits_end(char *p) {
 
 static char *schemac__mcp20241105_num_end(char *p) {
     if (*p == '-') p++;
-    if (!SCHEMAC_VALIDATE) {
-        while ((*p >= '0' && *p <= '9') || *p == '.' || *p == 'e' || *p == 'E' ||
-               *p == '+' || *p == '-') p++;
-        return p;
-    }
     p = *p == '0' ? p + 1 : schemac__mcp20241105_digits_end(p);
     if (*p == '.') p = schemac__mcp20241105_digits_end(p + 1);
     if (*p == 'e' || *p == 'E') {
@@ -4748,14 +4743,13 @@ static void schemac__mcp20241105_grow_counts(struct Schemac__Dec *d) {
     d->count_cap = n;
 }
 
-// Measure the container at the cursor, and leave the cursor there.
+// Measure the value at the cursor, and leave the cursor there.
 static struct Schemac__Count schemac__mcp20241105_scan(struct Schemac__Dec *d) {
     char                  close[SCHEMAC_MAX_DEPTH], *p = d->p;
     uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
     bool                  bare  = false; // the container just opened holds nothing yet
     struct Schemac__Count root  = {};
     uint32_t top = 0; // the innermost open one, whose end is the next one out
-    if (*p != '{' && *p != '[') SCHEMAC__MCP20241105_FAIL(p, MCP20241105_ERR_SYNTAX);
     root.at = (uint32_t)(p - d->base);
     do {
         p = schemac__space_end(p, &d->end);
@@ -4809,6 +4803,7 @@ static struct Schemac__Count schemac__mcp20241105_scan(struct Schemac__Dec *d) {
 static struct Schemac__Count schemac__mcp20241105_container(
     struct Schemac__Dec *d
 ) {
+    if (!schemac__opens(*d->p)) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
     schemac__mcp20241105_seek(d);
     if (d->count_at < d->count_n && d->counts[d->count_at].at == (uint32_t)(d->p - d->base))
         return d->counts[d->count_at];
@@ -5015,15 +5010,7 @@ static const double schemac__mcp20241105_pow10_exact[] = {
 
 [[maybe_unused]] static void schemac__mcp20241105_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
-    switch (*d->p) {
-    case '{':
-    case '[': d->p = d->base + schemac__mcp20241105_container(d).end;         return;
-    case '"': d->p = schemac__mcp20241105_str_end(d->p, &d->end);             return;
-    case 't': d->p = schemac__mcp20241105_lit_end(d->p, &d->end, "true", 4);  return;
-    case 'f': d->p = schemac__mcp20241105_lit_end(d->p, &d->end, "false", 5); return;
-    case 'n': d->p = schemac__mcp20241105_lit_end(d->p, &d->end, "null", 4);  return;
-    default:  d->p = schemac__mcp20241105_num_end(d->p);                      return;
-    }
+    d->p = d->base + (schemac__opens(*d->p) ? schemac__mcp20241105_container(d) : schemac__mcp20241105_scan(d)).end;
 }
 
 // Read a string that can only be s, or skip it when validation is off.

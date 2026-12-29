@@ -626,11 +626,6 @@ static char *schemac__open_digits_end(char *p) {
 
 static char *schemac__open_num_end(char *p) {
     if (*p == '-') p++;
-    if (!SCHEMAC_VALIDATE) {
-        while ((*p >= '0' && *p <= '9') || *p == '.' || *p == 'e' || *p == 'E' ||
-               *p == '+' || *p == '-') p++;
-        return p;
-    }
     p = *p == '0' ? p + 1 : schemac__open_digits_end(p);
     if (*p == '.') p = schemac__open_digits_end(p + 1);
     if (*p == 'e' || *p == 'E') {
@@ -649,13 +644,12 @@ static char *schemac__open_lit_end(
     return p + n;
 }
 
-// Measure the container at the cursor, and leave the cursor there.
+// Measure the value at the cursor, and leave the cursor there.
 static struct Schemac__Count schemac__open_scan(struct Schemac__Dec *d) {
     char                  close[SCHEMAC_MAX_DEPTH], *p = d->p;
     uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
     bool                  bare  = false; // the container just opened holds nothing yet
     struct Schemac__Count root  = {};
-    if (*p != '{' && *p != '[') SCHEMAC__OPEN_FAIL(p, OPEN_ERR_SYNTAX);
     root.at = (uint32_t)(p - d->base);
     do {
         p = schemac__space_end(p, &d->end);
@@ -698,6 +692,7 @@ static struct Schemac__Count schemac__open_scan(struct Schemac__Dec *d) {
 }
 
 static struct Schemac__Count schemac__open_container(struct Schemac__Dec *d) {
+    if (!schemac__opens(*d->p)) SCHEMAC__OPEN_FAIL(d->p, OPEN_ERR_SYNTAX);
     struct Schemac__Count c = schemac__open_scan(d);
     return c;
 }
@@ -724,15 +719,7 @@ static struct Schemac__Count schemac__open_container(struct Schemac__Dec *d) {
 
 [[maybe_unused]] static void schemac__open_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
-    switch (*d->p) {
-    case '{':
-    case '[': d->p = d->base + schemac__open_container(d).end;         return;
-    case '"': d->p = schemac__open_str_end(d->p, &d->end);             return;
-    case 't': d->p = schemac__open_lit_end(d->p, &d->end, "true", 4);  return;
-    case 'f': d->p = schemac__open_lit_end(d->p, &d->end, "false", 5); return;
-    case 'n': d->p = schemac__open_lit_end(d->p, &d->end, "null", 4);  return;
-    default:  d->p = schemac__open_num_end(d->p);                      return;
-    }
+    d->p = d->base + (schemac__opens(*d->p) ? schemac__open_container(d) : schemac__open_scan(d)).end;
 }
 
 // Decode a string, quotes included, but leave the input be. It may lack a NUL

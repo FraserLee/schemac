@@ -5691,11 +5691,6 @@ static char *schemac__mcp20250618_digits_end(char *p) {
 
 static char *schemac__mcp20250618_num_end(char *p) {
     if (*p == '-') p++;
-    if (!SCHEMAC_VALIDATE) {
-        while ((*p >= '0' && *p <= '9') || *p == '.' || *p == 'e' || *p == 'E' ||
-               *p == '+' || *p == '-') p++;
-        return p;
-    }
     p = *p == '0' ? p + 1 : schemac__mcp20250618_digits_end(p);
     if (*p == '.') p = schemac__mcp20250618_digits_end(p + 1);
     if (*p == 'e' || *p == 'E') {
@@ -5730,14 +5725,13 @@ static void schemac__mcp20250618_grow_counts(struct Schemac__Dec *d) {
     d->count_cap = n;
 }
 
-// Measure the container at the cursor, and leave the cursor there.
+// Measure the value at the cursor, and leave the cursor there.
 static struct Schemac__Count schemac__mcp20250618_scan(struct Schemac__Dec *d) {
     char                  close[SCHEMAC_MAX_DEPTH], *p = d->p;
     uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
     bool                  bare  = false; // the container just opened holds nothing yet
     struct Schemac__Count root  = {};
     uint32_t top = 0; // the innermost open one, whose end is the next one out
-    if (*p != '{' && *p != '[') SCHEMAC__MCP20250618_FAIL(p, MCP20250618_ERR_SYNTAX);
     root.at = (uint32_t)(p - d->base);
     do {
         p = schemac__space_end(p, &d->end);
@@ -5791,6 +5785,7 @@ static struct Schemac__Count schemac__mcp20250618_scan(struct Schemac__Dec *d) {
 static struct Schemac__Count schemac__mcp20250618_container(
     struct Schemac__Dec *d
 ) {
+    if (!schemac__opens(*d->p)) SCHEMAC__MCP20250618_FAIL(d->p, MCP20250618_ERR_SYNTAX);
     schemac__mcp20250618_seek(d);
     if (d->count_at < d->count_n && d->counts[d->count_at].at == (uint32_t)(d->p - d->base))
         return d->counts[d->count_at];
@@ -5997,15 +5992,7 @@ static const double schemac__mcp20250618_pow10_exact[] = {
 
 [[maybe_unused]] static void schemac__mcp20250618_skip(struct Schemac__Dec *d) {
     schemac__ws(d);
-    switch (*d->p) {
-    case '{':
-    case '[': d->p = d->base + schemac__mcp20250618_container(d).end;         return;
-    case '"': d->p = schemac__mcp20250618_str_end(d->p, &d->end);             return;
-    case 't': d->p = schemac__mcp20250618_lit_end(d->p, &d->end, "true", 4);  return;
-    case 'f': d->p = schemac__mcp20250618_lit_end(d->p, &d->end, "false", 5); return;
-    case 'n': d->p = schemac__mcp20250618_lit_end(d->p, &d->end, "null", 4);  return;
-    default:  d->p = schemac__mcp20250618_num_end(d->p);                      return;
-    }
+    d->p = d->base + (schemac__opens(*d->p) ? schemac__mcp20250618_container(d) : schemac__mcp20250618_scan(d)).end;
 }
 
 // Read a string that can only be s, or skip it when validation is off.
@@ -6121,33 +6108,21 @@ static inline char *schemac__mcp20250618_text(
     return seen;
 }
 
-// Chooser lookups must leave the active decoder's scan tables untouched.
-static const char *schemac__mcp20250618_span_value(
+// The end of the value at p, leaving the decoder's record of containers alone.
+static const char *schemac__mcp20250618_value_end(
     const char *p, const char **end
 ) {
-    if (*p == '{' || *p == '[') {
-        int32_t depth = 0;
-        while (*p) {
-            if (*p == '"') {
-                p = schemac__mcp20250618_str_end((char *)p, end);
-                continue;
-            }
-            if (*p == '{' || *p == '[') depth++;
-            if (*p == '}' || *p == ']') {
-                if (--depth == 0) return p + 1;
-            }
-            p++;
+    int depth = 0;
+    if (!schemac__opens(*p) && *p != '"') return p + strcspn(p, " \t\n\r,:]}");
+    do {
+        if (*p == '"') {
+            p = schemac__mcp20250618_str_end((char *)p, end);
+            continue;
         }
-        return p;
-    }
-
-    switch (*p) {
-    case '"': return schemac__mcp20250618_str_end((char *)p, end);
-    case 't': return schemac__mcp20250618_lit_end((char *)p, end, "true", 4);
-    case 'f': return schemac__mcp20250618_lit_end((char *)p, end, "false", 5);
-    case 'n': return schemac__mcp20250618_lit_end((char *)p, end, "null", 4);
-    default:  return schemac__mcp20250618_num_end((char *)p);
-    }
+        depth += schemac__opens(*p) - (*p == '}' || *p == ']');
+        p++;
+    } while (depth && *p);
+    return p;
 }
 
 // Look up a sibling in the chooser's object. Return its raw value or an
@@ -6169,7 +6144,7 @@ static const char *schemac__mcp20250618_span_value(
         p = schemac__space_end(p, end);
         if (*p == ':') p++;
         const char *v = schemac__space_end(p, end);
-        p = schemac__mcp20250618_span_value(v, end);
+        p = schemac__mcp20250618_value_end(v, end);
 
         if (kn == key_n && memcmp(k, key, key_n) == 0) {
             struct Raw r = {v, (uint32_t)(p - v)};

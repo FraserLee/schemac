@@ -246,11 +246,6 @@ static char *schemac__digits_end(char *p) {
 
 static char *schemac__num_end(char *p) {
     if (*p == '-') p++;
-    if (!SCHEMAC_VALIDATE) {
-        while ((*p >= '0' && *p <= '9') || *p == '.' || *p == 'e' || *p == 'E' ||
-               *p == '+' || *p == '-') p++;
-        return p;
-    }
     p = *p == '0' ? p + 1 : schemac__digits_end(p);
     if (*p == '.') p = schemac__digits_end(p + 1);
     if (*p == 'e' || *p == 'E') {
@@ -289,7 +284,7 @@ static void schemac__grow_counts(struct Schemac__Dec *d) {
 }
 //#end
 
-// Measure the container at the cursor, and leave the cursor there.
+// Measure the value at the cursor, and leave the cursor there.
 static struct Schemac__Count schemac__scan(struct Schemac__Dec *d) {
     char                  close[SCHEMAC_MAX_DEPTH], *p = d->p;
     uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
@@ -298,7 +293,6 @@ static struct Schemac__Count schemac__scan(struct Schemac__Dec *d) {
 //#opt d->counts
     uint32_t top = 0; // the innermost open one, whose end is the next one out
 //#end
-    if (*p != '{' && *p != '[') SCHEMAC__FAIL(p, SCHEMAC_ERR_SYNTAX);
     root.at = (uint32_t)(p - d->base);
     do {
         p = schemac__space_end(p, &d->end);
@@ -356,6 +350,7 @@ static struct Schemac__Count schemac__scan(struct Schemac__Dec *d) {
 }
 
 static struct Schemac__Count schemac__container(struct Schemac__Dec *d) {
+    if (!schemac__opens(*d->p)) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
 //#opt d->counts
     schemac__seek(d);
     if (d->count_at < d->count_n && d->counts[d->count_at].at == (uint32_t)(d->p - d->base))
@@ -640,15 +635,7 @@ SCHEMAC__API void schemac__null(struct Schemac__Dec *d) {
 //#opt schemac__skip
 SCHEMAC__API void schemac__skip(struct Schemac__Dec *d) {
     schemac__ws(d);
-    switch (*d->p) {
-    case '{':
-    case '[': d->p = d->base + schemac__container(d).end;         return;
-    case '"': d->p = schemac__str_end(d->p, &d->end);             return;
-    case 't': d->p = schemac__lit_end(d->p, &d->end, "true", 4);  return;
-    case 'f': d->p = schemac__lit_end(d->p, &d->end, "false", 5); return;
-    case 'n': d->p = schemac__lit_end(d->p, &d->end, "null", 4);  return;
-    default:  d->p = schemac__num_end(d->p);                      return;
-    }
+    d->p = d->base + (schemac__opens(*d->p) ? schemac__container(d) : schemac__scan(d)).end;
 }
 //#end
 
@@ -805,35 +792,24 @@ SCHEMAC__API struct Raw schemac__extent(struct Schemac__Dec *d)
 }
 //#end
 
-//#opt schemac_member
-// Chooser lookups must leave the active decoder's scan tables untouched.
-static const char *schemac__span_value(const char *p, const char **end)
-{
-    if (*p == '{' || *p == '[') {
-        int32_t depth = 0;
-        while (*p) {
-            if (*p == '"') {
-                p = schemac__str_end((char *)p, end);
-                continue;
-            }
-            if (*p == '{' || *p == '[') depth++;
-            if (*p == '}' || *p == ']') {
-                if (--depth == 0) return p + 1;
-            }
-            p++;
+//#opt schemac__value_end
+// The end of the value at p, leaving the decoder's record of containers alone.
+static const char *schemac__value_end(const char *p, const char **end) {
+    int depth = 0;
+    if (!schemac__opens(*p) && *p != '"') return p + strcspn(p, " \t\n\r,:]}");
+    do {
+        if (*p == '"') {
+            p = schemac__str_end((char *)p, end);
+            continue;
         }
-        return p;
-    }
-
-    switch (*p) {
-    case '"': return schemac__str_end((char *)p, end);
-    case 't': return schemac__lit_end((char *)p, end, "true", 4);
-    case 'f': return schemac__lit_end((char *)p, end, "false", 5);
-    case 'n': return schemac__lit_end((char *)p, end, "null", 4);
-    default:  return schemac__num_end((char *)p);
-    }
+        depth += schemac__opens(*p) - (*p == '}' || *p == ']');
+        p++;
+    } while (depth && *p);
+    return p;
 }
+//#end
 
+//#opt schemac_member
 // Look up a sibling in the chooser's object. Return its raw value or an
 // empty span if absent. Keys must match byte for byte, including escapes.
 SCHEMAC__API struct Raw schemac_member(struct Schemac__Dec *d,
@@ -853,7 +829,7 @@ SCHEMAC__API struct Raw schemac_member(struct Schemac__Dec *d,
         p = schemac__space_end(p, end);
         if (*p == ':') p++;
         const char *v = schemac__space_end(p, end);
-        p = schemac__span_value(v, end);
+        p = schemac__value_end(v, end);
 
         if (kn == key_n && memcmp(k, key, key_n) == 0) {
             struct Raw r = {v, (uint32_t)(p - v)};
@@ -1012,32 +988,6 @@ static bool schemac__str_eq(const char *a, const char *ae,
     }
 }
 
-static const char *schemac__value_end(const char *p, const char *end)
-{
-    p = schemac__ws_end((char *)p, (char *)end);
-    if (p >= end) return p;
-
-    switch (*p) {
-    case '"': return schemac__str_end((char *)p, &end);
-    case 't': return schemac__lit_end((char *)p, &end, "true", 4);
-    case 'f': return schemac__lit_end((char *)p, &end, "false", 5);
-    case 'n': return schemac__lit_end((char *)p, &end, "null", 4);
-    case '{': case '[': break;
-    default:  return schemac__num_end((char *)p);
-    }
-
-    for (int32_t depth = 0; p < end; ) {
-        if (*p == '"') {
-            p = schemac__str_end((char *)p, &end);
-            continue;
-        }
-        depth += (*p == '{') + (*p == '[') - (*p == '}') - (*p == ']');
-        p++;
-        if (!depth) return p;
-    }
-    return p;
-}
-
 struct Schemac__Member { const char *k, *ke, *v, *ve; };
 
 static bool schemac__member_at(const char **p, const char *end,
@@ -1050,7 +1000,7 @@ static bool schemac__member_at(const char **p, const char *end,
     m->ke = schemac__str_end((char *)q, &end);
     q     = schemac__ws_end((char *)m->ke, (char *)end);
     m->v  = schemac__ws_end((char *)q + 1, (char *)end);
-    m->ve = schemac__value_end(m->v, end);
+    m->ve = schemac__value_end(m->v, &end);
 
     q  = schemac__ws_end((char *)m->ve, (char *)end);
     *p = q + (q < end && *q == ',');
@@ -1086,8 +1036,8 @@ static bool schemac__arr_eq(const char *a, const char *ae,
         bool pdone = p >= ae || *p == ']', qdone = q >= be || *q == ']';
         if (pdone || qdone) return pdone && qdone;
 
-        const char *pe = schemac__value_end(p, ae);
-        const char *qe = schemac__value_end(q, be);
+        const char *pe = schemac__value_end(p, &ae);
+        const char *qe = schemac__value_end(q, &be);
         if (!schemac__eq(p, pe, q, qe)) return false;
 
         p = schemac__ws_end((char *)pe, (char *)ae);
@@ -1198,7 +1148,7 @@ static void schemac__canon(struct Schemac__Canon *c)
         return;
     }
     if (open != '{' && open != '[') {
-        const char *q = schemac__value_end(c->p, c->end);
+        const char *q = schemac__value_end(c->p, &c->end);
         if (schemac__eq_shape(open) == '0') {
             struct Schemac__Num x = schemac__num_split(c->p, q);
             if (x.p == x.end) x.neg = false, x.exp = 0;
@@ -1251,7 +1201,7 @@ SCHEMAC__API bool schemac__unique(const char *p, const char *end, struct Arena *
     while (size <= 1024 && n < 16) {
         const char *a = schemac__canon_next(&c);
         if (!a) return true;
-        c.p = schemac__value_end(a, end);
+        c.p = schemac__value_end(a, &end);
         uint32_t an = (uint32_t)(c.p - a);
         for (uint32_t i = 0; i < n; i++)
             if (schemac__json_eq(few[i].p, few[i].n, a, an)) return false;
