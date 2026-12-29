@@ -76,6 +76,13 @@ typedef struct {
     ptrdiff_t peek;          // bytes to unescape names in instead, or 0
 } G;
 
+static bool is_lower(char c) { return c >= 'a' && c <= 'z'; }
+static bool is_upper(char c) { return c >= 'A' && c <= 'Z'; }
+static bool is_digit(char c) { return c >= '0' && c <= '9'; }
+static bool is_alnum(char c) { return is_lower(c) || is_upper(c) || is_digit(c); }
+
+static char upper(char c) { return is_lower(c) ? (char)(c - 'a' + 'A') : c; }
+
 // TextContent -> TEXT_CONTENT; JSONRPCRequest -> JSONRPC_REQUEST.
 static Str to_screaming(Arena *a, Str s)
 {
@@ -83,20 +90,15 @@ static Str to_screaming(Arena *a, Str s)
     bool gap  = false; // an underscore is owed before the next character
     for (ptrdiff_t i = 0; i < s.n; i++) {
         char c = s.p[i];
-        bool alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                     (c >= '0' && c <= '9');
-        if (!alnum) { gap = b.len > 0; continue; }
+        if (!is_alnum(c)) { gap = b.len > 0; continue; }
 
-        if (c >= 'A' && c <= 'Z' && i > 0) {
+        if (is_upper(c) && i > 0) {
             char prev = s.p[i - 1];
-            bool prev_lower = (prev >= 'a' && prev <= 'z') ||
-                              (prev >= '0' && prev <= '9');
-            bool next_lower = i + 1 < s.n && s.p[i + 1] >= 'a' && s.p[i + 1] <= 'z';
-            if (prev_lower || next_lower) gap = b.len > 0;
+            if (is_lower(prev) || is_digit(prev) || (i + 1 < s.n && is_lower(s.p[i + 1])))
+                gap = b.len > 0;
         }
         if (gap) { sb_ch(&b, '_'); gap = false; }
-        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-        sb_ch(&b, c);
+        sb_ch(&b, upper(c));
     }
     // Preserve collision-avoidance suffixes: Err_ must not become ERR.
     if (s.n && s.p[s.n - 1] == '_') sb_ch(&b, '_');
@@ -108,7 +110,7 @@ Str schemac_snake(Arena *a, Str s)
 {
     Str up = to_screaming(a, s);
     for (ptrdiff_t i = 0; i < up.n; i++)
-        if (up.p[i] >= 'A' && up.p[i] <= 'Z') up.p[i] = (char)(up.p[i] - 'A' + 'a');
+        if (is_upper(up.p[i])) up.p[i] = (char)(up.p[i] - 'A' + 'a');
     return is_c_keyword(up) ? str_cat(a, up, S("_")) : up;
 }
 
@@ -124,15 +126,11 @@ static Str branch_name(Arena *a, const Variant *v)
 Str schemac_pascal(Arena *a, Str s)
 {
     Sb   b     = sb_new(a);
-    bool upper = true;
+    bool start = true;
     for (ptrdiff_t i = 0; i < s.n; i++) {
         char c = s.p[i];
-        bool alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                     (c >= '0' && c <= '9');
-        if (!alnum) { upper = true; continue; }
-        if (upper && c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-        sb_ch(&b, c);
-        upper = false;
+        if (is_alnum(c)) sb_ch(&b, start ? upper(c) : c);
+        start = !is_alnum(c);
     }
     return sb_done(&b, a);
 }
@@ -159,11 +157,7 @@ static Str enumerator(const G *g, const Type *t, int32_t i)
 //
 // The runtime, and the formats of the code that calls it, name everything schemac.
 
-static bool ident_char(char c)
-{
-    return c == '_' || (c >= '0' && c <= '9') ||
-           (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
+static bool ident_char(char c) { return c == '_' || is_alnum(c); }
 
 static bool is_own(const char *p)
 {
@@ -498,14 +492,6 @@ static void emit_pairs(G *g, Str entry, TypeId val, bool boxed, Str name)
     put(g, "} %S;", name);
 }
 
-// Declare where an array's elements are, unless all are one fixed value.
-static void emit_elems(G *g, const Type *t)
-{
-    if (!ir_stores(g->ir, t->arr.elem)) return;
-    emit_member(g, t->arr.elem, t->boxed, storage(g, t));
-    put(g, "; ");
-}
-
 static bool emit_ref(G *g, TypeId id)
 {
     Type *t = ir_at(g->ir, id);
@@ -533,7 +519,10 @@ static bool emit_ref(G *g, TypeId id)
     case T_RAW:   put(g, "struct Raw");               return false;
     case T_ARRAY:
         put(g, "struct { ");
-        emit_elems(g, t);
+        if (ir_stores(g->ir, t->arr.elem)) {
+            emit_member(g, t->arr.elem, t->boxed, storage(g, t));
+            put(g, "; ");
+        }
         put(g, "uint%d_t n; }", (int)count_bits(t->cap));
         return false;
     case T_MAP:
@@ -905,32 +894,23 @@ static void emit_entry(G *g, const Type *t, Str entry, TypeId val)
     put(g, "};\n\n");
 }
 
+// Whether the C type of t holds its ith child behind a pointer.
+static bool by_pointer(const Type *t, int32_t i)
+{
+    switch (t->kind) {
+    case T_STRUCT: return i >= t->st.n || t->st.fields[i].boxed;
+    case T_TUPLE:  return i >= t->tup.n || t->tup.fields[i].boxed;
+    case T_UNION:  return t->un.variants[i].boxed;
+    default:       return !t->cap || t->boxed;
+    }
+}
+
 // Members held by value must be defined first.
 static void emit_deps(G *g, TypeId id)
 {
-    Type *t = ir_at(g->ir, id);
-    switch (t->kind) {
-    case T_STRUCT:
-        for (int32_t i = 0; i < t->st.n; i++)
-            if (!t->st.fields[i].discard)
-                emit_dep(g, t, t->st.fields[i].type, t->st.fields[i].boxed);
-        for (int32_t i = 0; i < t->st.n_routes; i++)
-            emit_dep(g, t, t->st.routes[i].type, true);
-        emit_dep(g, t, t->st.extra, true);
-        return;
-    case T_TUPLE:
-        for (int32_t i = 0; i < t->tup.n; i++)
-            emit_dep(g, t, t->tup.fields[i].type, t->tup.fields[i].boxed);
-        emit_dep(g, t, t->tup.rest, true);
-        return;
-    case T_UNION:
-        for (int32_t i = 0; i < t->un.n; i++)
-            emit_dep(g, t, t->un.variants[i].type, t->un.variants[i].boxed);
-        return;
-    case T_ARRAY: emit_dep(g, t, t->arr.elem, !t->cap || t->boxed); return;
-    case T_MAP:   emit_dep(g, t, t->map.val, !t->cap || t->boxed);  return;
-    default:      return;
-    }
+    const Type *t = ir_at(g->ir, id);
+    for (int32_t i = 0; i < ir_child_count(g->ir, id); i++)
+        emit_dep(g, t, ir_child(g->ir, id, i), by_pointer(t, i));
 }
 
 static void emit_dep(G *g, const Type *from, TypeId id, bool pointed_to)
@@ -2047,31 +2027,18 @@ static bool allocates(G *g, TypeId id)
 {
     Type *t = ir_at(g->ir, id);
     if (t->in_cycle) return true;
+    for (int32_t i = 0; i < ir_child_count(g->ir, id); i++) {
+        TypeId kid = ir_child(g->ir, id, i);
+        if (kid == NO_TYPE) continue;
+        // A map's slice holds its keys at least.
+        bool held = t->kind == T_MAP || ir_stores(g->ir, kid);
+        if ((held && by_pointer(t, i)) || allocates(g, kid)) return true;
+    }
     switch (t->kind) {
-    case T_STR: case T_BYTES: case T_ENUM:
-        return g->keeps;
-    case T_ARRAY:
-        return (!t->cap && ir_stores(g->ir, t->arr.elem)) || t->boxed ||
-               allocates(g, t->arr.elem);
-    case T_MAP:
-        return !t->cap || t->boxed || g->keeps || allocates(g, t->map.val);
-    case T_TUPLE:
-        for (int32_t i = 0; i < t->tup.n; i++)
-            if (t->tup.fields[i].boxed || allocates(g, t->tup.fields[i].type)) return true;
-        return t->tup.rest != NO_TYPE &&
-               (ir_stores(g->ir, t->tup.rest) || allocates(g, t->tup.rest));
-    case T_STRUCT: // with bags, their arena is also where keys are unescaped
-        for (int32_t i = 0; i < t->st.n; i++) {
-            Field *f = &t->st.fields[i];
-            if (!f->discard && (f->boxed || allocates(g, f->type))) return true;
-        }
-        return g->keeps || g->bags;
-    case T_UNION:
-        for (int32_t i = 0; i < t->un.n; i++)
-            if (t->un.variants[i].boxed || allocates(g, t->un.variants[i].type)) return true;
-        return g->keeps || g->bags;
-    default:
-        return false;
+    case T_STR: case T_BYTES: case T_ENUM: case T_MAP: return g->keeps;
+    // With bags, their arena is also where keys are unescaped.
+    case T_STRUCT: case T_UNION: return g->keeps || g->bags;
+    default:                     return false;
     }
 }
 
@@ -3000,63 +2967,45 @@ static void decode_member(G *g, TypeId id, bool boxed, Str lv,
 
 // --- codec order -------------------------------------------------------------
 
-enum { UNSEEN, OPEN, DONE };
-
 // Callees first. proto marks forward declarations.
 typedef struct {
     TypeId *ids;
     int32_t n;
     bool   *proto;
+    enum { UNSEEN, OPEN, DONE } *seen;
 } CodecOrder;
 
-typedef struct {
-    CodecOrder o;
-    uint8_t   *st;
-} Walk;
+static void order_calls(Ir *ir, TypeId from, TypeId id, CodecOrder *o);
 
-static void order_visit(Ir *ir, TypeId id, Walk *w);
-
-// Follow calls through inline types.
-static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w);
-
-static void order_edge(Ir *ir, TypeId from, TypeId to, Walk *w)
+static void order_codec(Ir *ir, TypeId id, CodecOrder *o)
 {
-    if (!has_fn(ir_at(ir, to)) || !ir_stores(ir, to)) {
-        order_kids(ir, from, to, w);
-        return;
-    }
-    if (w->st[to] == UNSEEN)                  order_visit(ir, to, w);
-    else if (w->st[to] == OPEN && to != from) w->o.proto[to] = true;
+    o->seen[id] = OPEN;
+    order_calls(ir, id, id, o);
+    o->seen[id]    = DONE;
+    o->ids[o->n++] = id;
 }
 
-static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w)
+// Order what from calls, through inline types.
+static void order_calls(Ir *ir, TypeId from, TypeId id, CodecOrder *o)
 {
     for (int32_t i = 0; i < ir_child_count(ir, id); i++) {
         TypeId kid = ir_child(ir, id, i);
-        if (kid != NO_TYPE) order_edge(ir, from, kid, w);
+        if (kid == NO_TYPE) continue;
+        if (!has_fn(ir_at(ir, kid)) || !ir_stores(ir, kid)) order_calls(ir, from, kid, o);
+        else if (o->seen[kid] == UNSEEN)                    order_codec(ir, kid, o);
+        else if (o->seen[kid] == OPEN && kid != from)       o->proto[kid] = true;
     }
-}
-
-static void order_visit(Ir *ir, TypeId id, Walk *w)
-{
-    w->st[id] = OPEN;
-    order_kids(ir, id, id, w);
-    w->st[id] = DONE;
-    w->o.ids[w->o.n++] = id;
 }
 
 static CodecOrder codec_order(Ir *ir, Arena *a)
 {
-    Walk w = {
-        .o  = {.ids = New(a, TypeId, ir->n), .proto = New(a, bool, ir->n)},
-        .st = New(a, uint8_t, ir->n),
-    };
+    CodecOrder o = {.ids = New(a, TypeId, ir->n), .proto = New(a, bool, ir->n)};
+    o.seen       = New(a, typeof(*o.seen), ir->n);
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (is_entry(t) && w.st[id] == UNSEEN)
-            order_visit(ir, id, &w);
+        if (is_entry(t) && o.seen[id] == UNSEEN) order_codec(ir, id, &o);
     }
-    return w.o;
+    return o;
 }
 
 // --- decoding: entry ---------------------------------------------------------
