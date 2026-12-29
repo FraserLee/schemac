@@ -774,8 +774,10 @@ typedef struct {
     int32_t   checking;
 
     // Track the current node and which constraints its layout enforces.
-    const struct JsObject *node;
-    bool                   took_props, took_items, took_names, took_own;
+    struct {
+        const struct JsObject *node;
+        bool                   took_props, took_items, took_names, took_own;
+    } at;
     Stored   *stored; // newest first
     Pointed  *pointed;
     Defaulted *defaulted;
@@ -1103,16 +1105,12 @@ static TypeId *cache_slot(L *l, const struct JsSchema *node)
 
 static Str path_child(L *l, Str path, Str seg)
 {
-    return str_cat(l->a, str_cat(l->a, path, S("/")), seg);
+    return str_fmt(l->a, "%S/%S", path, seg);
 }
 
 static Str path_index(L *l, Str path, int32_t i)
 {
-    Sb b = sb_new(l->a);
-    sb_str(&b, path);
-    sb_ch(&b, '/');
-    sb_i64(&b, i);
-    return sb_done(&b, l->a);
+    return str_fmt(l->a, "%S/%d", path, (int)i);
 }
 
 static bool type_is(const struct JsObject *o, enum JsSimpleTypes want)
@@ -1285,8 +1283,10 @@ static void lower_multiple(Arena *a, Type *t, const struct JsObject *o)
     t->num.step = round_to(m, true);
 }
 
-static void lower_num_bounds(Arena *a, Type *t, const struct JsObject *o)
+static void lower_number(Arena *a, Type *t, const struct JsObject *o, bool is_int)
 {
+    t->kind     = is_int ? T_INT : T_NUM;
+    t->num.repr = num_repr_of(o, is_int);
     Wide lo = -WIDE_MAX, hi = WIDE_MAX;
     if (o->has.minimum) {
         t->num.has_min = true;
@@ -1350,6 +1350,13 @@ static TypeId lower_checked(L *l, struct JsSchema *node, Str path, Str base)
     TypeId id = lower(l, node, path, base);
     l->checking--;
     return id;
+}
+
+// Have the values of id satisfy node, or not, whatever their layout.
+static void add_check(L *l, TypeId id, AssertKind kind, struct JsSchema *node, Str path,
+                      Str base)
+{
+    add_assert(l, id, (Assert){.kind = kind, .on = lower_checked(l, node, path, base)});
 }
 
 static TypeId lower_any(L *l, Str path)
@@ -1578,13 +1585,30 @@ static bool number_keywords(const struct JsObject *o)
            o->has.exclusiveMaximum || o->has.multipleOf;
 }
 
-static bool all_numbers(const struct JsObject *o)
+static unsigned literal_kind(struct Raw v)
 {
-    for (uint32_t i = 0; i < o->enum_.n; i++) {
-        char c = o->enum_.v[i].p[0];
-        if (c != '-' && (c < '0' || c > '9')) return false;
+    switch (*v.p) {
+    case '{':           return TOK_OBJ;
+    case '[':           return TOK_ARR;
+    case '"':           return TOK_STR;
+    case 't': case 'f': return TOK_BOOL;
+    case 'n':           return TOK_NULL;
+    default:            return TOK_NUM;
     }
-    return o->enum_.n > 0;
+}
+
+static unsigned literal_kinds(const struct Raw *v, uint32_t n)
+{
+    unsigned kinds = 0;
+    for (uint32_t i = 0; i < n; i++) kinds |= literal_kind(v[i]);
+    return kinds;
+}
+
+// The values that const or enum lists.
+static const struct Raw *literals(const struct JsObject *o, uint32_t *n)
+{
+    *n = o->const_.p ? 1 : o->enum_.n;
+    return o->const_.p ? &o->const_ : o->enum_.v;
 }
 
 // Infer a missing type from kind-specific keywords. See LIMITATIONS in
@@ -1697,7 +1721,7 @@ static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned ad
     const struct JsObject *o = s->object;
     if ((type_kinds(o) & admits) != admits) return false;
     if (o->const_.p || o->enum_.v || o->anyOf.v || o->oneOf.v || o->not_ || o->if_ ||
-        o->patternProperties.v || (o->propertyNames && !l->took_names) ||
+        o->patternProperties.v || (o->propertyNames && !l->at.took_names) ||
         o->dependentSchemas.v || o->unevaluatedProperties || array_keywords(o) ||
         o->prefixItems.v || string_keywords(o) || number_keywords(o) || o->_dynamicRef)
         return false;
@@ -1716,45 +1740,36 @@ static bool mergeable(L *l, struct JsSchema *s, Str base, int depth, unsigned ad
 static TypeId lower_kind(L *l, const struct JsObject *o, enum JsSimpleTypes k,
                          Str path, Str base)
 {
-    struct JsObject *v = New(l->a, struct JsObject, 1);
-    v->type     = (struct JsObject_Type){.kind = JS_OBJECT_TYPE_SIMPLE_TYPES,
-                                         .simple_types = k};
-    if (k == JS_SIMPLE_TYPES_STRING) {
-        v->minLength     = o->minLength;
-        v->maxLength     = o->maxLength;
-        v->pattern       = o->pattern;
-        v->has.minLength = o->has.minLength;
-        v->has.maxLength = o->has.maxLength;
-    } else {
-        assert(k == JS_SIMPLE_TYPES_NUMBER);
-        v->minimum              = o->minimum;
-        v->maximum              = o->maximum;
-        v->exclusiveMinimum     = o->exclusiveMinimum;
-        v->exclusiveMaximum     = o->exclusiveMaximum;
-        v->multipleOf           = o->multipleOf;
-        v->extra                = o->extra;
-        v->has.minimum          = o->has.minimum;
-        v->has.maximum          = o->has.maximum;
-        v->has.exclusiveMinimum = o->has.exclusiveMinimum;
-        v->has.exclusiveMaximum = o->has.exclusiveMaximum;
-        v->has.multipleOf       = o->has.multipleOf;
-    }
-    struct JsSchema *n = New(l->a, struct JsSchema, 1);
-    n->kind   = JS_SCHEMA_OBJECT;
-    n->object = v;
-    return lower_checked(l, n, path, base);
+    struct JsObject v = k == JS_SIMPLE_TYPES_STRING ? (struct JsObject){
+        .minLength = o->minLength,
+        .maxLength = o->maxLength,
+        .pattern   = o->pattern,
+        .has       = {.minLength = o->has.minLength, .maxLength = o->has.maxLength},
+    } : (struct JsObject){
+        .minimum          = o->minimum,
+        .maximum          = o->maximum,
+        .exclusiveMinimum = o->exclusiveMinimum,
+        .exclusiveMaximum = o->exclusiveMaximum,
+        .multipleOf       = o->multipleOf,
+        .extra            = o->extra,
+        .has              = {
+            .minimum          = o->has.minimum,
+            .maximum          = o->has.maximum,
+            .exclusiveMinimum = o->has.exclusiveMinimum,
+            .exclusiveMaximum = o->has.exclusiveMaximum,
+            .multipleOf       = o->has.multipleOf,
+        },
+    };
+    v.type = (struct JsObject_Type){.kind = JS_OBJECT_TYPE_SIMPLE_TYPES, .simple_types = k};
+    return lower_checked(l, object_schema(l->a, &v), path, base);
 }
 
 static TypeId lower_present(L *l, const char *name, Str path, Str base)
 {
-    struct JsObject *v = New(l->a, struct JsObject, 1);
-    const char     **n = New(l->a, const char *, 1);
-    n[0]               = name;
-    v->required        = (struct JsStringArray){n, 1};
-    struct JsSchema *s = New(l->a, struct JsSchema, 1);
-    s->kind            = JS_SCHEMA_OBJECT;
-    s->object          = v;
-    return lower_checked(l, s, path, base);
+    const char **n = New(l->a, const char *, 1);
+    *n = name;
+    return lower_checked(l, object_schema(l->a, &(struct JsObject){.required = {n, 1}}), path,
+                         base);
 }
 
 enum { MAX_HOPS = 64 };
@@ -2026,8 +2041,8 @@ static bool lays_out(L *l, struct JsSchema *node, struct JsSchema *alts, uint32_
 static void lower_beside(L *l, TypeId id, struct JsSchema *node, Str path, Str base)
 {
     const struct JsObject *o = node->object;
-    struct JsObject *rest = New(l->a, struct JsObject, 1);
-    *rest = *o;
+    struct JsSchema *s    = object_schema(l->a, o);
+    struct JsObject *rest = s->object;
     if (o->x_kubernetes_int_or_string) {
         // Kubernetes has anyOf beside it say the same again.
         rest->x_kubernetes_int_or_string     = false;
@@ -2037,7 +2052,7 @@ static void lower_beside(L *l, TypeId id, struct JsSchema *node, Str path, Str b
         rest->const_ = (struct Raw){0};
     } else if (o->enum_.n) {
         rest->enum_.n = 0;
-        if (all_numbers(o)) // the layout checks their bounds
+        if (literal_kinds(o->enum_.v, o->enum_.n) == TOK_NUM) // the layout checks their bounds
             rest->has.minimum = rest->has.maximum = rest->has.multipleOf =
                 rest->has.exclusiveMinimum = rest->has.exclusiveMaximum = false;
     } else if (lays_out(l, node, o->anyOf.v, o->anyOf.n, base)) {
@@ -2058,11 +2073,8 @@ static void lower_beside(L *l, TypeId id, struct JsSchema *node, Str path, Str b
     CLEAR(rest->dependentSchemas);
     rest->unevaluatedProperties = rest->unevaluatedItems = nullptr;
 
-    struct JsSchema *s = New(l->a, struct JsSchema, 1);
-    *s = (struct JsSchema){.kind = JS_SCHEMA_OBJECT, .object = rest};
     if (only_type(l, s, base, shape_kinds(l, id), 0)) return;
-    TypeId on = lower_checked(l, s, path, base);
-    add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
+    add_check(l, id, A_ALL, s, path, base);
 }
 
 // Check each allOf member and adjacent $ref unless the merged layout already
@@ -2079,17 +2091,15 @@ static void lower_members(L *l, TypeId id, struct JsSchema *node, Str path,
         if (!t) continue;
         if (merged && !dyn && mergeable(l, t, at, 0, admits)) continue;
         if (!dyn && only_type(l, t, at, shape_kinds(l, id), 0)) continue;
-        TypeId on = lower_checked(l, t, rn, at);
-        add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
+        add_check(l, id, A_ALL, t, rn, at);
     }
     for (uint32_t i = 0; i < o->allOf.n; i++) {
         struct JsSchema *m = &o->allOf.v[i];
         reject_branch_storage(m);
         if (merged && mergeable(l, m, base, 0, admits)) continue;
         if (only_type(l, m, base, shape_kinds(l, id), 0)) continue;
-        Str    at = path_index(l, path_child(l, path, S("allOf")), (int32_t)i);
-        TypeId on = lower_checked(l, m, at, base);
-        add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
+        add_check(l, id, A_ALL, m,
+                  path_index(l, path_child(l, path, S("allOf")), (int32_t)i), base);
     }
 }
 
@@ -2098,10 +2108,7 @@ static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
 {
     if (o->enum_.v && !o->enum_.n) // no value is one of none
         add_assert(l, id, (Assert){.kind = A_NOT, .on = lower_any(l, path)});
-    if (o->not_) {
-        TypeId on = lower_checked(l, o->not_, path_child(l, path, S("not")), base);
-        add_assert(l, id, (Assert){.kind = A_NOT, .on = on});
-    }
+    if (o->not_) add_check(l, id, A_NOT, o->not_, path_child(l, path, S("not")), base);
 
     // `if` alone asks nothing. With a branch, whichever it picks must hold.
     if (o->if_ && (o->then || o->else_)) {
@@ -2134,7 +2141,7 @@ static void lower_asserts(L *l, TypeId id, const struct JsObject *o, Str path,
         add_assert(l, id, a);
     }
     // Every key is a string, so a schema every string satisfies asks nothing.
-    if (o->propertyNames && !l->took_names) {
+    if (o->propertyNames && !l->at.took_names) {
         TypeId on = lower_checked(l, o->propertyNames,
                                   path_child(l, path, S("propertyNames")), base);
         if (!ir_any_string(l->ir, on))
@@ -2147,7 +2154,7 @@ static void lower_unevaluated(L *l, TypeId id, const struct JsObject *o, Str pat
 {
     for (int items = 0; items < 2; items++) {
         struct JsSchema *u    = items ? o->unevaluatedItems : o->unevaluatedProperties;
-        bool             took = items ? l->took_items : l->took_props;
+        bool             took = items ? l->at.took_items : l->at.took_props;
         if (!u || took || unevaluated(u) == U_OPEN) continue;
         Walk w = walk_node(l, o, base, items);
         if (walk_all(&w)) continue;
@@ -2307,10 +2314,8 @@ static void check_pointed(L *l)
 static Str type_text(L *l, const struct JsSchema *node, Str base)
 {
     struct JsObject o = *node->object;
-    if (is_member(l, node)) o.schemac_identifier = nullptr;
-    o.schemac_indirect = o.has.schemac_indirect = false;
-    o.schemac_apply_default = o.has.schemac_apply_default = false;
-    o.schemac_discard = o.has.schemac_discard = false;
+    unmark(&o);
+    if (!is_member(l, node)) o.schemac_identifier = node->object->schemac_identifier;
     return canonical_text(l->a, &(struct JsSchema){.kind = JS_SCHEMA_OBJECT, .object = &o},
                           base);
 }
@@ -2861,14 +2866,9 @@ static bool lists_strings(L *l, struct JsSchema *s, Str base)
 {
     for (int hops = 0; s && hops < MAX_HOPS; hops++) {
         const struct JsObject *o = keywords(s);
-        const struct Raw      *v = o->const_.p ? &o->const_ : o->enum_.v;
-        uint32_t               n = o->const_.p ? 1 : o->enum_.n;
-        bool                 any = false;
-        for (uint32_t i = 0; i < n; i++) {
-            if (*v[i].p != '"' && *v[i].p != 'n') return false;
-            any |= *v[i].p == '"';
-        }
-        if (n) return any;
+        uint32_t               n;
+        const struct Raw      *v = literals(o, &n);
+        if (n) return (literal_kinds(v, n) | TOK_NULL) == (TOK_STR | TOK_NULL);
         base = refs_base(l->refs, o, base);
         s    = follow(l, o, false, &base);
     }
@@ -2945,23 +2945,6 @@ static void keep_hidden(L *l, TypeId id, struct JsSchema *s, Str base)
 
 // --- lowering ----------------------------------------------------------------
 
-static bool all_bools(const struct JsObject *o)
-{
-    for (uint32_t i = 0; i < o->enum_.n; i++) {
-        char c = o->enum_.v[i].p[0];
-        if (c != 't' && c != 'f') return false;
-    }
-    return o->enum_.n > 0;
-}
-
-// Lower string enums to C enums; leave other enum constraints to validation.
-static bool all_strings(const struct JsObject *o)
-{
-    for (uint32_t i = 0; i < o->enum_.n; i++)
-        if (o->enum_.v[i].p[0] != '"') return false;
-    return true;
-}
-
 static bool enum_name_taken(const Type *t, int32_t i)
 {
     for (int32_t j = 0; j < i; j++)
@@ -2969,25 +2952,20 @@ static bool enum_name_taken(const Type *t, int32_t i)
     return false;
 }
 
-static void lower_enum(L *l, Type *t, const struct JsObject *o)
+static void lower_enum(L *l, Type *t, const struct Raw *v, uint32_t n)
 {
     t->kind     = T_ENUM;
-    t->en.n     = (int32_t)o->enum_.n;
-    t->en.names = New(l->a, Str, t->en.n);
-    t->en.values= New(l->a, Str, t->en.n);
+    t->en.n     = (int32_t)n;
+    t->en.names = New(l->a, Str, n);
+    t->en.values= New(l->a, Str, n);
     for (int32_t i = 0; i < t->en.n; i++) {
-        t->en.values[i] = unquote(l->a, o->enum_.v[i]);
+        t->en.values[i] = unquote(l->a, v[i]);
         Str bare = enum_member_name(l->a, t->en.values[i]);
 
         // Number identifier collisions, including the reserved NONE constant.
         t->en.names[i] = bare;
-        for (int32_t suffix = 2; enum_name_taken(t, i); suffix++) {
-            Sb b = sb_new(l->a);
-            sb_str(&b, bare);
-            sb_ch(&b, '_');
-            sb_i64(&b, suffix);
-            t->en.names[i] = sb_done(&b, l->a);
-        }
+        for (int32_t suffix = 2; enum_name_taken(t, i); suffix++)
+            t->en.names[i] = str_fmt(l->a, "%S_%d", bare, (int)suffix);
     }
 }
 
@@ -3010,15 +2988,93 @@ static void tell_nuls(L *l, TypeId id, const struct Raw *v, uint32_t n, Str path
     add_assert(l, id, (Assert){.kind = A_ALL, .on = on});
 }
 
-// Fold unevaluatedItems into the tuple tail only if prefixItems is the sole
-// evaluator.
-static bool takes_items(L *l, const struct JsObject *o, Str base)
+static void set_union(Type *t, Variant *vs, int32_t n)
 {
-    if (o != l->node) return false;
+    t->kind        = T_UNION;
+    t->un.variants = vs;
+    t->un.n        = n;
+}
+
+// Lay out what is one of n literals. o has the keywords beside them.
+static void lower_literals(L *l, TypeId id, const struct JsObject *o, const struct Raw *v,
+                           uint32_t n, Str path)
+{
+    Type    *t     = ir_at(l->ir, id);
+    unsigned kinds = literal_kinds(v, n);
+    switch (kinds) {
+    case TOK_STR:
+        lower_enum(l, t, v, n);
+        tell_nuls(l, id, v, n, path);
+        return;
+    case TOK_BOOL:
+        t->kind         = T_BOOL;
+        t->boo.only     = *v->p == 't';
+        t->boo.has_only = true;
+        for (uint32_t i = 1; i < n; i++) t->boo.has_only &= *v[i].p == *v->p;
+        return;
+    case TOK_NULL:
+        t->kind = T_NULL;
+        return;
+    case TOK_NUM: {
+        bool is_int, ints = true;
+        if (o->const_.p) {
+            double x = const_num(*v, &is_int);
+            is_int |= whole(*v, &t->num.lo) && type_is(o, JS_SIMPLE_TYPES_INTEGER);
+            t->kind        = is_int ? T_INT : T_NUM;
+            t->num.repr    = num_repr_of(o, is_int);
+            t->num.has_min = t->num.has_max = true;
+            t->num.min     = t->num.max = x;
+            t->num.hi      = t->num.lo;
+            return;
+        }
+        t->num.n_allowed = (int32_t)n;
+        t->num.allowed   = New(l->a, double, n);
+        t->num.ints      = New(l->a, Wide, n);
+        for (uint32_t i = 0; i < n; i++) {
+            Wide w;
+            t->num.allowed[i] = const_num(v[i], &is_int);
+            ints &= is_int;
+            if (whole(v[i], &w)) t->num.ints[t->num.n_ints++] = w;
+        }
+        // A type declared alongside the enum still governs the width.
+        if (type_is(o, JS_SIMPLE_TYPES_INTEGER)) ints = t->num.n_ints > 0;
+        lower_number(l->a, t, o, ints && !type_is(o, JS_SIMPLE_TYPES_NUMBER));
+        return;
+    }
+    case TOK_NULL | TOK_STR:
+    case TOK_NULL | TOK_NUM:
+    case TOK_NULL | TOK_BOOL: {
+        struct Raw *some = New(l->a, struct Raw, n);
+        uint32_t    m    = 0;
+        for (uint32_t i = 0; i < n; i++)
+            if (*v[i].p != 'n') some[m++] = v[i];
+        Variant *vs = New(l->a, Variant, 2);
+        vs[0] = (Variant){.type = lower_any(l, path),
+                          .cname = kinds & TOK_STR ? S("string") : S("")};
+        vs[1] = (Variant){.type = lower_any(l, path_child(l, path, S("null"))),
+                          .cname = S("null")};
+        lower_literals(l, vs[0].type, o, some, m, path);
+        ir_at(l->ir, vs[1].type)->kind = T_NULL;
+        set_union(t, vs, 2);
+        return;
+    }
+    default: // no common C type: keep the bytes and test membership
+        t->kind = T_RAW;
+        allow(l, t, v, n);
+    }
+}
+
+// What describes the elements past prefixItems: items, or unevaluatedItems if nothing else
+// evaluates them.
+static struct JsSchema *tail_items(L *l, const struct JsObject *o, Str base, Str *key)
+{
+    *key = S("items");
+    if (o->items || !o->unevaluatedItems || o != l->at.node) return o->items;
     Walk w = walk_node(l, o, base, true);
-    if (!walk_fixed(&w) || w.nested) return false;
-    l->took_items = true;
-    return true;
+    if (!walk_fixed(&w) || w.nested) return nullptr;
+    l->at.took_items = true;
+    *key = S("unevaluatedItems");
+    return o->unevaluatedItems;
 }
 
 static void lower_tuple(L *l, TypeId id, const struct JsObject *o, Str path, Str base)
@@ -3027,10 +3083,7 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o, Str path, Str
     Field  *fields = New(l->a, Field, n);
     for (int32_t i = 0; i < n; i++) {
         struct JsSchema *at = &o->prefixItems.v[i];
-        Sb b = sb_new(l->a);
-        sb_ch(&b, '_');
-        sb_i64(&b, i);
-        Str name  = sb_done(&b, l->a);
+        Str name  = str_fmt(l->a, "_%d", (int)i);
         Str given = str_of(keywords(at)->schemac_identifier);
         fields[i] = (Field){
             .json     = name,
@@ -3045,12 +3098,8 @@ static void lower_tuple(L *l, TypeId id, const struct JsObject *o, Str path, Str
     }
     number_fields(l, fields, n);
 
-    struct JsSchema *items = o->items;
-    Str              tail  = S("items");
-    if (!items && o->unevaluatedItems && takes_items(l, o, base)) {
-        items = o->unevaluatedItems;
-        tail  = S("unevaluatedItems");
-    }
+    Str              tail;
+    struct JsSchema *items = tail_items(l, o, base, &tail);
     TypeId rest   = NO_TYPE;
     bool   closed = items && items->kind == JS_SCHEMA_BOOLEAN && !items->boolean;
     if (items && !closed) rest = lower(l, items, path_child(l, path, tail), base);
@@ -3074,17 +3123,11 @@ static void lower_array(L *l, TypeId id, const struct JsObject *o, Str path, Str
         return;
     }
 
-    // With nothing else to evaluate an element, unevaluatedItems is `items`.
-    TypeId elem = o->items ? lower(l, o->items, path_child(l, path, S("items")), base)
-                : o->unevaluatedItems && takes_items(l, o, base)
-                    ? lower(l, o->unevaluatedItems,
-                            path_child(l, path, S("unevaluatedItems")), base)
-                    : NO_TYPE;
-    if (elem == NO_TYPE) { // untyped array: keep the bytes
-        elem = ir_add(l->ir, T_RAW);
-        ir_at(l->ir, elem)->path = path_child(l, path, S("items"));
-        ir_at(l->ir, elem)->uses = 1;
-    }
+    Str              key;
+    struct JsSchema *items = tail_items(l, o, base, &key);
+    // Keep the bytes of untyped elements.
+    TypeId elem = items ? lower(l, items, path_child(l, path, key), base)
+                        : lower_any(l, path_child(l, path, S("items")));
     Type *t          = ir_at(l->ir, id);
     t->kind          = T_ARRAY;
     t->arr.elem      = elem;
@@ -3310,10 +3353,10 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
     }
     open_bag = acc.nadditional && !closed && !n_typed;
     struct JsSchema *up = keywords(schema)->unevaluatedProperties;
-    if (up && !acc.nadditional && keywords(schema) == l->node) {
-        Walk w = walk_node(l, l->node, base, false);
+    if (up && !acc.nadditional && keywords(schema) == l->at.node) {
+        Walk w = walk_node(l, l->at.node, base, false);
         if (walk_fixed(&w) && !walk_all(&w)) {
-            l->took_props = true;
+            l->at.took_props = true;
             switch (closed ? U_CLOSED : unevaluated(up)) {
             case U_OPEN:   open_bag = true; break;
             case U_CLOSED: closed = true;   break;
@@ -3323,7 +3366,7 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
             }
         }
     }
-    l->took_names = closed && !acc.npats && admits_fields(l->a, &acc);
+    l->at.took_names = closed && !acc.npats && admits_fields(l->a, &acc);
     bool keep_raw = open_bag || keywords(schema)->x_kubernetes_preserve_unknown_fields;
 
     // additionalProperties only sees adjacent properties and patterns.
@@ -3361,9 +3404,8 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         } else {
             TypeId rules = NO_TYPE;
             if (constrained(&acc)) {
-                rules = ir_add(l->ir, T_STRUCT);
-                ir_at(l->ir, rules)->path = path;
-                ir_at(l->ir, rules)->uses = 1;
+                rules = lower_any(l, path);
+                ir_at(l->ir, rules)->kind = T_STRUCT;
                 set_rules(l, ir_at(l->ir, rules), &acc);
             }
             Type *t             = ir_at(l->ir, id);
@@ -3600,71 +3642,51 @@ static void lower_union(L *l, TypeId id, const struct JsObject *o, struct JsSche
                           .boxed = is_indirect(l, &alts[i], bt),
                           .doc = doc_of(&alts[i])};
     }
-    l->took_own = all;
+    l->at.took_own = all;
     if (alts == o->anyOf.v && !o->discriminator.kind) vs = splice(l, alts, vs, &n);
-    Type *t = ir_at(l->ir, id);
-    t->kind        = T_UNION;
-    t->un.variants = vs;
-    t->un.n        = n;
+    set_union(ir_at(l->ir, id), vs, n);
 }
 
-// Lower type arrays to token-discriminated unions.
-
-static bool lower_type_array(L *l, TypeId id, struct JsSchema *node, Str path, Str base)
+// Lay out the values of one type, by the keywords of node that speak of it.
+static void lower_simple(L *l, TypeId id, enum JsSimpleTypes type, struct JsSchema *node,
+                         Str path, Str base)
 {
     const struct JsObject *o = node->object;
-    Variant        *vs = New(l->a, Variant, o->type.array.n);
-    int32_t         n  = 0;
-    for (uint32_t i = 0; i < o->type.array.n; i++) {
-        Str ty = type_name(o->type.array.v[i]);
-
-        Str    bpath = path_child(l, path, ty);
-        TypeId bt    = ir_add(l->ir, T_RAW);
-        ir_at(l->ir, bt)->path = bpath;
-        ir_at(l->ir, bt)->uses = 1;
-
-        // Lower object and array branches from the current schema node.
-        switch (o->type.array.v[i]) {
-        case JS_SIMPLE_TYPES_OBJECT:  lower_object(l, bt, node, bpath, base); break;
-        case JS_SIMPLE_TYPES_ARRAY:   lower_array(l, bt, o, bpath, base);     break;
-        case JS_SIMPLE_TYPES_NULL:    ir_at(l->ir, bt)->kind = T_NULL;        break;
-        case JS_SIMPLE_TYPES_STRING:
-            ir_at(l->ir, bt)->kind = str_eq(str_of(o->format), S("byte")) ? T_BYTES : T_STR;
-            lower_str_bounds(ir_at(l->ir, bt), o);
-            break;
-        case JS_SIMPLE_TYPES_BOOLEAN: ir_at(l->ir, bt)->kind = T_BOOL;        break;
-        case JS_SIMPLE_TYPES_INTEGER:
-        case JS_SIMPLE_TYPES_NUMBER: {
-            bool is_int = o->type.array.v[i] == JS_SIMPLE_TYPES_INTEGER;
-            ir_at(l->ir, bt)->kind     = is_int ? T_INT : T_NUM;
-            ir_at(l->ir, bt)->num.repr = num_repr_of(o, is_int);
-            lower_num_bounds(l->a, ir_at(l->ir, bt), o);
-            break;
-        }
-        }
-        vs[n++] = (Variant){.type = bt, .cname = ty};
+    Type                  *t = ir_at(l->ir, id);
+    switch (type) {
+    case JS_SIMPLE_TYPES_OBJECT:  lower_object(l, id, node, path, base); break;
+    case JS_SIMPLE_TYPES_ARRAY:   lower_array(l, id, o, path, base);     break;
+    case JS_SIMPLE_TYPES_NULL:    t->kind = T_NULL;                      break;
+    case JS_SIMPLE_TYPES_BOOLEAN: t->kind = T_BOOL;                      break;
+    case JS_SIMPLE_TYPES_INTEGER: lower_number(l->a, t, o, true);        break;
+    case JS_SIMPLE_TYPES_NUMBER:  lower_number(l->a, t, o, false);       break;
+    case JS_SIMPLE_TYPES_STRING:
+        t->kind = str_eq(str_of(o->format), S("byte")) ? T_BYTES : T_STR;
+        lower_str_bounds(t, o);
+        break;
     }
-    if (n == 1) { // e.g. ["string","null"], or ["object"]
-        Type *only = ir_at(l->ir, vs[0].type);
-        Type *t    = ir_at(l->ir, id);
-        Type  keep = *t;
-        *t          = *only;
-        t->path     = keep.path;
-        t->uses     = keep.uses;
-        t->is_def   = keep.is_def;
-        t->is_named = keep.is_named;
-        t->at       = keep.at;
-        t->name     = keep.name;
-        t->doc      = keep.doc;
-        t->aliases  = keep.aliases;
-        t->n_aliases = keep.n_aliases;
-        return type_kinds(o) & TOK_OBJ;
+}
+
+// Lay out each of n types as a branch, which the token that opens a value picks.
+static void lower_types(L *l, TypeId id, const enum JsSimpleTypes *types, uint32_t n,
+                        struct JsSchema *node, Str path, Str base)
+{
+    Variant *vs = New(l->a, Variant, n);
+    for (uint32_t i = 0; i < n; i++) {
+        Str name  = type_name(types[i]);
+        Str bpath = path_child(l, path, name);
+        vs[i]     = (Variant){.type = lower_any(l, bpath), .cname = name};
+        lower_simple(l, vs[i].type, types[i], node, bpath, base);
     }
-    Type *t        = ir_at(l->ir, id);
-    t->kind        = T_UNION;
-    t->un.variants = vs;
-    t->un.n        = n;
-    return type_kinds(o) & TOK_OBJ;
+    Type *t = ir_at(l->ir, id);
+    if (n > 1) {
+        set_union(t, vs, (int32_t)n);
+        return;
+    }
+    const Type *only  = ir_at(l->ir, vs->type);
+    size_t      shape = offsetof(Type, st); // where what each kind has of its own starts
+    t->kind = only->kind;
+    memcpy((char *)t + shape, (const char *)only + shape, sizeof *t - shape);
 }
 
 // The schema node refers to, if it refers to one, or null. *base becomes the base
@@ -3694,18 +3716,6 @@ enum { MAX_NEST = 2000 };
     diag_die(diag_at(ref.p), &m, (Str){0});
 }
 
-static unsigned literal_kind(struct Raw v)
-{
-    switch (*v.p) {
-    case '{':           return TOK_OBJ;
-    case '[':           return TOK_ARR;
-    case '"':           return TOK_STR;
-    case 't': case 'f': return TOK_BOOL;
-    case 'n':           return TOK_NULL;
-    default:            return TOK_NUM;
-    }
-}
-
 // The enum that a union of literals spells out, or null. *docs gets what the branches
 // say of each value, if they say anything.
 static struct JsSchema *as_enum(L *l, const struct JsObject *o, Str base, Str **docs)
@@ -3731,8 +3741,8 @@ static struct JsSchema *as_enum(L *l, const struct JsObject *o, Str base, Str **
         if (constrains(&rest) || b->_ref || b->_dynamicRef || has_storage(b) || is_marked(b))
             return nullptr;
 
-        const struct Raw *v   = b->const_.p ? &b->const_ : b->enum_.v;
-        uint32_t          m   = b->const_.p ? 1 : b->enum_.n;
+        uint32_t          m;
+        const struct Raw *v   = literals(b, &m);
         Str               doc = str_of(b->description ? b->description : b->title);
         if (!v && type_kinds(b) == TOK_NULL) v = &null, m = 1;
         if (!m) return nullptr;
@@ -3867,29 +3877,22 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
     node = flat ? flat : pool(l, node, base);
     o    = node->object;
 
-    const struct JsObject *outer = l->node;
-    bool                   props = l->took_props, items = l->took_items;
-    bool                   names = l->took_names, own = l->took_own;
-    l->node       = o;
-    l->took_props = l->took_items = l->took_names = l->took_own = false;
-    bool merged   = lower_shape(l, id, node, path, base);
+    typeof(l->at) outer = l->at;
+    l->at = (typeof(l->at)){.node = o};
+    bool merged = lower_shape(l, id, node, path, base);
     if (merged) keep_hidden(l, id, node, base);
     if (docs) {
         Type *t = ir_at(l->ir, id);
         if (t->kind == T_UNION) t = ir_at(l->ir, t->un.variants[0].type);
         if (t->kind == T_ENUM) t->en.docs = docs;
     }
-    if (!l->took_own) {
+    if (!l->at.took_own) {
         lower_beside(l, id, node, path, base);
         lower_members(l, id, node, path, base, merged);
         lower_asserts(l, id, o, path, base);
     }
     lower_unevaluated(l, id, o, path, base);
-    l->took_own   = own;
-    l->node       = outer;
-    l->took_props = props;
-    l->took_items = items;
-    l->took_names = names;
+    l->at = outer;
     return id;
 }
 
@@ -3899,130 +3902,21 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
 
     // Handle Kubernetes shape extensions.
     if (o->x_kubernetes_int_or_string) {
+        static const enum JsSimpleTypes either[] = {JS_SIMPLE_TYPES_STRING,
+                                                    JS_SIMPLE_TYPES_INTEGER};
         Variant *vs = New(l->a, Variant, 2);
-        TypeId   si = ir_add(l->ir, T_STR);
-        TypeId   ii = ir_add(l->ir, T_INT);
-        ir_at(l->ir, si)->path = path;  ir_at(l->ir, si)->uses = 1;
-        ir_at(l->ir, ii)->path = path;  ir_at(l->ir, ii)->uses = 1;
-        ir_at(l->ir, ii)->num.repr = NUM_I64;
-        lower_num_bounds(l->a, ir_at(l->ir, ii), &empty);
-        vs[0] = (Variant){.type = si, .cname = S("string")};
-        vs[1] = (Variant){.type = ii, .cname = S("integer")};
-        Type *t        = ir_at(l->ir, id);
-        t->kind        = T_UNION;
-        t->un.variants = vs;
-        t->un.n        = 2;
+        for (int i = 0; i < 2; i++) {
+            vs[i] = (Variant){.type = lower_any(l, path), .cname = type_name(either[i])};
+            lower_simple(l, vs[i].type, either[i], object_schema(l->a, &empty), path, base);
+        }
+        set_union(ir_at(l->ir, id), vs, 2);
         return false;
     }
 
-    if (o->const_.p) {
-        Type *t = ir_at(l->ir, id);
-        switch (o->const_.p[0]) {
-        case '"':
-            // Lower const strings to single-member enums for discriminator support.
-            t->kind         = T_ENUM;
-            t->en.n         = 1;
-            t->en.values    = New(l->a, Str, 1);
-            t->en.names     = New(l->a, Str, 1);
-            t->en.values[0] = unquote(l->a, o->const_);
-            t->en.names[0]  = enum_member_name(l->a, t->en.values[0]);
-            tell_nuls(l, id, &o->const_, 1, path);
-            return false;
-        case 't':
-        case 'f':
-            t->kind         = T_BOOL;
-            t->boo.has_only = true;
-            t->boo.only     = o->const_.p[0] == 't';
-            return false;
-        case 'n':
-            t->kind = T_NULL;
-            return false;
-        case '{':
-        case '[':
-            t->kind = T_RAW;
-            allow(l, t, &o->const_, 1);
-            return false;
-        default: {
-            bool   is_int;
-            double v       = const_num(o->const_, &is_int);
-            is_int |= whole(o->const_, &t->num.lo) && type_is(o, JS_SIMPLE_TYPES_INTEGER);
-            t->kind        = is_int ? T_INT : T_NUM;
-            t->num.repr    = num_repr_of(o, is_int);
-            t->num.has_min = t->num.has_max = true;
-            t->num.min = t->num.max = v;
-            t->num.hi = t->num.lo;
-            return false;
-        }
-        }
-    }
-    if (o->enum_.n > 0 && all_strings(o)) {
-        lower_enum(l, ir_at(l->ir, id), o);
-        tell_nuls(l, id, o->enum_.v, o->enum_.n, path);
-        return false;
-    }
-    if (all_numbers(o)) {
-        Type *t    = ir_at(l->ir, id);
-        bool  ints = true;
-        t->num.n_allowed = (int32_t)o->enum_.n;
-        t->num.allowed   = New(l->a, double, o->enum_.n);
-        t->num.ints      = New(l->a, Wide, o->enum_.n);
-        for (uint32_t i = 0; i < o->enum_.n; i++) {
-            bool is_int;
-            t->num.allowed[i] = const_num(o->enum_.v[i], &is_int);
-            ints &= is_int;
-            Wide v;
-            if (whole(o->enum_.v[i], &v)) t->num.ints[t->num.n_ints++] = v;
-        }
-        // A type declared alongside the enum still governs the width.
-        bool is_int = !type_is(o, JS_SIMPLE_TYPES_NUMBER) &&
-                      (type_is(o, JS_SIMPLE_TYPES_INTEGER) ? t->num.n_ints > 0 : ints);
-        t->kind     = is_int ? T_INT : T_NUM;
-        t->num.repr = num_repr_of(o, is_int);
-        lower_num_bounds(l->a, t, o);
-        return false;
-    }
-    if (all_bools(o)) {
-        bool saw[2] = {false, false};
-        for (uint32_t i = 0; i < o->enum_.n; i++) saw[o->enum_.v[i].p[0] == 't'] = true;
-        Type *t         = ir_at(l->ir, id);
-        t->kind         = T_BOOL;
-        t->boo.has_only = saw[0] != saw[1];
-        t->boo.only     = saw[1];
-        return false;
-    }
-    uint32_t nulls = 0;
-    for (uint32_t i = 0; i < o->enum_.n; i++) nulls += o->enum_.v[i].p[0] == 'n';
-    if (nulls && nulls < o->enum_.n) {
-        struct JsSchema *rest = object_schema(l->a, o);
-        struct JsObject *some = rest->object;
-        some->enum_.v = New(l->a, struct Raw, o->enum_.n);
-        some->enum_.n = 0;
-        for (uint32_t i = 0; i < o->enum_.n; i++)
-            if (o->enum_.v[i].p[0] != 'n') some->enum_.v[some->enum_.n++] = o->enum_.v[i];
-        if (all_strings(some) || all_numbers(some) || all_bools(some)) {
-            Variant *vs = New(l->a, Variant, 2);
-            TypeId   en = lower_any(l, path);
-            TypeId   nu = lower_any(l, path_child(l, path, S("null")));
-            lower_shape(l, en, rest, path, base);
-            ir_at(l->ir, nu)->kind = T_NULL;
-            vs[0] = (Variant){.type = en, .cname = all_strings(some) ? S("string") : S("")};
-            vs[1] = (Variant){.type = nu, .cname = S("null")};
-            Type *t        = ir_at(l->ir, id);
-            t->kind        = T_UNION;
-            t->un.variants = vs;
-            t->un.n        = 2;
-            return false;
-        }
-    }
-    if (nulls && nulls == o->enum_.n) {
-        ir_at(l->ir, id)->kind = T_NULL;
-        return false;
-    }
-    // A mixed enum has no common C type: keep the bytes and test membership.
-    if (o->enum_.n > 0) {
-        Type *t = ir_at(l->ir, id);
-        t->kind = T_RAW;
-        allow(l, t, o->enum_.v, o->enum_.n);
+    uint32_t          n;
+    const struct Raw *v = literals(o, &n);
+    if (n) {
+        lower_literals(l, id, o, v, n, path);
         return false;
     }
     if (lays_out(l, node, o->anyOf.v, o->anyOf.n, base)) {
@@ -4041,49 +3935,24 @@ static bool lower_shape(L *l, TypeId id, struct JsSchema *node, Str path, Str ba
         unsigned kinds = member_kinds(l, node, base, 0);
         if (kinds && kinds != TOK_ALL) {
             node    = with_type(l, o, kinds);
-            l->node = o = node->object;
+            l->at.node = o = node->object;
         }
     }
 
     if (o->type.kind == JS_OBJECT_TYPE_ARRAY) {
-        return lower_type_array(l, id, node, path, base);
+        lower_types(l, id, o->type.array.v, o->type.array.n, node, path, base);
+        return type_kinds(o) & TOK_OBJ;
     }
-    if (describes_object(o)) {
-        lower_object(l, id, node, path, base);
-        return true;
-    }
-
-    if (type_is(o, JS_SIMPLE_TYPES_ARRAY) || o->prefixItems.v ||
-        (!o->type.kind && array_keywords(o))) {
-        lower_array(l, id, o, path, base);
-        return false;
-    }
-
-    Type *t = ir_at(l->ir, id);
-    if (type_is(o, JS_SIMPLE_TYPES_STRING)) {
-        t->kind = str_eq(str_of(o->format), S("byte")) ? T_BYTES : T_STR;
-        lower_str_bounds(t, o);
-        return false;
-    }
-    if (type_is(o, JS_SIMPLE_TYPES_INTEGER) ||
-        type_is(o, JS_SIMPLE_TYPES_NUMBER)) {
-        bool is_int = type_is(o, JS_SIMPLE_TYPES_INTEGER);
-        t->kind     = is_int ? T_INT : T_NUM;
-        t->num.repr = num_repr_of(o, is_int);
-        lower_num_bounds(l->a, t, o);
-        return false;
-    }
-    if (type_is(o, JS_SIMPLE_TYPES_BOOLEAN)) {
-        t->kind = T_BOOL;
-        return false;
-    }
-    if (type_is(o, JS_SIMPLE_TYPES_NULL)) {
-        t->kind = T_NULL;
-        return false;
+    bool object = describes_object(o);
+    bool array  = o->prefixItems.v || (!o->type.kind && array_keywords(o));
+    if (object || array || o->type.kind) {
+        lower_simple(l, id, object ? JS_SIMPLE_TYPES_OBJECT : array ? JS_SIMPLE_TYPES_ARRAY
+                                                            : o->type.simple_types,
+                     node, path, base);
+        return object;
     }
 
     // Without a layout, keep raw bytes and dispatch constraints by JSON kind.
-    t->kind = T_RAW;
     if (string_keywords(o)) {
         TypeId k = lower_kind(l, o, JS_SIMPLE_TYPES_STRING, path, base);
         ir_at(l->ir, id)->raw.as[K_STR] = k;
