@@ -10,10 +10,11 @@ static void usage(void)
 {
     fputs("usage: schemac [options] <schema.json>\n"
           "\n"
-          "  -o <dir>       write the header here (default .)\n"
+          "  -o <dir>       write the header here (default .), or to a name ending in .h\n"
           "  -p <prefix>    prefix the generated names and name the header after\n"
           "                 it; headers included together need distinct prefixes\n"
           "  -r <file>      load another document for references to find\n"
+          "  --decode-only  leave out the encoders\n"
           "  --embed-schema put the schema in a comment at the top of the header\n"
           "  --dump-ir      print the lowered type table, generate nothing\n",
           stderr);
@@ -55,11 +56,13 @@ int main(int argc, char **argv)
     const char *prefix  = nullptr;
     bool        embed   = false;
     bool        dump_ir = false;
+    bool        decode_only = false;
 
     for (int i = 1; i < argc; i++) {
         Str arg = str_from(argv[i]);
         if (str_eq(arg, S("--dump-ir")))           dump_ir = true;
         else if (str_eq(arg, S("--embed-schema"))) embed = true;
+        else if (str_eq(arg, S("--decode-only")))  decode_only = true;
         else if (str_eq(arg, S("-p")) && i + 1 < argc) prefix = argv[++i];
         else if (str_eq(arg, S("-o")) && i + 1 < argc) outdir = argv[++i];
         else if (str_eq(arg, S("-r")) && i + 1 < argc) {
@@ -98,6 +101,14 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) sb_fmt(&cmd, " %s", argv[i]);
     ir.command = sb_done(&cmd, &a);
     if (embed) ir.source = source;
+    ir.decode_only = decode_only;
+
+    Str  out   = str_from(outdir);
+    bool named = out.n > 2 && str_eq(str_cut(out, out.n - 2), S(".h"));
+    Str  name  = named ? out : str_fmt(&a, "%S/%S.h", out, schemac_snake(&a, ir.module));
+    ir.file    = name;
+    for (ptrdiff_t i = 0; i < name.n; i++)
+        if (name.p[i] == '/') ir.file = str_cut(name, i + 1);
 
     // Index the root first so its dynamic anchors take precedence.
     Str base = doc_base(&a, root, path);
@@ -114,21 +125,16 @@ int main(int argc, char **argv)
     if (dump_ir) {
         Sb  b   = sb_new(&a);
         ir_dump(&ir, &b);
-        Str out = sb_done(&b, &a);
-        fwrite(out.p, 1, (size_t)out.n, stdout);
+        Str text = sb_done(&b, &a);
+        fwrite(text.p, 1, (size_t)text.n, stdout);
         return 0;
     }
 
-    Str  lower  = schemac_snake(&a, ir.module);
-    Str  header = emit_header(&ir, &a);
-    Sb   at     = sb_new(&a);
-    sb_fmt(&at, "%s/%S.h", outdir, lower);
-    const char *name = sb_done(&at, &a).p;
-
-    FILE *f = fopen(name, "wb");
-    if (!f) die("cannot write %s", name);
+    Str   header = emit_header(&ir, &a);
+    FILE *f      = fopen(name.p, "wb");
+    if (!f) die("cannot write %s", name.p);
     bool sent = fwrite(header.p, 1, (size_t)header.n, f) == (size_t)header.n;
-    if (fclose(f) || !sent) die("cannot finish writing %s", name);
-    fprintf(stderr, "wrote %s (%td bytes)\n", name, header.n);
+    if (fclose(f) || !sent) die("cannot finish writing %s", name.p);
+    fprintf(stderr, "wrote %s (%td bytes)\n", name.p, header.n);
     return 0;
 }

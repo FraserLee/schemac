@@ -419,6 +419,8 @@ typedef struct {
     Str         module;
     Str         command; // what produced it, for the header
     Str         source;  // the schema text, if the header is to show it
+    Str         file;    // the header's name
+    bool        decode_only;
 } Ir;
 
 Ir      ir_new      (Arena *a, Str prefix, Str module);
