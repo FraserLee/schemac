@@ -7,8 +7,9 @@
 .Sh SYNOPSIS
 .Nm
 .Op Fl p Ar prefix
-.Op Fl o Ar dir
+.Op Fl o Ar path
 .Op Fl r Ar file
+.Op Fl -decode-only
 .Op Fl -embed-schema
 .Op Fl -dump-ir
 .Ar schema.json
@@ -144,10 +145,13 @@ Runtime names such as
 and
 .Fn heap
 are shared across headers.
-.It Fl o Ar dir
-Write the header to
-.Ar dir
-(defaults to the current directory).
+.It Fl o Ar path
+Write the header in the directory
+.Ar path
+(defaults to the current one), or to
+.Ar path
+itself if it ends in
+.Pa .h .
 .It Fl r Ar file
 Resolve references to
 .Ar file
@@ -157,6 +161,8 @@ or path.
 Repeat for each external document.
 .Nm
 never fetches documents over the network.
+.It Fl -decode-only
+Leave out the encoders and what only they use.
 .It Fl -embed-schema
 Put the schema in a comment at the top of the header.
 .It Fl -dump-ir
