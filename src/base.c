@@ -371,8 +371,6 @@ static ptrdiff_t token_len(Str t, ptrdiff_t i)
 
 // --- the walk ----------------------------------------------------------------
 
-enum { DEPTH_MAX = 512 }; // the decoder's own limit, so nothing reaches deeper
-
 typedef struct {
     Str     key;    // the member name, when the container is an object
     int32_t index;  // the element number, when it is an array

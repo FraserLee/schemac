@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static_assert(DEPTH_MAX == SCHEMAC_MAX_DEPTH);
+
 // --- references --------------------------------------------------------------
 
 static const char dialect[] = {

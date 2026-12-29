@@ -97,6 +97,8 @@ typedef struct {
     bool      value_slot; // a value belonged where the walk stopped
 } Where;
 
+enum { DEPTH_MAX = 512 }; // the decoder's own limit, so nothing reaches deeper
+
 Where diag_at (const char *at);
 
 Sb                diag_msg  (void);
