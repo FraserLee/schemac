@@ -957,6 +957,10 @@ static int32_t watched(Arena *a, const Type *t, Str **out)
     return n;
 }
 
+static uint64_t bit(int32_t i) { return UINT64_C(1) << i % 64; }
+
+static void set_bit(uint64_t *mask, int32_t i) { mask[i / 64] |= bit(i); }
+
 static bool raw_checked(const Type *t)
 {
     for (int32_t k = 0; k < N_KINDS; k++)
@@ -1398,7 +1402,7 @@ static Test fits_struct(Checks *c, const Type *t, Sb *body)
     for (int32_t i = 0; i < t->st.n; i++)
         if (t->st.fields[i].required) noted(&k, t->st.fields[i].json);
     for (int32_t i = 0; i < t->st.n_need; i++) noted(&k, t->st.need[i]);
-    for (int32_t i = 0; i < k.n; i++) want[i / 64] |= UINT64_C(1) << i % 64;
+    for (int32_t i = 0; i < k.n; i++) set_bit(want, i);
     for (int32_t i = 0; i < t->st.n_deps; i++) {
         noted(&k, t->st.deps[i].on);
         for (int32_t j = 0; j < t->st.deps[i].n_need; j++) noted(&k, t->st.deps[i].need[j]);
@@ -1407,13 +1411,10 @@ static Test fits_struct(Checks *c, const Type *t, Sb *body)
     Test all = has_all(c, &k, want);
     for (int32_t i = 0; i < t->st.n_deps; i++) {
         uint64_t *need = New(c->a, uint64_t, words);
-        for (int32_t j = 0; j < t->st.deps[i].n_need; j++) {
-            int32_t at = noted(&k, t->st.deps[i].need[j]);
-            need[at / 64] |= UINT64_C(1) << at % 64;
-        }
+        for (int32_t j = 0; j < t->st.deps[i].n_need; j++)
+            set_bit(need, noted(&k, t->st.deps[i].need[j]));
         int32_t on  = noted(&k, t->st.deps[i].on);
-        Test    has = TEST(c, COMPARE, "%S & %S", seen(c, &k, on / 64),
-                           hex(c->a, UINT64_C(1) << on % 64));
+        Test    has = TEST(c, COMPARE, "%S & %S", seen(c, &k, on / 64), hex(c->a, bit(on)));
         all = both(c, all, either(c, negate(c, has), has_all(c, &k, need)));
     }
     all = both(c, all, counts(c, t->st.has_min_props ? t->st.min_props : 0,
@@ -1428,21 +1429,20 @@ static Test fits_struct(Checks *c, const Type *t, Sb *body)
     for (int32_t i = 0; i < k.n; i++)
         if (field_index(t, k.names[i]) < 0)
             sb_fmt(&in, "        if (%S) %S |= %S;\n", same(c, "k", k.names[i]).s,
-                   seen(c, &k, i / 64), hex(c->a, UINT64_C(1) << i % 64));
+                   seen(c, &k, i / 64), hex(c->a, bit(i)));
     for (int32_t i = 0; i < t->st.n; i++) {
         const Field *f   = &t->st.fields[i];
         Test         val = fits(c, f->type);
         if (f->nullable) val = either(c, opens(c, TOK_NULL), val);
         val = both(c, val, held(c, t, f->json));
 
-        int32_t bit = 0;
-        while (bit < k.n && !str_eq(k.names[bit], f->json)) bit++;
-        if (open && bit == k.n && is_yes(val)) continue;
+        int32_t at = 0;
+        while (at < k.n && !str_eq(k.names[at], f->json)) at++;
+        if (open && at == k.n && is_yes(val)) continue;
 
         Sb say = sb_new(c->a);
-        if (bit < k.n)
-            sb_fmt(&say, "%S |= %S", seen(c, &k, bit / 64), hex(c->a, UINT64_C(1) << bit % 64));
-        if (bit == k.n || !is_yes(val)) sb_fmt(&say, "%sok = %S", say.len ? ", " : "", val.s);
+        if (at < k.n) sb_fmt(&say, "%S |= %S", seen(c, &k, at / 64), hex(c->a, bit(at)));
+        if (at == k.n || !is_yes(val)) sb_fmt(&say, "%sok = %S", say.len ? ", " : "", val.s);
         Str lead = str_fmt(c->a, "        %sif (%S) ", chain ? "else " : "",
                            same(c, "k", f->json).s);
         sb_fmt(&in, "%S%S;\n", lead, wrap(c, sb_done(&say, c->a), lead.n, "            "));
@@ -1531,7 +1531,7 @@ static Test covered(Checks *c, TypeId id, int32_t nth, const Assert *a)
     if (a->n_conds) sb_cstr(&body, "    uint64_t took = 0;\n");
     for (int32_t i = 0; i < a->n_conds; i++)
         sb_fmt(&body, "    if (%S) took |= %S;\n", fits(c, a->conds[i]).s,
-               hex(c->a, UINT64_C(1) << i));
+               hex(c->a, bit(i)));
     open_loop(c, &body, open);
     sb_fmt(&body, "        ok = %S;\n", wrap(c, ok.s, 13, "        "));
     Test done = close_loop(c, &body, open);
@@ -2316,10 +2316,29 @@ static bool any_required(const Type *t)
     return false;
 }
 
-// The mask of the members seen, in one variable or in an array of them.
+// A bit for each declared member, in one variable or in an array of them, then for each
+// other name watched.
+static int32_t seen_words(const Type *t) { return (t->st.n + 63) / 64; }
+
 static Str seen_word(Arena *a, const Type *t, int32_t word)
 {
+    if (word == seen_words(t)) return S("dep_seen");
     return t->st.n <= 64 ? S("seen") : str_fmt(a, "seen[%d]", word);
+}
+
+static int32_t seen_bit(const Type *t, const Str *watching, Str name)
+{
+    int32_t at = field_index(t, name), k = 0;
+    if (at >= 0) return at;
+    while (!str_eq(watching[k], name)) k++;
+    return 64 * seen_words(t) + k;
+}
+
+// C for: some member of this word of want was not seen
+static Str lacks(Arena *a, const Type *t, int32_t word, uint64_t want)
+{
+    Str mask = hex(a, want);
+    return str_fmt(a, "(%S & %S) != %S", seen_word(a, t, word), mask, mask);
 }
 
 // Check every matching pattern before decoding overwrites the value.
@@ -2450,9 +2469,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     Str     m     = dot(d, lv);
     Str     p     = deref(lv);
 
-    // Track each declared member for both presence and duplicate detection.
-    int32_t seen_words = (t->st.n + 63) / 64;
-
     // Arena memory is uninitialized and absent fields are never written.
     if (p.n)       sb_fmt(d->b, "%smemset(%S, 0, sizeof *%S);\n", ind, p, p);
     else if (lv.n) sb_fmt(d->b, "%smemset(&%S, 0, sizeof %S);\n", ind, lv, lv);
@@ -2467,9 +2483,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     for (int32_t i = 0; i < t->st.n_routes; i++) bag_new(d, m, t->st.routes[i].cname, ind);
     if (t->st.extra != NO_TYPE) bag_new(d, m, S("extra"), ind);
     depth_open(d, t, ind);
-    if (t->st.n)
-        sb_fmt(d->b, seen_words > 1 ? "%suint64_t seen[%d] = {0};\n"
-                                    : "%suint64_t seen = 0;\n", ind, seen_words);
+    // Track each declared member for both presence and duplicate detection.
+    int32_t words = seen_words(t);
+    if (words)
+        sb_fmt(d->b, words > 1 ? "%suint64_t seen[%d] = {0};\n"
+                               : "%suint64_t seen = 0;\n", ind, words);
     Str    *dep_names   = NULL;
     int32_t n_dep_names = watched(d->a, t, &dep_names);
     if (n_dep_names) sb_fmt(d->b, "%suint64_t dep_seen = 0;\n", ind);
@@ -2489,7 +2507,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s    if (SCHEMAC_VALIDATE && d->len == %d && memcmp(k, \"%Q\", %d) == 0)\n"
                      "%s        dep_seen |= %S;\n",
                ind, (int)dep_names[i].n, dep_names[i], (int)dep_names[i].n, ind,
-               hex(d->a, UINT64_C(1) << i));
+               hex(d->a, bit(i)));
     const char *body = fmt(d, "$    ", str_from(ind), (Str){0}).p, *outer = body;
     bool one = !t->st.n_routes && t->st.extra == NO_TYPE && !t->st.closed;
     if (t->st.n) {
@@ -2527,25 +2545,22 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 
     // Check required members at object close using the presence mask.
     if (any_required(t)) {
-        uint64_t *want = New(d->a, uint64_t, seen_words);
-        for (int32_t i = 0; i < t->st.n; i++)
-            if (t->st.fields[i].required) want[i / 64] |= UINT64_C(1) << (i % 64);
-
+        uint64_t *want = New(d->a, uint64_t, words);
         sb_fmt(d->b, "%s//", ind);
         for (int32_t i = 0; i < t->st.n; i++) {
             if (!t->st.fields[i].required) continue;
+            set_bit(want, i);
             sb_ch(d->b, ' ');
             emit_comment(d->b, t->st.fields[i].json);
         }
         sb_ch(d->b, '\n');
-        for (int32_t w = 0; w < seen_words; w++) {
+        for (int32_t w = 0; w < words; w++) {
             if (!want[w]) continue;
-            Str seen = seen_word(d->a, t, w), mask = hex(d->a, want[w]);
             if (d->needs > FEW)
-                sb_fmt(d->b, "%s%S_need(d, %S, %S);\n", ind, d->fn, seen, mask);
+                sb_fmt(d->b, "%s%S_need(d, %S, %S);\n", ind, d->fn, seen_word(d->a, t, w),
+                       hex(d->a, want[w]));
             else
-                check(d, ind, str_fmt(d->a, "(%S & %S) != %S", seen, mask, mask), S("d->p"),
-                      "MISSING");
+                check(d, ind, lacks(d->a, t, w, want[w]), S("d->p"), "MISSING");
         }
     }
     if (t->st.has_min_props || t->st.has_max_props) {
@@ -2561,69 +2576,37 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         Dep *dep = &t->st.deps[i];
         if (!dep->n_need) continue; // a dependency on nothing constrains nothing
 
-        uint64_t *want = New(d->a, uint64_t, seen_words ? seen_words : 1);
-        uint64_t  want_extra = 0;
-        for (int32_t j = 0; j < dep->n_need; j++) {
-            int32_t at = field_index(t, dep->need[j]);
-            if (at >= 0) {
-                want[at / 64] |= UINT64_C(1) << (at % 64);
-                continue;
-            }
-            for (int32_t k = 0; k < n_dep_names; k++)
-                if (str_eq(dep_names[k], dep->need[j]))
-                    want_extra |= UINT64_C(1) << k;
-        }
-
-        int32_t on = field_index(t, dep->on);
-        Sb      b  = sb_new(d->a);
-        if (on >= 0) {
-            sb_fmt(&b, "%S & %S", seen_word(d->a, t, on / 64), hex(d->a, UINT64_C(1) << (on % 64)));
-        } else {
-            int32_t at = 0;
-            for (int32_t k = 0; k < n_dep_names; k++)
-                if (str_eq(dep_names[k], dep->on)) at = k;
-            sb_fmt(&b, "dep_seen & %S", hex(d->a, UINT64_C(1) << at));
-        }
-        Str on_bit = sb_done(&b, d->a);
-
+        int32_t   on   = seen_bit(t, dep_names, dep->on);
+        uint64_t *want = New(d->a, uint64_t, words + 1);
         sb_fmt(d->b, "%s// ", ind);
         emit_comment(d->b, dep->on);
         sb_cstr(d->b, " needs");
         for (int32_t j = 0; j < dep->n_need; j++) {
+            set_bit(want, seen_bit(t, dep_names, dep->need[j]));
             sb_ch(d->b, ' ');
             emit_comment(d->b, dep->need[j]);
         }
         sb_ch(d->b, '\n');
-        sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE && %S) {\n", ind, on_bit);
-        for (int32_t w = 0; w < seen_words; w++) {
-            if (!want[w]) continue;
-            Str mask = hex(d->a, want[w]);
-            sb_fmt(d->b, "%s    if ((%S & %S) != %S)"
-                         " %S_FAIL(d->p, %S_ERR_MISSING);\n",
-                   ind, seen_word(d->a, t, w), mask, mask, d->mac, d->screaming);
-        }
-        if (want_extra) {
-            Str mask = hex(d->a, want_extra);
-            sb_fmt(d->b, "%s    if ((dep_seen & %S) != %S)"
-                         " %S_FAIL(d->p, %S_ERR_MISSING);\n",
-                   ind, mask, mask, d->mac, d->screaming);
-        }
+        sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE && %S & %S) {\n", ind,
+               seen_word(d->a, t, on / 64), hex(d->a, bit(on)));
+        for (int32_t w = 0; w <= words; w++)
+            if (want[w])
+                sb_fmt(d->b, "%s    if (%S) %S_FAIL(d->p, %S_ERR_MISSING);\n", ind,
+                       lacks(d->a, t, w, want[w]), d->mac, d->screaming);
         sb_fmt(d->b, "%s}\n", ind);
     }
 
     // Required names no property declares, seen only as keys went by.
     if (t->st.n_need) {
-        uint64_t need = 0;
+        uint64_t want = 0;
         sb_fmt(d->b, "%s//", ind);
         for (int32_t i = 0; i < t->st.n_need; i++) {
-            for (int32_t k = 0; k < n_dep_names; k++)
-                if (str_eq(dep_names[k], t->st.need[i])) need |= UINT64_C(1) << k;
+            want |= bit(seen_bit(t, dep_names, t->st.need[i]));
             sb_ch(d->b, ' ');
             emit_comment(d->b, t->st.need[i]);
         }
         sb_ch(d->b, '\n');
-        check(d, ind, fmt(d, "(dep_seen & $) != $", hex(d->a, need), (Str){0}), S("d->p"),
-              "MISSING");
+        check(d, ind, lacks(d->a, t, words, want), S("d->p"), "MISSING");
     }
 
     if (t->st.keep_raw) sb_fmt(d->b, "%s%S_keep_end(d);\n", ind, d->fn);
