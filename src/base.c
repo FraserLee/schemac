@@ -1,7 +1,6 @@
 #include "schemac.h"
 
 #include <assert.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -236,21 +235,26 @@ static void sb_escaped(Sb *b, Str s)
     }
 }
 
-static void sb_vfmt(Sb *b, const char *fmt, va_list ap)
+void sb_verb(Sb *b, char verb, va_list *ap)
+{
+    switch (verb) {
+    case 's': sb_cstr(b, va_arg(*ap, const char *));      break;
+    case 'S': sb_str(b, va_arg(*ap, Str));                break;
+    case 'Q': sb_escaped(b, va_arg(*ap, Str));            break;
+    case 'd': sb_i64(b, va_arg(*ap, int));                break;
+    case 'l': sb_i64(b, va_arg(*ap, int64_t));            break;
+    case 'f': sb_f64(b, va_arg(*ap, double));             break;
+    case 'c': sb_ch(b, (char)va_arg(*ap, int));           break;
+    case '%': sb_ch(b, '%');                              break;
+    default:  die("sb_fmt: bad verb %%%c", verb);
+    }
+}
+
+static void sb_vfmt(Sb *b, const char *fmt, va_list *ap)
 {
     for (const char *p = fmt; *p; p++) {
-        if (*p != '%') { sb_ch(b, *p); continue; }
-        switch (*++p) {
-        case 's': sb_cstr(b, va_arg(ap, const char *));      break;
-        case 'S': sb_str(b, va_arg(ap, Str));                break;
-        case 'Q': sb_escaped(b, va_arg(ap, Str));            break;
-        case 'd': sb_i64(b, va_arg(ap, int));                break;
-        case 'l': sb_i64(b, va_arg(ap, int64_t));            break;
-        case 'f': sb_f64(b, va_arg(ap, double));             break;
-        case 'c': sb_ch(b, (char)va_arg(ap, int));           break;
-        case '%': sb_ch(b, '%');                             break;
-        default:  die("sb_fmt: bad verb %%%c", *p);
-        }
+        if (*p == '%') sb_verb(b, *++p, ap);
+        else           sb_ch(b, *p);
     }
 }
 
@@ -258,7 +262,7 @@ void sb_fmt(Sb *b, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    sb_vfmt(b, fmt, ap);
+    sb_vfmt(b, fmt, &ap);
     va_end(ap);
 }
 
@@ -267,7 +271,7 @@ Str str_fmt(Arena *a, const char *fmt, ...)
     Sb      b = sb_new(a);
     va_list ap;
     va_start(ap, fmt);
-    sb_vfmt(&b, fmt, ap);
+    sb_vfmt(&b, fmt, &ap);
     va_end(ap);
     return sb_done(&b, a);
 }
@@ -525,7 +529,7 @@ Str diag_fmt(const char *fmt, ...)
     Sb      b = sb_new(arena);
     va_list ap;
     va_start(ap, fmt);
-    sb_vfmt(&b, fmt, ap);
+    sb_vfmt(&b, fmt, &ap);
     va_end(ap);
     return sb_done(&b, arena);
 }

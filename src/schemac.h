@@ -2,6 +2,7 @@
 #ifndef SCHEMAC_H
 #define SCHEMAC_H
 
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -71,6 +72,7 @@ Str  sb_done (Sb *b, Arena *a); // copies, with a NUL
 // Formats: %s char*, %S Str, %d int, %l int64_t, %f double, %c char, %% percent. %Q
 // escapes Str for C string or character literals.
 void sb_fmt  (Sb *b, const char *fmt, ...);
+void sb_verb (Sb *b, char verb, va_list *ap);
 Str  str_fmt (Arena *a, const char *fmt, ...);
 
 // --- files -------------------------------------------------------------------
