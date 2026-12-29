@@ -1,4 +1,4 @@
-.Dd December 24, 2026
+.Dd December 29, 2026
 .Dt SCHEMAC 1
 .Os
 .Sh NAME
@@ -175,14 +175,11 @@ before inclusion in exactly one translation unit.
 These options apply to all generated headers in that unit.
 .Bl -tag -width "SCHEMAC_MAX_DEPTH"
 .It Dv SCHEMAC_VALIDATE
-Set to 1 for untrusted input, even in release builds:
-defaults to 0 under
-.Dv NDEBUG ,
-otherwise 1.
-At 0, decoders can accept input that does not match the schema
-and store wrong values.
-Controls decode validation and additional encode checks,
-including duplicate keys.
+Set to 1 to always validate, as for external input, or to 0 to trust that
+JSON matches the schema.
+Defaults to 1 with asserts and 0 without
+.Pq Dv NDEBUG .
+Also controls extra checks when encoding, including for duplicate keys.
 .It Dv SCHEMAC_PRETTY
 Enable indented output.
 .It Dv SCHEMAC_DEFAULTS
