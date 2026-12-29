@@ -19,7 +19,6 @@ refuse      number-outside-a-double           outside what a double can hold
 bug:refuse  items-array-form                  items: this dialect does not take an array
 bug:refuse  required-true-draft3              required: this dialect does not take true
 bug:refuse  exclusive-maximum-boolean         exclusiveMaximum: this dialect does not take true
-bug:refuse  dependencies-as-schema            note: dependencies lists property names
 bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subschemas
 refuse      pattern-lookahead                 lookahead is not supported
 refuse      anchor-pattern                    an anchor is a letter or underscore
@@ -392,6 +391,8 @@ rt          ref-constrained                   {"short_too":"abc"} -> !SCHEMA
 rt          ref-constrained                   {"few":[1,"b","c","d"]} -> !RANGE
 rt          ref-constrained                   {"not_b":"b"} -> !SCHEMA
 rt          ref-constrained                   {"deep":[{"u":[{},{}]}]} -> !SCHEMA
+
+rt          dependencies-as-schema            {"a":"x"} -> !SCHEMA
 
 # Union selection and overlapping patterns
 

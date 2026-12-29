@@ -272,19 +272,37 @@ static inline bool is_marked(const struct JsObject *o)
 [[noreturn]] static void keyword_die(const struct JsSchema *node, Str key, Str msg,
                                      Str note);
 
+// Give dependencies to the two keywords that replaced it.
+static void split_dependencies(Arena *a, struct JsObject *o)
+{
+    uint32_t n = o->dependencies.n;
+    if (!n) return;
+    typeof(o->dependentSchemas)  schemas = {.n = o->dependentSchemas.n};
+    typeof(o->dependentRequired) names   = {.n = o->dependentRequired.n};
+    schemas.v = New(a, typeof(*schemas.v), schemas.n + n);
+    names.v   = New(a, typeof(*names.v), names.n + n);
+    for (uint32_t i = 0; i < schemas.n; i++) schemas.v[i] = o->dependentSchemas.v[i];
+    for (uint32_t i = 0; i < names.n; i++) names.v[i] = o->dependentRequired.v[i];
+
+    for (uint32_t i = 0; i < n; i++) {
+        const char                         *k = o->dependencies.v[i].k;
+        const struct JsObject_Dependencies *d = &o->dependencies.v[i].v;
+        if (d->kind == JS_OBJECT_DEPENDENCIES_SCHEMA) {
+            schemas.v[schemas.n].k   = k;
+            schemas.v[schemas.n++].v = d->schema;
+        } else {
+            names.v[names.n].k   = k;
+            names.v[names.n++].v = d->string_array;
+        }
+    }
+    if (schemas.n) o->dependentSchemas  = schemas;
+    if (names.n)   o->dependentRequired = names;
+}
+
 static void index_node(Refs *r, struct JsSchema *node, Str base, Str in)
 {
     if (node->kind != JS_SCHEMA_OBJECT) return;
     struct JsObject *o = node->object;
-
-    for (uint32_t i = 0; i < o->dependencies.n; i++) {
-        const struct JsObject_Dependencies *d = &o->dependencies.v[i].v;
-        if (d->kind != JS_OBJECT_DEPENDENCIES_SCHEMA || d->schema.kind != JS_SCHEMA_OBJECT)
-            continue;
-        keyword_die(node, S("dependencies"), S("this dialect does not take a schema here"),
-                    S("dependencies lists property names; dependentSchemas is the one "
-                      "that takes a schema"));
-    }
 
     // Drop unknown keywords, which would affect deduplication, but not refs_bounds'.
     typeof(o->extra) kept = {0};
@@ -320,6 +338,7 @@ static void index_node(Refs *r, struct JsSchema *node, Str base, Str in)
     for (int i = 0; schema_slot(o, i, &s); i++)
         for (uint32_t k = 0; slot_entry(&s, k, &entry); k++)
             if (entry) index_node(r, entry, base, s.key);
+    split_dependencies(r->a, o);
 }
 
 void refs_index(Refs *r, struct JsSchema *root, Str base)
@@ -583,7 +602,8 @@ static const char *walk_text(const char *text, struct JsSchema *root, See *see, 
         if (s.at != AT_SCHEMA) p = next_token(p + 1);
 
         struct JsSchema *entry;
-        for (uint32_t k = 0; slot_entry(&s, k, &entry); k++) {
+        // split_dependencies may have added entries.
+        for (uint32_t k = 0; !strchr("]}", *p) && slot_entry(&s, k, &entry); k++) {
             if (s.at == AT_MAP || s.at == AT_DEPS) p = next_token(past_value(p));
             found = entry ? walk_text(p, entry, see, ctx) : nullptr;
             if (found) return found;
