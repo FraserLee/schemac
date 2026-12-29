@@ -94,7 +94,6 @@ typedef struct {
     Str       token;     // the offending token itself, however many lines long
     Str       pointer;   // "#/properties/a/oneOf"; "#" at the document root
     Str       key;       // innermost member name, out past any array index
-    Str       parent;    // the member name outside that one
     char      found;     // the token's first byte, so its JSON type
     char      before;    // last non-space byte ahead of it, 0 if there is none
     bool      is_value;   // a JSON value rather than punctuation
@@ -105,9 +104,13 @@ enum { DEPTH_MAX = 512 }; // the decoder's own limit, so nothing reaches deeper
 
 Where diag_at (const char *at);
 
+// Formats as sb_fmt does.
+Str               diag_fmt  (const char *fmt, ...);
+             void diag_warn (const char *at, Str msg);
+[[noreturn]] void diag_fail (const char *at, Str msg, Str note);
+
+// The same for emit.c, which builds its message.
 Sb                diag_msg  (void);
-Str               diag_text (Sb *b); // for a note, which is not the message
-             void diag_warn (Where w, Sb *msg, Str note);
 [[noreturn]] void diag_die  (Where w, Sb *msg, Str note);
 
 // Return the nearest plausible typo by edit distance, or an empty string.

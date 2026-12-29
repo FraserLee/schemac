@@ -470,15 +470,12 @@ static Str pointer_of(const Walk *w)
     return sb_done(&b, arena);
 }
 
-// Return enclosing member names, innermost first; omit array indices.
-static void keys_of(const Walk *w, Str *key, Str *parent)
+// The innermost member name, out past any array index.
+static Str key_of(const Walk *w)
 {
-    for (int32_t i = w->depth - 1; i >= 0; i--) {
-        if (!w->stack[i].object || !w->stack[i].key.n) continue;
-        if (!key->n) { *key = w->stack[i].key; continue; }
-        *parent = w->stack[i].key;
-        return;
-    }
+    for (int32_t i = w->depth - 1; i >= 0; i--)
+        if (w->stack[i].object && w->stack[i].key.n) return w->stack[i].key;
+    return (Str){0};
 }
 
 Where diag_at(const char *at)
@@ -504,7 +501,7 @@ Where diag_at(const char *at)
     ptrdiff_t back = tok;
     while (back > 0 && (unsigned char)t.p[back - 1] <= ' ') back--;
 
-    Where here = {
+    return (Where){
         .file       = str_from(d->path),
         .line       = line,
         .line_text  = (Str){t.p + bol, eol - bol},
@@ -512,13 +509,12 @@ Where diag_at(const char *at)
         .span_n     = tok + w.tok_n > eol ? eol - tok : w.tok_n,
         .token      = (Str){t.p + tok, w.tok_n},
         .pointer    = pointer_of(&w),
+        .key        = key_of(&w),
         .found      = tok < t.n ? t.p[tok] : 0,
         .before     = back > 0 ? t.p[back - 1] : 0,
         .is_value   = tok < t.n && w.tok_n && starts_value(t.p[tok]),
         .value_slot = w.value_slot,
     };
-    keys_of(&w, &here.key, &here.parent);
-    return here;
 }
 
 // --- reporting ---------------------------------------------------------------
@@ -529,9 +525,14 @@ Sb diag_msg(void)
     return sb_new(arena);
 }
 
-Str diag_text(Sb *b)
+Str diag_fmt(const char *fmt, ...)
 {
-    return sb_done(b, arena);
+    Sb      b = diag_msg();
+    va_list ap;
+    va_start(ap, fmt);
+    sb_vfmt(&b, fmt, ap);
+    va_end(ap);
+    return sb_done(&b, arena);
 }
 
 enum { QUOTE = 78 }; // columns of the source line; a minified one is thousands
@@ -576,14 +577,20 @@ static void report(Where w, Str m, Str note, const char *kind)
         fprintf(stderr, "  note: %.*s\n", (int)note.n, note.p);
 }
 
-void diag_warn(Where w, Sb *msg, Str note)
+void diag_warn(const char *at, Str msg)
 {
-    report(w, diag_text(msg), note, "warning: ");
+    report(diag_at(at), msg, (Str){0}, "warning: ");
+}
+
+[[noreturn]] void diag_fail(const char *at, Str msg, Str note)
+{
+    report(diag_at(at), msg, note, "");
+    exit(1);
 }
 
 [[noreturn]] void diag_die(Where w, Sb *msg, Str note)
 {
-    report(w, diag_text(msg), note, "");
+    report(w, sb_done(msg, arena), note, "");
     exit(1);
 }
 

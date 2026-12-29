@@ -492,18 +492,15 @@ static void name_variants(Ir *ir)
         for (int32_t i = 0; i < t->un.n; i++) {
             if (!t->un.variants[i].named) continue;
             Str given = t->un.variants[i].cname;
-            Sb  m     = diag_msg();
-            if (!t->name.n) {
-                sb_fmt(&m, "schemac-identifier: %S names nothing: a union with null "
-                           "alone is a member that can be null", given);
-                diag_die(diag_at(given.p), &m, (Str){0});
-            }
-            for (int32_t j = 0; j < t->un.n; j++) {
-                if (i == j || !same_ident(t->un.variants[j].cname, given)) continue;
-                sb_fmt(&m, "schemac-identifier: another branch answers to %S, give or "
-                           "take case and underscores", given);
-                diag_die(diag_at(given.p), &m, (Str){0});
-            }
+            if (!t->name.n)
+                diag_fail(given.p, diag_fmt("schemac-identifier: %S names nothing: a union with "
+                                            "null alone is a member that can be null", given),
+                          (Str){0});
+            for (int32_t j = 0; j < t->un.n; j++)
+                if (i != j && same_ident(t->un.variants[j].cname, given))
+                    diag_fail(given.p, diag_fmt("schemac-identifier: another branch answers to "
+                                                "%S, give or take case and underscores", given),
+                              (Str){0});
         }
 
         // Number duplicate variant names to keep enum constants unique.
@@ -686,11 +683,10 @@ void ir_assign_names(Ir *ir)
                     Alias a = x ? t->aliases[x - 1] : (Alias){t->name, t->at};
                     Alias b = y ? u->aliases[y - 1] : (Alias){u->name, u->at};
                     if (!same_ident(a.name, b.name)) continue;
-                    Sb m = diag_msg();
-                    sb_fmt(&m, "definitions %S and %S both answer to %S, give or "
-                               "take case and underscores, and one C name "
-                               "reaches one type", t->path, u->path, a.name);
-                    diag_die(diag_at(b.at), &m, (Str){0});
+                    diag_fail(b.at, diag_fmt("definitions %S and %S both answer to %S, give or "
+                                             "take case and underscores, and one C name "
+                                             "reaches one type", t->path, u->path, a.name),
+                              (Str){0});
                 }
         }
     }
@@ -704,11 +700,10 @@ void ir_assign_names(Ir *ir)
         for (TypeId j = 1; j < (TypeId)ir->n; j++) {
             if (j == id || !name_is_fixed(&ir->types[j])) continue;
             if (!same_ident(ir->types[j].name, kind)) continue;
-            Sb m = diag_msg();
-            sb_fmt(&m, "definition %S is a union, so it also spells %S, which "
-                       "definition %S already claims",
-                   t->path, kind, ir->types[j].path);
-            diag_die(diag_at(ir->types[j].at), &m, (Str){0});
+            diag_fail(ir->types[j].at,
+                      diag_fmt("definition %S is a union, so it also spells %S, which "
+                               "definition %S already claims", t->path, kind,
+                               ir->types[j].path), (Str){0});
         }
     }
 

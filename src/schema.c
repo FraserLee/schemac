@@ -259,11 +259,8 @@ static int32_t own_keywords(Str *names, int32_t cap)
     int32_t n    = own_keywords(names, 32);
     Str     near = diag_nearest(str_from(key), names, n);
 
-    Sb note = diag_msg();
-    if (near.n) sb_fmt(&note, "did you mean %S?", near);
-    Sb m = diag_msg();
-    sb_fmt(&m, "schemac has no keyword %s", key);
-    diag_die(diag_at(value.p), &m, diag_text(&note));
+    diag_fail(value.p, diag_fmt("schemac has no keyword %s", key),
+              near.n ? diag_fmt("did you mean %S?", near) : (Str){0});
 }
 
 static inline bool is_marked(const struct JsObject *o)
@@ -272,7 +269,7 @@ static inline bool is_marked(const struct JsObject *o)
            o->has.schemac_apply_default || o->has.schemac_discard;
 }
 
-[[noreturn]] static void keyword_die(const struct JsSchema *node, Str key, Sb *msg,
+[[noreturn]] static void keyword_die(const struct JsSchema *node, Str key, Str msg,
                                      Str note);
 
 static void index_node(Refs *r, struct JsSchema *node, Str base, Str in)
@@ -284,9 +281,7 @@ static void index_node(Refs *r, struct JsSchema *node, Str base, Str in)
         const struct JsObject_Dependencies *d = &o->dependencies.v[i].v;
         if (d->kind != JS_OBJECT_DEPENDENCIES_SCHEMA || d->schema.kind != JS_SCHEMA_OBJECT)
             continue;
-        Sb m = diag_msg();
-        sb_cstr(&m, "this dialect does not take a schema here");
-        keyword_die(node, S("dependencies"), &m,
+        keyword_die(node, S("dependencies"), S("this dialect does not take a schema here"),
                     S("dependencies lists property names; dependentSchemas is the one "
                       "that takes a schema"));
     }
@@ -375,19 +370,15 @@ static Str unescape_token(Arena *a, Str tok)
 }
 
 // ref.p points into its source document and supplies the diagnostic location.
-[[noreturn]] static void ref_die(Str ref, Sb *msg, Str note)
+[[noreturn]] static void ref_die(Str ref, Str msg, Str note)
 {
-    diag_die(diag_at(ref.p), msg, note);
+    diag_fail(ref.p, diag_fmt("$ref %S: %S", ref, msg), note);
 }
 
 static Str did_you_mean(Str want, const Str *names, int32_t n)
 {
     Str near = diag_nearest(want, names, n);
-    if (!near.n) return (Str){0};
-
-    Sb b = diag_msg();
-    sb_fmt(&b, "the document has %S", near);
-    return diag_text(&b);
+    return near.n ? diag_fmt("the document has %S", near) : (Str){0};
 }
 
 // A $ref names a schema, so a pointer that stops anywhere else is an error.
@@ -433,32 +424,21 @@ static struct JsSchema *walk_pointer(Refs *r, struct JsSchema *root,
                 for (int k = 0; schema_slot(at->object, k, &slot); k++)
                     if (slot.at != AT_NONE) cand[n_cand++] = slot.key;
             }
-            Sb b = diag_msg();
-            if (known)
-                sb_fmt(&b, "$ref %S: this schema has no %S", whole, tok);
-            else
-                sb_fmt(&b, "$ref %S: %S is not a keyword that holds "
-                           "subschemas", whole, tok);
-            ref_die(whole, &b, did_you_mean(tok, cand, n_cand));
+            ref_die(whole, known ? diag_fmt("this schema has no %S", tok)
+                                 : diag_fmt("%S is not a keyword that holds subschemas", tok),
+                    did_you_mean(tok, cand, n_cand));
         }
         case AT_ARRAY: {
             struct JsSchema *v   = cur.v;
             uint64_t         idx = 0;
             for (ptrdiff_t k = 0; k < tok.n; k++) {
-                if (tok.p[k] >= '0' && tok.p[k] <= '9') {
-                    if (idx < cur.n) idx = idx * 10 + (uint64_t)(tok.p[k] - '0');
-                    continue;
-                }
-                Sb b = diag_msg();
-                sb_fmt(&b, "$ref %S: %S is not an array index", whole, tok);
-                ref_die(whole, &b, (Str){0});
+                if (!isdigit((unsigned char)tok.p[k]))
+                    ref_die(whole, diag_fmt("%S is not an array index", tok), (Str){0});
+                if (idx < cur.n) idx = idx * 10 + (uint64_t)(tok.p[k] - '0');
             }
-            if (tok.n == 0 || idx >= cur.n) {
-                Sb b = diag_msg();
-                sb_fmt(&b, "$ref %S: index %S, where the array holds %d",
-                       whole, tok, (int)cur.n);
-                ref_die(whole, &b, (Str){0});
-            }
+            if (tok.n == 0 || idx >= cur.n)
+                ref_die(whole, diag_fmt("index %S, where the array holds %d", tok, (int)cur.n),
+                        (Str){0});
             cur = (Slot){.at = AT_SCHEMA, .v = &v[idx]};
             break;
         }
@@ -477,20 +457,13 @@ static struct JsSchema *walk_pointer(Refs *r, struct JsSchema *root,
             break;
         }
         }
-        if (cur.at == AT_NONE) {
-            Sb b = diag_msg();
-            if (tok.n) sb_fmt(&b, "$ref %S: no member %S", whole, tok);
-            else       sb_fmt(&b, "$ref %S: no member named \"\"", whole);
-            ref_die(whole, &b, did_you_mean(tok, cand, n_cand));
-        }
+        if (cur.at == AT_NONE)
+            ref_die(whole, tok.n ? diag_fmt("no member %S", tok) : S("no member named \"\""),
+                    did_you_mean(tok, cand, n_cand));
     }
 
-    if (cur.at != AT_SCHEMA) {
-        Sb b = diag_msg();
-        sb_fmt(&b, "$ref %S: %S holds schemas rather than being one",
-               whole, last);
-        ref_die(whole, &b, (Str){0});
-    }
+    if (cur.at != AT_SCHEMA)
+        ref_die(whole, diag_fmt("%S holds schemas rather than being one", last), (Str){0});
     return cur.v;
 }
 
@@ -525,19 +498,13 @@ static struct JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
     if (exact) return exact->node;
 
     const Target *doc = find_target(&r->ids, doc_uri);
-    if (!doc) {
-        Sb b = diag_msg();
-        sb_fmt(&b, "$ref %S: no document with id %S -- pass it with -r",
-               ref, doc_uri);
-        ref_die(ref, &b, did_you_mean_id(r, doc_uri, nullptr));
-    }
+    if (!doc)
+        ref_die(ref, diag_fmt("no document with id %S -- pass it with -r", doc_uri),
+                did_you_mean_id(r, doc_uri, nullptr));
 
     if (frag.n == 0) return doc->node;
-    if (frag.p[0] != '/') {
-        Sb b = diag_msg();
-        sb_fmt(&b, "$ref %S: no anchor %S", ref, frag);
-        ref_die(ref, &b, did_you_mean_id(r, frag, &doc_uri));
-    }
+    if (frag.p[0] != '/')
+        ref_die(ref, diag_fmt("no anchor %S", frag), did_you_mean_id(r, frag, &doc_uri));
     return walk_pointer(r, doc->node, frag, ref, base_out);
 }
 
@@ -554,9 +521,8 @@ static struct JsSchema *refs_find_dynamic(Refs *r, Str ref, Str *base_out)
     Str *cand = New(r->a, Str, r->dynamic.n);
     for (int32_t i = 0; i < r->dynamic.n; i++) cand[i] = r->dynamic.v[i].uri;
 
-    Sb b = diag_msg();
-    sb_fmt(&b, "$dynamicRef %S: no $dynamicAnchor of that name", ref);
-    ref_die(ref, &b, did_you_mean(name, cand, r->dynamic.n));
+    diag_fail(ref.p, diag_fmt("$dynamicRef %S: no $dynamicAnchor of that name", ref),
+              did_you_mean(name, cand, r->dynamic.n));
 }
 
 // --- source positions --------------------------------------------------------
@@ -795,101 +761,58 @@ static Str older_draft(Where w)
     return (Str){0};
 }
 
-static void named(Sb *b, Str key)
-{
-    if (key.n) sb_fmt(b, "%S: ", key);
-}
-
 // Translate decoder errors into keyword-specific schema constraints.
-static void explain(Sb *b, Where w, enum JsErr err)
+static Str explain(Where w, enum JsErr err)
 {
-    if (err == JS_ERR_SYNTAX && w.value_slot && w.is_value) err = JS_ERR_TYPE;
-    else if (err == JS_ERR_TYPE && !w.is_value)             err = JS_ERR_SYNTAX;
-
     switch (err) {
     case JS_ERR_SYNTAX:
-        if ((w.found == '}' || w.found == ']') && w.before == ',')
-            sb_cstr(b, "a trailing comma");
-        else
-            sb_cstr(b, "malformed JSON");
-        return;
-
+        return (w.found == '}' || w.found == ']') && w.before == ',' ? S("a trailing comma")
+                                                                     : S("malformed JSON");
     case JS_ERR_TYPE:
-        // Report invalid root values without a keyword name.
-        if (!w.key.n && w.pointer.n <= 1) {
-            sb_fmt(b, "a schema is an object or a boolean, and this document "
-                      "is %S", found_kind(w.found));
-            return;
-        }
-        named(b, w.key);
-        sb_fmt(b, "this dialect does not take %S here",
-               w.found == '-' || (w.found >= '0' && w.found <= '9')
-                   ? w.token : found_kind(w.found));
-        return;
-
+        if (!w.key.n && w.pointer.n <= 1)
+            return diag_fmt("a schema is an object or a boolean, and this document is %S",
+                            found_kind(w.found));
+        return diag_fmt("this dialect does not take %S here",
+                        w.found == '-' || isdigit((unsigned char)w.found)
+                            ? w.token : found_kind(w.found));
     case JS_ERR_RANGE:
-        named(b, w.key);
-        if (str_eq(w.key, S("multipleOf")) && strtod(w.token.p, nullptr) <= 0) {
-            sb_cstr(b, "must be above 0");
-            return;
-        }
+        if (str_eq(w.key, S("multipleOf")) && strtod(w.token.p, nullptr) <= 0)
+            return S("must be above 0");
         if (STR_IN(w.key, "multipleOf", "minimum", "maximum", "exclusiveMinimum",
-                   "exclusiveMaximum")) {
-            sb_cstr(b, "outside what a double can hold");
-            return;
-        }
-        if (w.found == '[')      sb_str(b, empty_array(w.key));
-        else if (w.found == '-') sb_cstr(b, "must not be negative");
-        else if (str_eq(w.token, S("0"))) sb_cstr(b, "must be at least 1");
-        else                     sb_cstr(b, "does not fit in a 64-bit integer");
-        return;
-
+                   "exclusiveMaximum"))
+            return S("outside what a double can hold");
+        if (w.found == '[')            return empty_array(w.key);
+        if (w.found == '-')            return S("must not be negative");
+        if (str_eq(w.token, S("0")))   return S("must be at least 1");
+        return S("does not fit in a 64-bit integer");
     case JS_ERR_ENUM:
-        named(b, w.key);
-        if (str_eq(w.key, S("type")))
-            sb_cstr(b, "not one of the seven JSON type names");
-        else
-            sb_cstr(b, "not a value this keyword allows");
-        return;
-
-    case JS_ERR_UTF8:
-        sb_cstr(b, "invalid UTF-8");
-        return;
-    case JS_ERR_DEPTH:
-        sb_cstr(b, "nested too deep");
-        return;
-    case JS_ERR_SPACE:
-        sb_cstr(b, "the schema does not fit in memory");
-        return;
-    case JS_ERR_MISSING:
-        named(b, w.key);
-        sb_cstr(b, "missing a keyword it requires");
-        return;
-    case JS_ERR_DUPLICATE:
-        named(b, w.key);
-        sb_cstr(b, "written twice in one object");
-        return;
-
-    case JS_ERR_PATTERN:
-        named(b, w.key);
-        if (STR_IN(w.key, "$anchor", "$dynamicAnchor"))
-            sb_cstr(b, "an anchor is a letter or underscore, then letters, "
-                       "digits, hyphen, period or underscore");
-        else if (str_eq(w.key, S("$id")))
-            sb_cstr(b, "an $id carries at most one fragment, at its end");
-        else
-            sb_cstr(b, "not spelled the way this keyword requires");
-        return;
+        return str_eq(w.key, S("type")) ? S("not one of the seven JSON type names")
+                                        : S("not a value this keyword allows");
+    case JS_ERR_UTF8:      return S("invalid UTF-8");
+    case JS_ERR_DEPTH:     return S("nested too deep");
+    case JS_ERR_SPACE:     return S("the schema does not fit in memory");
+    case JS_ERR_MISSING:   return S("missing a keyword it requires");
+    case JS_ERR_DUPLICATE: return S("written twice in one object");
+    case JS_ERR_PATTERN:   break;
     }
+    if (STR_IN(w.key, "$anchor", "$dynamicAnchor"))
+        return S("an anchor is a letter or underscore, then letters, digits, hyphen, period "
+                 "or underscore");
+    return str_eq(w.key, S("$id")) ? S("an $id carries at most one fragment, at its end")
+                                   : S("not spelled the way this keyword requires");
 }
 
 // Report malformed schemas with a source location and stop.
 void schemac_js_fail_hook(const char *at, enum JsErr err)
 {
     Where w = diag_at(at);
-    Sb    b = diag_msg();
-    explain(&b, w, err);
-    diag_die(w, &b, older_draft(w));
+    if (err == JS_ERR_SYNTAX && w.value_slot && w.is_value) err = JS_ERR_TYPE;
+    else if (err == JS_ERR_TYPE && !w.is_value)             err = JS_ERR_SYNTAX;
+
+    Str  msg     = explain(w, err);
+    bool keyword = w.key.n && err != JS_ERR_SYNTAX && err != JS_ERR_UTF8 &&
+                   err != JS_ERR_DEPTH && err != JS_ERR_SPACE;
+    diag_fail(at, keyword ? diag_fmt("%S: %S", w.key, msg) : msg, older_draft(w));
 }
 
 void schemac_js_enc_fail_hook(const char *what, enum JsErr err)
@@ -952,17 +875,15 @@ struct JsSchema *schema_read(Arena *a, Str text, const char *path)
 }
 
 // Report msg at a keyword of node, which msg need not name.
-[[noreturn]] static void keyword_die(const struct JsSchema *node, Str key, Sb *msg,
+[[noreturn]] static void keyword_die(const struct JsSchema *node, Str key, Str msg,
                                      Str note)
 {
-    Where w = {0};
+    const char *live = nullptr;
     for (const Source *s = last_source; s; s = s->prev) {
         const char *at = refs_keyword(s->pristine.p, s->root, node, key);
-        if (at) w = diag_at(s->live.p + (at - s->pristine.p));
+        if (at) live = s->live.p + (at - s->pristine.p);
     }
-    Sb m = diag_msg();
-    sb_fmt(&m, "%S: %S", key, diag_text(msg));
-    diag_die(w, &m, note);
+    diag_fail(live, diag_fmt("%S: %S", key, msg), note);
 }
 
 // Treat boolean schemas as empty keyword objects here.
@@ -1221,10 +1142,7 @@ static Decimal bound(Arena *a, const struct JsObject *o, const char *key, double
     for (uint32_t i = 0; i < o->extra.n; i++)
         if (o->extra.v[i].k[0] == '=' && strcmp(o->extra.v[i].k + 1, key) == 0)
             return decimal(o->extra.v[i].v.p);
-    Sb b = sb_new(a);
-    sb_f64(&b, v);
-    sb_ch(&b, 0);
-    return decimal(sb_done(&b, a).p);
+    return decimal(str_fmt(a, "%f", v).p);
 }
 
 static void lower_multiple(Arena *a, Type *t, const struct JsObject *o)
@@ -1454,18 +1372,15 @@ static Type *stored_type(L *l, const Stored *s)
 }
 
 // Report storage keywords where they would decide nothing.
-static void reject_storage(const struct JsSchema *s, const char *why, Str note)
+static void reject_storage(const struct JsSchema *s, Str why, Str note)
 {
     const struct JsObject *o = keywords(s);
-    if (!has_storage(o)) return;
-    Sb m = diag_msg();
-    sb_cstr(&m, why);
-    keyword_die(s, storage_key(o), &m, note);
+    if (has_storage(o)) keyword_die(s, storage_key(o), why, note);
 }
 
 static void reject_branch_storage(const struct JsSchema *branch)
 {
-    reject_storage(branch, "an allOf branch sets no layout, so has no storage",
+    reject_storage(branch, S("an allOf branch sets no layout, so has no storage"),
                    S("write it beside allOf"));
 }
 
@@ -1477,7 +1392,6 @@ static void size_inline(L *l, const Stored *s)
     Type                  *t    = stored_type(l, s);
     bool                   told = o->has.schemac_inline_size;
     Str                    key  = told ? S("schemac-inline-size") : S("schemac-inline");
-    Sb                     m    = diag_msg();
 
     const char *max, *min;
     int64_t     hi, lo, slack = 0;
@@ -1506,27 +1420,23 @@ static void size_inline(L *l, const Stored *s)
         min = "minProperties", lo = t->map.min_props;
         break;
     default:
-        sb_cstr(&m, "only a string, an array or a map can be stored inline");
-        keyword_die(s->node, key, &m,
+        keyword_die(s->node, key, S("only a string, an array or a map can be stored inline"),
                     S("a map is an object with additionalProperties and no properties"));
     }
 
     int64_t cap = told ? o->schemac_inline_size : hi;
-    if (cap < 1) {
-        sb_fmt(&m, "needs a %s above %d, or schemac-inline-size, to size it", max,
-               t->kind == T_BYTES ? 1 : 0);
-        keyword_die(s->node, key, &m, (Str){0});
-    }
-    if (cap > UINT32_MAX) {
-        sb_fmt(&m, "%l is more than a 32-bit count holds", cap);
-        keyword_die(s->node, key, &m, (Str){0});
-    }
+    if (cap < 1)
+        keyword_die(s->node, key,
+                    diag_fmt("needs a %s above %d, or schemac-inline-size, to size it", max,
+                             t->kind == T_BYTES ? 1 : 0), (Str){0});
+    if (cap > UINT32_MAX)
+        keyword_die(s->node, key, diag_fmt("%l is more than a 32-bit count holds", cap),
+                    (Str){0});
     bool over = hi - slack > cap;
-    if (over || lo > cap) {
-        sb_fmt(&m, "%l is less than the %l that %s %s", cap, over ? hi - slack : lo,
-               over ? max : min, over && !slack ? "allows" : "needs");
-        keyword_die(s->node, key, &m, (Str){0});
-    }
+    if (over || lo > cap)
+        keyword_die(s->node, key,
+                    diag_fmt("%l is less than the %l that %s %s", cap, over ? hi - slack : lo,
+                             over ? max : min, over && !slack ? "allows" : "needs"), (Str){0});
     t->cap   = cap;
     t->exact = t->kind == T_ARRAY && lo == cap && hi == cap;
 }
@@ -2156,11 +2066,9 @@ static bool is_identifier(Str s)
     return s.n && !isdigit((unsigned char)s.p[0]);
 }
 
-[[noreturn]] static void identifier_die(Str name, const char *msg, Str note)
+[[noreturn]] static void identifier_die(Str name, const char *msg)
 {
-    Sb m = diag_msg();
-    sb_fmt(&m, "schemac-identifier: %S %s", name, msg);
-    diag_die(diag_at(name.p), &m, note);
+    diag_fail(name.p, diag_fmt("schemac-identifier: %S %s", name, msg), (Str){0});
 }
 
 static void check_identifier(L *l, const Marked *m)
@@ -2168,11 +2076,9 @@ static void check_identifier(L *l, const Marked *m)
     Str  name   = str_of(m->node->object->schemac_identifier);
     bool member = holds_member(m->in);
     if (!member && !holds_type(m->in))
-        identifier_die(name, "names nothing: this schema is neither a member nor a type",
-                       (Str){0});
-    if (!is_identifier(name)) identifier_die(name, "is not a C identifier", (Str){0});
-    if (is_c_keyword(name))
-        identifier_die(name, "is a keyword of C or C++", (Str){0});
+        identifier_die(name, "names nothing: this schema is neither a member nor a type");
+    if (!is_identifier(name)) identifier_die(name, "is not a C identifier");
+    if (is_c_keyword(name)) identifier_die(name, "is a keyword of C or C++");
 
     Str  spelled  = member ? name : str_cat(l->a, l->ir->prefix, name);
     bool reserved = !str_eq(cname_of(l->a, spelled), spelled) ||
@@ -2180,19 +2086,16 @@ static void check_identifier(L *l, const Marked *m)
                             : ir_reserved(name));
     if (reserved || strncmp(name.p, "schemac", 7) == 0 ||
         strncmp(name.p, "SCHEMAC", 7) == 0)
-        identifier_die(name, "is reserved", (Str){0});
+        identifier_die(name, "is reserved");
     const struct JsObject *o = m->node->object;
-    if (!member && m->in.n && !STR_IN(m->in, "$defs", "definitions") && (o->_ref || o->_dynamicRef) &&
-        !o->allOf.v && !o->properties.v)
-        identifier_die(name, "names nothing: a type is named where it is defined",
-                       (Str){0});
+    if (!member && m->in.n && !STR_IN(m->in, "$defs", "definitions") &&
+        (o->_ref || o->_dynamicRef) && !o->allOf.v && !o->properties.v)
+        identifier_die(name, "names nothing: a type is named where it is defined");
 }
 
 static void misplaced(const struct JsSchema *node, Str key, const char *where)
 {
-    Sb m = diag_msg();
-    sb_fmt(&m, "only %s can say this", where);
-    keyword_die(node, key, &m, (Str){0});
+    keyword_die(node, key, diag_fmt("only %s can say this", where), (Str){0});
 }
 
 static void check_marked(L *l)
@@ -2210,11 +2113,9 @@ static void check_marked(L *l)
         if (!o->schemac_discard) continue;
         if (!property) misplaced(m->node, S("schemac-discard"), "a property");
         if (o->schemac_identifier || o->schemac_indirect || o->schemac_apply_default ||
-            has_storage(o)) {
-            Sb msg = diag_msg();
-            sb_cstr(&msg, "nothing is stored, so no other keyword can say how");
-            keyword_die(m->node, S("schemac-discard"), &msg, (Str){0});
-        }
+            has_storage(o))
+            keyword_die(m->node, S("schemac-discard"),
+                        S("nothing is stored, so no other keyword can say how"), (Str){0});
     }
 }
 
@@ -2231,14 +2132,13 @@ static void check_pointed(L *l)
 {
     for (const Pointed *p = l->pointed; p; p = p->prev) {
         const Type *t    = ir_at(l->ir, p->id);
-        Sb          m    = diag_msg();
-        Str         note = {0};
+        Str         msg  = S("only a struct can be held by pointer"), note = {0};
         switch (t->kind) {
         case T_STRUCT:
         case T_UNION:
         case T_TUPLE:
             if (ir_stores(l->ir, p->id)) continue;
-            sb_cstr(&m, "this stores nothing to point at");
+            msg = S("this stores nothing to point at");
             break;
         case T_STR:
         case T_BYTES:
@@ -2246,11 +2146,11 @@ static void check_pointed(L *l)
         case T_ARRAY:
         case T_MAP:
             if (!t->cap) note = S("this value is behind one already");
-            [[fallthrough]];
+            break;
         default:
-            sb_cstr(&m, "only a struct can be held by pointer");
+            break;
         }
-        keyword_die(p->node, S("schemac-indirect"), &m, note);
+        keyword_die(p->node, S("schemac-indirect"), msg, note);
     }
 }
 
@@ -2361,16 +2261,9 @@ static void check_defaulted(L *l)
         Field      *f    = d->f;
         const Type *t    = ir_at(l->ir, f->type);
         Str         key  = S("schemac-apply-default");
-        Str         note = {0};
-        Sb          m    = diag_msg();
-        if (f->required) {
-            sb_cstr(&m, "a required member is never absent");
-            keyword_die(d->node, key, &m, note);
-        }
-        if (!v.p) {
-            sb_cstr(&m, "needs a default beside it");
-            keyword_die(d->node, key, &m, note);
-        }
+        if (f->required)
+            keyword_die(d->node, key, S("a required member is never absent"), (Str){0});
+        if (!v.p) keyword_die(d->node, key, S("needs a default beside it"), (Str){0});
 
         bool fits = false;
         switch (t->kind) {
@@ -2389,18 +2282,18 @@ static void check_defaulted(L *l)
             fits           = !t->cap || f->default_str.n <= t->cap;
             break;
         default:
-            sb_cstr(&m, "only a boolean, number, string or enum can hold its default");
-            keyword_die(d->node, key, &m, note);
+            keyword_die(d->node, key,
+                        S("only a boolean, number, string or enum can hold its default"),
+                        (Str){0});
         }
         fits |= *v.p == 'n' && f->nullable;
         bool ok = fits;
         for (int32_t i = 0; i < d->n_decl; i++)
             ok &= d->decl[i].conditional ||
                   admits(l, d->decl[i].schema, d->decl[i].base, v, 0);
-        if (ok) continue;
-        sb_cstr(&m, fits ? "default: the schema does not admit this value"
-                         : "default: the member cannot hold this value");
-        diag_die(diag_at(v.p), &m, note);
+        if (!ok) diag_fail(v.p, fits ? S("default: the schema does not admit this value")
+                                     : S("default: the member cannot hold this value"),
+                           (Str){0});
     }
 }
 
@@ -2413,7 +2306,7 @@ static void number_fields(L *l, Field *fields, int32_t n)
         for (int32_t j = 0; j < n; j++)
             if (fields[i].named && i != j && !fields[j].discard &&
                 str_eq(fields[i].cname, fields[j].cname))
-                identifier_die(fields[i].cname, "already names another member", (Str){0});
+                identifier_die(fields[i].cname, "already names another member");
 
         for (int32_t j = 0; j < i; j++) {
             if (fields[i].named || fields[j].named || fields[j].discard ||
@@ -3114,7 +3007,7 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
     }
     if (k > 1 && cond) {
         for (int32_t i = 0; i < k; i++)
-            reject_storage(use[i]->schema, "branches that differ keep the member raw",
+            reject_storage(use[i]->schema, S("branches that differ keep the member raw"),
                            (Str){0});
         *primary = use[0];
         return lower_any(l, path);
@@ -3135,7 +3028,7 @@ static TypeId lower_member(L *l, const Decl *d, int32_t n, Str path,
         const struct JsSchema *s = d[i].schema;
         if (has_storage(keywords(s)) &&
             !str_eq(encode(l->a, s), encode(l->a, use[top]->schema)))
-            reject_storage(s, "another declaration of the member lays it out",
+            reject_storage(s, S("another declaration of the member lays it out"),
                            S("write it beside that one's type"));
     }
 
@@ -3303,12 +3196,10 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
                 beside = !rx_check(l->a, p) && rx_matches(l->a, p, name);
             }
             if (beside) continue;
-            Sb m = diag_msg();
-            sb_fmt(&m, "additionalProperties rejects %S, declared only by another "
-                       "subschema; schemac admits it, as merging surely means, and "
-                       "unevaluatedProperties says so to every validator",
-                   name);
-            diag_warn(diag_at(name.p), &m, (Str){0});
+            diag_warn(name.p, diag_fmt("additionalProperties rejects %S, declared only by "
+                                       "another subschema; schemac admits it, as merging surely "
+                                       "means, and unevaluatedProperties says so to every "
+                                       "validator", name));
             warned = true;
         }
     }
@@ -3387,11 +3278,9 @@ static void lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, Str
         }
         fields[i].boxed |= is_indirect(l, member, fields[i].type);
         fields[i].discard = discard;
-        if (fields[i].discard && fields[i].required) {
-            Sb m = diag_msg();
-            sb_cstr(&m, "a required member must be kept, to be written");
-            keyword_die(member, S("schemac-discard"), &m, (Str){0});
-        }
+        if (fields[i].discard && fields[i].required)
+            keyword_die(member, S("schemac-discard"),
+                        S("a required member must be kept, to be written"), (Str){0});
         if (keywords(member)->schemac_apply_default) {
             struct Raw v = keywords(member)->default_;
             fields[i].apply_default = true;
@@ -3628,9 +3517,8 @@ enum { MAX_NEST = 2000 };
 {
     Str ref = str_of(o->_ref ? o->_ref : o->_dynamicRef);
     if (!ref.n) die("schemas nested more than %d deep", MAX_NEST);
-    Sb m = diag_msg();
-    sb_fmt(&m, "$ref %S leads back to itself, or over %d deep", ref, MAX_NEST);
-    diag_die(diag_at(ref.p), &m, (Str){0});
+    diag_fail(ref.p, diag_fmt("$ref %S leads back to itself, or over %d deep", ref, MAX_NEST),
+              (Str){0});
 }
 
 // The enum that a union of literals spells out, or null. *docs gets what the branches
@@ -3983,11 +3871,9 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     if (*slot != NO_TYPE) return used(l, *slot, path);
 
     if (use->has.schemac_inline && !use->schemac_inline &&
-        use->has.schemac_inline_size) {
-        Sb m = diag_msg();
-        sb_cstr(&m, "false, though schemac-inline-size implies it");
-        keyword_die(node, S("schemac-inline"), &m, (Str){0});
-    }
+        use->has.schemac_inline_size)
+        keyword_die(node, S("schemac-inline"),
+                    S("false, though schemac-inline-size implies it"), (Str){0});
 
     struct JsSchema *shape = node, *target, *rest = New(l->a, struct JsSchema, MAX_HOPS);
     uint32_t         n_rest = 0;
