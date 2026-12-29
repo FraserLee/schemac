@@ -477,6 +477,13 @@ typedef struct {
     Str              base; // for the references in node
 } Target;
 
+typedef struct {
+    Target *v; // room for MAX_TARGETS
+    int32_t n;
+} Targets;
+
+enum { MAX_TARGETS = 1 << 12 };
+
 // A schema with member keywords.
 typedef struct Marked Marked;
 struct Marked {
@@ -490,17 +497,15 @@ typedef struct {
 
     Marked *marked;
 
-    Target *ids; // $id and $anchor, by absolute URI
-    int32_t n_ids, cap_ids;
+    Targets ids; // $id and $anchor, by absolute URI
 
     // Outermost anchor first so #meta resolves to the root schema.
-    Target *dynamic;
-    int32_t n_dynamic, cap_dynamic;
+    Targets dynamic;
 
     struct Rebase *bases;
 } Refs;
 
-Refs  refs_new  (Arena *a, int32_t cap);
+Refs  refs_new  (Arena *a);
 
 // Index IDs and anchors with their active base URI, visiting only schema positions.
 void  refs_index (Refs *r, struct JsSchema *root, Str base);

@@ -91,7 +91,7 @@ int main(int argc, char **argv)
 
     Ir   ir   = ir_new(&a, prefix ? str_from(prefix) : (Str){0},
                        module_of(&a, prefix, path));
-    Refs refs = refs_new(&a, 1 << 12);
+    Refs refs = refs_new(&a);
 
     Sb cmd = sb_new(&a);
     sb_cstr(&cmd, "schemac");
