@@ -621,8 +621,6 @@ static inline const char *schemac__js_key_cstr(
     return copy;
 }
 
-#define SCHEMAC__JS_SPARE(n) SCHEMAC__JS_NEW(d->scratch, char, (n))
-
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
@@ -1160,28 +1158,12 @@ static const double schemac__js_pow10_exact[] = {
     d->p = d->base + (schemac__opens(*d->p) ? schemac__js_container(d) : schemac__js_scan(d)).end;
 }
 
-// Decode a string, quotes included, but leave the input be. It may lack a NUL
-// terminator, and has its length in d->len.
-static inline char *schemac__js_text(
-    struct Schemac__Dec *d, char *p, const char *end
-) {
-    d->nuls = 0;
-    d->len  = (uint32_t)(end - p - 2);
-    if (schemac__run(p + 1, end, false, false) == end - 1) return p + 1;
-    char *s = SCHEMAC__JS_SPARE((uint32_t)(end - p));
-    if (!s) return p + 1;
-    schemac__js_unescape(d, p, &end, s);
-    return s;
-}
-
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__js_key(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    char *start = d->p, *end = schemac__js_str_end(start, &d->end);
-    d->p = end;
+    char *k = schemac__js_str(d);
     schemac__ws(d);
     schemac__js_byte(d, ':');
-    return schemac__js_text(d, start, end);
+    return k;
 }
 
 // Walk an object by its keys, each leaving the cursor at the member's value.

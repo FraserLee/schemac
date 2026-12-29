@@ -1,6 +1,7 @@
 //# src/emit.c pastes each //#part at its own place in the header, writes the includes
 //# above the first itself, rewrites prefixes and drops //# comments. An //#opt block
-//# is kept where its symbol is mentioned, even in a comment.
+//# is kept where its symbol is mentioned, even in a comment. An //#opt !symbol block is
+//# kept where that symbol's own block is not, and may mention nothing else optional.
 //# Include once per translation unit. Generated headers supply the guard, and omit the
 //# prototypes: define a function before its first use. The parts called standalone are
 //# for including these files as they are.
@@ -482,6 +483,7 @@ static inline void schemac__seek(struct Schemac__Dec *d) {
 //#end
 
 //#opt schemac__mark
+//# What is read again must not change, so read keys with schemac__text.
 // Saved parse and count cursors for rereading a value.
 struct Schemac__Mark { char *p; uint32_t count_at; };
 

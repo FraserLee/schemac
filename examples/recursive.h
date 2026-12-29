@@ -387,8 +387,6 @@ static inline void schemac__recursive_seek(struct Schemac__Dec *d) {
     while (d->count_at < d->count_n && d->counts[d->count_at].at < p) d->count_at++;
 }
 
-#define SCHEMAC__RECURSIVE_SPARE(n) SCHEMAC__RECURSIVE_NEW(d->scratch, char, (n))
-
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
@@ -763,28 +761,12 @@ static struct Schemac__Count schemac__recursive_container(
     d->p = d->base + (schemac__opens(*d->p) ? schemac__recursive_container(d) : schemac__recursive_scan(d)).end;
 }
 
-// Decode a string, quotes included, but leave the input be. It may lack a NUL
-// terminator, and has its length in d->len.
-static inline char *schemac__recursive_text(
-    struct Schemac__Dec *d, char *p, const char *end
-) {
-    d->nuls = 0;
-    d->len  = (uint32_t)(end - p - 2);
-    if (schemac__run(p + 1, end, false, false) == end - 1) return p + 1;
-    char *s = SCHEMAC__RECURSIVE_SPARE((uint32_t)(end - p));
-    if (!s) return p + 1;
-    schemac__recursive_unescape(d, p, &end, s);
-    return s;
-}
-
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__recursive_key(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    char *start = d->p, *end = schemac__recursive_str_end(start, &d->end);
-    d->p = end;
+    char *k = schemac__recursive_str(d);
     schemac__ws(d);
     schemac__recursive_byte(d, ':');
-    return schemac__recursive_text(d, start, end);
+    return k;
 }
 
 // Walk an object by its keys, each leaving the cursor at the member's value.

@@ -377,6 +377,7 @@ SCHEMAC__API char *schemac__str(struct Schemac__Dec *d) {
     schemac__ws(d);
     char *p = d->p, *s = p + 1, *end = schemac__plain_end(p, &d->end);
 //#opt d->keep_depth
+//# Keys must leave the input be as well, which takes schemac__text.
     if (d->keep_depth) { // copy it to data, and leave the input be
         size_t n = (size_t)((end ? end : schemac__str_end(p, &d->end)) - s);
         s = SCHEMAC__NEW(d->data, char, n);
@@ -671,12 +672,20 @@ static inline char *schemac__text(struct Schemac__Dec *d, char *p, const char *e
 //#opt schemac__key
 // Read a key and its colon.
 SCHEMAC__API char *schemac__key(struct Schemac__Dec *d) {
+//#opt schemac__text
     schemac__ws(d);
     char *start = d->p, *end = schemac__str_end(start, &d->end);
     d->p = end;
     schemac__ws(d);
     schemac__byte(d, ':');
     return schemac__text(d, start, end);
+//#end
+//#opt !schemac__text
+    char *k = schemac__str(d);
+    schemac__ws(d);
+    schemac__byte(d, ':');
+    return k;
+//#end
 }
 //#end
 

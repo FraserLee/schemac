@@ -291,9 +291,6 @@ static inline void schemac__task_byte(struct Schemac__Dec *d, char c) {
     d->p++;
 }
 
-// No longer text spells a name looked for.
-#define SCHEMAC__TASK_SPARE(n) ((n) <= 50 ? d->peek : NULL)
-
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
@@ -628,28 +625,12 @@ static struct Schemac__Count schemac__task_container(struct Schemac__Dec *d) {
     d->p = d->base + (schemac__opens(*d->p) ? schemac__task_container(d) : schemac__task_scan(d)).end;
 }
 
-// Decode a string, quotes included, but leave the input be. It may lack a NUL
-// terminator, and has its length in d->len.
-static inline char *schemac__task_text(
-    struct Schemac__Dec *d, char *p, const char *end
-) {
-    d->nuls = 0;
-    d->len  = (uint32_t)(end - p - 2);
-    if (schemac__run(p + 1, end, false, false) == end - 1) return p + 1;
-    char *s = SCHEMAC__TASK_SPARE((uint32_t)(end - p));
-    if (!s) return p + 1;
-    schemac__task_unescape(d, p, &end, s);
-    return s;
-}
-
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__task_key(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    char *start = d->p, *end = schemac__task_str_end(start, &d->end);
-    d->p = end;
+    char *k = schemac__task_str(d);
     schemac__ws(d);
     schemac__task_byte(d, ':');
-    return schemac__task_text(d, start, end);
+    return k;
 }
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
@@ -746,8 +727,6 @@ static void schemac__task_enc_Task(
 
 size_t decode_Task(char *buf, struct Task *out) {
     struct Schemac__Dec d = schemac__dec(buf, NULL, NULL);
-    char peek[50];
-    d.peek = peek;
     schemac__task_dec_Task(&d, out);
     schemac__ws(&d);
     return (size_t)(d.p - d.base);

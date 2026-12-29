@@ -409,8 +409,6 @@ static inline void schemac__mutual_seek(struct Schemac__Dec *d) {
     while (d->count_at < d->count_n && d->counts[d->count_at].at < p) d->count_at++;
 }
 
-#define SCHEMAC__MUTUAL_SPARE(n) SCHEMAC__MUTUAL_NEW(d->scratch, char, (n))
-
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
@@ -781,28 +779,12 @@ static struct Schemac__Count schemac__mutual_container(struct Schemac__Dec *d) {
     d->p = d->base + (schemac__opens(*d->p) ? schemac__mutual_container(d) : schemac__mutual_scan(d)).end;
 }
 
-// Decode a string, quotes included, but leave the input be. It may lack a NUL
-// terminator, and has its length in d->len.
-static inline char *schemac__mutual_text(
-    struct Schemac__Dec *d, char *p, const char *end
-) {
-    d->nuls = 0;
-    d->len  = (uint32_t)(end - p - 2);
-    if (schemac__run(p + 1, end, false, false) == end - 1) return p + 1;
-    char *s = SCHEMAC__MUTUAL_SPARE((uint32_t)(end - p));
-    if (!s) return p + 1;
-    schemac__mutual_unescape(d, p, &end, s);
-    return s;
-}
-
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__mutual_key(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    char *start = d->p, *end = schemac__mutual_str_end(start, &d->end);
-    d->p = end;
+    char *k = schemac__mutual_str(d);
     schemac__ws(d);
     schemac__mutual_byte(d, ':');
-    return schemac__mutual_text(d, start, end);
+    return k;
 }
 
 // Walk an object by its keys, each leaving the cursor at the member's value.

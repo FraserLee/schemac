@@ -4207,6 +4207,13 @@ static Str opt_emitted(Arena *a, const Spell *sp, Str sym)
     return str_cat(a, own, str_cut(sym, len));
 }
 
+static bool kept(const Opt *opts, int32_t n, Str sym)
+{
+    for (int32_t i = 0; i < n; i++)
+        if (opts[i].want && str_eq(opts[i].sym, sym)) return true;
+    return false;
+}
+
 // Want the blocks that code uses, on top of those already wanted.
 static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
                          const Spell *sp, const char *const *srcs,
@@ -4239,6 +4246,8 @@ static void runtime_keep(Arena *a, Opt *opts, int32_t n, Str code,
                 opts[j].want |= find(body.p, body.p + body.n, opts[j].sym) != NULL;
         }
     }
+    for (int32_t i = 0; i < n; i++)
+        if (*opts[i].sym.p == '!') opts[i].want = !kept(opts, n, str_cut(opts[i].sym, 1));
 }
 
 // Past the prototype at p, or p itself. A header defines its functions in order,
@@ -4560,13 +4569,6 @@ static Str align_comments(Arena *a, Str text)
 }
 
 // --- header ------------------------------------------------------------------
-
-static bool kept(const Opt *opts, int32_t n, Str sym)
-{
-    for (int32_t i = 0; i < n; i++)
-        if (opts[i].want && str_eq(opts[i].sym, sym)) return true;
-    return false;
-}
 
 // Decoders take the arenas that anything they may call allocates from.
 static Arenas arenas_used(Arena *a, Str decoders, const char *runtime_h, const char *runtime_c,

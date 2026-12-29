@@ -414,9 +414,6 @@ static inline bool schemac__nested_more_of(
     return true;
 }
 
-// No longer text spells a name looked for.
-#define SCHEMAC__NESTED_SPARE(n) ((n) <= 32 ? d->peek : NULL)
-
 #ifndef SCHEMAC__SHARED_IMPL
 #define SCHEMAC__SHARED_IMPL
 
@@ -816,28 +813,12 @@ static uint64_t schemac__nested_integer(
     d->p = d->base + (schemac__opens(*d->p) ? schemac__nested_container(d) : schemac__nested_scan(d)).end;
 }
 
-// Decode a string, quotes included, but leave the input be. It may lack a NUL
-// terminator, and has its length in d->len.
-static inline char *schemac__nested_text(
-    struct Schemac__Dec *d, char *p, const char *end
-) {
-    d->nuls = 0;
-    d->len  = (uint32_t)(end - p - 2);
-    if (schemac__run(p + 1, end, false, false) == end - 1) return p + 1;
-    char *s = SCHEMAC__NESTED_SPARE((uint32_t)(end - p));
-    if (!s) return p + 1;
-    schemac__nested_unescape(d, p, &end, s);
-    return s;
-}
-
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__nested_key(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    char *start = d->p, *end = schemac__nested_str_end(start, &d->end);
-    d->p = end;
+    char *k = schemac__nested_str(d);
     schemac__ws(d);
     schemac__nested_byte(d, ':');
-    return schemac__nested_text(d, start, end);
+    return k;
 }
 
 // Walk an object by its keys, each leaving the cursor at the member's value.
@@ -988,8 +969,6 @@ static void schemac__nested_enc_Nested(
 
 size_t decode_Nested(char *buf, struct Arena *data, struct Nested *out) {
     struct Schemac__Dec d = schemac__dec(buf, data, NULL);
-    char peek[32];
-    d.peek = peek;
     schemac__nested_dec_Nested(&d, out);
     schemac__ws(&d);
     return (size_t)(d.p - d.base);
