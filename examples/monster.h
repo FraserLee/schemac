@@ -114,7 +114,7 @@ struct Monster {
 
         union {
             struct Slime slime;
-            // goblin has no data
+            // case 'goblin' has no additional data
             struct Skeleton skeleton;
         };
     } species;

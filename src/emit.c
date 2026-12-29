@@ -587,7 +587,7 @@ static void emit_union(E *e, const Type *t, const char *in)
             emit_member(e, v->type, v->boxed, branch_name(e->a, v), deeper);
             sb_cstr(&e->b, ";\n");
         } else {
-            sb_fmt(&e->b, "// %S has no data\n", branch_name(e->a, v));
+            sb_fmt(&e->b, "// case '%S' has no additional data\n", branch_name(e->a, v));
         }
     }
     sb_fmt(&e->b, "%s};\n", in);
