@@ -659,20 +659,9 @@ static inline char *schemac__run(
 }
 
 static char *schemac__utf8_put(char *w, uint32_t cp) {
-    if (cp < 0x80) { *w++ = (char)cp; }
-    else if (cp < 0x800) {
-        *w++ = (char)(0xC0 | (cp >> 6));
-        *w++ = (char)(0x80 | (cp & 0x3F));
-    } else if (cp < 0x10000) {
-        *w++ = (char)(0xE0 | (cp >> 12));
-        *w++ = (char)(0x80 | ((cp >> 6) & 0x3F));
-        *w++ = (char)(0x80 | (cp & 0x3F));
-    } else {
-        *w++ = (char)(0xF0 | (cp >> 18));
-        *w++ = (char)(0x80 | ((cp >> 12) & 0x3F));
-        *w++ = (char)(0x80 | ((cp >> 6) & 0x3F));
-        *w++ = (char)(0x80 | (cp & 0x3F));
-    }
+    int more = (cp >= 0x80) + (cp >= 0x800) + (cp >= 0x10000);
+    *w++ = (char)(more ? 0xFF80 >> more | cp >> 6 * more : cp);
+    while (more--) *w++ = (char)(0x80 | (cp >> 6 * more & 0x3F));
     return w;
 }
 
@@ -767,35 +756,45 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 static uint32_t schemac__js_hex4(const char *p) {
     uint32_t v = 0;
     for (int i = 0; i < 4; i++) {
-        char     c = p[i];
-        uint32_t x;
-        if      (c >= '0' && c <= '9') x = (uint32_t)(c - '0');
-        else if (c >= 'a' && c <= 'f') x = (uint32_t)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') x = (uint32_t)(c - 'A' + 10);
-        else SCHEMAC__JS_FAIL(p + i, JS_ERR_SYNTAX);
-        v = (v << 4) | x;
+        uint32_t c = (unsigned char)p[i], digit = c - '0', letter = (c | 32) - 'a';
+        if (digit > 9 && letter > 5) SCHEMAC__JS_FAIL(p + i, JS_ERR_SYNTAX);
+        v = v << 4 | (digit > 9 ? letter + 10 : digit);
     }
     return v;
+}
+
+// The character that the digits at *p spell, after a \u. Step past them, and past the
+// other half of a surrogate pair.
+static uint32_t schemac__js_u_escape(const char **p) {
+    uint32_t cp = schemac__js_hex4(*p), lo = 0;
+    *p += 4;
+    if (cp >> 11 != 0xD800 >> 11) return cp;
+    if (cp < 0xDC00 && (*p)[0] == '\\' && (*p)[1] == 'u') lo = schemac__js_hex4(*p + 2);
+    if (lo >> 10 != 0xDC00 >> 10) SCHEMAC__JS_FAIL(*p - 5, JS_ERR_UTF8);
+    *p += 6;
+    return 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+}
+
+// The character that c spells after a backslash, or 0 for a \u or an error.
+static char schemac__js_escape(char c) {
+    static const char from_b[] = "\b\0\0\0\f\0\0\0\0\0\0\0\n\0\0\0\r\0\t";
+    if (c >= 'b' && c <= 't') return from_b[c - 'b'];
+    return c == '"' || c == '\\' || c == '/' ? c : '\0';
 }
 
 // Step past the non-ASCII characters at p, or fail there or at a control byte. Long
 // forms, surrogates and anything past 10FFFF show in the first two bytes.
 static char *schemac__js_utf8_end(char *p) {
-    if (!SCHEMAC_VALIDATE) return p + 1;
     if ((unsigned char)*p < 0x20) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-    while ((unsigned char)*p >= 0x80) {
-        const unsigned char *s = (const unsigned char *)p;
-        if (*s >= 0xC2 && *s < 0xE0 && s[1] >> 6 == 2)
-            p += 2;
-        else if (*s >> 4 == 14 && s[1] >> 6 == 2 && s[2] >> 6 == 2 &&
-                 (*s != 0xE0 || s[1] >= 0xA0) && (*s != 0xED || s[1] < 0xA0))
-            p += 3;
-        else if (*s >= 0xF0 && *s < 0xF5 && s[1] >> 6 == 2 &&
-                 s[2] >> 6 == 2 && s[3] >> 6 == 2 &&
-                 (*s != 0xF0 || s[1] >= 0x90) && (*s != 0xF4 || s[1] < 0x90))
-            p += 4;
-        else
-            SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
+    for (const unsigned char *s; *(s = (const unsigned char *)p) >= 0x80;) {
+        uint32_t two = (uint32_t)*s << 8 | s[1];
+        int      n   = s[1] >> 6 != 2 || two < 0xC280 ? 0
+                     : two < 0xE000 ? 2
+                     : s[2] >> 6 != 2 || two < 0xE0A0 || two >> 5 == 0xEDA0 >> 5 ? 0
+                     : two < 0xF000 ? 3
+                     : s[3] >> 6 == 2 && two >= 0xF090 && two < 0xF490 ? 4 : 0;
+        if (!n) SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
+        p += n;
     }
     return p;
 }
@@ -812,7 +811,6 @@ static inline char *schemac__js_plain(char *p, const char **end) {
 [[gnu::noinline]] static char *schemac__js_unescape(
     struct Schemac__Dec *d, char *p, const char **end, char *w
 ) {
-    static const char from_b[] = "\b\0\0\0\f\0\0\0\0\0\0\0\n\0\0\0\r\0\t";
     char *s = w;
     if (*p != '"') SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
     if (d) d->nuls = 0;
@@ -823,32 +821,16 @@ static inline char *schemac__js_plain(char *p, const char **end) {
         if (d) w = (char *)memmove(w, run, (size_t)(p - run)) + (p - run);
         if (*p == '"') break;
         if (!*p || !*++p) SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        if (!SCHEMAC_VALIDATE && !d) {
-            p++;
-            continue;
-        }
-        char c = *p >= 'b' && *p <= 't'                ? from_b[*p - 'b']
-               : *p == '"' || *p == '\\' || *p == '/' ? *p : '\0';
-        if (c) {
-            if (d) *w++ = c;
-            p++;
-            continue;
-        }
-        if (*p != 'u') SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
-        uint32_t cp = schemac__js_hex4(p + 1);
-        if (cp >= 0xD800 && cp < 0xE000) { // half of a surrogate pair
-            if (cp >= 0xDC00 || p[5] != '\\' || p[6] != 'u')
-                SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
-            uint32_t lo = schemac__js_hex4(p + 7);
-            if (lo < 0xDC00 || lo > 0xDFFF) SCHEMAC__JS_FAIL(p, JS_ERR_UTF8);
-            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-        }
+        char        c = schemac__js_escape(*p);
+        const char *q = p + 1;
+        if (!c && *p != 'u') SCHEMAC__JS_FAIL(p, JS_ERR_SYNTAX);
+        uint32_t cp = c ? (uint32_t)c : schemac__js_u_escape(&q);
         if (d && cp) w = schemac__utf8_put(w, cp);
         if (d && !cp) { // keep \u0000 escaped, as a NUL would end the C string
             w = (char *)memmove(w, p - 1, 6) + 6;
             d->nuls++;
         }
-        p += cp < 0x10000 ? 5 : 11;
+        p = (char *)q;
     }
     if (d) {
         d->len = (uint32_t)(w - s);
@@ -1244,6 +1226,27 @@ static inline char *schemac__js_text(
     return r;
 }
 
+// The bytes that a string's text decodes to.
+struct Schemac__JsChars {
+    const char   *p;
+    unsigned char buf[4]; // one code point
+    uint8_t       n, at;
+};
+
+// The next one, or -1 at the closing quote.
+static int schemac__js_next_char(struct Schemac__JsChars *s) {
+    if (s->at < s->n) return s->buf[s->at++];
+    if (*s->p == '"') return -1;
+    if (*s->p != '\\') return (unsigned char)*s->p++;
+    char c = schemac__js_escape(s->p[1]);
+    s->p += 2;
+    if (c) return c;
+    uint32_t cp = schemac__js_u_escape(&s->p);
+    s->n  = (uint8_t)(schemac__utf8_put((char *)s->buf, cp) - (char *)s->buf);
+    s->at = 1;
+    return s->buf[0];
+}
+
 // uniqueItems runs before decoding, so comparisons must preserve the input.
 
 static bool schemac__js_eq(
@@ -1317,41 +1320,6 @@ static bool schemac__js_num_eq(
     return x.neg == y.neg && x.exp == y.exp && schemac__js_digits_eq(x, y);
 }
 
-// Return one unescaped byte or -1 at the end.
-struct Schemac__JsStrIt {
-    const char *p, *end;
-    char        buf[4];
-    uint8_t     n, i;
-};
-
-static int schemac__js_str_next(struct Schemac__JsStrIt *it) {
-    if (it->i < it->n) return (unsigned char)it->buf[it->i++];
-    if (it->p >= it->end) return -1;
-    if (*it->p != '\\') return (unsigned char)*it->p++;
-
-    char c = it->p[1];
-    it->p += 2;
-    switch (c) {
-    case 'b': return '\b';
-    case 'f': return '\f';
-    case 'n': return '\n';
-    case 'r': return '\r';
-    case 't': return '\t';
-    case 'u': break;
-    default:  return (unsigned char)c;
-    }
-
-    uint32_t cp = schemac__js_hex4(it->p);
-    it->p += 4;
-    if (cp >= 0xD800 && cp <= 0xDBFF) {
-        cp = 0x10000 + ((cp - 0xD800) << 10) + (schemac__js_hex4(it->p + 2) - 0xDC00);
-        it->p += 6;
-    }
-    it->n = (uint8_t)(schemac__utf8_put(it->buf, cp) - it->buf);
-    it->i = 1;
-    return (unsigned char)it->buf[0];
-}
-
 // Valid UTF-8 has a unique byte sequence for each code point.
 static bool schemac__js_str_eq(
     const char *a, const char *ae, const char *b, const char *be
@@ -1362,11 +1330,9 @@ static bool schemac__js_str_eq(
     if (!memchr(ap, '\\', an) && !memchr(bp, '\\', bn))
         return an == bn && memcmp(ap, bp, an) == 0;
 
-    struct Schemac__JsStrIt x = {}, y = {};
-    x.p = ap, x.end = ae;
-    y.p = bp, y.end = be;
+    struct Schemac__JsChars x = {ap, {0}, 0, 0}, y = {bp, {0}, 0, 0};
     for (;;) {
-        int cx = schemac__js_str_next(&x), cy = schemac__js_str_next(&y);
+        int cx = schemac__js_next_char(&x), cy = schemac__js_next_char(&y);
         if (cx != cy) return false;
         if (cx < 0) return true;
     }
@@ -1545,12 +1511,10 @@ static void schemac__js_canon(struct Schemac__JsCanon *c) {
     c->p = schemac__ws_end((char *)c->p, (char *)c->end);
     char open = *c->p;
     if (open == '"') {
-        struct Schemac__JsStrIt s = {};
-        s.p   = c->p + 1;
-        c->p  = schemac__js_str_end((char *)c->p, &c->end);
-        s.end = c->p - 1;
+        struct Schemac__JsChars s = {c->p + 1, {0}, 0, 0};
+        c->p = schemac__js_str_end((char *)c->p, &c->end);
         *c->w++ = open;
-        for (int b; (b = schemac__js_str_next(&s)) >= 0; ) *c->w++ = (char)b;
+        for (int b; (b = schemac__js_next_char(&s)) >= 0; ) *c->w++ = (char)b;
         *c->w++ = (char)0xFF; // never in UTF-8
         return;
     }

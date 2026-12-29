@@ -608,22 +608,6 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                                          const char *),
                                           const void *self);
 //#end
-//#opt schemac__val_next
-//# Read decoded bytes without modifying the string.
-struct Schemac__ValStr {
-    const char   *p, *end;
-    unsigned char buf[4]; // one code point
-    uint32_t      n, at;
-};
-
-static inline struct Schemac__ValStr schemac__val_bytes(const char *p,
-                                                        const char *end) {
-    struct Schemac__ValStr s = {p + 1, end, {0}, 0, 0};
-    return s;
-}
-
-SCHEMAC__API int32_t schemac__val_next(struct Schemac__ValStr *s);
-//#end
 
 //#part defaults ---------------------------------------------------------------
 //# SCHEMAC_DEFAULTS can appear on a second include, outside the guard.

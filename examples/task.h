@@ -330,20 +330,9 @@ static inline char *schemac__run(
 }
 
 static char *schemac__utf8_put(char *w, uint32_t cp) {
-    if (cp < 0x80) { *w++ = (char)cp; }
-    else if (cp < 0x800) {
-        *w++ = (char)(0xC0 | (cp >> 6));
-        *w++ = (char)(0x80 | (cp & 0x3F));
-    } else if (cp < 0x10000) {
-        *w++ = (char)(0xE0 | (cp >> 12));
-        *w++ = (char)(0x80 | ((cp >> 6) & 0x3F));
-        *w++ = (char)(0x80 | (cp & 0x3F));
-    } else {
-        *w++ = (char)(0xF0 | (cp >> 18));
-        *w++ = (char)(0x80 | ((cp >> 12) & 0x3F));
-        *w++ = (char)(0x80 | ((cp >> 6) & 0x3F));
-        *w++ = (char)(0x80 | (cp & 0x3F));
-    }
+    int more = (cp >= 0x80) + (cp >= 0x800) + (cp >= 0x10000);
+    *w++ = (char)(more ? 0xFF80 >> more | cp >> 6 * more : cp);
+    while (more--) *w++ = (char)(0x80 | (cp >> 6 * more & 0x3F));
     return w;
 }
 
@@ -437,35 +426,45 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 static uint32_t schemac__task_hex4(const char *p) {
     uint32_t v = 0;
     for (int i = 0; i < 4; i++) {
-        char     c = p[i];
-        uint32_t x;
-        if      (c >= '0' && c <= '9') x = (uint32_t)(c - '0');
-        else if (c >= 'a' && c <= 'f') x = (uint32_t)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') x = (uint32_t)(c - 'A' + 10);
-        else SCHEMAC__TASK_FAIL(p + i, TASK_ERR_SYNTAX);
-        v = (v << 4) | x;
+        uint32_t c = (unsigned char)p[i], digit = c - '0', letter = (c | 32) - 'a';
+        if (digit > 9 && letter > 5) SCHEMAC__TASK_FAIL(p + i, TASK_ERR_SYNTAX);
+        v = v << 4 | (digit > 9 ? letter + 10 : digit);
     }
     return v;
+}
+
+// The character that the digits at *p spell, after a \u. Step past them, and past the
+// other half of a surrogate pair.
+static uint32_t schemac__task_u_escape(const char **p) {
+    uint32_t cp = schemac__task_hex4(*p), lo = 0;
+    *p += 4;
+    if (cp >> 11 != 0xD800 >> 11) return cp;
+    if (cp < 0xDC00 && (*p)[0] == '\\' && (*p)[1] == 'u') lo = schemac__task_hex4(*p + 2);
+    if (lo >> 10 != 0xDC00 >> 10) SCHEMAC__TASK_FAIL(*p - 5, TASK_ERR_UTF8);
+    *p += 6;
+    return 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+}
+
+// The character that c spells after a backslash, or 0 for a \u or an error.
+static char schemac__task_escape(char c) {
+    static const char from_b[] = "\b\0\0\0\f\0\0\0\0\0\0\0\n\0\0\0\r\0\t";
+    if (c >= 'b' && c <= 't') return from_b[c - 'b'];
+    return c == '"' || c == '\\' || c == '/' ? c : '\0';
 }
 
 // Step past the non-ASCII characters at p, or fail there or at a control byte. Long
 // forms, surrogates and anything past 10FFFF show in the first two bytes.
 static char *schemac__task_utf8_end(char *p) {
-    if (!SCHEMAC_VALIDATE) return p + 1;
     if ((unsigned char)*p < 0x20) SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
-    while ((unsigned char)*p >= 0x80) {
-        const unsigned char *s = (const unsigned char *)p;
-        if (*s >= 0xC2 && *s < 0xE0 && s[1] >> 6 == 2)
-            p += 2;
-        else if (*s >> 4 == 14 && s[1] >> 6 == 2 && s[2] >> 6 == 2 &&
-                 (*s != 0xE0 || s[1] >= 0xA0) && (*s != 0xED || s[1] < 0xA0))
-            p += 3;
-        else if (*s >= 0xF0 && *s < 0xF5 && s[1] >> 6 == 2 &&
-                 s[2] >> 6 == 2 && s[3] >> 6 == 2 &&
-                 (*s != 0xF0 || s[1] >= 0x90) && (*s != 0xF4 || s[1] < 0x90))
-            p += 4;
-        else
-            SCHEMAC__TASK_FAIL(p, TASK_ERR_UTF8);
+    for (const unsigned char *s; *(s = (const unsigned char *)p) >= 0x80;) {
+        uint32_t two = (uint32_t)*s << 8 | s[1];
+        int      n   = s[1] >> 6 != 2 || two < 0xC280 ? 0
+                     : two < 0xE000 ? 2
+                     : s[2] >> 6 != 2 || two < 0xE0A0 || two >> 5 == 0xEDA0 >> 5 ? 0
+                     : two < 0xF000 ? 3
+                     : s[3] >> 6 == 2 && two >= 0xF090 && two < 0xF490 ? 4 : 0;
+        if (!n) SCHEMAC__TASK_FAIL(p, TASK_ERR_UTF8);
+        p += n;
     }
     return p;
 }
@@ -482,7 +481,6 @@ static inline char *schemac__task_plain(char *p, const char **end) {
 [[gnu::noinline]] static char *schemac__task_unescape(
     struct Schemac__Dec *d, char *p, const char **end, char *w
 ) {
-    static const char from_b[] = "\b\0\0\0\f\0\0\0\0\0\0\0\n\0\0\0\r\0\t";
     char *s = w;
     if (*p != '"') SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
     if (d) d->nuls = 0;
@@ -493,32 +491,16 @@ static inline char *schemac__task_plain(char *p, const char **end) {
         if (d) w = (char *)memmove(w, run, (size_t)(p - run)) + (p - run);
         if (*p == '"') break;
         if (!*p || !*++p) SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
-        if (!SCHEMAC_VALIDATE && !d) {
-            p++;
-            continue;
-        }
-        char c = *p >= 'b' && *p <= 't'                ? from_b[*p - 'b']
-               : *p == '"' || *p == '\\' || *p == '/' ? *p : '\0';
-        if (c) {
-            if (d) *w++ = c;
-            p++;
-            continue;
-        }
-        if (*p != 'u') SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
-        uint32_t cp = schemac__task_hex4(p + 1);
-        if (cp >= 0xD800 && cp < 0xE000) { // half of a surrogate pair
-            if (cp >= 0xDC00 || p[5] != '\\' || p[6] != 'u')
-                SCHEMAC__TASK_FAIL(p, TASK_ERR_UTF8);
-            uint32_t lo = schemac__task_hex4(p + 7);
-            if (lo < 0xDC00 || lo > 0xDFFF) SCHEMAC__TASK_FAIL(p, TASK_ERR_UTF8);
-            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-        }
+        char        c = schemac__task_escape(*p);
+        const char *q = p + 1;
+        if (!c && *p != 'u') SCHEMAC__TASK_FAIL(p, TASK_ERR_SYNTAX);
+        uint32_t cp = c ? (uint32_t)c : schemac__task_u_escape(&q);
         if (d && cp) w = schemac__utf8_put(w, cp);
         if (d && !cp) { // keep \u0000 escaped, as a NUL would end the C string
             w = (char *)memmove(w, p - 1, 6) + 6;
             d->nuls++;
         }
-        p += cp < 0x10000 ? 5 : 11;
+        p = (char *)q;
     }
     if (d) {
         d->len = (uint32_t)(w - s);

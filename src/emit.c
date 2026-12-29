@@ -3658,7 +3658,7 @@ static void emit_routed(N *n, TypeId id)
     for (int32_t i = 0; i < t->st.n_routes; i++) {
         Str bag = t->st.routes[i].cname;
         sb_fmt(n->b, "    for (uint32_t i = 0; i < v->%S.n; i++)\n"
-                     "        if (%S_val_is(k, end, v->%S.v[i].k,"
+                     "        if (%S_val_is(k, v->%S.v[i].k,"
                      " (uint32_t)strlen(v->%S.v[i].k)))\n"
                      "            return true;\n",
                bag, n->fn, bag, bag);
