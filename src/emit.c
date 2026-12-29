@@ -574,18 +574,23 @@ static void emit_union(E *e, const Type *t, const char *in)
                to_screaming(e->a, t->un.variants[i].cname),
                i ? "" : " = 1");
     sb_fmt(&e->b, "%s} kind;\n", in);
+    bool any = false;
+    for (int32_t i = 0; i < t->un.n; i++) any |= ir_stores(e->ir, t->un.variants[i].type);
+    if (!any) return;
+
     const char *deeper = str_fmt(e->a, "%s    ", in).p;
-    bool        any    = false;
+    sb_fmt(&e->b, "\n%sunion {\n", in);
     for (int32_t i = 0; i < t->un.n; i++) {
         const Variant *v = &t->un.variants[i];
-        if (!ir_stores(e->ir, v->type)) continue;
-        if (!any) sb_fmt(&e->b, "\n%sunion {\n", in);
-        any = true;
         sb_cstr(&e->b, deeper);
-        emit_member(e, v->type, v->boxed, branch_name(e->a, v), deeper);
-        sb_cstr(&e->b, ";\n");
+        if (ir_stores(e->ir, v->type)) {
+            emit_member(e, v->type, v->boxed, branch_name(e->a, v), deeper);
+            sb_cstr(&e->b, ";\n");
+        } else {
+            sb_fmt(&e->b, "// %S has no data\n", branch_name(e->a, v));
+        }
     }
-    if (any) sb_fmt(&e->b, "%s};\n", in);
+    sb_fmt(&e->b, "%s};\n", in);
 }
 
 static void emit_enum(E *e, const Type *t, const char *in)
