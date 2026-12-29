@@ -1652,6 +1652,18 @@ static void schemac__js_canon(struct Schemac__JsCanon *c) {
     return r;
 }
 
+// Write a key of a bag. Validation rejects one of the n members declared beside it.
+[[maybe_unused]] static void schemac__js_enc_key(struct Schemac__Enc *e,
+                                                 const char *k,
+                                                 const char *const *declared,
+                                                 uint32_t n) {
+    for (uint32_t i = 0; SCHEMAC_VALIDATE && i < n; i++)
+        if (strcmp(k, declared[i]) == 0) SCHEMAC__JS_ENC_FAIL(k, JS_ERR_DUPLICATE);
+    schemac__json(e, ",");
+    schemac__enc_cstr(e, k);
+    schemac__json(e, ":");
+}
+
 [[maybe_unused]] static void schemac__js_enc_bool(
     struct Schemac__Enc *e, bool v
 ) {
@@ -2802,152 +2814,9 @@ static void schemac__js_enc_Object(
         schemac__json(e, ",\"schemac-discard\":");
         schemac__js_enc_bool(e, v->schemac_discard);
     }
+    static const char *const declared[] = {"$id", "$schema", "$ref", "$anchor", "$dynamicRef", "$dynamicAnchor", "$vocabulary", "$comment", "$defs", "prefixItems", "items", "contains", "additionalProperties", "properties", "patternProperties", "dependentSchemas", "propertyNames", "if", "then", "else", "allOf", "anyOf", "oneOf", "not", "unevaluatedItems", "unevaluatedProperties", "type", "const", "enum", "multipleOf", "maximum", "exclusiveMaximum", "minimum", "exclusiveMinimum", "maxLength", "minLength", "pattern", "maxItems", "minItems", "uniqueItems", "maxContains", "minContains", "maxProperties", "minProperties", "required", "dependentRequired", "title", "description", "default", "deprecated", "readOnly", "writeOnly", "examples", "format", "contentEncoding", "contentMediaType", "contentSchema", "definitions", "dependencies", "$recursiveAnchor", "$recursiveRef", "nullable", "discriminator", "x-kubernetes-int-or-string", "x-kubernetes-preserve-unknown-fields", "schemac-inline", "schemac-inline-size", "schemac-identifier", "schemac-indirect", "schemac-apply-default", "schemac-discard"};
     for (uint32_t i = 0; i < v->extra.n; i++) {
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$id") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$schema") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$ref") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$anchor") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$dynamicRef") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$dynamicAnchor") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$vocabulary") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$comment") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$defs") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "prefixItems") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "items") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "contains") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "additionalProperties") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "properties") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "patternProperties") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "dependentSchemas") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "propertyNames") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "if") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "then") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "else") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "allOf") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "anyOf") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "oneOf") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "not") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "unevaluatedItems") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "unevaluatedProperties") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "type") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "const") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "enum") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "multipleOf") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "maximum") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "exclusiveMaximum") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "minimum") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "exclusiveMinimum") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "maxLength") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "minLength") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "pattern") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "maxItems") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "minItems") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "uniqueItems") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "maxContains") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "minContains") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "maxProperties") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "minProperties") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "required") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "dependentRequired") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "title") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "description") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "default") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "deprecated") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "readOnly") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "writeOnly") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "examples") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "format") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "contentEncoding") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "contentMediaType") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "contentSchema") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "definitions") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "dependencies") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$recursiveAnchor") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "$recursiveRef") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "nullable") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "discriminator") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "x-kubernetes-int-or-string") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "x-kubernetes-preserve-unknown-fields") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "schemac-inline") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "schemac-inline-size") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "schemac-identifier") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "schemac-indirect") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "schemac-apply-default") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        if (SCHEMAC_VALIDATE && strcmp(v->extra.v[i].k, "schemac-discard") == 0)
-            SCHEMAC__JS_ENC_FAIL(v->extra.v[i].k, JS_ERR_DUPLICATE);
-        schemac__json(e, ",");
-        schemac__enc_cstr(e, v->extra.v[i].k);
-        schemac__json(e, ":");
+        schemac__js_enc_key(e, v->extra.v[i].k, declared, 71);
         schemac__js_enc_raw(e, v->extra.v[i].v);
     }
     schemac__json(e, "}");

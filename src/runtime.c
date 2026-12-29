@@ -1437,6 +1437,19 @@ SCHEMAC__API void schemac__enc_inline(
 }
 //#end
 
+//#opt schemac__enc_key
+// Write a key of a bag. Validation rejects one of the n members declared beside it.
+SCHEMAC__API void schemac__enc_key(
+    struct Schemac__Enc *e, const char *k, const char *const *declared, uint32_t n
+) {
+    for (uint32_t i = 0; SCHEMAC_VALIDATE && i < n; i++)
+        if (strcmp(k, declared[i]) == 0) SCHEMAC__ENC_FAIL(k, SCHEMAC_ERR_DUPLICATE);
+    schemac__json(e, ",");
+    schemac__enc_cstr(e, k);
+    schemac__json(e, ":");
+}
+//#end
+
 //#opt schemac__enc_bool
 SCHEMAC__API void schemac__enc_bool(struct Schemac__Enc *e, bool v) {
     schemac__put(e, v ? "true" : "false", v ? 4 : 5);
@@ -1914,7 +1927,6 @@ SCHEMAC__API void schemac__enc_req_raw(
 SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                           struct Raw r,
                                           const char *const *skip,
-                                          const uint32_t *lens,
                                           uint32_t n_skip,
                                           bool (*routed)(const void *,
                                                          const char *,
@@ -1937,9 +1949,11 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
 
         // Compare decoded keys to catch escaped spellings.
         bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
-        for (uint32_t i = 0; i < n_skip && !held; i++)
-            held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
-                         : schemac__val_is(key, p, skip[i], lens[i]);
+        for (uint32_t i = 0; i < n_skip && !held; i++) {
+            uint32_t n = (uint32_t)strlen(skip[i]);
+            held = plain ? key_n == n + 2 && memcmp(key + 1, skip[i], n) == 0
+                         : schemac__val_is(key, p, skip[i], n);
+        }
         held = held || (routed && routed(self, key, p));
         if (!held) {
             schemac__json(e, ",");

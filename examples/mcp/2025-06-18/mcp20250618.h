@@ -6571,7 +6571,6 @@ struct Schemac__Mcp20250618Branch {
     struct Schemac__Enc *e,
     struct Raw r,
     const char *const *skip,
-    const uint32_t *lens,
     uint32_t n_skip,
     bool (*routed)(const void *, const char *, const char *),
     const void *self
@@ -6593,9 +6592,11 @@ struct Schemac__Mcp20250618Branch {
 
         // Compare decoded keys to catch escaped spellings.
         bool held = false, plain = !memchr(key + 1, '\\', key_n - 2);
-        for (uint32_t i = 0; i < n_skip && !held; i++)
-            held = plain ? key_n == lens[i] + 2 && memcmp(key + 1, skip[i], lens[i]) == 0
-                         : schemac__mcp20250618_val_is(key, p, skip[i], lens[i]);
+        for (uint32_t i = 0; i < n_skip && !held; i++) {
+            uint32_t n = (uint32_t)strlen(skip[i]);
+            held = plain ? key_n == n + 2 && memcmp(key + 1, skip[i], n) == 0
+                         : schemac__mcp20250618_val_is(key, p, skip[i], n);
+        }
         held = held || (routed && routed(self, key, p));
         if (!held) {
             schemac__json(e, ",");
@@ -9930,8 +9931,7 @@ static void schemac__mcp20250618_enc_EmptyResult(
     schemac__json(e, "{");
     schemac__mcp20250618_enc_opt_raw(e, ",\"_meta\":", v->_meta);
     static const char *const declared[] = {"_meta"};
-    static const uint32_t declared_n[] = {5};
-    schemac__mcp20250618_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0);
+    schemac__mcp20250618_enc_raw_except(e, v->raw, declared, 1, 0, 0);
     schemac__json(e, "}");
 }
 
@@ -10061,8 +10061,7 @@ static void schemac__mcp20250618_enc_PingRequest_ParamsMeta(
         schemac__mcp20250618_enc_ProgressToken(e, &v->progressToken);
     }
     static const char *const declared[] = {"progressToken"};
-    static const uint32_t declared_n[] = {13};
-    schemac__mcp20250618_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0);
+    schemac__mcp20250618_enc_raw_except(e, v->raw, declared, 1, 0, 0);
     schemac__json(e, "}");
 }
 
@@ -10075,8 +10074,7 @@ static void schemac__mcp20250618_enc_PingRequest_Params(
         schemac__mcp20250618_enc_PingRequest_ParamsMeta(e, &v->_meta);
     }
     static const char *const declared[] = {"_meta"};
-    static const uint32_t declared_n[] = {5};
-    schemac__mcp20250618_enc_raw_except(e, v->raw, declared, declared_n, 1, 0, 0);
+    schemac__mcp20250618_enc_raw_except(e, v->raw, declared, 1, 0, 0);
     schemac__json(e, "}");
 }
 

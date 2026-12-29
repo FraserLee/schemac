@@ -584,7 +584,6 @@ SCHEMAC__API void schemac__enc_raw(struct Schemac__Enc *e, struct Raw r);
 SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                                           struct Raw r,
                                           const char *const *skip,
-                                          const uint32_t *lens,
                                           uint32_t n_skip,
                                           bool (*routed)(const void *,
                                                          const char *,

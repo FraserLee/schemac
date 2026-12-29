@@ -3602,26 +3602,36 @@ static void encode_tuple(N *n, TypeId id, Str v, const char *ind)
     write_json(n, ind, S("]"));
 }
 
-// A bag's members after the declared ones. Under validation, a key that repeats
-// a declared one is refused: it costs O(members * declared keys), where
-// enc_raw_except skips declared keys for keep_raw instead.
+// A bag's members after the declared ones.
 static void encode_bag(N *n, const Type *t, Str m, Str bag, TypeId type,
                        const char *ind)
 {
     Str at   = join(n, "$@", m, bag);
     Str deep = join(n, "$    ", str_from(ind), (Str){0});
     sb_fmt(n->b, "%sfor (uint32_t i = 0; i < %S.n; i++) {\n", ind, at);
-    for (int32_t f = 0; f < t->st.n; f++)
-        sb_fmt(n->b, "%s    if (SCHEMAC_VALIDATE && strcmp(%S.v[i].k, \"%Q\") == 0)\n"
-                     "%s        %S_ENC_FAIL(%S.v[i].k, %S_ERR_DUPLICATE);\n",
-               ind, at, t->st.fields[f].json, ind, n->mac, at, n->screaming);
-    write_json(n, deep.p, S(","));
-    sb_fmt(n->b, "%s    schemac__enc_cstr(e, %S.v[i].k);\n", ind, at);
-    write_json(n, deep.p, S(":"));
+    sb_fmt(n->b, "%s    %S_enc_key(e, %S.v[i].k, %s, %d);\n", ind, n->fn, at,
+           t->st.n ? "declared" : "NULL", (int)t->st.n);
     n->loops++;
     encode_value(n, type, join(n, "$.v[i].v", at, (Str){0}), deep.p);
     n->loops--;
     sb_fmt(n->b, "%s}\n", ind);
+}
+
+// The names of the declared members, those that are stored first. Return how many are.
+static int32_t encode_declared(N *n, const Type *t, const char *ind)
+{
+    int32_t stored = 0;
+    Sb      names = sb_new(n->a), others = sb_new(n->a);
+    for (int32_t i = 0; i < t->st.n; i++) {
+        const Field *f = &t->st.fields[i];
+        sb_fmt(f->discard ? &others : &names, "\"%Q\", ", f->json);
+        stored += !f->discard;
+    }
+    sb_str(&names, sb_done(&others, n->a));
+    if (names.len)
+        sb_fmt(n->b, "%sstatic const char *const declared[] = {%S};\n", ind,
+               (Str){names.p, names.len - 2});
+    return stored;
 }
 
 static Str routed_fn(N *n, TypeId id)
@@ -3742,31 +3752,21 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         if (!always) sb_fmt(n->b, "%s}\n", ind);
     }
 
+    int32_t stored = 0;
+    if (t->st.n_routes || t->st.extra != NO_TYPE || t->st.keep_raw)
+        stored = encode_declared(n, t, ind);
     for (int32_t i = 0; i < t->st.n_routes; i++)
         encode_bag(n, t, m, t->st.routes[i].cname, t->st.routes[i].type, ind);
     if (t->st.extra != NO_TYPE)
         encode_bag(n, t, m, S("extra"), t->st.extra, ind);
 
     // Merge retained undeclared members for round-trip preservation.
-    if (t->st.keep_raw) {
-        Field  *kept   = New(n->a, Field, t->st.n);
-        int32_t n_kept = 0;
-        for (int32_t i = 0; i < t->st.n; i++)
-            if (!t->st.fields[i].discard) kept[n_kept++] = t->st.fields[i];
-        sb_fmt(n->b, "%sstatic const char *const declared[] = {", ind);
-        for (int32_t i = 0; i < n_kept; i++)
-            sb_fmt(n->b, "%s\"%Q\"", i ? ", " : "", kept[i].json);
-        sb_fmt(n->b, "%s};\n", n_kept ? "" : "0");
-        sb_fmt(n->b, "%sstatic const uint32_t declared_n[] = {", ind);
-        for (int32_t i = 0; i < n_kept; i++)
-            sb_fmt(n->b, "%s%d", i ? ", " : "", (int)kept[i].json.n);
-        sb_fmt(n->b, "%s};\n", n_kept ? "" : "0");
+    if (t->st.keep_raw)
         // The raw keys the bags hold are theirs to write.
-        sb_fmt(n->b, "%s%S_enc_raw_except(e, %Sraw, declared, declared_n, %d, %S, %S);\n",
-               ind, n->fn, m, (int)n_kept,
+        sb_fmt(n->b, "%s%S_enc_raw_except(e, %Sraw, %s, %d, %S, %S);\n",
+               ind, n->fn, m, t->st.n ? "declared" : "NULL", (int)stored,
                t->st.n_routes ? routed_fn(n, id) : S("0"),
                t->st.n_routes ? deref(v) : S("0"));
-    }
     if (nests)
         sb_fmt(n->b, "%sif (%Sraw.n > seen_end - seen) {\n"
                      "%s    seen     = %Sraw.p;\n%s    seen_end = seen + %Sraw.n;\n%s}\n"
