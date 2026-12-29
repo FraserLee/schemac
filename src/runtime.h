@@ -336,27 +336,14 @@ static inline void *schemac__push(
 // duplicates; without it, the last value wins. Map entries and unknown members
 // retain duplicates. Unless told to inline this, gcc calls it.
 [[gnu::always_inline]] static inline bool schemac__is(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (memcmp(k, name, n) != 0) return false;
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__FAIL(k, SCHEMAC_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
     return true;
-}
-//#end
-
-//#opt schemac__must_be
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
-) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__FAIL(k, SCHEMAC_ERR_UNKNOWN);
-    if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
-        SCHEMAC__FAIL(k, SCHEMAC_ERR_DUPLICATE);
-    *seen |= UINT64_C(1) << bit;
 }
 //#end
 

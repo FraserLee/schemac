@@ -314,16 +314,18 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__SHAPE_FAIL(at, err) schemac_shape_fail_hook((at), (err))
 #define SCHEMAC__SHAPE_ENC_FAIL(what, err) schemac_shape_enc_fail_hook((what), (err))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__shape_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__shape_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__shape_byte(struct Schemac__Dec *d, char c) {
@@ -960,12 +962,9 @@ static void schemac__shape_dec_Circle(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__shape_first_key(d); k; k = schemac__shape_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            schemac__shape_must_be(k, "radius", 6, &seen, 0);
+        if (schemac__shape_is(d, k, "radius", &seen, 0))
             out->radius = schemac__shape_real(d, 64);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_UNKNOWN);
             schemac__shape_skip(d);
         }
@@ -979,17 +978,11 @@ static void schemac__shape_dec_Rect(struct Schemac__Dec *d, struct Rect *out) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__shape_first_key(d); k; k = schemac__shape_next_key(d)) {
-        switch (d->len) {
-        case 1:
-            if (k[0] == 'w') {
-                schemac__shape_must_be(k, "w", 1, &seen, 0);
-                out->w = schemac__shape_real(d, 64);
-                break;
-            }
-            schemac__shape_must_be(k, "h", 1, &seen, 1);
+        if (schemac__shape_is(d, k, "w", &seen, 0))
+            out->w = schemac__shape_real(d, 64);
+        else if (schemac__shape_is(d, k, "h", &seen, 1))
             out->h = schemac__shape_real(d, 64);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_UNKNOWN);
             schemac__shape_skip(d);
         }
@@ -1033,16 +1026,11 @@ static void schemac__shape_dec_Shape(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__shape_first_key(d); k; k = schemac__shape_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            schemac__shape_must_be(k, "name", 4, &seen, 0);
+        if (schemac__shape_is(d, k, "name", &seen, 0))
             out->name = schemac__shape_str(d);
-            break;
-        case 8:
-            schemac__shape_must_be(k, "geometry", 8, &seen, 1);
+        else if (schemac__shape_is(d, k, "geometry", &seen, 1))
             schemac__shape_dec_Geometry(d, &out->geometry);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_UNKNOWN);
             schemac__shape_skip(d);
         }

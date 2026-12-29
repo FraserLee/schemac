@@ -361,16 +361,18 @@ static inline void *schemac__nested_push(
 #define SCHEMAC__NESTED_PUSH(a, v, n) \
     ((__typeof__(v))schemac__nested_push((a), (v), (n), sizeof *(v), alignof(__typeof__(*(v)))))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__nested_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__nested_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__NESTED_FAIL(k, NESTED_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__NESTED_FAIL(k, NESTED_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__nested_byte(struct Schemac__Dec *d, char c) {
@@ -918,29 +920,19 @@ static void schemac__nested_dec_Lines_Item(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__nested_first_key(d); k; k = schemac__nested_next_key(d)) {
-        switch (d->len) {
-        case 3:
-            if (k[0] == 's') {
-                schemac__nested_must_be(k, "sku", 3, &seen, 0);
-                out->sku = schemac__nested_str(d);
-                break;
-            }
-            schemac__nested_must_be(k, "qty", 3, &seen, 1);
+        if (schemac__nested_is(d, k, "sku", &seen, 0))
+            out->sku = schemac__nested_str(d);
+        else if (schemac__nested_is(d, k, "qty", &seen, 1))
             out->qty = schemac__nested_i64(d);
-            break;
-        case 4:
-            schemac__nested_must_be(k, "tags", 4, &seen, 2);
-            {
-                out->tags.v = SCHEMAC__NESTED_NEW(d->data, const char *, 0);
-                uint32_t i = 0;
-                for (; schemac__nested_more(d, i, ']'); i++) {
-                    out->tags.v = SCHEMAC__NESTED_PUSH(d->data, out->tags.v, i);
-                    out->tags.v[i] = schemac__nested_str(d);
-                }
-                out->tags.n = i;
+        else if (schemac__nested_is(d, k, "tags", &seen, 2)) {
+            out->tags.v = SCHEMAC__NESTED_NEW(d->data, const char *, 0);
+            uint32_t i = 0;
+            for (; schemac__nested_more(d, i, ']'); i++) {
+                out->tags.v = SCHEMAC__NESTED_PUSH(d->data, out->tags.v, i);
+                out->tags.v[i] = schemac__nested_str(d);
             }
-            break;
-        default:
+            out->tags.n = i;
+        } else {
             if (SCHEMAC_VALIDATE) SCHEMAC__NESTED_FAIL(k, NESTED_ERR_UNKNOWN);
             schemac__nested_skip(d);
         }
@@ -956,25 +948,18 @@ static void schemac__nested_dec_Nested(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__nested_first_key(d); k; k = schemac__nested_next_key(d)) {
-        switch (d->len) {
-        case 2:
-            schemac__nested_must_be(k, "id", 2, &seen, 0);
+        if (schemac__nested_is(d, k, "id", &seen, 0))
             out->id = schemac__nested_str(d);
-            break;
-        case 5:
-            schemac__nested_must_be(k, "lines", 5, &seen, 1);
-            {
-                uint32_t n = schemac__nested_count(d);
-                out->lines.v = SCHEMAC__NESTED_NEW(d->data, struct Lines_Item, n);
-                uint32_t i = 0;
-                for (; schemac__nested_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
-                    schemac__nested_dec_Lines_Item(d, &out->lines.v[i]);
-                }
-                out->lines.n = i;
+        else if (schemac__nested_is(d, k, "lines", &seen, 1)) {
+            uint32_t n = schemac__nested_count(d);
+            out->lines.v = SCHEMAC__NESTED_NEW(d->data, struct Lines_Item, n);
+            uint32_t i = 0;
+            for (; schemac__nested_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
+                schemac__nested_dec_Lines_Item(d, &out->lines.v[i]);
             }
-            break;
-        default:
+            out->lines.n = i;
+        } else {
             if (SCHEMAC_VALIDATE) SCHEMAC__NESTED_FAIL(k, NESTED_ERR_UNKNOWN);
             schemac__nested_skip(d);
         }

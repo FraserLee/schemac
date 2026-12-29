@@ -267,16 +267,18 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__SCALARS_FAIL(at, err) schemac_scalars_fail_hook((at), (err))
 #define SCHEMAC__SCALARS_ENC_FAIL(what, err) schemac_scalars_enc_fail_hook((what), (err))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__scalars_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__scalars_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__SCALARS_FAIL(k, SCALARS_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__SCALARS_FAIL(k, SCALARS_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__scalars_byte(struct Schemac__Dec *d, char c) {
@@ -1121,45 +1123,28 @@ static void schemac__scalars_dec_Scalars(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__scalars_first_key(d); k; k = schemac__scalars_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (k[0] == 'c') {
-                schemac__scalars_must_be(k, "count", 5, &seen, 0);
-                out->count = schemac__scalars_u32(d);
-                out->has.count = true;
-                break;
-            }
-            schemac__scalars_must_be(k, "ratio", 5, &seen, 3);
-            out->ratio = (float)schemac__scalars_real(d, 32);
-            out->has.ratio = true;
-            break;
-        case 6:
-            schemac__scalars_must_be(k, "offset", 6, &seen, 1);
+        if (schemac__scalars_is(d, k, "count", &seen, 0)) {
+            out->count = schemac__scalars_u32(d);
+            out->has.count = true;
+        } else if (schemac__scalars_is(d, k, "offset", &seen, 1)) {
             out->offset = schemac__scalars_i32(d);
             if (SCHEMAC_VALIDATE && out->offset < -32768)
                 SCHEMAC__SCALARS_FAIL(d->p, SCALARS_ERR_RANGE);
             out->has.offset = true;
-            break;
-        case 4:
-            if (k[0] == 'w') {
-                schemac__scalars_must_be(k, "wide", 4, &seen, 2);
-                out->wide = schemac__scalars_i64(d);
-                out->has.wide = true;
-                break;
-            }
-            schemac__scalars_must_be(k, "blob", 4, &seen, 5);
-            out->blob = schemac__scalars_b64(d, schemac__scalars_str(d));
-            break;
-        case 2:
-            schemac__scalars_must_be(k, "ok", 2, &seen, 4);
+        } else if (schemac__scalars_is(d, k, "wide", &seen, 2)) {
+            out->wide = schemac__scalars_i64(d);
+            out->has.wide = true;
+        } else if (schemac__scalars_is(d, k, "ratio", &seen, 3)) {
+            out->ratio = (float)schemac__scalars_real(d, 32);
+            out->has.ratio = true;
+        } else if (schemac__scalars_is(d, k, "ok", &seen, 4)) {
             out->ok = schemac__scalars_bool(d);
             out->has.ok = true;
-            break;
-        case 3:
-            schemac__scalars_must_be(k, "any", 3, &seen, 6);
+        } else if (schemac__scalars_is(d, k, "blob", &seen, 5))
+            out->blob = schemac__scalars_b64(d, schemac__scalars_str(d));
+        else if (schemac__scalars_is(d, k, "any", &seen, 6))
             out->any = schemac__scalars_raw(d);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__SCALARS_FAIL(k, SCALARS_ERR_UNKNOWN);
             schemac__scalars_skip(d);
         }

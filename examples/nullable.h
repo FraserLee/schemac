@@ -248,16 +248,18 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__NULLABLE_FAIL(at, err) schemac_nullable_fail_hook((at), (err))
 #define SCHEMAC__NULLABLE_ENC_FAIL(what, err) schemac_nullable_enc_fail_hook((what), (err))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__nullable_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__nullable_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__NULLABLE_FAIL(k, NULLABLE_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__NULLABLE_FAIL(k, NULLABLE_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__nullable_byte(struct Schemac__Dec *d, char c) {
@@ -865,26 +867,19 @@ static void schemac__nullable_dec_Nullable(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__nullable_first_key(d); k; k = schemac__nullable_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            schemac__nullable_must_be(k, "sensor", 6, &seen, 0);
+        if (schemac__nullable_is(d, k, "sensor", &seen, 0))
             out->sensor = schemac__nullable_str(d);
-            break;
-        case 7:
-            schemac__nullable_must_be(k, "celsius", 7, &seen, 1);
+        else if (schemac__nullable_is(d, k, "celsius", &seen, 1)) {
             out->is_null.celsius = schemac__nullable_is_null(d);
             if (!out->is_null.celsius) {
                 out->celsius = schemac__nullable_real(d, 64);
             }
-            break;
-        case 4:
-            schemac__nullable_must_be(k, "note", 4, &seen, 2);
+        } else if (schemac__nullable_is(d, k, "note", &seen, 2)) {
             out->is_null.note = schemac__nullable_is_null(d);
             if (!out->is_null.note) {
                 out->note = schemac__nullable_str(d);
             }
-            break;
-        default:
+        } else {
             if (SCHEMAC_VALIDATE) SCHEMAC__NULLABLE_FAIL(k, NULLABLE_ERR_UNKNOWN);
             schemac__nullable_skip(d);
         }

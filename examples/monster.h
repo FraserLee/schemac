@@ -369,25 +369,14 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 // duplicates; without it, the last value wins. Map entries and unknown members
 // retain duplicates. Unless told to inline this, gcc calls it.
 [[gnu::always_inline]] static inline bool schemac__monster_is(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (memcmp(k, name, n) != 0) return false;
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
     return true;
-}
-
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__monster_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
-) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_UNKNOWN);
-    if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
-        SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_DUPLICATE);
-    *seen |= UINT64_C(1) << bit;
 }
 
 static inline void schemac__monster_byte(struct Schemac__Dec *d, char c) {
@@ -1151,17 +1140,11 @@ static void schemac__monster_dec_Slime(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (!schemac__monster_is(k, "kind", 4, &seen, 0)) goto unknown;
+        if (schemac__monster_is(d, k, "kind", &seen, 0))
             schemac__monster_const(d, "slime", 5);
-            break;
-        case 10:
-            if (!schemac__monster_is(k, "splitsInto", 10, &seen, 1)) goto unknown;
+        else if (schemac__monster_is(d, k, "splitsInto", &seen, 1))
             out->splits_into = schemac__monster_u32(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__monster_skip(d);
         }
     }
@@ -1175,27 +1158,19 @@ static void schemac__monster_dec_Skeleton(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (!schemac__monster_is(k, "kind", 4, &seen, 0)) goto unknown;
+        if (schemac__monster_is(d, k, "kind", &seen, 0))
             schemac__monster_const(d, "skeleton", 8);
-            break;
-        case 6:
-            if (!schemac__monster_is(k, "weapon", 6, &seen, 1)) goto unknown;
-            {
-                char *s = schemac__monster_str(d);
-                if (d->len == 5 && s[1] == 'w' && schemac__spells(s, "sword", 5))
-                    out->weapon = SKELETON_WEAPON_SWORD;
-                else if (d->len == 3 && s[1] == 'o' && schemac__spells(s, "bow", 3))
-                    out->weapon = SKELETON_WEAPON_BOW;
-                else if (d->len == 5 && s[1] == 't' && schemac__spells(s, "staff", 5))
-                    out->weapon = SKELETON_WEAPON_STAFF;
-                else
-                    SCHEMAC__MONSTER_FAIL(s, MONSTER_ERR_ENUM);
-            }
-            break;
-        default:
-        unknown:
+        else if (schemac__monster_is(d, k, "weapon", &seen, 1)) {
+            char *s = schemac__monster_str(d);
+            if (d->len == 5 && s[1] == 'w' && schemac__spells(s, "sword", 5))
+                out->weapon = SKELETON_WEAPON_SWORD;
+            else if (d->len == 3 && s[1] == 'o' && schemac__spells(s, "bow", 3))
+                out->weapon = SKELETON_WEAPON_BOW;
+            else if (d->len == 5 && s[1] == 't' && schemac__spells(s, "staff", 5))
+                out->weapon = SKELETON_WEAPON_STAFF;
+            else
+                SCHEMAC__MONSTER_FAIL(s, MONSTER_ERR_ENUM);
+        } else {
             schemac__monster_skip(d);
         }
     }
@@ -1209,23 +1184,14 @@ static void schemac__monster_dec_Position(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
-        switch (d->len) {
-        case 1:
-            if (k[0] == 'x') {
-                schemac__monster_must_be(k, "x", 1, &seen, 0);
-                out->x = (float)schemac__monster_real(d, 32);
-                break;
-            }
-            if (k[0] == 'y') {
-                schemac__monster_must_be(k, "y", 1, &seen, 1);
-                out->y = (float)schemac__monster_real(d, 32);
-                break;
-            }
-            schemac__monster_must_be(k, "z", 1, &seen, 2);
+        if (schemac__monster_is(d, k, "x", &seen, 0))
+            out->x = (float)schemac__monster_real(d, 32);
+        else if (schemac__monster_is(d, k, "y", &seen, 1))
+            out->y = (float)schemac__monster_real(d, 32);
+        else if (schemac__monster_is(d, k, "z", &seen, 2)) {
             out->z = (float)schemac__monster_real(d, 32);
             out->has.z = true;
-            break;
-        default:
+        } else {
             if (SCHEMAC_VALIDATE) SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_UNKNOWN);
             schemac__monster_skip(d);
         }
@@ -1251,13 +1217,9 @@ static void schemac__monster_dec_Species(
         } else {
             uint64_t seen = 0;
             for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
-                switch (d->len) {
-                case 4:
-                    if (!schemac__monster_is(k, "kind", 4, &seen, 0)) goto unknown;
+                if (schemac__monster_is(d, k, "kind", &seen, 0))
                     schemac__monster_const(d, "goblin", 6);
-                    break;
-                default:
-                unknown:
+                else {
                     schemac__monster_skip(d);
                 }
             }
@@ -1280,50 +1242,31 @@ static void schemac__monster_dec_Monster(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (!schemac__monster_is(k, "name", 4, &seen, 0)) goto unknown;
+        if (schemac__monster_is(d, k, "name", &seen, 0))
             schemac__monster_str_into(d, schemac__monster_str(d), out->name, sizeof out->name);
-            break;
-        case 6:
-            if (k[0] == 'h') {
-                if (!schemac__monster_is(k, "health", 6, &seen, 1)) goto unknown;
-                out->health = schemac__monster_u32(d);
-                break;
-            }
-            if (!schemac__monster_is(k, "target", 6, &seen, 6)) goto unknown;
-            out->target = schemac__monster_u32(d);
-            out->has.target = true;
-            break;
-        case 8:
-            if (!schemac__monster_is(k, "position", 8, &seen, 2)) goto unknown;
+        else if (schemac__monster_is(d, k, "health", &seen, 1))
+            out->health = schemac__monster_u32(d);
+        else if (schemac__monster_is(d, k, "position", &seen, 2))
             schemac__monster_dec_Position(d, &out->position);
-            break;
-        case 11:
-            if (!schemac__monster_is(k, "resistances", 11, &seen, 3)) goto unknown;
-            {
-                uint32_t i = 0;
-                for (; schemac__monster_more(d, i, '}'); i++) {
-                    if (i == 4) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
-                    out->resistances.v[i].k = schemac__monster_str(d);
-                    schemac__ws(d);
-                    schemac__monster_byte(d, ':');
-                    out->resistances.v[i].v = (float)schemac__monster_real(d, 32);
-                }
-                out->resistances.n = i;
+        else if (schemac__monster_is(d, k, "resistances", &seen, 3)) {
+            uint32_t i = 0;
+            for (; schemac__monster_more(d, i, '}'); i++) {
+                if (i == 4) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
+                out->resistances.v[i].k = schemac__monster_str(d);
+                schemac__ws(d);
+                schemac__monster_byte(d, ':');
+                out->resistances.v[i].v = (float)schemac__monster_real(d, 32);
             }
-            break;
-        case 7:
-            if (!schemac__monster_is(k, "species", 7, &seen, 4)) goto unknown;
+            out->resistances.n = i;
+        } else if (schemac__monster_is(d, k, "species", &seen, 4))
             schemac__monster_dec_Species(d, &out->species);
-            break;
-        case 13:
-            if (!schemac__monster_is(k, "despawn_timer", 13, &seen, 5)) goto unknown;
+        else if (schemac__monster_is(d, k, "despawn_timer", &seen, 5)) {
             out->despawn_timer = (float)schemac__monster_real(d, 32);
             out->has.despawn_timer = true;
-            break;
-        default:
-        unknown:
+        } else if (schemac__monster_is(d, k, "target", &seen, 6)) {
+            out->target = schemac__monster_u32(d);
+            out->has.target = true;
+        } else {
             schemac__monster_skip(d);
         }
     }

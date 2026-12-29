@@ -337,9 +337,10 @@ static inline void *schemac__open_alloc(
 // duplicates; without it, the last value wins. Map entries and unknown members
 // retain duplicates. Unless told to inline this, gcc calls it.
 [[gnu::always_inline]] static inline bool schemac__open_is(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (memcmp(k, name, n) != 0) return false;
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__OPEN_FAIL(k, OPEN_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
@@ -1030,20 +1031,13 @@ static void schemac__open_dec_Open(struct Schemac__Dec *d, struct Open *out) {
     out->raw = schemac__open_keep(d);
     uint64_t seen = 0;
     for (char *k = schemac__open_first_key(d); k; k = schemac__open_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (k[0] == 'k') {
-                if (!schemac__open_is(k, "kind", 4, &seen, 0)) goto unknown;
-                out->kind = schemac__open_str(d);
-                break;
-            }
-            if (!schemac__open_is(k, "body", 4, &seen, 1)) goto unknown;
+        if (schemac__open_is(d, k, "kind", &seen, 0))
+            out->kind = schemac__open_str(d);
+        else if (schemac__open_is(d, k, "body", &seen, 1)) {
             out->body = schemac__open_raw(d);
             if (SCHEMAC_VALIDATE && !(out->body.p[0] == '{'))
                 SCHEMAC__OPEN_FAIL(out->body.p, OPEN_ERR_TYPE);
-            break;
-        default:
-        unknown:
+        } else {
             schemac__open_skip(d);
         }
     }

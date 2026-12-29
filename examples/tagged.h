@@ -337,16 +337,18 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__TAGGED_FAIL(at, err) schemac_tagged_fail_hook((at), (err))
 #define SCHEMAC__TAGGED_ENC_FAIL(what, err) schemac_tagged_enc_fail_hook((what), (err))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__tagged_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__tagged_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__tagged_byte(struct Schemac__Dec *d, char c) {
@@ -928,16 +930,11 @@ static void schemac__tagged_dec_Initialize(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            schemac__tagged_must_be(k, "method", 6, &seen, 0);
+        if (schemac__tagged_is(d, k, "method", &seen, 0))
             schemac__tagged_const(d, "initialize", 10);
-            break;
-        case 7:
-            schemac__tagged_must_be(k, "version", 7, &seen, 1);
+        else if (schemac__tagged_is(d, k, "version", &seen, 1))
             out->version = schemac__tagged_str(d);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
@@ -952,16 +949,11 @@ static void schemac__tagged_dec_CallTool(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            schemac__tagged_must_be(k, "method", 6, &seen, 0);
+        if (schemac__tagged_is(d, k, "method", &seen, 0))
             schemac__tagged_const(d, "tools/call", 10);
-            break;
-        case 4:
-            schemac__tagged_must_be(k, "name", 4, &seen, 1);
+        else if (schemac__tagged_is(d, k, "name", &seen, 1))
             out->name = schemac__tagged_str(d);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
@@ -976,17 +968,11 @@ static void schemac__tagged_dec_Cancel(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                schemac__tagged_must_be(k, "method", 6, &seen, 0);
-                schemac__tagged_const(d, "notifications/cancelled", 23);
-                break;
-            }
-            schemac__tagged_must_be(k, "reason", 6, &seen, 1);
+        if (schemac__tagged_is(d, k, "method", &seen, 0))
+            schemac__tagged_const(d, "notifications/cancelled", 23);
+        else if (schemac__tagged_is(d, k, "reason", &seen, 1))
             out->reason = schemac__tagged_str(d);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }
@@ -1024,17 +1010,12 @@ static void schemac__tagged_dec_Tagged(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
-        switch (d->len) {
-        case 2:
-            schemac__tagged_must_be(k, "id", 2, &seen, 0);
+        if (schemac__tagged_is(d, k, "id", &seen, 0)) {
             out->id = schemac__tagged_i64(d);
             out->has.id = true;
-            break;
-        case 7:
-            schemac__tagged_must_be(k, "request", 7, &seen, 1);
+        } else if (schemac__tagged_is(d, k, "request", &seen, 1))
             schemac__tagged_dec_Request(d, &out->request);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
             schemac__tagged_skip(d);
         }

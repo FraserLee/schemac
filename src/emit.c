@@ -1745,8 +1745,6 @@ typedef struct {
     bool    *hooked;
     bool     keeps, bags; // whether any object leaves its input be, or has a bag
     int32_t  needs; // objects with required members
-    // Number labels per function because a function can inline the same type twice.
-    int32_t label;
     int32_t loops; // open loops over elements, whose indices must differ
 } D;
 
@@ -2372,12 +2370,6 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
 
 // --- decoding: objects -------------------------------------------------------
 
-// Even trusted input can contain undeclared keys with the same hash.
-static bool admits_undeclared(const Type *t)
-{
-    return !t->st.closed || t->st.n_routes;
-}
-
 static bool any_required(const Type *t)
 {
     for (int32_t i = 0; i < t->st.n; i++)
@@ -2412,70 +2404,38 @@ static void skip_checked(D *d, const Field *f, const char *ind)
     sb_fmt(d->b, "%s%S_skip(d);\n", ind, d->fn);
 }
 
-static void key_arm(D *d, Type *t, Str m, Str unknown, int32_t j,
-                    const char *in, bool fresh)
+// Decode member j if the key is its name, and otherwise go on with what follows.
+static void key_arm(D *d, Type *t, Str m, int32_t j, const char *ind)
 {
     Field *f    = &t->st.fields[j];
     Str    seen = seen_word(d->a, t, j / 64);
-    if (admits_undeclared(t))
-        sb_fmt(d->b, "%sif (!%S_is(k, \"%Q\", %d, &%S, %d)) goto %S;\n", in, d->fn, f->json,
-               (int)f->json.n, seen, j % 64, unknown);
-    else
-        sb_fmt(d->b, "%s%S_must_be(k, \"%Q\", %d, &%S, %d);\n", in, d->fn, f->json,
-               (int)f->json.n, seen, j % 64);
-    decode_held(d, t, 0, f->json, in);
+    Str    in   = fmt(d, "$    ", str_from(ind), (Str){0});
+    Sb     body = sb_new(d->a), *out = d->b;
+    d->b = &body;
+    decode_held(d, t, 0, f->json, in.p);
 
     Str target = fmt(d, "$@", m, f->cname);
     if (f->discard) {
-        skip_checked(d, f, in);
+        skip_checked(d, f, in.p);
     } else if (f->nullable) {
         // Required nullable fields need a null bit to distinguish null from
         // zero.
-        sb_fmt(d->b, "%s%Sis_null.%S = %S_is_null(d);\n", in, m, f->cname, d->fn);
-        sb_fmt(d->b, "%sif (!%Sis_null.%S) {\n", in, m, f->cname);
+        sb_fmt(d->b, "%S%Sis_null.%S = %S_is_null(d);\n", in, m, f->cname, d->fn);
+        sb_fmt(d->b, "%Sif (!%Sis_null.%S) {\n", in, m, f->cname);
         decode_member(d, f->type, f->boxed, target,
-                      fmt(d, "$    ", str_from(in), (Str){0}).p, true);
-        sb_fmt(d->b, "%s}\n", in);
+                      fmt(d, "$    ", in, (Str){0}).p, true);
+        sb_fmt(d->b, "%S}\n", in);
     } else {
-        decode_member(d, f->type, f->boxed, target, in, fresh);
+        decode_member(d, f->type, f->boxed, target, in.p, true);
     }
-
     if (wants_has(d->ir, f))
-        sb_fmt(d->b, "%s%Shas.%S = true;\n", in, m, f->cname);
-    sb_fmt(d->b, "%sbreak;\n", in);
-}
+        sb_fmt(d->b, "%S%Shas.%S = true;\n", in, m, f->cname);
+    d->b = out;
 
-// Split equal-length keys by byte. The last group is the default.
-static void key_split(D *d, Type *t, Str m, Str unknown, const int32_t *ix,
-                      int32_t n, const char *in, bool fresh)
-{
-    if (n == 1) {
-        key_arm(d, t, m, unknown, ix[0], in, fresh);
-        return;
-    }
-    Str *keys = New(d->a, Str, n);
-    for (int32_t i = 0; i < n; i++) keys[i] = t->st.fields[ix[i]].json;
-    int32_t     at   = ir_split_byte(keys, n);
-    const char *deep = fmt(d, "$    ", str_from(in), (Str){0}).p;
-    bool       *done = New(d->a, bool, n);
-    for (int32_t i = 0, left = n; i < n; i++) {
-        if (done[i]) continue;
-        int32_t *group = New(d->a, int32_t, n), n_group = 0;
-        for (int32_t j = i; j < n; j++)
-            if (keys[j].p[at] == keys[i].p[at]) {
-                done[j]          = true;
-                group[n_group++] = ix[j];
-            }
-        left -= n_group;
-        if (!left) {
-            key_split(d, t, m, unknown, group, n_group, in, fresh);
-            break;
-        }
-        sb_fmt(d->b, "%sif (k[%d] == '%Q') {\n", in, (int)at,
-               (Str){&keys[i].p[at], 1});
-        key_split(d, t, m, unknown, group, n_group, deep, true);
-        sb_fmt(d->b, "%s}\n", in);
-    }
+    bool one = memchr(body.p, '\n', (size_t)body.len) == body.p + body.len - 1;
+    sb_fmt(d->b, "if (%S_is(d, k, \"%Q\", &%S, %d))%s\n%S", d->fn, f->json, seen, j % 64,
+           one ? "" : " {", (Str){body.p, body.len});
+    sb_fmt(d->b, one ? "%selse " : "%s} else ", ind);
 }
 
 static void bag_new(D *d, Str m, Str bag, const char *ind)
@@ -2545,19 +2505,11 @@ static void apply_default(D *d, const Field *f, Str m, const char *ind)
     sb_cstr(d->b, ";\n");
 }
 
-// Dispatches on key length, then on the bytes that settle the ties.
 static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 {
     Type   *t     = ir_at(d->ir, id);
     Str     m     = dot(d, lv);
     Str     p     = deref(lv);
-    int32_t label   = d->label++;
-    Str     unknown = S("unknown");
-    if (label) {
-        Sb b = sb_new(d->a);
-        sb_fmt(&b, "unknown_%d", (int)label);
-        unknown = sb_done(&b, d->a);
-    }
 
     // Track each declared member for both presence and duplicate detection.
     int32_t seen_words = (t->st.n + 63) / 64;
@@ -2604,25 +2556,13 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                      "%s        dep_seen |= %S;\n",
                ind, (int)dep_names[i].n, dep_names[i], (int)dep_names[i].n, ind,
                hex64(d, UINT64_C(1) << i));
-    const char *body = fmt(d, t->st.n ? "$        " : "$    ", str_from(ind),
-                           (Str){0}).p;
-    if (t->st.n) sb_fmt(d->b, "%s    switch (d->len) {\n", ind);
-    bool    *emitted = New(d->a, bool, t->st.n ? t->st.n : 1);
-    int32_t *same    = New(d->a, int32_t, t->st.n ? t->st.n : 1);
-    for (int32_t i = 0; i < t->st.n; i++) {
-        if (emitted[i]) continue;
-        ptrdiff_t len    = t->st.fields[i].json.n;
-        int32_t   n_same = 0;
-        for (int32_t j = i; j < t->st.n; j++)
-            if (t->st.fields[j].json.n == len) {
-                emitted[j]     = true;
-                same[n_same++] = j;
-            }
-        sb_fmt(d->b, "%s    case %d:\n", ind, (int)len);
-        key_split(d, t, m, unknown, same, n_same, body, false);
+    const char *body = fmt(d, "$    ", str_from(ind), (Str){0}).p, *outer = body;
+    if (t->st.n) {
+        sb_cstr(d->b, body);
+        for (int32_t i = 0; i < t->st.n; i++) key_arm(d, t, m, i, body);
+        sb_cstr(d->b, "{\n");
+        body = fmt(d, "$    ", str_from(body), (Str){0}).p;
     }
-    if (t->st.n) sb_fmt(d->b, "%s    default:\n", ind);
-    if (t->st.n && admits_undeclared(t)) sb_fmt(d->b, "%s    %S:\n", ind, unknown);
 
     // Store in the first matching pattern bag, then fall back to
     // additionalProperties. Routing also runs on trusted input.
@@ -2648,7 +2588,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s%S_skip(d);\n", tail, d->fn);
     }
     if (t->st.n_routes) sb_fmt(d->b, "%s}\n", body);
-    if (t->st.n) sb_fmt(d->b, "%s    }\n", ind);
+    if (t->st.n) sb_fmt(d->b, "%s}\n", outer);
 
     sb_fmt(d->b, "%s}\n", ind);
 
@@ -3417,7 +3357,6 @@ static Reads emit_decoders(Ir *ir, Arena *a, Sb *b, Patterns rx, Checks *checks)
     for (int32_t i = 0; i < o.n; i++) {
         TypeId id = o.ids[i];
         Type  *t  = &ir->types[id];
-        d.label = 0;
         sb_fmt(b, "static void %S(struct Schemac__Dec *d, %S *out)\n{\n",
                dec_fn(&d, id), codec_type(a, t));
         if (t->kind == T_TUPLE && !ir_stores(ir, id)) sb_cstr(b, "    (void)out;\n");

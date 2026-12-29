@@ -402,16 +402,18 @@ static inline void *schemac__override_alloc(
 #define SCHEMAC__OVERRIDE_NEW(a, T, n) \
     ((T *)schemac__override_alloc((a), sizeof(T), alignof(T), (n)))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__override_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__override_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__override_byte(struct Schemac__Dec *d, char c) {
@@ -1081,12 +1083,9 @@ static void schemac__override_dec_Plain(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__override_first_key(d); k; k = schemac__override_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            schemac__override_must_be(k, "text", 4, &seen, 0);
+        if (schemac__override_is(d, k, "text", &seen, 0))
             out->text = schemac__override_str(d);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
             schemac__override_skip(d);
         }
@@ -1099,17 +1098,11 @@ static void schemac__override_dec_Detailed(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__override_first_key(d); k; k = schemac__override_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (k[0] == 't') {
-                schemac__override_must_be(k, "text", 4, &seen, 0);
-                out->text = schemac__override_str(d);
-                break;
-            }
-            schemac__override_must_be(k, "note", 4, &seen, 1);
+        if (schemac__override_is(d, k, "text", &seen, 0))
+            out->text = schemac__override_str(d);
+        else if (schemac__override_is(d, k, "note", &seen, 1))
             out->note = schemac__override_str(d);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
             schemac__override_skip(d);
         }
@@ -1157,12 +1150,9 @@ static void schemac__override_dec_Override(
     d->obj = d->p;
     d->keep_depth += SCHEMAC__OVERRIDE_HOOK;
     for (char *k = schemac__override_first_key(d); k; k = schemac__override_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            schemac__override_must_be(k, "result", 6, &seen, 0);
+        if (schemac__override_is(d, k, "result", &seen, 0))
             schemac__override_dec_Result(d, &out->result);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
             schemac__override_skip(d);
         }

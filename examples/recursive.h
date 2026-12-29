@@ -328,16 +328,18 @@ static inline void *schemac__recursive_alloc(
 #define SCHEMAC__RECURSIVE_NEW(a, T, n) \
     ((T *)schemac__recursive_alloc((a), sizeof(T), alignof(T), (n)))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__recursive_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__recursive_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__RECURSIVE_FAIL(k, RECURSIVE_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__RECURSIVE_FAIL(k, RECURSIVE_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__recursive_byte(struct Schemac__Dec *d, char c) {
@@ -852,25 +854,18 @@ static void schemac__recursive_dec_Recursive(
     if (d->depth++ == SCHEMAC_MAX_DEPTH) SCHEMAC__RECURSIVE_FAIL(d->p, RECURSIVE_ERR_DEPTH);
     uint64_t seen = 0;
     for (char *k = schemac__recursive_first_key(d); k; k = schemac__recursive_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            schemac__recursive_must_be(k, "name", 4, &seen, 0);
+        if (schemac__recursive_is(d, k, "name", &seen, 0))
             out->name = schemac__recursive_str(d);
-            break;
-        case 8:
-            schemac__recursive_must_be(k, "children", 8, &seen, 1);
-            {
-                uint32_t n = schemac__recursive_count(d);
-                out->children.v = SCHEMAC__RECURSIVE_NEW(d->data, struct Recursive, n);
-                uint32_t i = 0;
-                for (; schemac__recursive_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__RECURSIVE_FAIL(d->p, RECURSIVE_ERR_SYNTAX);
-                    schemac__recursive_dec_Recursive(d, &out->children.v[i]);
-                }
-                out->children.n = i;
+        else if (schemac__recursive_is(d, k, "children", &seen, 1)) {
+            uint32_t n = schemac__recursive_count(d);
+            out->children.v = SCHEMAC__RECURSIVE_NEW(d->data, struct Recursive, n);
+            uint32_t i = 0;
+            for (; schemac__recursive_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__RECURSIVE_FAIL(d->p, RECURSIVE_ERR_SYNTAX);
+                schemac__recursive_dec_Recursive(d, &out->children.v[i]);
             }
-            break;
-        default:
+            out->children.n = i;
+        } else {
             if (SCHEMAC_VALIDATE) SCHEMAC__RECURSIVE_FAIL(k, RECURSIVE_ERR_UNKNOWN);
             schemac__recursive_skip(d);
         }

@@ -242,16 +242,18 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 
 #define SCHEMAC__POINT_FAIL(at, err) schemac_point_fail_hook((at), (err))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__point_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__point_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__POINT_FAIL(k, POINT_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__POINT_FAIL(k, POINT_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__point_byte(struct Schemac__Dec *d, char c) {
@@ -761,21 +763,13 @@ static void schemac__point_dec_Point(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__point_first_key(d); k; k = schemac__point_next_key(d)) {
-        switch (d->len) {
-        case 1:
-            if (k[0] == 'x') {
-                schemac__point_must_be(k, "x", 1, &seen, 0);
-                out->x = schemac__point_i64(d);
-                break;
-            }
-            schemac__point_must_be(k, "y", 1, &seen, 1);
+        if (schemac__point_is(d, k, "x", &seen, 0))
+            out->x = schemac__point_i64(d);
+        else if (schemac__point_is(d, k, "y", &seen, 1))
             out->y = schemac__point_i64(d);
-            break;
-        case 5:
-            schemac__point_must_be(k, "label", 5, &seen, 2);
+        else if (schemac__point_is(d, k, "label", &seen, 2))
             out->label = schemac__point_str(d);
-            break;
-        default:
+        else {
             if (SCHEMAC_VALIDATE) SCHEMAC__POINT_FAIL(k, POINT_ERR_UNKNOWN);
             schemac__point_skip(d);
         }

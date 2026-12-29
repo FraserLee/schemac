@@ -4371,9 +4371,10 @@ static inline void *schemac__mcp20241105_alloc(
 // duplicates; without it, the last value wins. Map entries and unknown members
 // retain duplicates. Unless told to inline this, gcc calls it.
 [[gnu::always_inline]] static inline bool schemac__mcp20241105_is(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (memcmp(k, name, n) != 0) return false;
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__MCP20241105_FAIL(k, MCP20241105_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
@@ -5540,34 +5541,27 @@ static void schemac__mcp20241105_dec_Annotations(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 8:
-            if (k[0] == 'a') {
-                if (!schemac__mcp20241105_is(k, "audience", 8, &seen, 0)) goto unknown;
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->audience.v = SCHEMAC__MCP20241105_NEW(d->data, enum Mcp20241105Role, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    char *s = schemac__mcp20241105_str(d);
-                    if (d->len == 9 && schemac__spells(s, "assistant", 9))
-                        out->audience.v[i] = MCP20241105_ROLE_ASSISTANT;
-                    else if (d->len == 4 && schemac__spells(s, "user", 4))
-                        out->audience.v[i] = MCP20241105_ROLE_USER;
-                    else
-                        SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-                }
-                out->audience.n = i;
-                break;
+        if (schemac__mcp20241105_is(d, k, "audience", &seen, 0)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->audience.v = SCHEMAC__MCP20241105_NEW(d->data, enum Mcp20241105Role, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                char *s = schemac__mcp20241105_str(d);
+                if (d->len == 9 && schemac__spells(s, "assistant", 9))
+                    out->audience.v[i] = MCP20241105_ROLE_ASSISTANT;
+                else if (d->len == 4 && schemac__spells(s, "user", 4))
+                    out->audience.v[i] = MCP20241105_ROLE_USER;
+                else
+                    SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
             }
-            if (!schemac__mcp20241105_is(k, "priority", 8, &seen, 1)) goto unknown;
+            out->audience.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "priority", &seen, 1)) {
             out->priority = schemac__mcp20241105_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->priority < 0 || out->priority > 1))
                 SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_RANGE);
             out->has.priority = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5579,14 +5573,10 @@ static void schemac__mcp20241105_dec_Annotated(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (!schemac__mcp20241105_is(k, "annotations", 11, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "annotations", &seen, 0)) {
             schemac__mcp20241105_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5598,21 +5588,13 @@ static void schemac__mcp20241105_dec_BlobResourceContents(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (!schemac__mcp20241105_is(k, "blob", 4, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "blob", &seen, 0))
             out->blob = schemac__mcp20241105_b64(d, schemac__mcp20241105_str(d));
-            break;
-        case 8:
-            if (!schemac__mcp20241105_is(k, "mimeType", 8, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "mimeType", &seen, 1))
             out->mimeType = schemac__mcp20241105_str(d);
-            break;
-        case 3:
-            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "uri", &seen, 2))
             out->uri = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5627,19 +5609,13 @@ static void schemac__mcp20241105_dec_CallToolRequest_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 9:
-            if (!schemac__mcp20241105_is(k, "arguments", 9, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "arguments", &seen, 0)) {
             out->arguments = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->arguments.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->arguments.p, MCP20241105_ERR_TYPE);
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 1)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "name", &seen, 1))
             out->name = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5653,18 +5629,11 @@ static void schemac__mcp20241105_dec_CallToolRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "tools/call", 10);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "tools/call", 10);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_CallToolRequest_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5678,23 +5647,14 @@ static void schemac__mcp20241105_dec_TextContent(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (!schemac__mcp20241105_is(k, "annotations", 11, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "annotations", &seen, 0)) {
             schemac__mcp20241105_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
-            break;
-        case 4:
-            if (k[1] == 'e') {
-                if (!schemac__mcp20241105_is(k, "text", 4, &seen, 1)) goto unknown;
-                out->text = schemac__mcp20241105_str(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "type", 4, &seen, 2)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "text", &seen, 1))
+            out->text = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "type", &seen, 2))
             schemac__mcp20241105_const(d, "text", 4);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5708,27 +5668,16 @@ static void schemac__mcp20241105_dec_ImageContent(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (!schemac__mcp20241105_is(k, "annotations", 11, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "annotations", &seen, 0)) {
             schemac__mcp20241105_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
-            break;
-        case 4:
-            if (k[0] == 'd') {
-                if (!schemac__mcp20241105_is(k, "data", 4, &seen, 1)) goto unknown;
-                out->data = schemac__mcp20241105_b64(d, schemac__mcp20241105_str(d));
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "type", 4, &seen, 3)) goto unknown;
-            schemac__mcp20241105_const(d, "image", 5);
-            break;
-        case 8:
-            if (!schemac__mcp20241105_is(k, "mimeType", 8, &seen, 2)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "data", &seen, 1))
+            out->data = schemac__mcp20241105_b64(d, schemac__mcp20241105_str(d));
+        else if (schemac__mcp20241105_is(d, k, "mimeType", &seen, 2))
             out->mimeType = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else if (schemac__mcp20241105_is(d, k, "type", &seen, 3))
+            schemac__mcp20241105_const(d, "image", 5);
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5742,21 +5691,13 @@ static void schemac__mcp20241105_dec_TextResourceContents(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 8:
-            if (!schemac__mcp20241105_is(k, "mimeType", 8, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "mimeType", &seen, 0))
             out->mimeType = schemac__mcp20241105_str(d);
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "text", 4, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "text", &seen, 1))
             out->text = schemac__mcp20241105_str(d);
-            break;
-        case 3:
-            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "uri", &seen, 2))
             out->uri = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5790,22 +5731,14 @@ static void schemac__mcp20241105_dec_EmbeddedResource(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (!schemac__mcp20241105_is(k, "annotations", 11, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "annotations", &seen, 0)) {
             schemac__mcp20241105_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
-            break;
-        case 8:
-            if (!schemac__mcp20241105_is(k, "resource", 8, &seen, 1)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "resource", &seen, 1))
             schemac__mcp20241105_dec_EmbeddedResource_Resource(d, &out->resource);
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "type", 4, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "type", &seen, 2))
             schemac__mcp20241105_const(d, "resource", 8);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5842,32 +5775,23 @@ static void schemac__mcp20241105_dec_CallToolResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        case 7:
-            if (k[0] == 'c') {
-                if (!schemac__mcp20241105_is(k, "content", 7, &seen, 1)) goto unknown;
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->content.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105CallToolResult_Content_Item, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_CallToolResult_Content_Item(d, &out->content.v[i]);
-                }
-                out->content.n = i;
-                break;
+        } else if (schemac__mcp20241105_is(d, k, "content", &seen, 1)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->content.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105CallToolResult_Content_Item, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_CallToolResult_Content_Item(d, &out->content.v[i]);
             }
-            if (!schemac__mcp20241105_is(k, "isError", 7, &seen, 2)) goto unknown;
+            out->content.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "isError", &seen, 2)) {
             out->isError = schemac__mcp20241105_bool(d);
             out->has.isError = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5900,17 +5824,11 @@ static void schemac__mcp20241105_dec_CancelledNotification_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (!schemac__mcp20241105_is(k, "reason", 6, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "reason", &seen, 0))
             out->reason = schemac__mcp20241105_str(d);
-            break;
-        case 9:
-            if (!schemac__mcp20241105_is(k, "requestId", 9, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "requestId", &seen, 1))
             schemac__mcp20241105_dec_RequestId(d, &out->requestId);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5924,18 +5842,11 @@ static void schemac__mcp20241105_dec_CancelledNotification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "notifications/cancelled", 23);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "notifications/cancelled", 23);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_CancelledNotification_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5950,14 +5861,10 @@ static void schemac__mcp20241105_dec_ClientCapabilities_Roots(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (!schemac__mcp20241105_is(k, "listChanged", 11, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "listChanged", &seen, 0)) {
             out->listChanged = schemac__mcp20241105_bool(d);
             out->has.listChanged = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -5969,38 +5876,28 @@ static void schemac__mcp20241105_dec_ClientCapabilities(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 12:
-            if (!schemac__mcp20241105_is(k, "experimental", 12, &seen, 0)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->experimental.v = SCHEMAC__MCP20241105_NEW(d->data, __typeof__(*out->experimental.v), n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, '}'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    out->experimental.v[i].k = schemac__mcp20241105_str(d);
-                    schemac__ws(d);
-                    schemac__mcp20241105_byte(d, ':');
-                    out->experimental.v[i].v = schemac__mcp20241105_raw(d);
-                    if (SCHEMAC_VALIDATE && !(out->experimental.v[i].v.p[0] == '{'))
-                        SCHEMAC__MCP20241105_FAIL(out->experimental.v[i].v.p, MCP20241105_ERR_TYPE);
-                }
-                out->experimental.n = i;
+        if (schemac__mcp20241105_is(d, k, "experimental", &seen, 0)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->experimental.v = SCHEMAC__MCP20241105_NEW(d->data, __typeof__(*out->experimental.v), n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, '}'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                out->experimental.v[i].k = schemac__mcp20241105_str(d);
+                schemac__ws(d);
+                schemac__mcp20241105_byte(d, ':');
+                out->experimental.v[i].v = schemac__mcp20241105_raw(d);
+                if (SCHEMAC_VALIDATE && !(out->experimental.v[i].v.p[0] == '{'))
+                    SCHEMAC__MCP20241105_FAIL(out->experimental.v[i].v.p, MCP20241105_ERR_TYPE);
             }
-            break;
-        case 5:
-            if (!schemac__mcp20241105_is(k, "roots", 5, &seen, 1)) goto unknown;
+            out->experimental.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "roots", &seen, 1)) {
             schemac__mcp20241105_dec_ClientCapabilities_Roots(d, &out->roots);
             out->has.roots = true;
-            break;
-        case 8:
-            if (!schemac__mcp20241105_is(k, "sampling", 8, &seen, 2)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "sampling", &seen, 2)) {
             out->sampling = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->sampling.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->sampling.p, MCP20241105_ERR_TYPE);
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6014,15 +5911,11 @@ static void schemac__mcp20241105_dec_InitializedNotification_Params(
     out->raw = schemac__mcp20241105_keep(d);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6035,19 +5928,12 @@ static void schemac__mcp20241105_dec_InitializedNotification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "notifications/initialized", 25);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "notifications/initialized", 25);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_InitializedNotification_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6080,22 +5966,14 @@ static void schemac__mcp20241105_dec_ProgressNotification_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 8:
-            if (!schemac__mcp20241105_is(k, "progress", 8, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "progress", &seen, 0))
             out->progress = schemac__mcp20241105_real(d, 64);
-            break;
-        case 13:
-            if (!schemac__mcp20241105_is(k, "progressToken", 13, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "progressToken", &seen, 1))
             schemac__mcp20241105_dec_ProgressToken(d, &out->progressToken);
-            break;
-        case 5:
-            if (!schemac__mcp20241105_is(k, "total", 5, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "total", &seen, 2)) {
             out->total = schemac__mcp20241105_real(d, 64);
             out->has.total = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6109,18 +5987,11 @@ static void schemac__mcp20241105_dec_ProgressNotification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "notifications/progress", 22);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "notifications/progress", 22);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_ProgressNotification_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6134,19 +6005,12 @@ static void schemac__mcp20241105_dec_RootsListChangedNotification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "notifications/roots/list_changed", 32);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "notifications/roots/list_changed", 32);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_InitializedNotification_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6188,17 +6052,11 @@ static void schemac__mcp20241105_dec_Implementation(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "name", &seen, 0))
             out->name = schemac__mcp20241105_str(d);
-            break;
-        case 7:
-            if (!schemac__mcp20241105_is(k, "version", 7, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "version", &seen, 1))
             out->version = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6213,21 +6071,13 @@ static void schemac__mcp20241105_dec_InitializeRequest_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 12:
-            if (!schemac__mcp20241105_is(k, "capabilities", 12, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "capabilities", &seen, 0))
             schemac__mcp20241105_dec_ClientCapabilities(d, &out->capabilities);
-            break;
-        case 10:
-            if (!schemac__mcp20241105_is(k, "clientInfo", 10, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "clientInfo", &seen, 1))
             schemac__mcp20241105_dec_Implementation(d, &out->clientInfo);
-            break;
-        case 15:
-            if (!schemac__mcp20241105_is(k, "protocolVersion", 15, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "protocolVersion", &seen, 2))
             out->protocolVersion = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6241,18 +6091,11 @@ static void schemac__mcp20241105_dec_InitializeRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "initialize", 10);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "initialize", 10);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_InitializeRequest_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6267,13 +6110,9 @@ static void schemac__mcp20241105_dec_PingRequest_ParamsMeta(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 13:
-            if (!schemac__mcp20241105_is(k, "progressToken", 13, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "progressToken", &seen, 0))
             schemac__mcp20241105_dec_ProgressToken(d, &out->progressToken);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6286,14 +6125,10 @@ static void schemac__mcp20241105_dec_PingRequest_Params(
     out->raw = schemac__mcp20241105_keep(d);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             schemac__mcp20241105_dec_PingRequest_ParamsMeta(d, &out->_meta);
             out->has._meta = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6306,19 +6141,12 @@ static void schemac__mcp20241105_dec_PingRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "ping", 4);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "ping", 4);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_PingRequest_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6332,13 +6160,9 @@ static void schemac__mcp20241105_dec_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (!schemac__mcp20241105_is(k, "cursor", 6, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "cursor", &seen, 0))
             out->cursor = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6350,19 +6174,12 @@ static void schemac__mcp20241105_dec_ListResourcesRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "resources/list", 14);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "resources/list", 14);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6376,19 +6193,12 @@ static void schemac__mcp20241105_dec_ListResourceTemplatesRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "resources/templates/list", 24);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "resources/templates/list", 24);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6403,13 +6213,9 @@ static void schemac__mcp20241105_dec_ReadResourceRequest_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 3:
-            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "uri", &seen, 0))
             out->uri = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6423,18 +6229,11 @@ static void schemac__mcp20241105_dec_ReadResourceRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "resources/read", 14);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "resources/read", 14);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_ReadResourceRequest_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6449,13 +6248,9 @@ static void schemac__mcp20241105_dec_SubscribeRequest_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 3:
-            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "uri", &seen, 0))
             out->uri = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6469,18 +6264,11 @@ static void schemac__mcp20241105_dec_SubscribeRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "resources/subscribe", 19);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "resources/subscribe", 19);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_SubscribeRequest_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6495,13 +6283,9 @@ static void schemac__mcp20241105_dec_UnsubscribeRequest_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 3:
-            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "uri", &seen, 0))
             out->uri = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6515,18 +6299,11 @@ static void schemac__mcp20241105_dec_UnsubscribeRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "resources/unsubscribe", 21);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "resources/unsubscribe", 21);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_UnsubscribeRequest_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6540,19 +6317,12 @@ static void schemac__mcp20241105_dec_ListPromptsRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "prompts/list", 12);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "prompts/list", 12);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6567,29 +6337,21 @@ static void schemac__mcp20241105_dec_GetPromptRequest_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 9:
-            if (!schemac__mcp20241105_is(k, "arguments", 9, &seen, 0)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->arguments.v = SCHEMAC__MCP20241105_NEW(d->data, __typeof__(*out->arguments.v), n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, '}'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    out->arguments.v[i].k = schemac__mcp20241105_str(d);
-                    schemac__ws(d);
-                    schemac__mcp20241105_byte(d, ':');
-                    out->arguments.v[i].v = schemac__mcp20241105_str(d);
-                }
-                out->arguments.n = i;
+        if (schemac__mcp20241105_is(d, k, "arguments", &seen, 0)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->arguments.v = SCHEMAC__MCP20241105_NEW(d->data, __typeof__(*out->arguments.v), n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, '}'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                out->arguments.v[i].k = schemac__mcp20241105_str(d);
+                schemac__ws(d);
+                schemac__mcp20241105_byte(d, ':');
+                out->arguments.v[i].v = schemac__mcp20241105_str(d);
             }
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 1)) goto unknown;
+            out->arguments.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "name", &seen, 1))
             out->name = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6603,18 +6365,11 @@ static void schemac__mcp20241105_dec_GetPromptRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "prompts/get", 11);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "prompts/get", 11);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_GetPromptRequest_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6628,19 +6383,12 @@ static void schemac__mcp20241105_dec_ListToolsRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "tools/list", 10);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "tools/list", 10);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6655,33 +6403,27 @@ static void schemac__mcp20241105_dec_SetLevelRequest_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "level", 5, &seen, 0)) goto unknown;
-            {
-                char *s = schemac__mcp20241105_str(d);
-                if (d->len == 5 && s[0] == 'a' && schemac__spells(s, "alert", 5))
-                    out->level = MCP20241105_LOGGING_LEVEL_ALERT;
-                else if (d->len == 8 && s[0] == 'c' && schemac__spells(s, "critical", 8))
-                    out->level = MCP20241105_LOGGING_LEVEL_CRITICAL;
-                else if (d->len == 5 && s[0] == 'd' && schemac__spells(s, "debug", 5))
-                    out->level = MCP20241105_LOGGING_LEVEL_DEBUG;
-                else if (d->len == 9 && s[0] == 'e' && schemac__spells(s, "emergency", 9))
-                    out->level = MCP20241105_LOGGING_LEVEL_EMERGENCY;
-                else if (d->len == 5 && s[0] == 'e' && schemac__spells(s, "error", 5))
-                    out->level = MCP20241105_LOGGING_LEVEL_ERROR;
-                else if (d->len == 4 && s[0] == 'i' && schemac__spells(s, "info", 4))
-                    out->level = MCP20241105_LOGGING_LEVEL_INFO;
-                else if (d->len == 6 && s[0] == 'n' && schemac__spells(s, "notice", 6))
-                    out->level = MCP20241105_LOGGING_LEVEL_NOTICE;
-                else if (d->len == 7 && s[0] == 'w' && schemac__spells(s, "warning", 7))
-                    out->level = MCP20241105_LOGGING_LEVEL_WARNING;
-                else
-                    SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-            }
-            break;
-        default:
-        unknown:
+        if (schemac__mcp20241105_is(d, k, "level", &seen, 0)) {
+            char *s = schemac__mcp20241105_str(d);
+            if (d->len == 5 && s[0] == 'a' && schemac__spells(s, "alert", 5))
+                out->level = MCP20241105_LOGGING_LEVEL_ALERT;
+            else if (d->len == 8 && s[0] == 'c' && schemac__spells(s, "critical", 8))
+                out->level = MCP20241105_LOGGING_LEVEL_CRITICAL;
+            else if (d->len == 5 && s[0] == 'd' && schemac__spells(s, "debug", 5))
+                out->level = MCP20241105_LOGGING_LEVEL_DEBUG;
+            else if (d->len == 9 && s[0] == 'e' && schemac__spells(s, "emergency", 9))
+                out->level = MCP20241105_LOGGING_LEVEL_EMERGENCY;
+            else if (d->len == 5 && s[0] == 'e' && schemac__spells(s, "error", 5))
+                out->level = MCP20241105_LOGGING_LEVEL_ERROR;
+            else if (d->len == 4 && s[0] == 'i' && schemac__spells(s, "info", 4))
+                out->level = MCP20241105_LOGGING_LEVEL_INFO;
+            else if (d->len == 6 && s[0] == 'n' && schemac__spells(s, "notice", 6))
+                out->level = MCP20241105_LOGGING_LEVEL_NOTICE;
+            else if (d->len == 7 && s[0] == 'w' && schemac__spells(s, "warning", 7))
+                out->level = MCP20241105_LOGGING_LEVEL_WARNING;
+            else
+                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6695,18 +6437,11 @@ static void schemac__mcp20241105_dec_SetLevelRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "logging/setLevel", 16);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "logging/setLevel", 16);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_SetLevelRequest_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6721,17 +6456,11 @@ static void schemac__mcp20241105_dec_CompleteRequest_ParamsArgument(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "name", &seen, 0))
             out->name = schemac__mcp20241105_str(d);
-            break;
-        case 5:
-            if (!schemac__mcp20241105_is(k, "value", 5, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "value", &seen, 1))
             out->value = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6745,18 +6474,11 @@ static void schemac__mcp20241105_dec_PromptReference(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (k[0] == 'n') {
-                if (!schemac__mcp20241105_is(k, "name", 4, &seen, 0)) goto unknown;
-                out->name = schemac__mcp20241105_str(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "type", 4, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "name", &seen, 0))
+            out->name = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "type", &seen, 1))
             schemac__mcp20241105_const(d, "ref/prompt", 10);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6770,17 +6492,11 @@ static void schemac__mcp20241105_dec_ResourceReference(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (!schemac__mcp20241105_is(k, "type", 4, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "type", &seen, 0))
             schemac__mcp20241105_const(d, "ref/resource", 12);
-            break;
-        case 3:
-            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "uri", &seen, 1))
             out->uri = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6814,17 +6530,11 @@ static void schemac__mcp20241105_dec_CompleteRequest_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 8:
-            if (!schemac__mcp20241105_is(k, "argument", 8, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "argument", &seen, 0))
             schemac__mcp20241105_dec_CompleteRequest_ParamsArgument(d, &out->argument);
-            break;
-        case 3:
-            if (!schemac__mcp20241105_is(k, "ref", 3, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "ref", &seen, 1))
             schemac__mcp20241105_dec_CompleteRequest_ParamsRef(d, &out->ref);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6838,18 +6548,11 @@ static void schemac__mcp20241105_dec_CompleteRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "completion/complete", 19);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "completion/complete", 19);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_CompleteRequest_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6937,15 +6640,11 @@ static void schemac__mcp20241105_dec_Result(
     out->raw = schemac__mcp20241105_keep(d);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6976,40 +6675,25 @@ static void schemac__mcp20241105_dec_CreateMessageResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (k[0] == '_') {
-                if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
-                out->_meta = schemac__mcp20241105_raw(d);
-                if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                    SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "model", 5, &seen, 2)) goto unknown;
-            out->model = schemac__mcp20241105_str(d);
-            break;
-        case 7:
-            if (!schemac__mcp20241105_is(k, "content", 7, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
+            out->_meta = schemac__mcp20241105_raw(d);
+            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
+                SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+        } else if (schemac__mcp20241105_is(d, k, "content", &seen, 1))
             schemac__mcp20241105_dec_Content(d, &out->content);
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "role", 4, &seen, 3)) goto unknown;
-            {
-                char *s = schemac__mcp20241105_str(d);
-                if (d->len == 9 && schemac__spells(s, "assistant", 9))
-                    out->role = MCP20241105_ROLE_ASSISTANT;
-                else if (d->len == 4 && schemac__spells(s, "user", 4))
-                    out->role = MCP20241105_ROLE_USER;
-                else
-                    SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-            }
-            break;
-        case 10:
-            if (!schemac__mcp20241105_is(k, "stopReason", 10, &seen, 4)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "model", &seen, 2))
+            out->model = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "role", &seen, 3)) {
+            char *s = schemac__mcp20241105_str(d);
+            if (d->len == 9 && schemac__spells(s, "assistant", 9))
+                out->role = MCP20241105_ROLE_ASSISTANT;
+            else if (d->len == 4 && schemac__spells(s, "user", 4))
+                out->role = MCP20241105_ROLE_USER;
+            else
+                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
+        } else if (schemac__mcp20241105_is(d, k, "stopReason", &seen, 4))
             out->stopReason = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7023,17 +6707,11 @@ static void schemac__mcp20241105_dec_Root(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "name", &seen, 0))
             out->name = schemac__mcp20241105_str(d);
-            break;
-        case 3:
-            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "uri", &seen, 1))
             out->uri = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7047,29 +6725,20 @@ static void schemac__mcp20241105_dec_ListRootsResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (k[0] == '_') {
-                if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
-                out->_meta = schemac__mcp20241105_raw(d);
-                if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                    SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-                break;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
+            out->_meta = schemac__mcp20241105_raw(d);
+            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
+                SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+        } else if (schemac__mcp20241105_is(d, k, "roots", &seen, 1)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->roots.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105Root, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_Root(d, &out->roots.v[i]);
             }
-            if (!schemac__mcp20241105_is(k, "roots", 5, &seen, 1)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->roots.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105Root, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_Root(d, &out->roots.v[i]);
-                }
-                out->roots.n = i;
-            }
-            break;
-        default:
-        unknown:
+            out->roots.n = i;
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7109,32 +6778,22 @@ static void schemac__mcp20241105_dec_CompleteResult_Completion(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 7:
-            if (!schemac__mcp20241105_is(k, "hasMore", 7, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "hasMore", &seen, 0)) {
             out->hasMore = schemac__mcp20241105_bool(d);
             out->has.hasMore = true;
-            break;
-        case 5:
-            if (!schemac__mcp20241105_is(k, "total", 5, &seen, 1)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "total", &seen, 1)) {
             out->total = schemac__mcp20241105_i64(d);
             out->has.total = true;
-            break;
-        case 6:
-            if (!schemac__mcp20241105_is(k, "values", 6, &seen, 2)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->values.v = SCHEMAC__MCP20241105_NEW(d->data, const char *, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    out->values.v[i] = schemac__mcp20241105_str(d);
-                }
-                out->values.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "values", &seen, 2)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->values.v = SCHEMAC__MCP20241105_NEW(d->data, const char *, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                out->values.v[i] = schemac__mcp20241105_str(d);
             }
-            break;
-        default:
-        unknown:
+            out->values.n = i;
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7148,19 +6807,13 @@ static void schemac__mcp20241105_dec_CompleteResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        case 10:
-            if (!schemac__mcp20241105_is(k, "completion", 10, &seen, 1)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "completion", &seen, 1))
             schemac__mcp20241105_dec_CompleteResult_Completion(d, &out->completion);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7174,25 +6827,17 @@ static void schemac__mcp20241105_dec_SamplingMessage(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 7:
-            if (!schemac__mcp20241105_is(k, "content", 7, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "content", &seen, 0))
             schemac__mcp20241105_dec_Content(d, &out->content);
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "role", 4, &seen, 1)) goto unknown;
-            {
-                char *s = schemac__mcp20241105_str(d);
-                if (d->len == 9 && schemac__spells(s, "assistant", 9))
-                    out->role = MCP20241105_ROLE_ASSISTANT;
-                else if (d->len == 4 && schemac__spells(s, "user", 4))
-                    out->role = MCP20241105_ROLE_USER;
-                else
-                    SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-            }
-            break;
-        default:
-        unknown:
+        else if (schemac__mcp20241105_is(d, k, "role", &seen, 1)) {
+            char *s = schemac__mcp20241105_str(d);
+            if (d->len == 9 && schemac__spells(s, "assistant", 9))
+                out->role = MCP20241105_ROLE_ASSISTANT;
+            else if (d->len == 4 && schemac__spells(s, "user", 4))
+                out->role = MCP20241105_ROLE_USER;
+            else
+                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7206,13 +6851,9 @@ static void schemac__mcp20241105_dec_ModelHint(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "name", &seen, 0))
             out->name = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7224,43 +6865,31 @@ static void schemac__mcp20241105_dec_ModelPreferences(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 12:
-            if (!schemac__mcp20241105_is(k, "costPriority", 12, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "costPriority", &seen, 0)) {
             out->costPriority = schemac__mcp20241105_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->costPriority < 0 || out->costPriority > 1))
                 SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_RANGE);
             out->has.costPriority = true;
-            break;
-        case 5:
-            if (!schemac__mcp20241105_is(k, "hints", 5, &seen, 1)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->hints.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105ModelHint, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_ModelHint(d, &out->hints.v[i]);
-                }
-                out->hints.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "hints", &seen, 1)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->hints.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105ModelHint, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_ModelHint(d, &out->hints.v[i]);
             }
-            break;
-        case 20:
-            if (!schemac__mcp20241105_is(k, "intelligencePriority", 20, &seen, 2)) goto unknown;
+            out->hints.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "intelligencePriority", &seen, 2)) {
             out->intelligencePriority = schemac__mcp20241105_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->intelligencePriority < 0 || out->intelligencePriority > 1))
                 SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_RANGE);
             out->has.intelligencePriority = true;
-            break;
-        case 13:
-            if (!schemac__mcp20241105_is(k, "speedPriority", 13, &seen, 3)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "speedPriority", &seen, 3)) {
             out->speedPriority = schemac__mcp20241105_real(d, 64);
             if (SCHEMAC_VALIDATE && (out->speedPriority < 0 || out->speedPriority > 1))
                 SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_RANGE);
             out->has.speedPriority = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7273,72 +6902,49 @@ static void schemac__mcp20241105_dec_CreateMessageRequest_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 14:
-            if (!schemac__mcp20241105_is(k, "includeContext", 14, &seen, 0)) goto unknown;
-            {
-                char *s = schemac__mcp20241105_str(d);
-                if (d->len == 10 && s[0] == 'a' && schemac__spells(s, "allServers", 10))
-                    out->includeContext = MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS;
-                else if (d->len == 4 && s[0] == 'n' && schemac__spells(s, "none", 4))
-                    out->includeContext = MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE;
-                else if (d->len == 10 && s[0] == 't' && schemac__spells(s, "thisServer", 10))
-                    out->includeContext = MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER;
-                else
-                    SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-            }
-            break;
-        case 9:
-            if (!schemac__mcp20241105_is(k, "maxTokens", 9, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "includeContext", &seen, 0)) {
+            char *s = schemac__mcp20241105_str(d);
+            if (d->len == 10 && s[0] == 'a' && schemac__spells(s, "allServers", 10))
+                out->includeContext = MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_ALLSERVERS;
+            else if (d->len == 4 && s[0] == 'n' && schemac__spells(s, "none", 4))
+                out->includeContext = MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_NONE;
+            else if (d->len == 10 && s[0] == 't' && schemac__spells(s, "thisServer", 10))
+                out->includeContext = MCP20241105_CREATE_MESSAGE_REQUEST_PARAMS_INCLUDE_CONTEXT_THISSERVER;
+            else
+                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
+        } else if (schemac__mcp20241105_is(d, k, "maxTokens", &seen, 1))
             out->maxTokens = schemac__mcp20241105_i64(d);
-            break;
-        case 8:
-            if (k[2] == 's') {
-                if (!schemac__mcp20241105_is(k, "messages", 8, &seen, 2)) goto unknown;
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->messages.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105SamplingMessage, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_SamplingMessage(d, &out->messages.v[i]);
-                }
-                out->messages.n = i;
-                break;
+        else if (schemac__mcp20241105_is(d, k, "messages", &seen, 2)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->messages.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105SamplingMessage, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_SamplingMessage(d, &out->messages.v[i]);
             }
-            if (!schemac__mcp20241105_is(k, "metadata", 8, &seen, 3)) goto unknown;
+            out->messages.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "metadata", &seen, 3)) {
             out->metadata = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->metadata.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->metadata.p, MCP20241105_ERR_TYPE);
-            break;
-        case 16:
-            if (!schemac__mcp20241105_is(k, "modelPreferences", 16, &seen, 4)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "modelPreferences", &seen, 4)) {
             schemac__mcp20241105_dec_ModelPreferences(d, &out->modelPreferences);
             out->has.modelPreferences = true;
-            break;
-        case 13:
-            if (!schemac__mcp20241105_is(k, "stopSequences", 13, &seen, 5)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->stopSequences.v = SCHEMAC__MCP20241105_NEW(d->data, const char *, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    out->stopSequences.v[i] = schemac__mcp20241105_str(d);
-                }
-                out->stopSequences.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "stopSequences", &seen, 5)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->stopSequences.v = SCHEMAC__MCP20241105_NEW(d->data, const char *, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                out->stopSequences.v[i] = schemac__mcp20241105_str(d);
             }
-            break;
-        case 12:
-            if (!schemac__mcp20241105_is(k, "systemPrompt", 12, &seen, 6)) goto unknown;
+            out->stopSequences.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "systemPrompt", &seen, 6))
             out->systemPrompt = schemac__mcp20241105_str(d);
-            break;
-        case 11:
-            if (!schemac__mcp20241105_is(k, "temperature", 11, &seen, 7)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "temperature", &seen, 7)) {
             out->temperature = schemac__mcp20241105_real(d, 64);
             out->has.temperature = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7352,18 +6958,11 @@ static void schemac__mcp20241105_dec_CreateMessageRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "sampling/createMessage", 22);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "sampling/createMessage", 22);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_CreateMessageRequest_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7377,25 +6976,17 @@ static void schemac__mcp20241105_dec_PromptMessage(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 7:
-            if (!schemac__mcp20241105_is(k, "content", 7, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "content", &seen, 0))
             schemac__mcp20241105_dec_CallToolResult_Content_Item(d, &out->content);
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "role", 4, &seen, 1)) goto unknown;
-            {
-                char *s = schemac__mcp20241105_str(d);
-                if (d->len == 9 && schemac__spells(s, "assistant", 9))
-                    out->role = MCP20241105_ROLE_ASSISTANT;
-                else if (d->len == 4 && schemac__spells(s, "user", 4))
-                    out->role = MCP20241105_ROLE_USER;
-                else
-                    SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-            }
-            break;
-        default:
-        unknown:
+        else if (schemac__mcp20241105_is(d, k, "role", &seen, 1)) {
+            char *s = schemac__mcp20241105_str(d);
+            if (d->len == 9 && schemac__spells(s, "assistant", 9))
+                out->role = MCP20241105_ROLE_ASSISTANT;
+            else if (d->len == 4 && schemac__spells(s, "user", 4))
+                out->role = MCP20241105_ROLE_USER;
+            else
+                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7409,32 +7000,22 @@ static void schemac__mcp20241105_dec_GetPromptResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        case 11:
-            if (!schemac__mcp20241105_is(k, "description", 11, &seen, 1)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "description", &seen, 1))
             out->description = schemac__mcp20241105_str(d);
-            break;
-        case 8:
-            if (!schemac__mcp20241105_is(k, "messages", 8, &seen, 2)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->messages.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105PromptMessage, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_PromptMessage(d, &out->messages.v[i]);
-                }
-                out->messages.n = i;
+        else if (schemac__mcp20241105_is(d, k, "messages", &seen, 2)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->messages.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105PromptMessage, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_PromptMessage(d, &out->messages.v[i]);
             }
-            break;
-        default:
-        unknown:
+            out->messages.n = i;
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7449,14 +7030,10 @@ static void schemac__mcp20241105_dec_ServerCapabilities_Prompts(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (!schemac__mcp20241105_is(k, "listChanged", 11, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "listChanged", &seen, 0)) {
             out->listChanged = schemac__mcp20241105_bool(d);
             out->has.listChanged = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7469,19 +7046,13 @@ static void schemac__mcp20241105_dec_ServerCapabilities_Resources(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (!schemac__mcp20241105_is(k, "listChanged", 11, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "listChanged", &seen, 0)) {
             out->listChanged = schemac__mcp20241105_bool(d);
             out->has.listChanged = true;
-            break;
-        case 9:
-            if (!schemac__mcp20241105_is(k, "subscribe", 9, &seen, 1)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "subscribe", &seen, 1)) {
             out->subscribe = schemac__mcp20241105_bool(d);
             out->has.subscribe = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7494,14 +7065,10 @@ static void schemac__mcp20241105_dec_ServerCapabilities_Tools(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (!schemac__mcp20241105_is(k, "listChanged", 11, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "listChanged", &seen, 0)) {
             out->listChanged = schemac__mcp20241105_bool(d);
             out->has.listChanged = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7513,49 +7080,34 @@ static void schemac__mcp20241105_dec_ServerCapabilities(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 12:
-            if (!schemac__mcp20241105_is(k, "experimental", 12, &seen, 0)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->experimental.v = SCHEMAC__MCP20241105_NEW(d->data, __typeof__(*out->experimental.v), n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, '}'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    out->experimental.v[i].k = schemac__mcp20241105_str(d);
-                    schemac__ws(d);
-                    schemac__mcp20241105_byte(d, ':');
-                    out->experimental.v[i].v = schemac__mcp20241105_raw(d);
-                    if (SCHEMAC_VALIDATE && !(out->experimental.v[i].v.p[0] == '{'))
-                        SCHEMAC__MCP20241105_FAIL(out->experimental.v[i].v.p, MCP20241105_ERR_TYPE);
-                }
-                out->experimental.n = i;
+        if (schemac__mcp20241105_is(d, k, "experimental", &seen, 0)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->experimental.v = SCHEMAC__MCP20241105_NEW(d->data, __typeof__(*out->experimental.v), n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, '}'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                out->experimental.v[i].k = schemac__mcp20241105_str(d);
+                schemac__ws(d);
+                schemac__mcp20241105_byte(d, ':');
+                out->experimental.v[i].v = schemac__mcp20241105_raw(d);
+                if (SCHEMAC_VALIDATE && !(out->experimental.v[i].v.p[0] == '{'))
+                    SCHEMAC__MCP20241105_FAIL(out->experimental.v[i].v.p, MCP20241105_ERR_TYPE);
             }
-            break;
-        case 7:
-            if (k[0] == 'l') {
-                if (!schemac__mcp20241105_is(k, "logging", 7, &seen, 1)) goto unknown;
-                out->logging = schemac__mcp20241105_raw(d);
-                if (SCHEMAC_VALIDATE && !(out->logging.p[0] == '{'))
-                    SCHEMAC__MCP20241105_FAIL(out->logging.p, MCP20241105_ERR_TYPE);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "prompts", 7, &seen, 2)) goto unknown;
+            out->experimental.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "logging", &seen, 1)) {
+            out->logging = schemac__mcp20241105_raw(d);
+            if (SCHEMAC_VALIDATE && !(out->logging.p[0] == '{'))
+                SCHEMAC__MCP20241105_FAIL(out->logging.p, MCP20241105_ERR_TYPE);
+        } else if (schemac__mcp20241105_is(d, k, "prompts", &seen, 2)) {
             schemac__mcp20241105_dec_ServerCapabilities_Prompts(d, &out->prompts);
             out->has.prompts = true;
-            break;
-        case 9:
-            if (!schemac__mcp20241105_is(k, "resources", 9, &seen, 3)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "resources", &seen, 3)) {
             schemac__mcp20241105_dec_ServerCapabilities_Resources(d, &out->resources);
             out->has.resources = true;
-            break;
-        case 5:
-            if (!schemac__mcp20241105_is(k, "tools", 5, &seen, 4)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "tools", &seen, 4)) {
             schemac__mcp20241105_dec_ServerCapabilities_Tools(d, &out->tools);
             out->has.tools = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7567,32 +7119,19 @@ static void schemac__mcp20241105_dec_InitializeResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        case 12:
-            if (k[0] == 'c') {
-                if (!schemac__mcp20241105_is(k, "capabilities", 12, &seen, 1)) goto unknown;
-                schemac__mcp20241105_dec_ServerCapabilities(d, &out->capabilities);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "instructions", 12, &seen, 2)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "capabilities", &seen, 1))
+            schemac__mcp20241105_dec_ServerCapabilities(d, &out->capabilities);
+        else if (schemac__mcp20241105_is(d, k, "instructions", &seen, 2))
             out->instructions = schemac__mcp20241105_str(d);
-            break;
-        case 15:
-            if (!schemac__mcp20241105_is(k, "protocolVersion", 15, &seen, 3)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "protocolVersion", &seen, 3))
             out->protocolVersion = schemac__mcp20241105_str(d);
-            break;
-        case 10:
-            if (!schemac__mcp20241105_is(k, "serverInfo", 10, &seen, 4)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "serverInfo", &seen, 4))
             schemac__mcp20241105_dec_Implementation(d, &out->serverInfo);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7606,22 +7145,13 @@ static void schemac__mcp20241105_dec_JSONRPCError_Error(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (k[0] == 'c') {
-                if (!schemac__mcp20241105_is(k, "code", 4, &seen, 0)) goto unknown;
-                out->code = schemac__mcp20241105_i64(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "data", 4, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "code", &seen, 0))
+            out->code = schemac__mcp20241105_i64(d);
+        else if (schemac__mcp20241105_is(d, k, "data", &seen, 1))
             out->data = schemac__mcp20241105_raw(d);
-            break;
-        case 7:
-            if (!schemac__mcp20241105_is(k, "message", 7, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "message", &seen, 2))
             out->message = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7635,21 +7165,13 @@ static void schemac__mcp20241105_dec_JSONRPCError(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "error", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "error", &seen, 0))
             schemac__mcp20241105_dec_JSONRPCError_Error(d, &out->error);
-            break;
-        case 2:
-            if (!schemac__mcp20241105_is(k, "id", 2, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "id", &seen, 1))
             schemac__mcp20241105_dec_RequestId(d, &out->id);
-            break;
-        case 7:
-            if (!schemac__mcp20241105_is(k, "jsonrpc", 7, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "jsonrpc", &seen, 2))
             schemac__mcp20241105_const(d, "2.0", 3);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7663,27 +7185,16 @@ static void schemac__mcp20241105_dec_JSONRPCRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 2:
-            if (!schemac__mcp20241105_is(k, "id", 2, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "id", &seen, 0))
             schemac__mcp20241105_dec_RequestId(d, &out->id);
-            break;
-        case 7:
-            if (!schemac__mcp20241105_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "jsonrpc", &seen, 1))
             schemac__mcp20241105_const(d, "2.0", 3);
-            break;
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 2)) goto unknown;
-                out->method = schemac__mcp20241105_str(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 3)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "method", &seen, 2))
+            out->method = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 3)) {
             schemac__mcp20241105_dec_PingRequest_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7697,23 +7208,14 @@ static void schemac__mcp20241105_dec_JSONRPCNotification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 7:
-            if (!schemac__mcp20241105_is(k, "jsonrpc", 7, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "jsonrpc", &seen, 0))
             schemac__mcp20241105_const(d, "2.0", 3);
-            break;
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 1)) goto unknown;
-                out->method = schemac__mcp20241105_str(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "method", &seen, 1))
+            out->method = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 2)) {
             schemac__mcp20241105_dec_InitializedNotification_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7727,21 +7229,13 @@ static void schemac__mcp20241105_dec_JSONRPCResponse(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 2:
-            if (!schemac__mcp20241105_is(k, "id", 2, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "id", &seen, 0))
             schemac__mcp20241105_dec_RequestId(d, &out->id);
-            break;
-        case 7:
-            if (!schemac__mcp20241105_is(k, "jsonrpc", 7, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "jsonrpc", &seen, 1))
             schemac__mcp20241105_const(d, "2.0", 3);
-            break;
-        case 6:
-            if (!schemac__mcp20241105_is(k, "result", 6, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "result", &seen, 2))
             schemac__mcp20241105_dec_Result(d, &out->result);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7785,22 +7279,14 @@ static void schemac__mcp20241105_dec_PromptArgument(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (!schemac__mcp20241105_is(k, "description", 11, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "description", &seen, 0))
             out->description = schemac__mcp20241105_str(d);
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "name", &seen, 1))
             out->name = schemac__mcp20241105_str(d);
-            break;
-        case 8:
-            if (!schemac__mcp20241105_is(k, "required", 8, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "required", &seen, 2)) {
             out->required = schemac__mcp20241105_bool(d);
             out->has.required = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7814,30 +7300,20 @@ static void schemac__mcp20241105_dec_Prompt(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 9:
-            if (!schemac__mcp20241105_is(k, "arguments", 9, &seen, 0)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->arguments.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105PromptArgument, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_PromptArgument(d, &out->arguments.v[i]);
-                }
-                out->arguments.n = i;
+        if (schemac__mcp20241105_is(d, k, "arguments", &seen, 0)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->arguments.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105PromptArgument, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_PromptArgument(d, &out->arguments.v[i]);
             }
-            break;
-        case 11:
-            if (!schemac__mcp20241105_is(k, "description", 11, &seen, 1)) goto unknown;
+            out->arguments.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "description", &seen, 1))
             out->description = schemac__mcp20241105_str(d);
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "name", &seen, 2))
             out->name = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7851,32 +7327,22 @@ static void schemac__mcp20241105_dec_ListPromptsResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        case 10:
-            if (!schemac__mcp20241105_is(k, "nextCursor", 10, &seen, 1)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "nextCursor", &seen, 1))
             out->nextCursor = schemac__mcp20241105_str(d);
-            break;
-        case 7:
-            if (!schemac__mcp20241105_is(k, "prompts", 7, &seen, 2)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->prompts.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105Prompt, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_Prompt(d, &out->prompts.v[i]);
-                }
-                out->prompts.n = i;
+        else if (schemac__mcp20241105_is(d, k, "prompts", &seen, 2)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->prompts.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105Prompt, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_Prompt(d, &out->prompts.v[i]);
             }
-            break;
-        default:
-        unknown:
+            out->prompts.n = i;
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7890,32 +7356,18 @@ static void schemac__mcp20241105_dec_ResourceTemplate(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (k[0] == 'a') {
-                if (!schemac__mcp20241105_is(k, "annotations", 11, &seen, 0)) goto unknown;
-                schemac__mcp20241105_dec_Annotations(d, &out->annotations);
-                out->has.annotations = true;
-                break;
-            }
-            if (k[0] == 'd') {
-                if (!schemac__mcp20241105_is(k, "description", 11, &seen, 1)) goto unknown;
-                out->description = schemac__mcp20241105_str(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "uriTemplate", 11, &seen, 4)) goto unknown;
-            out->uriTemplate = schemac__mcp20241105_str(d);
-            break;
-        case 8:
-            if (!schemac__mcp20241105_is(k, "mimeType", 8, &seen, 2)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "annotations", &seen, 0)) {
+            schemac__mcp20241105_dec_Annotations(d, &out->annotations);
+            out->has.annotations = true;
+        } else if (schemac__mcp20241105_is(d, k, "description", &seen, 1))
+            out->description = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "mimeType", &seen, 2))
             out->mimeType = schemac__mcp20241105_str(d);
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 3)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "name", &seen, 3))
             out->name = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else if (schemac__mcp20241105_is(d, k, "uriTemplate", &seen, 4))
+            out->uriTemplate = schemac__mcp20241105_str(d);
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7929,32 +7381,22 @@ static void schemac__mcp20241105_dec_ListResourceTemplatesResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        case 10:
-            if (!schemac__mcp20241105_is(k, "nextCursor", 10, &seen, 1)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "nextCursor", &seen, 1))
             out->nextCursor = schemac__mcp20241105_str(d);
-            break;
-        case 17:
-            if (!schemac__mcp20241105_is(k, "resourceTemplates", 17, &seen, 2)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->resourceTemplates.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105ResourceTemplate, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_ResourceTemplate(d, &out->resourceTemplates.v[i]);
-                }
-                out->resourceTemplates.n = i;
+        else if (schemac__mcp20241105_is(d, k, "resourceTemplates", &seen, 2)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->resourceTemplates.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105ResourceTemplate, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_ResourceTemplate(d, &out->resourceTemplates.v[i]);
             }
-            break;
-        default:
-        unknown:
+            out->resourceTemplates.n = i;
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7968,37 +7410,21 @@ static void schemac__mcp20241105_dec_Resource(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (k[0] == 'a') {
-                if (!schemac__mcp20241105_is(k, "annotations", 11, &seen, 0)) goto unknown;
-                schemac__mcp20241105_dec_Annotations(d, &out->annotations);
-                out->has.annotations = true;
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "description", 11, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "annotations", &seen, 0)) {
+            schemac__mcp20241105_dec_Annotations(d, &out->annotations);
+            out->has.annotations = true;
+        } else if (schemac__mcp20241105_is(d, k, "description", &seen, 1))
             out->description = schemac__mcp20241105_str(d);
-            break;
-        case 8:
-            if (!schemac__mcp20241105_is(k, "mimeType", 8, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "mimeType", &seen, 2))
             out->mimeType = schemac__mcp20241105_str(d);
-            break;
-        case 4:
-            if (k[0] == 'n') {
-                if (!schemac__mcp20241105_is(k, "name", 4, &seen, 3)) goto unknown;
-                out->name = schemac__mcp20241105_str(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "size", 4, &seen, 4)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "name", &seen, 3))
+            out->name = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "size", &seen, 4)) {
             out->size = schemac__mcp20241105_i64(d);
             out->has.size = true;
-            break;
-        case 3:
-            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 5)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "uri", &seen, 5))
             out->uri = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8012,32 +7438,22 @@ static void schemac__mcp20241105_dec_ListResourcesResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        case 10:
-            if (!schemac__mcp20241105_is(k, "nextCursor", 10, &seen, 1)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "nextCursor", &seen, 1))
             out->nextCursor = schemac__mcp20241105_str(d);
-            break;
-        case 9:
-            if (!schemac__mcp20241105_is(k, "resources", 9, &seen, 2)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->resources.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105Resource, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_Resource(d, &out->resources.v[i]);
-                }
-                out->resources.n = i;
+        else if (schemac__mcp20241105_is(d, k, "resources", &seen, 2)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->resources.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105Resource, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_Resource(d, &out->resources.v[i]);
             }
-            break;
-        default:
-        unknown:
+            out->resources.n = i;
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8051,19 +7467,12 @@ static void schemac__mcp20241105_dec_ListRootsRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "roots/list", 10);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "roots/list", 10);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_PingRequest_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8077,44 +7486,32 @@ static void schemac__mcp20241105_dec_Tool_InputSchema(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 10:
-            if (!schemac__mcp20241105_is(k, "properties", 10, &seen, 0)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->properties.v = SCHEMAC__MCP20241105_NEW(d->data, __typeof__(*out->properties.v), n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, '}'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    out->properties.v[i].k = schemac__mcp20241105_str(d);
-                    schemac__ws(d);
-                    schemac__mcp20241105_byte(d, ':');
-                    out->properties.v[i].v = schemac__mcp20241105_raw(d);
-                    if (SCHEMAC_VALIDATE && !(out->properties.v[i].v.p[0] == '{'))
-                        SCHEMAC__MCP20241105_FAIL(out->properties.v[i].v.p, MCP20241105_ERR_TYPE);
-                }
-                out->properties.n = i;
+        if (schemac__mcp20241105_is(d, k, "properties", &seen, 0)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->properties.v = SCHEMAC__MCP20241105_NEW(d->data, __typeof__(*out->properties.v), n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, '}'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                out->properties.v[i].k = schemac__mcp20241105_str(d);
+                schemac__ws(d);
+                schemac__mcp20241105_byte(d, ':');
+                out->properties.v[i].v = schemac__mcp20241105_raw(d);
+                if (SCHEMAC_VALIDATE && !(out->properties.v[i].v.p[0] == '{'))
+                    SCHEMAC__MCP20241105_FAIL(out->properties.v[i].v.p, MCP20241105_ERR_TYPE);
             }
-            break;
-        case 8:
-            if (!schemac__mcp20241105_is(k, "required", 8, &seen, 1)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->required.v = SCHEMAC__MCP20241105_NEW(d->data, const char *, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    out->required.v[i] = schemac__mcp20241105_str(d);
-                }
-                out->required.n = i;
+            out->properties.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "required", &seen, 1)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->required.v = SCHEMAC__MCP20241105_NEW(d->data, const char *, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                out->required.v[i] = schemac__mcp20241105_str(d);
             }
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "type", 4, &seen, 2)) goto unknown;
+            out->required.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "type", &seen, 2))
             schemac__mcp20241105_const(d, "object", 6);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8128,22 +7525,13 @@ static void schemac__mcp20241105_dec_Tool(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 11:
-            if (k[0] == 'd') {
-                if (!schemac__mcp20241105_is(k, "description", 11, &seen, 0)) goto unknown;
-                out->description = schemac__mcp20241105_str(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "inputSchema", 11, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "description", &seen, 0))
+            out->description = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "inputSchema", &seen, 1))
             schemac__mcp20241105_dec_Tool_InputSchema(d, &out->inputSchema);
-            break;
-        case 4:
-            if (!schemac__mcp20241105_is(k, "name", 4, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "name", &seen, 2))
             out->name = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8157,33 +7545,22 @@ static void schemac__mcp20241105_dec_ListToolsResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (k[0] == '_') {
-                if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
-                out->_meta = schemac__mcp20241105_raw(d);
-                if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                    SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "tools", 5, &seen, 2)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->tools.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105Tool, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_Tool(d, &out->tools.v[i]);
-                }
-                out->tools.n = i;
-            }
-            break;
-        case 10:
-            if (!schemac__mcp20241105_is(k, "nextCursor", 10, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
+            out->_meta = schemac__mcp20241105_raw(d);
+            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
+                SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
+        } else if (schemac__mcp20241105_is(d, k, "nextCursor", &seen, 1))
             out->nextCursor = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else if (schemac__mcp20241105_is(d, k, "tools", &seen, 2)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->tools.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105Tool, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_Tool(d, &out->tools.v[i]);
+            }
+            out->tools.n = i;
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8198,41 +7575,31 @@ static void schemac__mcp20241105_dec_LoggingMessageNotification_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            if (!schemac__mcp20241105_is(k, "data", 4, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "data", &seen, 0))
             out->data = schemac__mcp20241105_raw(d);
-            break;
-        case 5:
-            if (!schemac__mcp20241105_is(k, "level", 5, &seen, 1)) goto unknown;
-            {
-                char *s = schemac__mcp20241105_str(d);
-                if (d->len == 5 && s[0] == 'a' && schemac__spells(s, "alert", 5))
-                    out->level = MCP20241105_LOGGING_LEVEL_ALERT;
-                else if (d->len == 8 && s[0] == 'c' && schemac__spells(s, "critical", 8))
-                    out->level = MCP20241105_LOGGING_LEVEL_CRITICAL;
-                else if (d->len == 5 && s[0] == 'd' && schemac__spells(s, "debug", 5))
-                    out->level = MCP20241105_LOGGING_LEVEL_DEBUG;
-                else if (d->len == 9 && s[0] == 'e' && schemac__spells(s, "emergency", 9))
-                    out->level = MCP20241105_LOGGING_LEVEL_EMERGENCY;
-                else if (d->len == 5 && s[0] == 'e' && schemac__spells(s, "error", 5))
-                    out->level = MCP20241105_LOGGING_LEVEL_ERROR;
-                else if (d->len == 4 && s[0] == 'i' && schemac__spells(s, "info", 4))
-                    out->level = MCP20241105_LOGGING_LEVEL_INFO;
-                else if (d->len == 6 && s[0] == 'n' && schemac__spells(s, "notice", 6))
-                    out->level = MCP20241105_LOGGING_LEVEL_NOTICE;
-                else if (d->len == 7 && s[0] == 'w' && schemac__spells(s, "warning", 7))
-                    out->level = MCP20241105_LOGGING_LEVEL_WARNING;
-                else
-                    SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-            }
-            break;
-        case 6:
-            if (!schemac__mcp20241105_is(k, "logger", 6, &seen, 2)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "level", &seen, 1)) {
+            char *s = schemac__mcp20241105_str(d);
+            if (d->len == 5 && s[0] == 'a' && schemac__spells(s, "alert", 5))
+                out->level = MCP20241105_LOGGING_LEVEL_ALERT;
+            else if (d->len == 8 && s[0] == 'c' && schemac__spells(s, "critical", 8))
+                out->level = MCP20241105_LOGGING_LEVEL_CRITICAL;
+            else if (d->len == 5 && s[0] == 'd' && schemac__spells(s, "debug", 5))
+                out->level = MCP20241105_LOGGING_LEVEL_DEBUG;
+            else if (d->len == 9 && s[0] == 'e' && schemac__spells(s, "emergency", 9))
+                out->level = MCP20241105_LOGGING_LEVEL_EMERGENCY;
+            else if (d->len == 5 && s[0] == 'e' && schemac__spells(s, "error", 5))
+                out->level = MCP20241105_LOGGING_LEVEL_ERROR;
+            else if (d->len == 4 && s[0] == 'i' && schemac__spells(s, "info", 4))
+                out->level = MCP20241105_LOGGING_LEVEL_INFO;
+            else if (d->len == 6 && s[0] == 'n' && schemac__spells(s, "notice", 6))
+                out->level = MCP20241105_LOGGING_LEVEL_NOTICE;
+            else if (d->len == 7 && s[0] == 'w' && schemac__spells(s, "warning", 7))
+                out->level = MCP20241105_LOGGING_LEVEL_WARNING;
+            else
+                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
+        } else if (schemac__mcp20241105_is(d, k, "logger", &seen, 2))
             out->logger = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8246,18 +7613,11 @@ static void schemac__mcp20241105_dec_LoggingMessageNotification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "notifications/message", 21);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "notifications/message", 21);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_LoggingMessageNotification_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8271,19 +7631,12 @@ static void schemac__mcp20241105_dec_Notification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                out->method = schemac__mcp20241105_str(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            out->method = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_InitializedNotification_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8297,19 +7650,12 @@ static void schemac__mcp20241105_dec_PaginatedRequest(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                out->method = schemac__mcp20241105_str(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            out->method = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8323,19 +7669,13 @@ static void schemac__mcp20241105_dec_PaginatedResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        case 10:
-            if (!schemac__mcp20241105_is(k, "nextCursor", 10, &seen, 1)) goto unknown;
+        } else if (schemac__mcp20241105_is(d, k, "nextCursor", &seen, 1))
             out->nextCursor = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8347,19 +7687,12 @@ static void schemac__mcp20241105_dec_PromptListChangedNotification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "notifications/prompts/list_changed", 34);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "notifications/prompts/list_changed", 34);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_InitializedNotification_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8373,28 +7706,20 @@ static void schemac__mcp20241105_dec_ReadResourceResult(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (!schemac__mcp20241105_is(k, "_meta", 5, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp20241105_raw(d);
             if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
                 SCHEMAC__MCP20241105_FAIL(out->_meta.p, MCP20241105_ERR_TYPE);
-            break;
-        case 8:
-            if (!schemac__mcp20241105_is(k, "contents", 8, &seen, 1)) goto unknown;
-            {
-                uint32_t n = schemac__mcp20241105_count(d);
-                out->contents.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105EmbeddedResource_Resource, n);
-                uint32_t i = 0;
-                for (; schemac__mcp20241105_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                    schemac__mcp20241105_dec_EmbeddedResource_Resource(d, &out->contents.v[i]);
-                }
-                out->contents.n = i;
+        } else if (schemac__mcp20241105_is(d, k, "contents", &seen, 1)) {
+            uint32_t n = schemac__mcp20241105_count(d);
+            out->contents.v = SCHEMAC__MCP20241105_NEW(d->data, struct Mcp20241105EmbeddedResource_Resource, n);
+            uint32_t i = 0;
+            for (; schemac__mcp20241105_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
+                schemac__mcp20241105_dec_EmbeddedResource_Resource(d, &out->contents.v[i]);
             }
-            break;
-        default:
-        unknown:
+            out->contents.n = i;
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8408,19 +7733,12 @@ static void schemac__mcp20241105_dec_Request(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                out->method = schemac__mcp20241105_str(d);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            out->method = schemac__mcp20241105_str(d);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_PingRequest_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8434,17 +7752,11 @@ static void schemac__mcp20241105_dec_ResourceContents(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 8:
-            if (!schemac__mcp20241105_is(k, "mimeType", 8, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "mimeType", &seen, 0))
             out->mimeType = schemac__mcp20241105_str(d);
-            break;
-        case 3:
-            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 1)) goto unknown;
+        else if (schemac__mcp20241105_is(d, k, "uri", &seen, 1))
             out->uri = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8459,19 +7771,12 @@ static void schemac__mcp20241105_dec_ResourceListChangedNotification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "notifications/resources/list_changed", 36);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "notifications/resources/list_changed", 36);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_InitializedNotification_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8486,13 +7791,9 @@ static void schemac__mcp20241105_dec_ResourceUpdatedNotification_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 3:
-            if (!schemac__mcp20241105_is(k, "uri", 3, &seen, 0)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "uri", &seen, 0))
             out->uri = schemac__mcp20241105_str(d);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8506,18 +7807,11 @@ static void schemac__mcp20241105_dec_ResourceUpdatedNotification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "notifications/resources/updated", 31);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "notifications/resources/updated", 31);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1))
             schemac__mcp20241105_dec_ResourceUpdatedNotification_Params(d, &out->params);
-            break;
-        default:
-        unknown:
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -8531,19 +7825,12 @@ static void schemac__mcp20241105_dec_ToolListChangedNotification(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        switch (d->len) {
-        case 6:
-            if (k[0] == 'm') {
-                if (!schemac__mcp20241105_is(k, "method", 6, &seen, 0)) goto unknown;
-                schemac__mcp20241105_const(d, "notifications/tools/list_changed", 32);
-                break;
-            }
-            if (!schemac__mcp20241105_is(k, "params", 6, &seen, 1)) goto unknown;
+        if (schemac__mcp20241105_is(d, k, "method", &seen, 0))
+            schemac__mcp20241105_const(d, "notifications/tools/list_changed", 32);
+        else if (schemac__mcp20241105_is(d, k, "params", &seen, 1)) {
             schemac__mcp20241105_dec_InitializedNotification_Params(d, &out->params);
             out->has.params = true;
-            break;
-        default:
-        unknown:
+        } else {
             schemac__mcp20241105_skip(d);
         }
     }

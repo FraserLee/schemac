@@ -338,16 +338,18 @@ static inline void *schemac__map_push(
 #define SCHEMAC__MAP_PUSH(a, v, n) \
     ((__typeof__(v))schemac__map_push((a), (v), (n), sizeof *(v), alignof(__typeof__(*(v)))))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__map_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__map_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__MAP_FAIL(k, MAP_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__MAP_FAIL(k, MAP_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__map_byte(struct Schemac__Dec *d, char c) {
@@ -878,38 +880,29 @@ static void schemac__map_dec_Map(struct Schemac__Dec *d, struct Map *out) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__map_first_key(d); k; k = schemac__map_next_key(d)) {
-        switch (d->len) {
-        case 8:
-            schemac__map_must_be(k, "versions", 8, &seen, 0);
-            {
-                out->versions.v = SCHEMAC__MAP_NEW(d->data, __typeof__(*out->versions.v), 0);
-                uint32_t i = 0;
-                for (; schemac__map_more(d, i, '}'); i++) {
-                    out->versions.v = SCHEMAC__MAP_PUSH(d->data, out->versions.v, i);
-                    out->versions.v[i].k = schemac__map_str(d);
-                    schemac__ws(d);
-                    schemac__map_byte(d, ':');
-                    out->versions.v[i].v = schemac__map_str(d);
-                }
-                out->versions.n = i;
+        if (schemac__map_is(d, k, "versions", &seen, 0)) {
+            out->versions.v = SCHEMAC__MAP_NEW(d->data, __typeof__(*out->versions.v), 0);
+            uint32_t i = 0;
+            for (; schemac__map_more(d, i, '}'); i++) {
+                out->versions.v = SCHEMAC__MAP_PUSH(d->data, out->versions.v, i);
+                out->versions.v[i].k = schemac__map_str(d);
+                schemac__ws(d);
+                schemac__map_byte(d, ':');
+                out->versions.v[i].v = schemac__map_str(d);
             }
-            break;
-        case 6:
-            schemac__map_must_be(k, "counts", 6, &seen, 1);
-            {
-                out->counts.v = SCHEMAC__MAP_NEW(d->data, __typeof__(*out->counts.v), 0);
-                uint32_t i = 0;
-                for (; schemac__map_more(d, i, '}'); i++) {
-                    out->counts.v = SCHEMAC__MAP_PUSH(d->data, out->counts.v, i);
-                    out->counts.v[i].k = schemac__map_str(d);
-                    schemac__ws(d);
-                    schemac__map_byte(d, ':');
-                    out->counts.v[i].v = schemac__map_i64(d);
-                }
-                out->counts.n = i;
+            out->versions.n = i;
+        } else if (schemac__map_is(d, k, "counts", &seen, 1)) {
+            out->counts.v = SCHEMAC__MAP_NEW(d->data, __typeof__(*out->counts.v), 0);
+            uint32_t i = 0;
+            for (; schemac__map_more(d, i, '}'); i++) {
+                out->counts.v = SCHEMAC__MAP_PUSH(d->data, out->counts.v, i);
+                out->counts.v[i].k = schemac__map_str(d);
+                schemac__ws(d);
+                schemac__map_byte(d, ':');
+                out->counts.v[i].v = schemac__map_i64(d);
             }
-            break;
-        default:
+            out->counts.n = i;
+        } else {
             if (SCHEMAC_VALIDATE) SCHEMAC__MAP_FAIL(k, MAP_ERR_UNKNOWN);
             schemac__map_skip(d);
         }

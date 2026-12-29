@@ -350,16 +350,18 @@ static inline void *schemac__mutual_alloc(
 #define SCHEMAC__MUTUAL_NEW(a, T, n) \
     ((T *)schemac__mutual_alloc((a), sizeof(T), alignof(T), (n)))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__mutual_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__mutual_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__MUTUAL_FAIL(k, MUTUAL_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__MUTUAL_FAIL(k, MUTUAL_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__mutual_byte(struct Schemac__Dec *d, char c) {
@@ -872,25 +874,18 @@ static void schemac__mutual_dec_Mutual(
     if (d->depth++ == SCHEMAC_MAX_DEPTH) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_DEPTH);
     uint64_t seen = 0;
     for (char *k = schemac__mutual_first_key(d); k; k = schemac__mutual_next_key(d)) {
-        switch (d->len) {
-        case 4:
-            schemac__mutual_must_be(k, "name", 4, &seen, 0);
+        if (schemac__mutual_is(d, k, "name", &seen, 0))
             out->name = schemac__mutual_str(d);
-            break;
-        case 7:
-            schemac__mutual_must_be(k, "entries", 7, &seen, 1);
-            {
-                uint32_t n = schemac__mutual_count(d);
-                out->entries.v = SCHEMAC__MUTUAL_NEW(d->data, struct Entry, n);
-                uint32_t i = 0;
-                for (; schemac__mutual_more(d, i, ']'); i++) {
-                    if (i == n) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_SYNTAX);
-                    schemac__mutual_dec_Entry(d, &out->entries.v[i]);
-                }
-                out->entries.n = i;
+        else if (schemac__mutual_is(d, k, "entries", &seen, 1)) {
+            uint32_t n = schemac__mutual_count(d);
+            out->entries.v = SCHEMAC__MUTUAL_NEW(d->data, struct Entry, n);
+            uint32_t i = 0;
+            for (; schemac__mutual_more(d, i, ']'); i++) {
+                if (i == n) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_SYNTAX);
+                schemac__mutual_dec_Entry(d, &out->entries.v[i]);
             }
-            break;
-        default:
+            out->entries.n = i;
+        } else {
             if (SCHEMAC_VALIDATE) SCHEMAC__MUTUAL_FAIL(k, MUTUAL_ERR_UNKNOWN);
             schemac__mutual_skip(d);
         }
@@ -908,17 +903,12 @@ static void schemac__mutual_dec_Entry(
     if (d->depth++ == SCHEMAC_MAX_DEPTH) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_DEPTH);
     uint64_t seen = 0;
     for (char *k = schemac__mutual_first_key(d); k; k = schemac__mutual_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            schemac__mutual_must_be(k, "label", 5, &seen, 0);
+        if (schemac__mutual_is(d, k, "label", &seen, 0))
             out->label = schemac__mutual_str(d);
-            break;
-        case 6:
-            schemac__mutual_must_be(k, "folder", 6, &seen, 1);
+        else if (schemac__mutual_is(d, k, "folder", &seen, 1)) {
             schemac__mutual_dec_Mutual(d, &out->folder);
             out->has.folder = true;
-            break;
-        default:
+        } else {
             if (SCHEMAC_VALIDATE) SCHEMAC__MUTUAL_FAIL(k, MUTUAL_ERR_UNKNOWN);
             schemac__mutual_skip(d);
         }

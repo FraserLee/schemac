@@ -278,16 +278,18 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__TUPLE_FAIL(at, err) schemac_tuple_fail_hook((at), (err))
 #define SCHEMAC__TUPLE_ENC_FAIL(what, err) schemac_tuple_enc_fail_hook((what), (err))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__tuple_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__tuple_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__TUPLE_FAIL(k, TUPLE_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__TUPLE_FAIL(k, TUPLE_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__tuple_byte(struct Schemac__Dec *d, char c) {
@@ -1027,18 +1029,12 @@ static void schemac__tuple_dec_Tuple(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__tuple_first_key(d); k; k = schemac__tuple_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            if (k[0] == 'r') {
-                schemac__tuple_must_be(k, "range", 5, &seen, 0);
-                schemac__tuple_dec_Range(d, &out->range);
-                break;
-            }
-            schemac__tuple_must_be(k, "named", 5, &seen, 1);
+        if (schemac__tuple_is(d, k, "range", &seen, 0))
+            schemac__tuple_dec_Range(d, &out->range);
+        else if (schemac__tuple_is(d, k, "named", &seen, 1)) {
             schemac__tuple_dec_Named(d, &out->named);
             out->has.named = true;
-            break;
-        default:
+        } else {
             if (SCHEMAC_VALIDATE) SCHEMAC__TUPLE_FAIL(k, TUPLE_ERR_UNKNOWN);
             schemac__tuple_skip(d);
         }

@@ -270,16 +270,18 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__TASK_FAIL(at, err) schemac_task_fail_hook((at), (err))
 #define SCHEMAC__TASK_ENC_FAIL(what, err) schemac_task_enc_fail_hook((what), (err))
 
-// Require the key k to be name, and set its bit in seen. Validation rejects
-// duplicates; without it, k is not compared and the last value wins. Unless told
-// to inline this, gcc calls it.
-[[gnu::always_inline]] static inline void schemac__task_must_be(
-    const char *k, const char *name, size_t n, uint64_t *seen, int bit
+// Whether the key k is name, whose bit in seen is then set. Validation rejects
+// duplicates; without it, the last value wins. Map entries and unknown members
+// retain duplicates. Unless told to inline this, gcc calls it.
+[[gnu::always_inline]] static inline bool schemac__task_is(
+    struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    if (!schemac__spells(k, name, n)) SCHEMAC__TASK_FAIL(k, TASK_ERR_UNKNOWN);
+    size_t n = strlen(name);
+    if (d->len != n || memcmp(k, name, n) != 0) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__TASK_FAIL(k, TASK_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
+    return true;
 }
 
 static inline void schemac__task_byte(struct Schemac__Dec *d, char c) {
@@ -719,36 +721,27 @@ static void schemac__task_dec_Task(struct Schemac__Dec *d, struct Task *out) {
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__task_first_key(d); k; k = schemac__task_next_key(d)) {
-        switch (d->len) {
-        case 5:
-            schemac__task_must_be(k, "state", 5, &seen, 0);
-            {
-                char *s = schemac__task_str(d);
-                if (d->len == 7 && s[0] == 'p' && schemac__spells(s, "pending", 7))
-                    out->state = STATE_PENDING;
-                else if (d->len == 7 && s[0] == 'r' && schemac__spells(s, "running", 7))
-                    out->state = STATE_RUNNING;
-                else if (d->len == 4 && s[0] == 'd' && schemac__spells(s, "done", 4))
-                    out->state = STATE_DONE;
-                else if (d->len == 6 && s[0] == 'f' && schemac__spells(s, "failed", 6))
-                    out->state = STATE_FAILED;
-                else
-                    SCHEMAC__TASK_FAIL(s, TASK_ERR_ENUM);
-            }
-            break;
-        case 8:
-            schemac__task_must_be(k, "priority", 8, &seen, 1);
-            {
-                char *s = schemac__task_str(d);
-                if (d->len == 3 && schemac__spells(s, "low", 3))
-                    out->priority = PRIORITY_LOW;
-                else if (d->len == 4 && schemac__spells(s, "high", 4))
-                    out->priority = PRIORITY_HIGH;
-                else
-                    SCHEMAC__TASK_FAIL(s, TASK_ERR_ENUM);
-            }
-            break;
-        default:
+        if (schemac__task_is(d, k, "state", &seen, 0)) {
+            char *s = schemac__task_str(d);
+            if (d->len == 7 && s[0] == 'p' && schemac__spells(s, "pending", 7))
+                out->state = STATE_PENDING;
+            else if (d->len == 7 && s[0] == 'r' && schemac__spells(s, "running", 7))
+                out->state = STATE_RUNNING;
+            else if (d->len == 4 && s[0] == 'd' && schemac__spells(s, "done", 4))
+                out->state = STATE_DONE;
+            else if (d->len == 6 && s[0] == 'f' && schemac__spells(s, "failed", 6))
+                out->state = STATE_FAILED;
+            else
+                SCHEMAC__TASK_FAIL(s, TASK_ERR_ENUM);
+        } else if (schemac__task_is(d, k, "priority", &seen, 1)) {
+            char *s = schemac__task_str(d);
+            if (d->len == 3 && schemac__spells(s, "low", 3))
+                out->priority = PRIORITY_LOW;
+            else if (d->len == 4 && schemac__spells(s, "high", 4))
+                out->priority = PRIORITY_HIGH;
+            else
+                SCHEMAC__TASK_FAIL(s, TASK_ERR_ENUM);
+        } else {
             if (SCHEMAC_VALIDATE) SCHEMAC__TASK_FAIL(k, TASK_ERR_UNKNOWN);
             schemac__task_skip(d);
         }
