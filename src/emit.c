@@ -5,7 +5,25 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX_SHARED = 128 };
+// The parts of the runtime, each pasted at its own place.
+enum { VALUES, ERR, HOOKS, ARENA, SHARED, RUNTIME, DEFAULTS,
+       C_INCLUDES, C_SHARED, C_RUNTIME, C_DEFAULTS, C_DEFAULTS_ENC, N_PARTS };
+
+// Emit //#opt ... //#end blocks, which nest, only when their symbol is referenced.
+// Start with generated code and unconditional runtime text, then follow
+// references transitively. Matching includes comments, so avoid mentioning
+// optional symbols in unconditional comments.
+typedef struct {
+    const char *mark;  // the //#opt line
+    const char *beg;   // body, past that line
+    const char *end;   // the //#end line
+    const char *after; // past that line
+    Str         sym;   // as the runtime spells it, e.g. schemac__i64
+    int         part;
+    bool        want;
+} Opt;
+
+enum { MAX_SHARED = 128, MAX_OPT = 192 };
 
 // What the header is made from, and what has been written of it.
 typedef struct {
@@ -25,9 +43,12 @@ typedef struct {
     Str mac;       // SCHEMAC__MCP: internal macros, SCHEMAC__MCP_FAIL
     Str ty;        // Schemac__Mcp: internal types, Schemac__McpMark
 
+    const char *part[N_PARTS];
+    Opt         opts[MAX_OPT];
+    int32_t     n_opt;
     // The runtime names that every header spells alike.
-    Str     shared[MAX_SHARED];
-    int32_t n_shared;
+    Str         shared[MAX_SHARED];
+    int32_t     n_shared;
 
     bool      *done; // the types defined
     struct Rx *rx;
@@ -50,6 +71,9 @@ typedef struct {
     // The last statement that write_json emitted, and what it writes.
     ptrdiff_t start, end;
     Sb        json;
+
+    bool      data, scratch; // the arenas that decoders take
+    ptrdiff_t peek;          // bytes to unescape names in instead, or 0
 } G;
 
 // TextContent -> TEXT_CONTENT; JSONRPCRequest -> JSONRPC_REQUEST.
@@ -218,6 +242,14 @@ static Str say(const G *g, const char *f, ...)
     spell(g, &b, 0, f, &ap);
     va_end(ap);
     return sb_done(&b, g->a);
+}
+
+// Take what has been written so far.
+static Str cut(G *g)
+{
+    Str s = sb_done(&g->b, g->a);
+    g->b = sb_new(g->a);
+    return s;
 }
 
 // Append to b, after sep unless b is empty.
@@ -3672,16 +3704,14 @@ static Str codec_name(const G *g, const char *verb, const Type *t)
     return entry_name(g, verb, g->prefix.n ? schemac_snake(g->a, bare) : bare);
 }
 
-typedef struct { bool data, scratch; } Arenas;
-
 // tall writes each parameter on a line of its own.
-static Str decode_proto(const G *g, Str fn, Str type, Arenas use, bool tall)
+static Str decode_proto(const G *g, Str fn, Str type, bool tall)
 {
     const char *sep = tall ? "\n    " : " ";
     Sb          b   = sb_new(g->a);
     also(g, &b, "", "size_t %S(%schar *buf,%s", fn, tall ? "\n    " : "", sep);
-    if (use.data) also(g, &b, "", "struct Arena *data,%s", sep);
-    if (use.scratch) also(g, &b, "", "struct Arena *scratch,%s", sep);
+    if (g->data) also(g, &b, "", "struct Arena *data,%s", sep);
+    if (g->scratch) also(g, &b, "", "struct Arena *scratch,%s", sep);
     also(g, &b, "", "struct %S *out%s)", type, tall ? "\n" : "");
     return sb_done(&b, g->a);
 }
@@ -3691,8 +3721,7 @@ static Str encode_proto(const G *g, Str fn, Str type)
     return say(g, "size_t %S(char *out, size_t cap, const struct %S *v)", fn, type);
 }
 
-static Str define_pair(const G *g, Str decode, Str encode, Str type, Str codec, Arenas use,
-                       ptrdiff_t peek, bool tall)
+static Str define_pair(const G *g, Str decode, Str encode, Str type, Str codec, bool tall)
 {
     return say(g, "%S {\n"
                   "    struct Schemac__Dec d = schemac__dec(buf, %s, %s);\n"
@@ -3705,14 +3734,14 @@ static Str define_pair(const G *g, Str decode, Str encode, Str type, Str codec, 
                   "    struct Schemac__Enc e = schemac__enc(out, cap);\n"
                   "    schemac__enc_%S(&e, v);\n"
                   "    return schemac__enc_end(&e);\n"
-                  "}", decode_proto(g, decode, type, use, tall), use.data ? "data" : "NULL",
-               use.scratch ? "scratch" : "NULL",
-               peek ? say(g, "    char peek[%d];\n    d.peek = peek;\n", (int)peek) : S(""),
+                  "}", decode_proto(g, decode, type, tall), g->data ? "data" : "NULL",
+               g->scratch ? "scratch" : "NULL",
+               g->peek ? say(g, "    char peek[%d];\n    d.peek = peek;\n", (int)g->peek) : S(""),
                codec, encode_proto(g, encode, type), codec);
 }
 
 // One macro defines the functions of every type, if there are several.
-static void emit_entries(G *g, Arenas use, ptrdiff_t peek)
+static void emit_entries(G *g)
 {
     Ir     *ir    = g->ir;
     bool    named = g->prefix.n;
@@ -3724,9 +3753,8 @@ static void emit_entries(G *g, Arenas use, ptrdiff_t peek)
         Str type = named ? say(g, "%S##T", g->prefix) : S("T");
         Str fn   = entry_name(g, "decode", name);
         // With its indent, brace and backslash, 80.
-        bool tall = decode_proto(g, fn, type, use, false).n > 72;
-        Str  body = define_pair(g, fn, entry_name(g, "encode", name), type, S("##T"), use, peek,
-                                tall);
+        bool tall = decode_proto(g, fn, type, false).n > 72;
+        Str  body = define_pair(g, fn, entry_name(g, "encode", name), type, S("##T"), tall);
         put(g, "#define SCHEMAC__CODEC(T%s) \\\n    ", named ? ", name" : "");
         for (ptrdiff_t i = 0; i < body.n; i++)
             if (body.p[i] == '\n') put(g, body.p[i + 1] == '\n' ? " \\\n" : " \\\n    ");
@@ -3739,7 +3767,7 @@ static void emit_entries(G *g, Arenas use, ptrdiff_t peek)
         Str bare = bare_name(g, t->name);
         if (pairs == 1)
             sb_str(&g->b, define_pair(g, codec_name(g, "decode", t), codec_name(g, "encode", t),
-                                      t->name, bare, use, peek, false));
+                                      t->name, bare, false));
         else if (named)
             put(g, "SCHEMAC__CODEC(%S, %S)\n", bare, schemac_snake(g->a, bare));
         else
@@ -3763,32 +3791,33 @@ static const char licence[] = {
     , 0
 };
 
-// Emit //#opt ... //#end blocks, which nest, only when their symbol is referenced.
-// Start with generated code and unconditional runtime text, then follow
-// references transitively. Matching includes comments, so avoid mentioning
-// optional symbols in unconditional comments.
-#define MAX_OPT 192
-
-typedef struct {
-    const char *mark;  // the //#opt line
-    const char *beg;   // body, past that line
-    const char *end;   // the //#end line
-    const char *after; // past that line
-    Str         sym;   // as the runtime spells it, e.g. schemac__i64
-    bool        want;
-} Opt;
+static const struct { const char *file, *name; } parts[N_PARTS] = {
+    [VALUES]          = {schemac_h, "values"},
+    [ERR]             = {schemac_h, "err"},
+    [HOOKS]           = {schemac_h, "hooks"},
+    [ARENA]           = {schemac_h, "arena"},
+    [SHARED]          = {schemac_h, "shared"},
+    [RUNTIME]         = {schemac_h, "runtime"},
+    [DEFAULTS]        = {schemac_h, "defaults"},
+    [C_INCLUDES]      = {schemac_c, "includes"},
+    [C_SHARED]        = {schemac_c, "shared"},
+    [C_RUNTIME]       = {schemac_c, "runtime"},
+    [C_DEFAULTS]      = {schemac_c, "defaults"},
+    [C_DEFAULTS_ENC]  = {schemac_c, "defaults_enc"},
+};
 
 // Match whole identifiers: schemac_keep_end must not retain schemac_keep.
-static const char *find(const char *beg, const char *end, Str needle)
+static bool mentions(Str s, Str needle)
 {
-    for (const char *p = beg; (p = memchr(p, *needle.p, (size_t)(end - p))); p++) {
-        if (end - p < needle.n) return NULL;
+    const char *end = s.p + s.n;
+    for (const char *p = s.p; (p = memchr(p, *needle.p, (size_t)(end - p))); p++) {
+        if (end - p < needle.n) return false;
         if (memcmp(p, needle.p, (size_t)needle.n) != 0) continue;
-        if (p > beg && ident_char(p[-1])) continue;
+        if (p > s.p && ident_char(p[-1])) continue;
         if (end - p > needle.n && ident_char(p[needle.n])) continue;
-        return p;
+        return true;
     }
-    return NULL;
+    return false;
 }
 
 static const char *line_end(const char *p)
@@ -3830,16 +3859,18 @@ static const char *runtime_part(Arena *a, const char *src, const char *name)
     die("runtime: no //#part %s", name);
 }
 
-static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
+static void runtime_opts(G *g, int part)
 {
     static const char open[] = "//#opt ";
     enum { OPEN = sizeof open - 1 };
 
+    const char *src = g->part[part];
     for (const char *p = src; (p = at_line_start(src, p, open)); ) {
-        if (n == MAX_OPT) die("runtime: more than %d optional blocks", MAX_OPT);
+        if (g->n_opt == MAX_OPT) die("runtime: more than %d optional blocks", MAX_OPT);
         const char *name = p + OPEN;
         const char *nl   = line_end(name);
-        Opt *o = &opts[n++];
+        Opt *o = &g->opts[g->n_opt++];
+        o->part = part;
         o->mark = p;
         o->sym  = (Str){(char *)name, (nl > name && nl[-1] == '\n' ? nl - 1 : nl) - name};
         o->beg  = nl;
@@ -3852,25 +3883,23 @@ static int32_t runtime_opts(const char *src, Opt *opts, int32_t n)
             if (open) o->end++;
         }
         o->after = line_end(o->end);
-        o->want  = false;
         p = nl;
     }
-    return n;
 }
 
 // [beg, end) less the blocks inside it.
-static Str outside_opts(Arena *a, const Opt *opts, int32_t n, const char *beg,
-                        const char *end)
+static Str outside_opts(const G *g, const char *beg, const char *end)
 {
-    Sb b = sb_new(a);
+    Sb b = sb_new(g->a);
     for (const char *p = beg; p < end; ) {
         const char *q = at_line_start(beg, p, "//#opt ");
         if (!q || q > end) q = end;
         sb_str(&b, (Str){(char *)p, q - p});
         p = q;
-        for (int32_t i = 0; i < n; i++) if (opts[i].mark == q) p = opts[i].after;
+        for (int32_t i = 0; i < g->n_opt; i++)
+            if (g->opts[i].mark == q) p = g->opts[i].after;
     }
-    return sb_done(&b, a);
+    return sb_done(&b, g->a);
 }
 
 static void add_shared(G *g, const char *src)
@@ -3897,31 +3926,29 @@ static Str opt_emitted(const G *g, Str sym)
     return str_cat(g->a, own, str_cut(sym, len));
 }
 
-static bool kept(const Opt *opts, int32_t n, Str sym)
+static bool kept(const G *g, Str sym)
 {
-    for (int32_t i = 0; i < n; i++)
-        if (opts[i].want && str_eq(opts[i].sym, sym)) return true;
+    for (int32_t i = 0; i < g->n_opt; i++)
+        if (g->opts[i].want && str_eq(g->opts[i].sym, sym)) return true;
     return false;
 }
 
 // Want the blocks that code uses, on top of those already wanted.
-static void runtime_keep(const G *g, Opt *opts, int32_t n, Str code,
-                         const char *const *srcs, int32_t n_src)
+static void runtime_keep(G *g, Str code)
 {
     // Seed from generated code and unconditional runtime text.
-    Arena *a     = g->a;
-    Sb     fixed = sb_new(a);
-    for (int32_t k = 0; k < n_src; k++)
-        sb_str(&fixed, outside_opts(a, opts, n, srcs[k], srcs[k] + strlen(srcs[k])));
-    Str always = sb_done(&fixed, a);
+    Opt    *opts  = g->opts;
+    int32_t n     = g->n_opt;
+    Sb      fixed = sb_new(g->a);
+    for (int32_t k = 0; k < N_PARTS; k++)
+        sb_str(&fixed, outside_opts(g, g->part[k], g->part[k] + strlen(g->part[k])));
+    Str always = sb_done(&fixed, g->a);
 
-    for (int32_t i = 0; i < n; i++) {
-        Str want = opt_emitted(g, opts[i].sym);
-        opts[i].want = opts[i].want || find(code.p, code.p + code.n, want) ||
-                       find(always.p, always.p + always.n, opts[i].sym);
-    }
+    for (int32_t i = 0; i < n; i++)
+        opts[i].want |= mentions(code, opt_emitted(g, opts[i].sym)) ||
+                        mentions(always, opts[i].sym);
     // A block inside one that is left out seeds nothing, as it is not emitted either.
-    bool *read = New(a, bool, n);
+    bool *read = New(g->a, bool, n);
     for (bool again = true; again; ) {
         again = false;
         for (int32_t i = 0; i < n; i++) {
@@ -3931,13 +3958,12 @@ static void runtime_keep(const G *g, Opt *opts, int32_t n, Str code,
                       opts[i].mark < opts[j].end;
             if (out) continue;
             read[i] = again = true;
-            Str body = outside_opts(a, opts, n, opts[i].beg, opts[i].end);
-            for (int32_t j = 0; j < n; j++)
-                opts[j].want |= find(body.p, body.p + body.n, opts[j].sym) != NULL;
+            Str body = outside_opts(g, opts[i].beg, opts[i].end);
+            for (int32_t j = 0; j < n; j++) opts[j].want |= mentions(body, opts[j].sym);
         }
     }
     for (int32_t i = 0; i < n; i++)
-        if (*opts[i].sym.p == '!') opts[i].want = !kept(opts, n, str_cut(opts[i].sym, 1));
+        if (*opts[i].sym.p == '!') opts[i].want = !kept(g, str_cut(opts[i].sym, 1));
 }
 
 // Past the prototype at p, or p itself. A header defines its functions in order,
@@ -3951,37 +3977,37 @@ static const char *past_prototype(const char *p)
 }
 
 // Replace runtime prefixes token by token.
-static void emit_runtime(const G *g, Sb *b, const char *src, const Opt *opts, int32_t n_opt)
+static void emit_runtime(G *g, int part)
 {
     static const char api[] = "SCHEMAC__API";
     enum { API = sizeof api - 1 };
 
-    for (const char *p = src; *p;) {
+    for (const char *p = g->part[part]; *p;) {
         // Everything replaced starts with one of these.
         size_t plain = strcspn(p, "/[Ss");
-        sb_str(b, (Str){(char *)p, (ptrdiff_t)plain});
+        sb_str(&g->b, (Str){(char *)p, (ptrdiff_t)plain});
         p += plain;
         if (!*p) break;
 
         // Omit runtime maintenance notes and markers.
         if (starts(p, "//#")) {
             const char *next = line_end(p);
-            for (int32_t i = 0; i < n_opt; i++)
-                if (opts[i].mark == p && !opts[i].want) next = opts[i].after;
+            for (int32_t i = 0; i < g->n_opt; i++)
+                if (g->opts[i].mark == p && !g->opts[i].want) next = g->opts[i].after;
             p = next;
         }
         else if (past_prototype(p) != p) p = past_prototype(p);
         // The runtime is private to the implementing unit.
         else if (starts(p, api) && !ident_char(p[API])) {
-            sb_cstr(b, "[[maybe_unused]] static");
+            sb_cstr(&g->b, "[[maybe_unused]] static");
             p += API;
         }
         else if (is_own(p)) {
             ptrdiff_t len;
-            sb_str(b, own_name(g, p, &len));
+            sb_str(&g->b, own_name(g, p, &len));
             p += len;
         }
-        else sb_ch(b, *p++);
+        else sb_ch(&g->b, *p++);
     }
 }
 
@@ -4239,15 +4265,13 @@ static Str align_comments(Arena *a, Str text)
 // --- header ------------------------------------------------------------------
 
 // Decoders take the arenas that anything they may call allocates from.
-static Arenas arenas_used(const G *g, Str decoders, const char *runtime_h, const char *runtime_c,
-                          const Opt *opts, int32_t n)
+static void find_arenas(G *g, Str decoders)
 {
-    Sb b = sb_new(g->a);
-    sb_str(&b, decoders);
-    emit_runtime(g, &b, runtime_h, opts, n);
-    emit_runtime(g, &b, runtime_c, opts, n);
-    Str s = sb_done(&b, g->a);
-    return (Arenas){find(s.p, s.p + s.n, S("d->data")), find(s.p, s.p + s.n, S("d->scratch"))};
+    emit_runtime(g, RUNTIME);
+    emit_runtime(g, C_RUNTIME);
+    Str runtime = cut(g);
+    g->data    = mentions(decoders, S("d->data")) || mentions(runtime, S("d->data"));
+    g->scratch = mentions(decoders, S("d->scratch")) || mentions(runtime, S("d->scratch"));
 }
 
 // Only external-linkage prototypes need C linkage.
@@ -4260,7 +4284,7 @@ static bool uses_stdint(Str s)
     static const char *const ty[] = {"int8_t",  "int16_t",  "int32_t",  "int64_t",
                                      "uint8_t", "uint16_t", "uint32_t", "uint64_t"};
     for (size_t i = 0; i < sizeof ty / sizeof *ty; i++)
-        if (find(s.p, s.p + s.n, str_from(ty[i]))) return true;
+        if (mentions(s, str_from(ty[i]))) return true;
     return false;
 }
 
@@ -4291,23 +4315,16 @@ static void embed_schema(Sb *b, Str json)
     sb_cstr(b, "\n*/\n");
 }
 
+static void emit_values(G *g, const int *place, int here)
+{
+    for (int32_t i = 0; g->opts[i].part == VALUES; i++) g->opts[i].want = place[i] == here;
+    emit_runtime(g, VALUES);
+}
+
 Str emit_header(Ir *ir, Arena *a)
 {
-    const char *values_h   = runtime_part(a, schemac_h, "values");
-    const char *err_h      = runtime_part(a, schemac_h, "err");
-    const char *hooks_h    = runtime_part(a, schemac_h, "hooks");
-    const char *arena_h    = runtime_part(a, schemac_h, "arena");
-    const char *shared_h   = runtime_part(a, schemac_h, "shared");
-    const char *runtime_h  = runtime_part(a, schemac_h, "runtime");
-    const char *defaults_h = runtime_part(a, schemac_h, "defaults");
-    const char *includes_c = runtime_part(a, schemac_c, "includes");
-    const char *shared_c   = runtime_part(a, schemac_c, "shared");
-    const char *runtime_c  = runtime_part(a, schemac_c, "runtime");
-    const char *defaults_c = runtime_part(a, schemac_c, "defaults");
-    const char *defaults_enc_c = runtime_part(a, schemac_c, "defaults_enc");
-
     Str screaming = to_screaming(a, ir->module), lower = schemac_snake(a, ir->module);
-    G   g = {
+    G   gen       = {
         .ir        = ir,
         .a         = a,
         .b         = sb_new(a),
@@ -4325,202 +4342,165 @@ Str emit_header(Ir *ir, Arena *a)
         .looped    = New(a, TypeId, ir->n),
         .hooked    = New(a, bool, ir->n),
     };
-    add_shared(&g, values_h);
-    add_shared(&g, arena_h);
-    add_shared(&g, shared_h);
-    add_shared(&g, shared_c);
-    add_shared(&g, defaults_h);
-    settle_enumerators(&g);
-    collect_patterns(&g);
+    G *g = &gen;
+    for (int k = 0; k < N_PARTS; k++) {
+        g->part[k] = runtime_part(a, parts[k].file, parts[k].name);
+        runtime_opts(g, k);
+    }
+    add_shared(g, g->part[VALUES]);
+    add_shared(g, g->part[ARENA]);
+    add_shared(g, g->part[SHARED]);
+    add_shared(g, g->part[C_SHARED]);
+    add_shared(g, g->part[DEFAULTS]);
+    settle_enumerators(g);
+    collect_patterns(g);
 
     // Emit codecs first to determine runtime dependencies.
     CodecOrder order = codec_order(ir, a);
-    Reads      reads = emit_decoders(&g, order);
-    Str        dec   = sb_done(&g.b, a);
-    g.b = sb_new(a);
-    RxTable *tables = NULL;
-    for (int32_t i = 0; i < g.n_rx; i++) {
-        rx_emit(a, &g.b, &tables, g.rx[i].fn, g.rx[i].pattern);
-        put(&g, "\n");
+    Reads      reads = emit_decoders(g, order);
+    Str        dec   = cut(g);
+    RxTable   *tables = NULL;
+    for (int32_t i = 0; i < g->n_rx; i++) {
+        rx_emit(a, &g->b, &tables, g->rx[i].fn, g->rx[i].pattern);
+        put(g, "\n");
     }
-    emit_checks(&g);
-    sb_str(&g.b, dec);
-    Str decoders = sb_done(&g.b, a);
-    g.b = sb_new(a);
-    emit_encoders(&g, order);
-    Str encoders = sb_done(&g.b, a), code = str_cat(a, decoders, encoders);
-    g.b = sb_new(a);
+    emit_checks(g);
+    sb_str(&g->b, dec);
+    Str decoders = cut(g);
+    emit_encoders(g, order);
+    Str encoders = cut(g);
 
-    Opt     opts[MAX_OPT];
-    int32_t n_val = runtime_opts(values_h, opts, 0);
-    int32_t n_opt = runtime_opts(shared_h, opts, n_val);
-    n_opt = runtime_opts(runtime_h, opts, n_opt);
-    n_opt = runtime_opts(includes_c, opts, n_opt);
-    n_opt = runtime_opts(runtime_c, opts, n_opt);
-    n_opt = runtime_opts(err_h, opts, n_opt);
-    n_opt = runtime_opts(hooks_h, opts, n_opt);
-    n_opt = runtime_opts(defaults_enc_c, opts, n_opt);
-    const char *srcs[] = {values_h,   arena_h,   shared_h, shared_c, runtime_h,  includes_c,
-                          runtime_c,  err_h,     hooks_h,  defaults_h, defaults_c, defaults_enc_c};
-    if (reads.nest) code = str_cat(a, code, S(" d->counts"));
-    runtime_keep(&g, opts, n_opt, code, srcs, 12);
-    Arenas use = arenas_used(&g, decoders, runtime_h, runtime_c, opts, n_opt);
+    runtime_keep(g, say(g, "%S%S%s", decoders, encoders, reads.nest ? " d->counts" : ""));
+    find_arenas(g, decoders);
 
     // Where names spelled with escapes are read. A name to keep may have any length, but
     // one to look for has six bytes for each of its own at most, and its quotes.
-    ptrdiff_t peek  = 0;
-    Str       spare = {0};
-    if (kept(opts, n_opt, S("schemac__text"))) {
-        const char *arena = use.scratch || kept(opts, n_opt, S("schemac__peek_str")) ? "scratch"
-                          : reads.bags                                               ? "data"
-                                                                                     : NULL;
-        if (!arena) peek = 6 * reads.name + 2;
-        spare = arena ? say(&g,
-                            "#define SCHEMAC__SPARE(n) SCHEMAC__NEW(d->%s, char, (n))\n",
-                            arena)
-                      : say(&g, "// No longer text spells a name looked for.\n"
-                                "#define SCHEMAC__SPARE(n) ((n) <= %d ? d->peek : NULL)\n",
-                            (int)peek);
-        runtime_keep(&g, opts, n_opt, spare, srcs, 12);
-        use = arenas_used(&g, str_cat(a, decoders, spare), runtime_h, runtime_c, opts, n_opt);
+    Str spare = {0};
+    if (kept(g, S("schemac__text"))) {
+        const char *arena = g->scratch || kept(g, S("schemac__peek_str")) ? "scratch"
+                          : reads.bags                                    ? "data"
+                                                                          : NULL;
+        if (arena)
+            put(g, "#define SCHEMAC__SPARE(n) SCHEMAC__NEW(d->%s, char, (n))\n", arena);
+        else
+            put(g, "// No longer text spells a name looked for.\n"
+                   "#define SCHEMAC__SPARE(n) ((n) <= %d ? d->peek : NULL)\n",
+                (int)(g->peek = 6 * reads.name + 2));
+        spare = cut(g);
+        runtime_keep(g, spare);
+        find_arenas(g, str_cat(a, decoders, spare));
     }
-    bool enc_fails = kept(opts, n_opt, S("SCHEMAC__ENC_FAIL"));
-    bool arenas    = use.data || use.scratch;
-
-    Sb cmd = sb_new(a);
-    emit_comment(&cmd, ir->command);
-    Str command = sb_done(&cmd, a);
-
-    sb_fmt(&g.b, "// %S.h - generated by schemac %s. Do not edit; regenerate with:\n"
-                 "//\n"
-                 "//     %S\n"
-                 "//\n"
-                 "// In one C file, define any options, then:\n"
-                 "//\n"
-                 "//     #define %S_IMPLEMENTATION\n"
-                 "//     #include \"%S.h\"\n"
-                 "//\n"
-                 "// Options, shared by every schemac header:\n"
-                 "//\n"
-                 "//     SCHEMAC_VALIDATE 0|1  validate decoded input; 0 under NDEBUG, else 1\n"
-                 "//     SCHEMAC_PRETTY        multiline encoded output\n"
-                 "//     SCHEMAC_DEFAULTS      %saborting failure hooks\n"
-                 "//\n"
-                 "// Without SCHEMAC_DEFAULTS, define:\n"
-                 "//\n"
-                 "//     [[noreturn]] void %S_fail_hook(const char *at, enum %SErr err);\n",
-           lower, SCHEMAC_VERSION, command, g.screaming, lower,
-           arenas ? "heap arenas and " : "", g.hook, g.prefix);
-    if (enc_fails)
-        sb_fmt(&g.b, "//     [[noreturn]] void %S_enc_fail_hook(const char *what, "
-                     "enum %SErr err);\n", g.hook, g.prefix);
-    if (ir->source.n) embed_schema(&g.b, ir->source);
-
-    sb_fmt(&g.b, "#ifndef SCHEMAC_%S_H\n#define SCHEMAC_%S_H\n\n", g.screaming,
-           g.screaming);
-
-    // Build public declarations first to find which span types they need.
-    Sb outer = g.b;
-    g.b = sb_new(a);
+    bool enc_fails = kept(g, S("SCHEMAC__ENC_FAIL"));
+    bool arenas    = g->data || g->scratch;
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        emit_def(&g, id);
+        emit_def(g, id);
         const Type *t = &ir->types[id];
-        emit_entry(&g, t, t->entry, t->kind == T_MAP ? t->map.val : t->st.extra);
+        emit_entry(g, t, t->entry, t->kind == T_MAP ? t->map.val : t->st.extra);
         if (t->kind != T_STRUCT) continue;
         for (int32_t i = 0; i < t->st.n_routes; i++)
-            emit_entry(&g, t, t->st.routes[i].entry, t->st.routes[i].type);
+            emit_entry(g, t, t->st.routes[i].entry, t->st.routes[i].type);
     }
-    emit_cxx_names(&g);
-    Str defs = sb_done(&g.b, a);
+    emit_cxx_names(g);
+    Str defs = cut(g);
 
-    g.b = sb_new(a);
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!is_entry(t)) continue;
-        put(&g, "%S;\n",
-            decode_proto(&g, codec_name(&g, "decode", t), t->name, use, false));
+        if (is_entry(t))
+            put(g, "%S;\n", decode_proto(g, codec_name(g, "decode", t), t->name, false));
     }
-
-    sb_ch(&g.b, '\n');
+    put(g, "\n");
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (!is_entry(t)) continue;
-        put(&g, "%S;\n", encode_proto(&g, codec_name(&g, "encode", t), t->name));
+        if (is_entry(t)) put(g, "%S;\n", encode_proto(g, codec_name(g, "encode", t), t->name));
     }
+    Str protos = cut(g);
 
-    Str protos = sb_done(&g.b, a);
-    g.b = outer;
-
-    bool want[MAX_OPT], mid[MAX_OPT], below[MAX_OPT];
-    for (int32_t i = 0; i < n_val; i++) {
-        Str s = opt_emitted(&g, opts[i].sym);
-        want[i]  = opts[i].want;
-        opts[i].want = want[i] && find(defs.p, defs.p + defs.n, s);
-        mid[i]   = want[i] && !opts[i].want && find(protos.p, protos.p + protos.n, s);
-        below[i] = want[i] && !opts[i].want && !mid[i];
+    // Declare the types that hold spans where something first needs them.
+    int place[MAX_OPT];
+    for (int32_t i = 0; g->opts[i].part == VALUES; i++) {
+        Str s = opt_emitted(g, g->opts[i].sym);
+        place[i] = !g->opts[i].want ? N_PARTS : mentions(defs, s) ? 0 : mentions(protos, s) ? 1 : 2;
     }
-    Sb pub = sb_new(a);
-    emit_runtime(&g, &pub, values_h, opts, n_opt);
-    sb_str(&pub, defs);
-    Str  types = sb_done(&pub, a);
+    emit_values(g, place, 0);
+    sb_str(&g->b, defs);
+    Str  types = cut(g);
     bool ints  = uses_stdint(types);
-    emit_banner(&g, "types");
-    if (ints) sb_cstr(&g.b, "#include <stdint.h>\n\n");
-    sb_str(&g.b, types);
 
-    emit_banner(&g, "decode and encode");
-    sb_cstr(&g.b, "#include <stddef.h>\n\n");
-    for (int32_t i = 0; i < n_val; i++) opts[i].want = mid[i];
-    emit_runtime(&g, &g.b, values_h, opts, n_opt);
+    sb_fmt(&g->b, "// %S.h - generated by schemac %s. Do not edit; regenerate with:\n"
+                  "//\n"
+                  "//     ", lower, SCHEMAC_VERSION);
+    emit_comment(&g->b, ir->command);
+    sb_fmt(&g->b, "\n"
+                  "//\n"
+                  "// In one C file, define any options, then:\n"
+                  "//\n"
+                  "//     #define %S_IMPLEMENTATION\n"
+                  "//     #include \"%S.h\"\n"
+                  "//\n"
+                  "// Options, shared by every schemac header:\n"
+                  "//\n"
+                  "//     SCHEMAC_VALIDATE 0|1  validate decoded input; 0 under NDEBUG, else 1\n"
+                  "//     SCHEMAC_PRETTY        multiline encoded output\n"
+                  "//     SCHEMAC_DEFAULTS      %saborting failure hooks\n"
+                  "//\n"
+                  "// Without SCHEMAC_DEFAULTS, define:\n"
+                  "//\n", screaming, lower, arenas ? "heap arenas and " : "");
+    put(g, "//     [[noreturn]] void schemac_fail_hook(const char *at, enum SchemacErr err);\n");
+    if (enc_fails)
+        put(g, "//     [[noreturn]] void schemac_enc_fail_hook(const char *what, "
+               "enum SchemacErr err);\n");
+    if (ir->source.n) embed_schema(&g->b, ir->source);
+
+    sb_fmt(&g->b, "#ifndef SCHEMAC_%S_H\n#define SCHEMAC_%S_H\n\n", screaming, screaming);
+    emit_banner(g, "types");
+    if (ints) put(g, "#include <stdint.h>\n\n");
+    sb_str(&g->b, types);
+
+    emit_banner(g, "decode and encode");
+    put(g, "#include <stddef.h>\n\n");
+    emit_values(g, place, 1);
     if (arenas) {
-        emit_runtime(&g, &g.b, arena_h, opts, 0);
-        sb_ch(&g.b, '\n');
+        emit_runtime(g, ARENA);
+        put(g, "\n");
     }
-    emit_runtime(&g, &g.b, err_h, opts, n_opt);
-    sb_cstr(&g.b, "\n" EXTERN_C_BEGIN "\n");
-    if (find(protos.p, protos.p + protos.n, S("char *buf")))
-        sb_cstr(&g.b, "// buf ends with a NUL, is changed by decoding, and must outlive the result. Returns\n"
-                      "// the length of the first value, with any whitespace around it.\n");
-    sb_str(&g.b, protos);
-    sb_ch(&g.b, '\n');
-    emit_runtime(&g, &g.b, hooks_h, opts, n_opt);
-    sb_cstr(&g.b, "\n" EXTERN_C_END);
+    emit_runtime(g, ERR);
+    put(g, "\n" EXTERN_C_BEGIN "\n");
+    if (protos.n > 1)
+        put(g, "// buf ends with a NUL, is changed by decoding, and must outlive the result. Returns\n"
+               "// the length of the first value, with any whitespace around it.\n");
+    sb_str(&g->b, protos);
+    put(g, "\n");
+    emit_runtime(g, HOOKS);
+    put(g, "\n" EXTERN_C_END);
 
-    sb_fmt(&g.b, "\n#endif // SCHEMAC_%S_H\n\n", g.screaming);
-    if (arenas) emit_runtime(&g, &g.b, defaults_h, opts, 0);
+    sb_fmt(&g->b, "\n#endif // SCHEMAC_%S_H\n\n", screaming);
+    if (arenas) emit_runtime(g, DEFAULTS);
 
     // Keep private static declarations in the implementation unit.
-    sb_fmt(&g.b, "\n#ifdef %S_IMPLEMENTATION\n", g.screaming);
-    emit_banner(&g, "runtime");
-    if (!ints) sb_cstr(&g.b, "#include <stdint.h>\n\n");
-    for (int32_t i = 0; i < n_val; i++) opts[i].want = below[i];
-    emit_runtime(&g, &g.b, values_h, opts, n_opt);
-    sb_cstr(&g.b, "\n#include <string.h>\n\n");
-    emit_runtime(&g, &g.b, shared_h, opts, n_opt);
-    sb_cstr(&g.b, "\n#include <stdlib.h>\n\n");
-    emit_runtime(&g, &g.b, runtime_h, opts, n_opt);
-    sb_fmt(&g.b, "\n%S\n", spare);
-    emit_runtime(&g, &g.b, shared_c, opts, n_opt);
-    sb_ch(&g.b, '\n');
-    emit_runtime(&g, &g.b, includes_c, opts, n_opt);
-    sb_ch(&g.b, '\n');
-    emit_runtime(&g, &g.b, runtime_c, opts, n_opt);
-    sb_ch(&g.b, '\n');
-    sb_cstr(&g.b, "#ifdef SCHEMAC_DEFAULTS\n");
-    emit_runtime(&g, &g.b, defaults_c, opts, n_opt);
-    if (enc_fails) emit_runtime(&g, &g.b, defaults_enc_c, opts, n_opt);
-    sb_cstr(&g.b, "#endif\n\n");
+    put(g, "\n#ifdef SCHEMAC_IMPLEMENTATION\n");
+    emit_banner(g, "runtime");
+    if (!ints) put(g, "#include <stdint.h>\n\n");
+    emit_values(g, place, 2);
+    put(g, "\n#include <string.h>\n\n");
+    emit_runtime(g, SHARED);
+    put(g, "\n#include <stdlib.h>\n\n");
+    emit_runtime(g, RUNTIME);
+    put(g, "\n%S\n", spare);
+    emit_runtime(g, C_SHARED);
+    put(g, "\n");
+    emit_runtime(g, C_INCLUDES);
+    put(g, "\n");
+    emit_runtime(g, C_RUNTIME);
+    put(g, "\n#ifdef SCHEMAC_DEFAULTS\n");
+    emit_runtime(g, C_DEFAULTS);
+    if (enc_fails) emit_runtime(g, C_DEFAULTS_ENC);
+    put(g, "#endif\n\n");
 
-    sb_str(&g.b, decoders);
-    sb_str(&g.b, encoders);
-    emit_entries(&g, use, peek);
-    sb_fmt(&g.b, "\n#endif // %S_IMPLEMENTATION\n", g.screaming);
+    sb_str(&g->b, decoders);
+    sb_str(&g->b, encoders);
+    emit_entries(g);
+    put(g, "\n#endif // SCHEMAC_IMPLEMENTATION\n\n/*\n%s*/\n", licence);
 
-    sb_cstr(&g.b, "\n/*\n");
-    sb_cstr(&g.b, licence);
-    sb_cstr(&g.b, "*/\n");
-
-    Str out = squeeze_blanks(a, sb_done(&g.b, a));
-    return align_comments(a, layout_signatures(a, out));
+    return align_comments(a, layout_signatures(a, squeeze_blanks(a, cut(g))));
 }
