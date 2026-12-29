@@ -16,7 +16,7 @@ refuse      empty-oneof                       oneOf: needs at least one subschem
 refuse      empty-anyof                       anyOf: needs at least one subschema
 refuse      empty-allof                       allOf: needs at least one subschema
 refuse      number-outside-a-double           outside what a double can hold
-bug:refuse  items-array-form                  items: this dialect does not take an array
+refuse      items-array-form                  $schema can name an older draft
 bug:refuse  required-true-draft3              required: this dialect does not take true
 bug:refuse  exclusive-maximum-boolean         exclusiveMaximum: this dialect does not take true
 bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subschemas
@@ -392,6 +392,21 @@ rt          ref-constrained                   {"few":[1,"b","c","d"]} -> !RANGE
 rt          ref-constrained                   {"not_b":"b"} -> !SCHEMA
 rt          ref-constrained                   {"deep":[{"u":[{},{}]}]} -> !SCHEMA
 
+# Older drafts, each document read by its own
+
+rt          draft-07                          {"t":[1,"abc",2,3],"u":"abc","v":[1,2]} -> {"t":[1,"abc",2,3],"u":"abc","v":[1,2]}
+rt          draft-07                          {"t":[1,"abcd"]} -> !RANGE
+rt          draft-07                          {"t":[1,"abc","x"]} -> !TYPE
+rt          draft-07                          {"u":"abcd"} -> !RANGE
+rt          draft-07                          {"old":6} -> !RANGE
+rt          draft-07                          {"a":1} -> !MISSING
+rt          draft-07                          {"b":1} -> !SCHEMA
+rt          draft-07                          {"a":1,"b":2,"c":3} -> {"a":1,"b":2,"c":3}
+rt          draft-07                          {"tree":{"kids":[{"kids":[]}]}} -> {"tree":{"kids":[{"kids":[]}]}}
+rt          draft-07                          {"tree":{"kids":[{"x":[]}]}} -> !UNKNOWN
+rt          draft-2019-09                     {"kids":[{"kids":[]}]} -> {"kids":[{"kids":[]}]}
+rt          draft-2019-09                     {"kids":[{"x":1}]} -> !UNKNOWN
+rt          draft-2019-09                     {"only":[1]} -> !SCHEMA
 rt          dependencies-as-schema            {"a":"x"} -> !SCHEMA
 
 # A schema that extends another stands in for it

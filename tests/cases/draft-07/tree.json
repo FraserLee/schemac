@@ -1,0 +1,1 @@
+{"$schema":"https://json-schema.org/draft/2019-09/schema","$id":"http://e.x/tree.json","type":"object","properties":{"kids":{"type":"array","items":{"$recursiveRef":"#"}}},"additionalProperties":false}

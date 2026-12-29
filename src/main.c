@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L // getcwd
-#include "meta-schema/js.h"
+#include "meta-schema/js2020-12.h"
 #include "schemac.h"
 
 #include <stdio.h>

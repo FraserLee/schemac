@@ -1,13 +1,8 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://schemac.invalid/schema",
-    "$dynamicAnchor": "meta",
+    "$id": "https://schemac.invalid/extensions",
 
-    "title": "The dialect schemac compiles",
-    "$comment": "JSON Schema 2020-12 with extensions. Indexed first so its $dynamicAnchor applies these extensions to nested subschemas.",
-
-    "allOf": [{"$ref": "https://json-schema.org/draft/2020-12/schema"}],
-    "type": ["object", "boolean"],
+    "title": "What schemac adds to every draft",
 
     "properties": {
         "nullable": {

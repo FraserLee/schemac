@@ -462,7 +462,7 @@ bool    ir_any_string  (Ir *ir, TypeId id);
 
 // Resolve IDs, anchors and references across loaded documents.
 
-struct JsSchema; // in meta-schema/js.h
+struct JsSchema; // in meta-schema/js2020-12.h
 
 // Map null keywords to empty slices.
 static inline Str str_of(const char *s) { return s ? str_from(s) : (Str){0}; }
@@ -535,8 +535,14 @@ bool rx_only (Arena *a, Str pat, const Str *names, int32_t n);
 
 // --- lowering ----------------------------------------------------------------
 
-// Decode the supported schema dialect through js.h; fail with a source location.
+// Decode a schema through the reader of its draft; fail with a source location.
 struct JsSchema *schema_read (Arena *a, Str text, const char *path);
+
+// Decode text by the draft its $schema names, into the structs of 2020-12. Return the
+// length used.
+struct Arena;
+size_t draft_read (Arena *a, char *text, struct Arena *data, struct Arena *scratch,
+                   struct JsSchema *doc);
 
 // `refs` must already have every document indexed, including `root` itself.
 void schema_lower (Ir *ir, struct JsSchema *root, Str base, Refs *refs);

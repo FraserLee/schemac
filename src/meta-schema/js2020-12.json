@@ -1,0 +1,12 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemac.invalid/2020-12/schema",
+    "$dynamicAnchor": "meta",
+    "$comment": "Indexed first so its $dynamicAnchor applies the extensions to nested subschemas.",
+
+    "allOf": [
+        {"$ref": "https://json-schema.org/draft/2020-12/schema"},
+        {"$ref": "https://schemac.invalid/extensions"}
+    ],
+    "type": ["object", "boolean"]
+}

@@ -1,7 +1,7 @@
-// Implement the generated js.h schema decoder with validation enabled.
+// Implement the generated 2020-12 schema decoder with validation enabled.
 #define JS_IMPLEMENTATION
 #define SCHEMAC_VALIDATE 1
-#include "meta-schema/js.h"
+#include "meta-schema/js2020-12.h"
 #include "schemac.h"
 
 #include <assert.h>
@@ -127,19 +127,36 @@ Str uri_resolve(Arena *a, Str base, Str ref)
 typedef enum : uint8_t { AT_NONE, AT_SCHEMA, AT_ARRAY, AT_MAP, AT_DEPS } At;
 
 typedef struct {
-    Str      key;
+    Str      name;
+    Str      key; // name as the schema spells it
     At       at; // AT_NONE when the keyword is absent
     void    *v;  // first of n
     uint32_t n;
 } Slot;
 
-#define SLOT(key, member, at) {S_INIT(key), offsetof(struct JsObject, member), at}
+// What a reader left among o's unknown keywords as "=" and key, or null.
+static const struct Raw *noted(const struct JsObject *o, const char *key)
+{
+    for (uint32_t i = 0; i < o->extra.n; i++)
+        if (o->extra.v[i].k[0] == '=' && strcmp(o->extra.v[i].k + 1, key) == 0)
+            return &o->extra.v[i].v;
+    return nullptr;
+}
+
+// How the schema that o was read from spells one of its keywords, given as "=items".
+static Str spelling(const struct JsObject *o, const char *key)
+{
+    const struct Raw *old = noted(o, key);
+    return old ? (Str){(char *)old->p + 1, old->n - 2} : str_from(key + 1);
+}
+
+#define SLOT(key, member, at) {"=" key, offsetof(struct JsObject, member), at}
 
 enum { N_SLOTS = 21 };
 
 static bool schema_slot(const struct JsObject *o, int i, Slot *s)
 {
-    static const struct { Str key; size_t off; At at; } table[] = {
+    static const struct { const char *key; size_t off; At at; } table[] = {
         SLOT("$defs",                 _defs,                 AT_MAP),
         SLOT("prefixItems",           prefixItems,           AT_ARRAY),
         SLOT("items",                 items,                 AT_SCHEMA),
@@ -169,7 +186,8 @@ static bool schema_slot(const struct JsObject *o, int i, Slot *s)
     struct { void *v; uint32_t n; } slice = {.n = 1};
     memcpy(&slice, (const char *)o + table[i].off,
            table[i].at == AT_SCHEMA ? sizeof slice.v : sizeof slice);
-    *s = (Slot){table[i].key, slice.v ? table[i].at : AT_NONE, slice.v, slice.n};
+    *s = (Slot){str_from(table[i].key + 1), spelling(o, table[i].key),
+                slice.v ? table[i].at : AT_NONE, slice.v, slice.n};
     return true;
 }
 
@@ -357,7 +375,7 @@ static void index_node(Refs *r, struct JsSchema *node, Str base, Str in)
     struct JsSchema *entry;
     for (int i = 0; schema_slot(o, i, &s); i++)
         for (uint32_t k = 0; slot_entry(&s, k, &entry); k++)
-            if (entry) index_node(r, entry, base, s.key);
+            if (entry) index_node(r, entry, base, s.name);
     split_dependencies(r->a, o);
 }
 
@@ -784,11 +802,13 @@ static Str found_kind(char c)
     }
 }
 
-// Identify schemaArray and type arrays, which must be nonempty.
+// Identify the arrays that must be nonempty.
 static Str empty_array(Str key)
 {
-    return str_eq(key, S("type")) ? S("needs at least one type name")
-                                  : S("needs at least one subschema");
+    if (str_eq(key, S("type"))) return S("needs at least one type name");
+    if (str_eq(key, S("enum"))) return S("needs at least one value");
+    return STR_IN(key, "allOf", "anyOf", "oneOf", "prefixItems", "items")
+               ? S("needs at least one subschema") : S("needs at least one name");
 }
 
 // Diagnose obsolete keyword types with their source draft and migration.
@@ -797,7 +817,7 @@ static Str older_draft(Where w)
     bool flag = w.found == 't' || w.found == 'f';
     if (str_eq(w.key, S("items")) && w.found == '[')
         return S("2020-12 spells a tuple prefixItems, and items is what "
-                 "follows one");
+                 "follows one; $schema can name an older draft");
     if (str_eq(w.key, S("required")) && flag)
         return S("draft-03 marked each property; 2020-12 lists the names on "
                  "the object that holds them");
@@ -827,7 +847,7 @@ static Str explain(Where w, enum JsErr err)
         if (STR_IN(w.key, "multipleOf", "minimum", "maximum", "exclusiveMinimum",
                    "exclusiveMaximum"))
             return S("outside what a double can hold");
-        if (w.found == '[')            return empty_array(w.key);
+        if (w.found == '[' || w.before == ']') return empty_array(w.key);
         if (w.found == '-')            return S("must not be negative");
         if (str_eq(w.token, S("0")))   return S("must be at least 1");
         return S("does not fit in a 64-bit integer");
@@ -858,7 +878,8 @@ void schemac_js_fail_hook(const char *at, enum JsErr err)
     Str  msg     = explain(w, err);
     bool keyword = w.key.n && err != JS_ERR_SYNTAX && err != JS_ERR_UTF8 &&
                    err != JS_ERR_DEPTH && err != JS_ERR_SPACE;
-    diag_fail(at, keyword ? diag_fmt("%S: %S", w.key, msg) : msg, older_draft(w));
+    diag_fail(at, keyword ? diag_fmt("%S: %S", w.key, msg) : msg,
+              err == JS_ERR_RANGE ? (Str){0} : older_draft(w));
 }
 
 void schemac_js_enc_fail_hook(const char *what, enum JsErr err)
@@ -909,7 +930,7 @@ struct JsSchema *schema_read(Arena *a, Str text, const char *path)
     memcpy(pristine.p, text.p, (size_t)text.n);
     diag_document(a, path, text, pristine);
 
-    size_t used = js_decode_schema(text.p, &data, &scratch, doc);
+    size_t used = draft_read(a, text.p, &data, &scratch, doc);
     if (used != (size_t)text.n) schemac_js_fail_hook(text.p + used, JS_ERR_SYNTAX);
 
     if (has_long_number(pristine)) refs_bounds(a, pristine.p, doc);
@@ -1185,10 +1206,8 @@ static NumRepr num_repr_of(const struct JsObject *o, bool is_integer)
 // A bound as written, where v is what its keyword decoded to.
 static Decimal bound(Arena *a, const struct JsObject *o, const char *key, double v)
 {
-    for (uint32_t i = 0; i < o->extra.n; i++)
-        if (o->extra.v[i].k[0] == '=' && strcmp(o->extra.v[i].k + 1, key) == 0)
-            return decimal(o->extra.v[i].v.p);
-    return decimal(str_fmt(a, "%f", v).p);
+    const struct Raw *text = noted(o, key);
+    return decimal(text ? text->p : str_fmt(a, "%f", v).p);
 }
 
 static void lower_multiple(Arena *a, Type *t, const struct JsObject *o)
@@ -1778,7 +1797,7 @@ static void walk(L *l, Walk *w, const struct JsSchema *node, Str base, uint64_t 
             e.kind = E_ANY;
             walk_add(w, e, depth);
         }
-        if (o->contains) {
+        if (o->contains && !noted(o, "contains")) {
             e.kind = E_CONTAINS;
             e.on   = lower_checked(l, o->contains, S("contains"), base);
             walk_add(w, e, depth);

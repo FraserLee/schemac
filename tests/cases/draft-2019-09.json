@@ -1,0 +1,1 @@
+{"$schema":"https://json-schema.org/draft/2019-09/schema","$recursiveAnchor":true,"type":"object","properties":{"kids":{"type":"array","items":{"$recursiveRef":"#"}},"only":{"type":"array","contains":{"const":1},"unevaluatedItems":false}},"additionalProperties":false}

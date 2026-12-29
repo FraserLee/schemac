@@ -17,19 +17,28 @@ all: build/schemac
 build:
 	@mkdir -p build
 
-build/schemac: $(SRC) src/schemac.h $(RUNTIME) src/ucd.bin src/meta-schema/js.h src/meta-schema/schemac.json LICENSE | build
+META  := src/meta-schema
+JS    := js2020-12 js2019-09 jsDraft-07
+
+build/schemac: $(SRC) src/schemac.h src/draft.h $(RUNTIME) src/ucd.bin $(JS:%=$(META)/%.h) \
+               $(META)/schemac.json LICENSE | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
 
-# Bootstrap the tracked schema reader from the 2020-12 meta-schema and our extensions.
-META := $(patsubst %,-r %,$(wildcard src/meta-schema/2020-12/*.json)) src/meta-schema/schemac.json
+# Bootstrap the tracked schema readers from the published meta-schemas and our extensions.
+# Lowering needs an encoder for 2020-12 only.
+JS_2020-12  := -p Js $(patsubst %,-r %,$(wildcard $(META)/2020-12/*.json))
+R_2019-09   := --decode-only $(patsubst %,-r %,$(wildcard $(META)/2019-09/*.json))
+JS_2019-09  := -p Js19 $(R_2019-09)
+JS_Draft-07 := -p Js07 $(R_2019-09) -r $(META)/draft-07/schema.json
 
-# Compare against the working copy used to build schemac.
+# Compare against the working copies used to build schemac.
 bootstrap: build/schemac
-	@cp src/meta-schema/js.h build/js.h.prev
-	./build/schemac -p Js -o src/meta-schema $(META)
-	@cmp -s build/js.h.prev src/meta-schema/js.h \
-		&& echo "bootstrap: src/meta-schema/js.h reproduces" \
-		|| { echo "bootstrap: src/meta-schema/js.h was stale, and has been regenerated" >&2; \
+	@mkdir -p build/js && cp $(JS:%=$(META)/%.h) build/js
+	$(foreach j,$(JS),./build/schemac $(JS_$(j:js%=%)) -r $(META)/schemac.json \
+	    -o $(META)/$(j).h $(META)/$(j).json &&) true
+	@for j in $(JS); do cmp -s build/js/$$j.h $(META)/$$j.h || stale="$$stale $$j.h"; done; \
+	 [ -z "$$stale" ] && echo "bootstrap: $(JS:%=%.h) reproduce" \
+		|| { echo "bootstrap:$$stale was stale, and has been regenerated" >&2; \
 		     rm build/schemac; exit 1; }
 
 # Only the Unicode update downloads data.
