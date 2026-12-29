@@ -1,6 +1,7 @@
 #include "schemac.h"
 
 #include <assert.h>
+#include <ctype.h>
 #include <string.h>
 
 // Hoist larger or frequently reused shapes; keep small, infrequent shapes inline.
@@ -117,16 +118,22 @@ TypeId ir_child(Ir *ir, TypeId id, int32_t i)
     }
 }
 
-// Whether a pointer already separates child i.
-static bool child_is_apart(Ir *ir, TypeId id, int32_t i)
+// Whether child i is held by pointer, or null if it can be held no other way.
+static bool *child_boxed(Ir *ir, TypeId id, int32_t i)
 {
     Type *t = ir_at(ir, id);
     switch (t->kind) {
-    case T_STRUCT: return i >= t->st.n || t->st.fields[i].boxed;
-    case T_TUPLE:  return i == t->tup.n;
-    case T_UNION:  return t->un.variants[i].boxed;
-    default:       return !t->cap || t->boxed;
+    case T_STRUCT: return i < t->st.n ? &t->st.fields[i].boxed : nullptr;
+    case T_TUPLE:  return i < t->tup.n ? &t->tup.fields[i].boxed : nullptr;
+    case T_UNION:  return &t->un.variants[i].boxed;
+    default:       return t->cap ? &t->boxed : nullptr;
     }
+}
+
+static bool child_is_apart(Ir *ir, TypeId id, int32_t i)
+{
+    const bool *boxed = child_boxed(ir, id, i);
+    return !boxed || *boxed;
 }
 
 // Number cycles from 1 in of[]. By value, ignore children behind pointers.
@@ -138,6 +145,7 @@ static void find_cycles(Ir *ir, bool by_value, int32_t *of)
     int32_t *index   = New(&scratch, int32_t, ir->n);
     int32_t *lowlink = New(&scratch, int32_t, ir->n);
     bool    *on_stk  = New(&scratch, bool,    ir->n);
+    bool    *own     = New(&scratch, bool,    ir->n); // its own child
     TypeId  *stk     = New(&scratch, TypeId,  ir->n);
     TypeId  *call    = New(&scratch, TypeId,  ir->n + 1);
     int32_t *cursor  = New(&scratch, int32_t, ir->n + 1);
@@ -163,6 +171,7 @@ static void find_cycles(Ir *ir, bool by_value, int32_t *of)
                 int32_t i = cursor[depth]++;
                 TypeId  w = ir_child(ir, v, i);
                 if (w == NO_TYPE || (by_value && child_is_apart(ir, v, i))) continue;
+                own[v] |= w == v;
                 if (index[w] == -1) {
                     index[w] = lowlink[w] = next++;
                     stk[sp++] = w;
@@ -177,15 +186,9 @@ static void find_cycles(Ir *ir, bool by_value, int32_t *of)
 
             // v is finished: close its component, then fold into its parent.
             if (lowlink[v] == index[v]) {
-                int32_t members = 0, base = sp;
-                do { base--; members++; } while (stk[base] != v);
-                // Multiple members or a self-edge make a component cyclic.
-                bool cyclic = members > 1;
-                if (!cyclic) {
-                    for (int32_t i = 0; i < ir_child_count(ir, v); i++)
-                        if (ir_child(ir, v, i) == v &&
-                            !(by_value && child_is_apart(ir, v, i))) cyclic = true;
-                }
+                int32_t base = sp;
+                while (stk[--base] != v);
+                bool cyclic = sp - base > 1 || own[v];
                 n_cycles += cyclic;
                 for (int32_t i = base; i < sp; i++) {
                     on_stk[stk[i]] = false;
@@ -225,21 +228,9 @@ void ir_mark_cycles(Ir *ir)
         Type *t = &ir->types[id];
         t->in_cycle = any[id];
         if (!value[id]) continue;
-        switch (t->kind) {
-        case T_STRUCT:
-            for (int32_t i = 0; i < t->st.n; i++)
-                t->st.fields[i].boxed |= value[t->st.fields[i].type] == value[id];
-            break;
-        case T_TUPLE:
-            for (int32_t i = 0; i < t->tup.n; i++)
-                t->tup.fields[i].boxed = value[t->tup.fields[i].type] == value[id];
-            break;
-        case T_UNION:
-            for (int32_t i = 0; i < t->un.n; i++)
-                t->un.variants[i].boxed |= value[t->un.variants[i].type] == value[id];
-            break;
-        default:
-            break;
+        for (int32_t i = 0; i < ir_child_count(ir, id); i++) {
+            bool *boxed = child_boxed(ir, id, i);
+            if (boxed) *boxed |= value[ir_child(ir, id, i)] == value[id];
         }
     }
 }
@@ -305,25 +296,7 @@ static void lay_out(Ir *ir, TypeId id, bool *seen)
 {
     if (id == NO_TYPE || seen[id]) return;
     seen[id] = true;
-    Type *t = &ir->types[id];
-    switch (t->kind) {
-    case T_STRUCT:
-        for (int32_t i = 0; i < t->st.n; i++)
-            if (!t->st.fields[i].discard) lay_out(ir, t->st.fields[i].type, seen);
-        for (int32_t i = 0; i < t->st.n_routes; i++) lay_out(ir, t->st.routes[i].type, seen);
-        lay_out(ir, t->st.extra, seen);
-        return;
-    case T_TUPLE:
-        for (int32_t i = 0; i < t->tup.n; i++) lay_out(ir, t->tup.fields[i].type, seen);
-        lay_out(ir, t->tup.rest, seen);
-        return;
-    case T_UNION:
-        for (int32_t i = 0; i < t->un.n; i++) lay_out(ir, t->un.variants[i].type, seen);
-        return;
-    case T_ARRAY: lay_out(ir, t->arr.elem, seen); return;
-    case T_MAP:   lay_out(ir, t->map.val, seen);  return;
-    default:      return;
-    }
+    for (int32_t i = 0; i < ir_child_count(ir, id); i++) lay_out(ir, ir_child(ir, id, i), seen);
 }
 
 static bool name_is_fixed(const Type *t) { return t->is_def || t->is_named; }
@@ -347,40 +320,21 @@ static bool wants_name(const Type *t, bool laid_out)
 // Preserve property names even when they match schema keywords.
 static bool names_its_children(Str seg)
 {
-    return str_eq(seg, S("properties")) || str_eq(seg, S("$defs")) ||
-           str_eq(seg, S("definitions")) || str_eq(seg, S("patternProperties")) ||
-           str_eq(seg, S("dependentSchemas"));
+    return STR_IN(seg, "properties", "$defs", "definitions", "patternProperties",
+                  "dependentSchemas");
 }
 
 // Path segments that say how a subschema was reached rather than what it is.
 static bool noise(Str seg)
 {
-    static const char *skip[] = {"$defs", "definitions", "properties",
-                                 "additionalProperties", "allOf", "then", "else",
-                                 "items", "anyOf", "oneOf"};
-    for (size_t i = 0; i < sizeof skip / sizeof *skip; i++)
-        if (str_eq(seg, str_from(skip[i]))) return true;
-    bool all_digits = seg.n > 0;
-    for (ptrdiff_t i = 0; i < seg.n; i++)
-        if (seg.p[i] < '0' || seg.p[i] > '9') all_digits = false;
-    return all_digits;
+    if (STR_IN(seg, "$defs", "definitions", "properties", "additionalProperties", "allOf",
+               "then", "else", "items", "anyOf", "oneOf")) return true;
+    ptrdiff_t digits = 0;
+    while (digits < seg.n && isdigit((unsigned char)seg.p[digits])) digits++;
+    return seg.n && digits == seg.n;
 }
 
-static void append_pascal(Sb *b, Str seg)
-{
-    bool upper = true;
-    for (ptrdiff_t i = 0; i < seg.n; i++) {
-        char c = seg.p[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9'))) {
-            upper = true; // '.', '/', '-', '_' all break
-            continue;
-        }
-        if (upper && c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-        sb_ch(b, c);
-        upper = false;
-    }
-}
+static void append_pascal(Sb *b, Str seg) { sb_str(b, schemac_pascal(b->a, seg)); }
 
 // Name shared types from the leaf segment; resolve collisions separately.
 static Str name_from_path(Ir *ir, Str path, bool leaf_only)
@@ -388,73 +342,44 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
     Sb b = sb_new(ir->a);
     sb_str(&b, ir->prefix);
 
-    if (leaf_only) {
-        ptrdiff_t cut = path.n;
-        for (ptrdiff_t i = path.n; i-- > 0;) {
-            if (path.p[i] != '/') continue;
-            Str seg = {path.p + i + 1, cut - i - 1};
-            // Retain member-name segments even when they match keywords.
-            Str parent = {0}, grand = {0};
-            for (ptrdiff_t k = i, end = i; k-- > 0;) {
-                if (path.p[k] != '/') continue;
-                Str up = {path.p + k + 1, end - k - 1};
-                if (parent.p) { grand = up; break; }
-                parent = up;
-                end    = k;
-            }
-            if (str_eq(parent, S("patternProperties")) && !names_its_children(grand)) {
-                sb_cstr(&b, "Pattern");
-                return sb_done(&b, ir->a);
-            }
-            if (seg.n && (names_its_children(parent) || !noise(seg))) {
-                append_pascal(&b, seg);
-                return sb_done(&b, ir->a);
-            }
-            cut = i;
-        }
+    // Empty segments stay, so that each keeps its parent.
+    Str    *seg = New(ir->a, Str, path.n + 1);
+    int32_t n   = 0;
+    for (ptrdiff_t i = 0, start = 0; i <= path.n; i++) {
+        if (i != path.n && path.p[i] != '/') continue;
+        seg[n++] = (Str){path.p + start, i - start};
+        start    = i + 1;
     }
 
-    ptrdiff_t start = 0;
-    int32_t   kept  = 0;
-    bool      after_naming_keyword = false, after_pattern = false;
-    for (ptrdiff_t i = 0; i <= path.n; i++) {
-        if (i != path.n && path.p[i] != '/') continue;
-        Str seg = {path.p + start, i - start};
-        start   = i + 1;
-        if (after_pattern) {
-            after_pattern = false;
-            continue;
-        }
-        if (seg.n == 0 || str_eq(seg, S("#"))) continue;
-        if (!after_naming_keyword && str_eq(seg, S("patternProperties"))) {
-            sb_cstr(&b, "_Pattern");
-            kept++;
-            after_pattern = true;
-            continue;
-        }
-        if (!after_naming_keyword) {
-            if (str_eq(seg, S("items"))) {
-                sb_cstr(&b, "_Item");
-                kept++;
-                after_naming_keyword = false;
-                continue;
-            }
-            if (str_eq(seg, S("anyOf")) || str_eq(seg, S("oneOf"))) {
-                sb_cstr(&b, "_Alt");
-                kept++;
-                after_naming_keyword = false;
-                continue;
-            }
-            if (noise(seg)) {
-                after_naming_keyword = names_its_children(seg);
-                continue;
-            }
-        }
-        after_naming_keyword = names_its_children(seg);
+    for (int32_t i = n - 1; leaf_only && i > 0; i--) {
+        // Retain member-name segments even when they match keywords.
+        Str  parent = i > 1 ? seg[i - 1] : (Str){0}, grand = i > 2 ? seg[i - 2] : (Str){0};
+        bool pattern = str_eq(parent, S("patternProperties")) && !names_its_children(grand);
+        if (!pattern && (!seg[i].n || (!names_its_children(parent) && noise(seg[i])))) continue;
+        append_pascal(&b, pattern ? S("Pattern") : seg[i]);
+        return sb_done(&b, ir->a);
+    }
 
-        if (kept == 1) sb_ch(&b, '_');
-        append_pascal(&b, seg);
-        kept++;
+    int32_t kept = 0;
+    bool    is_name = false; // a member's or a definition's
+    for (int32_t i = 0; i < n; i++) {
+        if (!seg[i].n || str_eq(seg[i], S("#"))) continue;
+        bool named = is_name;
+        is_name = names_its_children(seg[i]);
+        if (!named) {
+            const char *as = str_eq(seg[i], S("patternProperties")) ? "_Pattern"
+                           : str_eq(seg[i], S("items"))             ? "_Item"
+                           : STR_IN(seg[i], "anyOf", "oneOf")       ? "_Alt" : nullptr;
+            if (as) {
+                sb_cstr(&b, as);
+                kept++;
+                if (is_name) i++, is_name = false; // skip the pattern
+                continue;
+            }
+            if (noise(seg[i])) continue;
+        }
+        if (kept++ == 1) sb_ch(&b, '_');
+        append_pascal(&b, seg[i]);
     }
     if (kept == 0) sb_cstr(&b, "Anon");
     return sb_done(&b, ir->a);
@@ -462,18 +387,13 @@ static Str name_from_path(Ir *ir, Str path, bool leaf_only)
 
 bool ir_reserved(Str bare)
 {
-    static const char *mine[] = {"Bytes", "Raw", "Arena", "Err", "Heap"};
-    for (size_t i = 0; i < sizeof mine / sizeof *mine; i++)
-        if (str_eq(bare, str_from(mine[i]))) return true;
-    return false;
+    return STR_IN(bare, "Bytes", "Raw", "Arena", "Err", "Heap");
 }
 
 static bool name_taken(const Ir *ir, Str name, TypeId except)
 {
     Str prefix = ir->prefix;
-    if (name.n > prefix.n && str_eq((Str){name.p, prefix.n}, prefix) &&
-        ir_reserved(str_cut(name, prefix.n)))
-        return true;
+    if (str_starts(name, prefix) && ir_reserved(str_cut(name, prefix.n))) return true;
 
     for (TypeId i = 1; i < (TypeId)ir->n; i++) {
         if (i == except) continue;
@@ -501,13 +421,8 @@ static bool name_taken(const Ir *ir, Str name, TypeId except)
 static Str numbered(Ir *ir, Str name, TypeId id)
 {
     Str out = name;
-    for (int32_t suffix = 2; name_taken(ir, out, id); suffix++) {
-        Sb b = sb_new(ir->a);
-        sb_str(&b, name);
-        sb_ch(&b, '_');
-        sb_i64(&b, suffix);
-        out = sb_done(&b, ir->a);
-    }
+    for (int32_t suffix = 2; name_taken(ir, out, id); suffix++)
+        out = str_fmt(ir->a, "%S_%d", name, suffix);
     return out;
 }
 
@@ -535,14 +450,9 @@ static Str variant_cname(Ir *ir, Str cname)
 {
     // Check the first alphanumeric byte; sanitization removes all other bytes.
     ptrdiff_t i = 0;
-    while (i < cname.n) {
-        char c = cname.p[i];
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-            (c >= '0' && c <= '9')) break;
-        i++;
-    }
+    while (i < cname.n && !isalnum((unsigned char)cname.p[i])) i++;
     if (i == cname.n) return S("empty"); // as enum_member_name says EMPTY
-    if (cname.p[i] >= '0' && cname.p[i] <= '9')
+    if (isdigit((unsigned char)cname.p[i]))
         cname = str_cat(ir->a, S("N"), cname); // nor can a digit lead one
 
     return same_ident(cname, S("kind")) ? str_cat(ir->a, cname, S("_")) : cname;
@@ -561,8 +471,7 @@ static void name_variants(Ir *ir)
                     v->cname = v->disc_values[0];
                 } else {
                     Str bn = ir->types[v->type].name;
-                    if (bn.n > ir->prefix.n &&
-                        str_eq((Str){bn.p, ir->prefix.n}, ir->prefix))
+                    if (bn.n > ir->prefix.n && str_starts(bn, ir->prefix))
                         v->cname = str_cut(bn, ir->prefix.n);
                     else if (bn.n)
                         v->cname = bn;
@@ -602,11 +511,8 @@ static void name_variants(Ir *ir)
             for (int32_t j = 0; j < i; j++) {
                 if (!same_ident(t->un.variants[i].cname, t->un.variants[j].cname))
                     continue;
-                Sb b = sb_new(ir->a);
-                sb_str(&b, t->un.variants[i].cname);
-                sb_ch(&b, '_');
-                sb_i64(&b, i);
-                t->un.variants[i].cname = sb_done(&b, ir->a);
+                t->un.variants[i].cname =
+                    str_fmt(ir->a, "%S_%d", t->un.variants[i].cname, (int)i);
                 break;
             }
         }
@@ -677,6 +583,13 @@ static bool same_ctype(Ir *ir, const Type *t, const Type *u)
     }
 }
 
+// The members of a struct or a tuple.
+static const Field *members(const Type *t, int32_t *n)
+{
+    *n = t->kind == T_STRUCT ? t->st.n : t->kind == T_TUPLE ? t->tup.n : 0;
+    return t->kind == T_STRUCT ? t->st.fields : t->tup.fields;
+}
+
 // Whether t's member i can declare its type in place. C++ names it through t, which needs
 // a name for that, and no member that hides the type's.
 static bool can_nest(Ir *ir, const Type *t, const Field *fields, int32_t n, int32_t i)
@@ -706,10 +619,9 @@ static void nest_types(Ir *ir, const bool *laid_out)
 
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         const Type *t = &ir->types[id];
-        if (!t->name.n || (t->kind != T_STRUCT && t->kind != T_TUPLE)) continue;
-        const Field *f = t->kind == T_STRUCT ? t->st.fields : t->tup.fields;
-        int32_t      n = t->kind == T_STRUCT ? t->st.n : t->tup.n;
-        for (int32_t i = 0; i < n; i++)
+        int32_t      n;
+        const Field *f = members(t, &n);
+        for (int32_t i = 0; t->name.n && i < n; i++)
             if (!f[i].discard && refs[f[i].type] == 1 && can_nest(ir, t, f, n, i))
                 ir->types[f[i].type].nested_in = id;
     }
@@ -719,9 +631,8 @@ void ir_assign_names(Ir *ir)
 {
     // Name a member's struct, so that a caller can pass it on.
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
-        const Type  *t = &ir->types[id];
-        const Field *f = t->kind == T_STRUCT ? t->st.fields : t->tup.fields;
-        int32_t      n = t->kind == T_STRUCT ? t->st.n : t->kind == T_TUPLE ? t->tup.n : 0;
+        int32_t      n;
+        const Field *f = members(&ir->types[id], &n);
         for (int32_t i = 0; i < n; i++) {
             Type *u = &ir->types[f[i].type];
             if (!f[i].discard) u->must_name |= u->kind == T_STRUCT;
@@ -931,20 +842,19 @@ static unsigned tokens_of(Ir *ir, TypeId id, int depth)
     return TOK_ANY;
 }
 
+static const Field *field_of(const Type *t, Str key)
+{
+    for (int32_t i = 0; t->kind == T_STRUCT && i < t->st.n; i++)
+        if (str_eq(t->st.fields[i].json, key)) return &t->st.fields[i];
+    return nullptr;
+}
+
 static Str *const_values(Ir *ir, TypeId id, Str key, int32_t *n)
 {
-    *n = 0;
-    Type *t = ir_at(ir, id);
-    if (t->kind != T_STRUCT) return NULL;
-    for (int32_t i = 0; i < t->st.n; i++) {
-        if (!str_eq(t->st.fields[i].json, key)) continue;
-        if (!t->st.fields[i].required || t->st.fields[i].nullable) return NULL;
-        Type *f = ir_at(ir, t->st.fields[i].type);
-        if (f->kind != T_ENUM) return NULL;
-        *n = f->en.n;
-        return f->en.values;
-    }
-    return NULL;
+    const Field *f = field_of(ir_at(ir, id), key);
+    const Type  *t = f && f->required && !f->nullable ? ir_at(ir, f->type) : nullptr;
+    *n = t && t->kind == T_ENUM ? t->en.n : 0;
+    return *n ? t->en.values : nullptr;
 }
 
 static bool share(const Str *a, int32_t na, const Str *b, int32_t nb)
@@ -963,20 +873,12 @@ static bool tags_differ(Ir *ir, TypeId a, TypeId b, Str key)
     return na && nb && !share(va, na, vb, nb);
 }
 
-static bool tag_separates(Ir *ir, Type *u, const int32_t *group, int32_t n, Str key)
+static bool tag_separates(Ir *ir, const TypeId *types, int32_t n, Str key)
 {
     for (int32_t i = 0; i < n; i++)
         for (int32_t j = i + 1; j < n; j++)
-            if (!tags_differ(ir, u->un.variants[group[i]].type, u->un.variants[group[j]].type,
-                             key)) return false;
+            if (!tags_differ(ir, types[i], types[j], key)) return false;
     return true;
-}
-
-static const Field *field_of(const Type *t, Str key)
-{
-    for (int32_t i = 0; i < t->st.n; i++)
-        if (str_eq(t->st.fields[i].json, key)) return &t->st.fields[i];
-    return NULL;
 }
 
 static bool denies(Ir *ir, const Type *t, Str key)
@@ -1032,35 +934,22 @@ static uint64_t requires(Ir *ir, Type *u, TypeId id, int depth)
     return need;
 }
 
-static void plan_keys(Ir *ir, Type *u, const int32_t *group, int32_t n)
+// Plan for the branches in group by the keys of types: their own, or a member's.
+static void plan_keys(Ir *ir, Type *u, const int32_t *group, const TypeId *types, int32_t n)
 {
     u->un.keys   = New(ir->a, Str, 64);
     u->un.n_keys = 0;
-    for (int32_t i = 0; i < n; i++) {
-        Variant *v = &u->un.variants[group[i]];
-        v->need = requires(ir, u, v->type, 0);
-    }
+    for (int32_t i = 0; i < n; i++)
+        u->un.variants[group[i]].need = requires(ir, u, types[i], 0);
     for (int32_t i = 0; i < n; i++) {
         Variant *v = &u->un.variants[group[i]];
         v->deny = 0;
         v->decl = v->need;
         for (int32_t k = 0; k < u->un.n_keys; k++) {
-            if (declares(ir, v->type, u->un.keys[k], 0)) v->decl |= UINT64_C(1) << k;
-            if (denies(ir, ir_at(ir, v->type), u->un.keys[k])) v->deny |= UINT64_C(1) << k;
+            if (declares(ir, types[i], u->un.keys[k], 0)) v->decl |= UINT64_C(1) << k;
+            if (denies(ir, ir_at(ir, types[i]), u->un.keys[k])) v->deny |= UINT64_C(1) << k;
         }
     }
-}
-
-static bool keys_separate(Ir *ir, Type *u, const int32_t *group, int32_t n)
-{
-    plan_keys(ir, u, group, n);
-    for (int32_t i = 0; i < n; i++)
-        for (int32_t j = i + 1; j < n; j++) {
-            Variant *a = &u->un.variants[group[i]];
-            Variant *b = &u->un.variants[group[j]];
-            if (!(a->need & ~b->decl) && !(b->need & ~a->decl)) return false;
-        }
-    return true;
 }
 
 // The more demanding of two branches: it requires a key that the other does not declare, or
@@ -1089,61 +978,48 @@ static void order_keys(Type *u, int32_t *group, int32_t n)
     }
 }
 
-static TypeId member_type(Ir *ir, TypeId id, Str key)
+// Tell the branches in group apart by types: by constants of one key, or else by which
+// keys there are.
+static bool separate(Ir *ir, Type *u, int32_t *group, const TypeId *types, int32_t n)
 {
-    Type *t = ir_at(ir, id);
-    if (t->kind != T_STRUCT) return NO_TYPE;
-    for (int32_t i = 0; i < t->st.n; i++)
-        if (str_eq(t->st.fields[i].json, key))
-            return t->st.fields[i].required ? t->st.fields[i].type : NO_TYPE;
-    return NO_TYPE;
-}
-
-// Look for a discriminator inside a shared required member.
-static bool plan_nested(Ir *ir, Type *u, int32_t *group, int32_t n,
-                        Str key)
-{
-    Type shadow = {.kind = T_UNION};
-    shadow.un.variants = New(ir->a, Variant, n);
-    shadow.un.n        = n;
-    for (int32_t i = 0; i < n; i++) {
-        TypeId mt = member_type(ir, u->un.variants[group[i]].type, key);
-        if (mt == NO_TYPE || ir_at(ir, mt)->kind != T_STRUCT) return false;
-        shadow.un.variants[i] = (Variant){.type = mt, .tokens = TOK_OBJ};
-    }
-
-    int32_t *all = New(ir->a, int32_t, n);
-    for (int32_t i = 0; i < n; i++) all[i] = i;
-
-    Type *first = ir_at(ir, shadow.un.variants[0].type);
+    const Type *first = ir_at(ir, types[0]);
     for (int32_t f = 0; f < first->st.n; f++) {
-        Str inner = first->st.fields[f].json;
-        if (!tag_separates(ir, &shadow, all, n, inner)) continue;
+        Str key = first->st.fields[f].json;
+        if (!tag_separates(ir, types, n, key)) continue;
         for (int32_t i = 0; i < n; i++) {
             Variant *v = &u->un.variants[group[i]];
-            v->disc_values =
-                const_values(ir, shadow.un.variants[i].type, inner, &v->n_disc);
+            v->disc_values = const_values(ir, types[i], key, &v->n_disc);
         }
-        u->un.disc_prop = inner;
-        u->un.nest_key  = key;
+        u->un.disc_prop = key;
         u->un.disc      = DISC_TAG;
         return true;
     }
 
-    if (keys_separate(ir, &shadow, all, n)) {
-        for (int32_t i = 0; i < n; i++) {
-            u->un.variants[group[i]].need = shadow.un.variants[i].need;
-            u->un.variants[group[i]].deny = shadow.un.variants[i].deny;
-            u->un.variants[group[i]].decl = shadow.un.variants[i].decl;
+    plan_keys(ir, u, group, types, n);
+    for (int32_t i = 0; i < n; i++)
+        for (int32_t j = i + 1; j < n; j++) {
+            const Variant *a = &u->un.variants[group[i]], *b = &u->un.variants[group[j]];
+            if (!(a->need & ~b->decl) && !(b->need & ~a->decl)) return false;
         }
-        u->un.keys     = shadow.un.keys;
-        u->un.n_keys   = shadow.un.n_keys;
-        u->un.nest_key = key;
-        u->un.disc     = DISC_KEYS;
-        order_keys(u, group, n);
-        return true;
+    order_keys(u, group, n);
+    u->un.disc = DISC_KEYS;
+    return true;
+}
+
+// Look for what separates them inside a struct that all of them require as key.
+static bool separate_nested(Ir *ir, Type *u, int32_t *group, const TypeId *types, int32_t n,
+                            Str key)
+{
+    TypeId *inner = New(ir->a, TypeId, n);
+    for (int32_t i = 0; i < n; i++) {
+        const Field *f = field_of(ir_at(ir, types[i]), key);
+        if (!f || !f->required || ir_at(ir, f->type)->kind != T_STRUCT) return false;
+        inner[i] = f->type;
     }
-    return false;
+    Type was = *u;
+    if (!separate(ir, u, group, inner, n)) { *u = was; return false; }
+    u->un.nest_key = key;
+    return true;
 }
 
 // Whether the layouts prove that b accepts whatever a does. Unless own, only values
@@ -1249,14 +1125,16 @@ static void plan_union(Ir *ir, Type *u)
     }
     if (disjoint) { u->un.disc = DISC_TOKEN; return; }
 
-    int32_t *objs = New(ir->a, int32_t, u->un.n);
+    int32_t *objs  = New(ir->a, int32_t, u->un.n);
+    TypeId  *types = New(ir->a, TypeId, u->un.n);
     int32_t  n_objs = 0;
     unsigned others = 0;
     bool     others_clash = false;
     for (int32_t i = 0; i < u->un.n; i++) {
         unsigned tk = u->un.variants[i].tokens;
-        if (tk == TOK_OBJ &&
-            ir_at(ir, u->un.variants[i].type)->kind == T_STRUCT) {
+        TypeId   id = u->un.variants[i].type;
+        if (tk == TOK_OBJ && ir_at(ir, id)->kind == T_STRUCT) {
+            types[n_objs]  = id;
             objs[n_objs++] = i;
         } else {
             if (tk & (others | TOK_OBJ)) others_clash = true;
@@ -1264,32 +1142,19 @@ static void plan_union(Ir *ir, Type *u)
         }
     }
     if (!others_clash) {
-        Type *first = ir_at(ir, u->un.variants[objs[0]].type);
-        for (int32_t f = 0; f < first->st.n; f++) {
-            Str key = first->st.fields[f].json;
-            if (!tag_separates(ir, u, objs, n_objs, key)) continue;
-            u->un.disc_prop = key;
-            for (int32_t i = 0; i < n_objs; i++) {
-                Variant *v = &u->un.variants[objs[i]];
-                v->disc_values = const_values(ir, v->type, key, &v->n_disc);
-            }
-            u->un.disc = DISC_TAG;
-            return;
-        }
-        if (keys_separate(ir, u, objs, n_objs)) {
-            order_keys(u, objs, n_objs);
-            u->un.disc = DISC_KEYS;
-            return;
-        }
-
+        if (separate(ir, u, objs, types, n_objs)) return;
         // Alike at this level: look through each member they all require.
+        const Type *first = ir_at(ir, types[0]);
         for (int32_t f = 0; f < first->st.n; f++)
-            if (plan_nested(ir, u, objs, n_objs, first->st.fields[f].json)) return;
+            if (separate_nested(ir, u, objs, types, n_objs, first->st.fields[f].json)) return;
     }
 
     int32_t *all = New(ir->a, int32_t, u->un.n);
-    for (int32_t i = 0; i < u->un.n; i++) all[i] = i;
-    plan_keys(ir, u, all, u->un.n);
+    for (int32_t i = 0; i < u->un.n; i++) {
+        all[i]   = i;
+        types[i] = u->un.variants[i].type;
+    }
+    plan_keys(ir, u, all, types, u->un.n);
     order_keys(u, all, u->un.n);
     Str     tag  = {0};
     int32_t best = plan_rank(ir, u, tag);
@@ -1336,12 +1201,8 @@ static bool exclusive(Ir *ir, TypeId a, TypeId b, int depth)
 {
     if (!(tokens_of(ir, a, 0) & tokens_of(ir, b, 0))) return true;
     const Type *x = ir_at(ir, a), *y = ir_at(ir, b);
-    if (x->kind == T_ENUM && y->kind == T_ENUM) {
-        for (int32_t i = 0; i < x->en.n; i++)
-            for (int32_t j = 0; j < y->en.n; j++)
-                if (str_eq(x->en.values[i], y->en.values[j])) return false;
-        return true;
-    }
+    if (x->kind == T_ENUM && y->kind == T_ENUM)
+        return !share(x->en.values, x->en.n, y->en.values, y->en.n);
     if (x->kind == T_BOOL && y->kind == T_BOOL)
         return x->boo.has_only && y->boo.has_only && x->boo.only != y->boo.only;
     if ((x->kind == T_INT || x->kind == T_NUM) && (y->kind == T_INT || y->kind == T_NUM))

@@ -58,6 +58,17 @@ Str str_stem(Str path)
     return s;
 }
 
+bool str_starts(Str s, Str prefix)
+{
+    return s.n >= prefix.n && str_eq((Str){s.p, prefix.n}, prefix);
+}
+
+bool str_in(Str s, const char *const *list)
+{
+    while (*list && !str_eq(s, str_from(*list))) list++;
+    return *list;
+}
+
 Str str_cat(Arena *a, Str x, Str y)
 {
     char *p = New(a, char, x.n + y.n);
@@ -81,7 +92,7 @@ uint64_t str_hash(Str s)
 
 bool is_c_keyword(Str s)
 {
-    static const char *kw[] = {
+    static const char *const kw[] = {
         // C23.
         "alignas", "alignof", "auto", "bool", "break", "case", "char", "const",
         "constexpr", "continue", "default", "do", "double", "else", "enum",
@@ -99,10 +110,9 @@ bool is_c_keyword(Str s)
         "or_eq", "private", "protected", "public", "reinterpret_cast",
         "requires", "static_cast", "template", "this", "throw", "try",
         "typeid", "typename", "using", "virtual", "wchar_t", "xor", "xor_eq",
+        nullptr,
     };
-    for (size_t i = 0; i < sizeof kw / sizeof *kw; i++)
-        if (str_eq(s, str_from(kw[i]))) return true;
-    return false;
+    return str_in(s, kw);
 }
 
 // A # stands for digits and a last * for anything.

@@ -31,10 +31,14 @@ typedef struct {
 
 Str       str_from       (const char *cstr);
 bool      str_eq         (Str a, Str b);
+bool      str_starts     (Str s, Str prefix);
+bool      str_in         (Str s, const char *const *list); // which NULL ends
 Str       str_cut        (Str s, ptrdiff_t from); // s[from..]
 Str       str_stem       (Str path);              // a/tool.schema.json -> tool
 Str       str_cat        (Arena *a, Str x, Str y);
 uint64_t  str_hash       (Str s);
+
+#define STR_IN(s, ...) str_in((s), (const char *const[]){__VA_ARGS__, nullptr})
 
 // --- C identifiers -----------------------------------------------------------
 
