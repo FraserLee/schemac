@@ -174,12 +174,13 @@ Save this as main.c and run cc -std=c23 main.c && ./a.out.
     }
 
 Define {schema}_IMPLEMENTATION in one translation unit. SCHEMAC_DEFAULTS aborts
-on errors, and provides heap-backed arenas. Set SCHEMAC_VALIDATE to 1 if you
-want to validate input, instead of just parsing (SCHEMAC_VALIDATE defaults to
-following NDEBUG by default).
+on errors, and provides heap-backed arenas.
 
-Decoders read one value from text that ends with a NUL, and return its length.
-They change the text, and the result points into it.
+By default, JSON input is validated against the schema if compiling with
+asserts, whereas without asserts it's just de-serialized and expected to be
+correct. Define SCHEMAC_VALIDATE as 1 to always validate (e.g., for loading
+external input), or as 0 to never validate (e.g. for Ser/De with JSON your own
+program wrote).
 
 Absent optional pointers are NULL, and absent enums and unions are 0.
 Other optional fields use 'has'-bits.

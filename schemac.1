@@ -175,10 +175,12 @@ before inclusion in exactly one translation unit.
 These options apply to all generated headers in that unit.
 .Bl -tag -width "SCHEMAC_MAX_DEPTH"
 .It Dv SCHEMAC_VALIDATE
-Set to 1 for untrusted input.
-Defaults to 0 under
+Set to 1 for untrusted input, even in release builds:
+defaults to 0 under
 .Dv NDEBUG ,
 otherwise 1.
+At 0, decoders can accept input that does not match the schema
+and store wrong values.
 Controls decode validation and additional encode checks,
 including duplicate keys.
 .It Dv SCHEMAC_PRETTY
