@@ -394,6 +394,15 @@ static inline bool schemac__mutual_more(
     return true;
 }
 
+// The same for a container counted to have n of them.
+static inline bool schemac__mutual_more_of(
+    struct Schemac__Dec *d, uint32_t i, uint32_t n, char close
+) {
+    if (!schemac__mutual_more(d, i, close)) return false;
+    if (i == n) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_SYNTAX);
+    return true;
+}
+
 // Move to the first container scanned at or after the cursor.
 static inline void schemac__mutual_seek(struct Schemac__Dec *d) {
     uint32_t p = (uint32_t)(d->p - d->base);
@@ -879,11 +888,9 @@ static void schemac__mutual_dec_Mutual(
         if (schemac__mutual_is(d, k, "name", &seen, 0))
             out->name = schemac__mutual_str(d);
         else if (schemac__mutual_is(d, k, "entries", &seen, 1)) {
-            uint32_t n = schemac__mutual_count(d);
+            uint32_t n = schemac__mutual_count(d), i = 0;
             out->entries.v = SCHEMAC__MUTUAL_NEW(d->data, struct Entry, n);
-            uint32_t i = 0;
-            for (; schemac__mutual_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MUTUAL_FAIL(d->p, MUTUAL_ERR_SYNTAX);
+            for (; schemac__mutual_more_of(d, i, n, ']'); i++) {
                 schemac__mutual_dec_Entry(d, &out->entries.v[i]);
             }
             out->entries.n = i;

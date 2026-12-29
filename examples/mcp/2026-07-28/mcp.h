@@ -8588,6 +8588,20 @@ static inline bool schemac__mcp_more(
     return true;
 }
 
+// The same for a container counted to have n of them.
+static inline bool schemac__mcp_more_of(
+    struct Schemac__Dec *d, uint32_t i, uint32_t n, char close
+) {
+    if (!schemac__mcp_more(d, i, close)) return false;
+    if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+    return true;
+}
+
+// Whether a raw value is of the right type shows in its first byte, one of first.
+static inline void schemac__mcp_raw_opens(struct Raw r, const char *first) {
+    if (SCHEMAC_VALIDATE && !strchr(first, *r.p)) SCHEMAC__MCP_FAIL(r.p, MCP_ERR_TYPE);
+}
+
 // Move to the first container scanned at or after the cursor.
 static inline void schemac__mcp_seek(struct Schemac__Dec *d) {
     uint32_t p = (uint32_t)(d->p - d->base);
@@ -10084,11 +10098,9 @@ static void schemac__mcp_dec_Annotations(
     uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "audience", &seen, 0)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->audience.v = SCHEMAC__MCP_NEW(d->data, enum McpRole, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Role(d, &out->audience.v[i]);
             }
             out->audience.n = i;
@@ -10099,9 +10111,8 @@ static void schemac__mcp_dec_Annotations(
             if (SCHEMAC_VALIDATE && (out->priority < 0 || out->priority > 1))
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             out->has.priority = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -10113,8 +10124,7 @@ static void schemac__mcp_dec_AudioContent(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "annotations", &seen, 1)) {
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
@@ -10124,9 +10134,8 @@ static void schemac__mcp_dec_AudioContent(
             out->mimeType = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 4))
             schemac__mcp_const(d, "audio");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // data mimeType type
     schemac__mcp_need(d, seen, 0x1c);
@@ -10142,9 +10151,8 @@ static void schemac__mcp_dec_BaseMetadata(
             out->name = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "title", &seen, 1))
             out->title = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // name
     schemac__mcp_need(d, seen, 0x1);
@@ -10158,17 +10166,15 @@ static void schemac__mcp_dec_BlobResourceContents(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "blob", &seen, 1))
             out->blob = schemac__mcp_b64(d, schemac__mcp_str(d));
         else if (schemac__mcp_is(d, k, "mimeType", &seen, 2))
             out->mimeType = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "uri", &seen, 3))
             out->uri = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // blob uri
     schemac__mcp_need(d, seen, 0xa);
@@ -10189,9 +10195,8 @@ static void schemac__mcp_dec_BooleanSchema(
             out->title = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 3))
             schemac__mcp_const(d, "boolean");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // type
     schemac__mcp_need(d, seen, 0x8);
@@ -10204,11 +10209,9 @@ static void schemac__mcp_dec_Icon(struct Schemac__Dec *d, struct McpIcon *out) {
         if (schemac__mcp_is(d, k, "mimeType", &seen, 0))
             out->mimeType = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "sizes", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->sizes.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->sizes.v[i] = schemac__mcp_str(d);
             }
             out->sizes.n = i;
@@ -10222,9 +10225,8 @@ static void schemac__mcp_dec_Icon(struct Schemac__Dec *d, struct McpIcon *out) {
                 out->theme = MCP_ICON_THEME_LIGHT;
             else
                 SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // src
     schemac__mcp_need(d, seen, 0x4);
@@ -10239,11 +10241,9 @@ static void schemac__mcp_dec_Implementation(
         if (schemac__mcp_is(d, k, "description", &seen, 0))
             out->description = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "icons", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Icon(d, &out->icons.v[i]);
             }
             out->icons.n = i;
@@ -10255,9 +10255,8 @@ static void schemac__mcp_dec_Implementation(
             out->version = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "websiteUrl", &seen, 5))
             out->websiteUrl = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // name version
     schemac__mcp_need(d, seen, 0x14);
@@ -10272,9 +10271,8 @@ static void schemac__mcp_dec_ResultMetaObject(
         if (schemac__mcp_is(d, k, "io.modelcontextprotocol/serverInfo", &seen, 0)) {
             schemac__mcp_dec_Implementation(d, &out->io_modelcontextprotocol_serverInfo);
             out->has.io_modelcontextprotocol_serverInfo = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -10307,9 +10305,8 @@ static void schemac__mcp_dec_CacheableResult(
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // cacheScope resultType ttlMs
     schemac__mcp_need(d, seen, 0xe);
@@ -10336,11 +10333,9 @@ static void schemac__mcp_dec_RequestId(
 static void schemac__mcp_dec_JSONArray(
     struct Schemac__Dec *d, struct McpJSONArray *out
 ) {
-    uint32_t n = schemac__mcp_count(d);
+    uint32_t n = schemac__mcp_count(d), i = 0;
     out->v = SCHEMAC__MCP_NEW(d->data, struct McpJSONValue, n);
-    uint32_t i = 0;
-    for (; schemac__mcp_more(d, i, ']'); i++) {
-        if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+    for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
         schemac__mcp_dec_JSONValue(d, &out->v[i]);
     }
     out->n = i;
@@ -10377,11 +10372,9 @@ static void schemac__mcp_dec_JSONValue(
 static void schemac__mcp_dec_JSONObject(
     struct Schemac__Dec *d, struct McpJSONObject *out
 ) {
-    uint32_t n = schemac__mcp_count(d);
+    uint32_t n = schemac__mcp_count(d), i = 0;
     out->v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->v), n);
-    uint32_t i = 0;
-    for (; schemac__mcp_more(d, i, '}'); i++) {
-        if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+    for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
         out->v[i].k = schemac__mcp_str(d);
         schemac__ws(d);
         schemac__mcp_byte(d, ':');
@@ -10401,9 +10394,8 @@ static void schemac__mcp_dec_ClientCapabilities_Elicitation(
             schemac__mcp_dec_JSONObject(d, &out->form);
         else if (schemac__mcp_is(d, k, "url", &seen, 1))
             schemac__mcp_dec_JSONObject(d, &out->url);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -10417,9 +10409,8 @@ static void schemac__mcp_dec_ClientCapabilities_Sampling(
             schemac__mcp_dec_JSONObject(d, &out->context);
         else if (schemac__mcp_is(d, k, "tools", &seen, 1))
             schemac__mcp_dec_JSONObject(d, &out->tools);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -10433,11 +10424,9 @@ static void schemac__mcp_dec_ClientCapabilities(
             schemac__mcp_dec_ClientCapabilities_Elicitation(d, &out->elicitation);
             out->has.elicitation = true;
         } else if (schemac__mcp_is(d, k, "experimental", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->experimental.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->experimental.v), n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
                 out->experimental.v[i].k = schemac__mcp_str(d);
                 schemac__ws(d);
                 schemac__mcp_byte(d, ':');
@@ -10445,11 +10434,9 @@ static void schemac__mcp_dec_ClientCapabilities(
             }
             out->experimental.n = i;
         } else if (schemac__mcp_is(d, k, "extensions", &seen, 2)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->extensions.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->extensions.v), n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
                 out->extensions.v[i].k = schemac__mcp_str(d);
                 schemac__ws(d);
                 schemac__mcp_byte(d, ':');
@@ -10458,14 +10445,12 @@ static void schemac__mcp_dec_ClientCapabilities(
             out->extensions.n = i;
         } else if (schemac__mcp_is(d, k, "roots", &seen, 3)) {
             out->roots = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->roots.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->roots.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->roots, "{");
         } else if (schemac__mcp_is(d, k, "sampling", &seen, 4)) {
             schemac__mcp_dec_ClientCapabilities_Sampling(d, &out->sampling);
             out->has.sampling = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -10528,9 +10513,8 @@ static void schemac__mcp_dec_RequestMetaObject(
             out->io_modelcontextprotocol_protocolVersion = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "progressToken", &seen, 4))
             schemac__mcp_dec_ProgressToken(d, &out->progressToken);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // io.modelcontextprotocol/clientCapabilities io.modelcontextprotocol/protocolVersion
     schemac__mcp_need(d, seen, 0x9);
@@ -10544,8 +10528,7 @@ static void schemac__mcp_dec_TextContent(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "annotations", &seen, 1)) {
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
@@ -10553,9 +10536,8 @@ static void schemac__mcp_dec_TextContent(
             out->text = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 3))
             schemac__mcp_const(d, "text");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // text type
     schemac__mcp_need(d, seen, 0xc);
@@ -10569,8 +10551,7 @@ static void schemac__mcp_dec_ImageContent(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "annotations", &seen, 1)) {
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
@@ -10580,9 +10561,8 @@ static void schemac__mcp_dec_ImageContent(
             out->mimeType = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 4))
             schemac__mcp_const(d, "image");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // data mimeType type
     schemac__mcp_need(d, seen, 0x1c);
@@ -10596,21 +10576,18 @@ static void schemac__mcp_dec_ToolUseContent(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "id", &seen, 1))
             out->id = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "input", &seen, 2)) {
             out->input = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->input.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->input.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->input, "{");
         } else if (schemac__mcp_is(d, k, "name", &seen, 3))
             out->name = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 4))
             schemac__mcp_const(d, "tool_use");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id input name type
     schemac__mcp_need(d, seen, 0x1e);
@@ -10624,19 +10601,16 @@ static void schemac__mcp_dec_ResourceLink(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "annotations", &seen, 1)) {
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
         } else if (schemac__mcp_is(d, k, "description", &seen, 2))
             out->description = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "icons", &seen, 3)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Icon(d, &out->icons.v[i]);
             }
             out->icons.n = i;
@@ -10653,9 +10627,8 @@ static void schemac__mcp_dec_ResourceLink(
             schemac__mcp_const(d, "resource_link");
         else if (schemac__mcp_is(d, k, "uri", &seen, 9))
             out->uri = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // name type uri
     schemac__mcp_need(d, seen, 0x320);
@@ -10669,17 +10642,15 @@ static void schemac__mcp_dec_TextResourceContents(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "mimeType", &seen, 1))
             out->mimeType = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "text", &seen, 2))
             out->text = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "uri", &seen, 3))
             out->uri = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // text uri
     schemac__mcp_need(d, seen, 0xc);
@@ -10713,8 +10684,7 @@ static void schemac__mcp_dec_EmbeddedResource(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "annotations", &seen, 1)) {
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
@@ -10722,9 +10692,8 @@ static void schemac__mcp_dec_EmbeddedResource(
             schemac__mcp_dec_EmbeddedResource_Resource(d, &out->resource);
         else if (schemac__mcp_is(d, k, "type", &seen, 3))
             schemac__mcp_const(d, "resource");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // resource type
     schemac__mcp_need(d, seen, 0xc);
@@ -10771,14 +10740,11 @@ static void schemac__mcp_dec_ToolResultContent(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "content", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->content.v = SCHEMAC__MCP_NEW(d->data, struct McpContentBlock, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_ContentBlock(d, &out->content.v[i]);
             }
             out->content.n = i;
@@ -10791,9 +10757,8 @@ static void schemac__mcp_dec_ToolResultContent(
             out->toolUseId = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 5))
             schemac__mcp_const(d, "tool_result");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // content toolUseId type
     schemac__mcp_need(d, seen, 0x32);
@@ -10840,11 +10805,9 @@ static void schemac__mcp_dec_Content(
     case '[':
         out->kind = MCP_CONTENT_ARRAY;
         {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->array.v = SCHEMAC__MCP_NEW(d->data, struct McpSamplingMessageContentBlock, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_SamplingMessageContentBlock(d, &out->array.v[i]);
             }
             out->array.n = i;
@@ -10890,8 +10853,7 @@ static void schemac__mcp_dec_CreateMessageResult(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "content", &seen, 1))
             schemac__mcp_dec_Content(d, &out->content);
         else if (schemac__mcp_is(d, k, "model", &seen, 2))
@@ -10900,9 +10862,8 @@ static void schemac__mcp_dec_CreateMessageResult(
             schemac__mcp_dec_Role(d, &out->role);
         else if (schemac__mcp_is(d, k, "stopReason", &seen, 4))
             out->stopReason = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // content model role
     schemac__mcp_need(d, seen, 0xe);
@@ -10914,15 +10875,13 @@ static void schemac__mcp_dec_Root(struct Schemac__Dec *d, struct McpRoot *out) {
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "name", &seen, 1))
             out->name = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "uri", &seen, 2))
             out->uri = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // uri
     schemac__mcp_need(d, seen, 0x4);
@@ -10935,17 +10894,14 @@ static void schemac__mcp_dec_ListRootsResult(
     uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "roots", &seen, 0)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->roots.v = SCHEMAC__MCP_NEW(d->data, struct McpRoot, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Root(d, &out->roots.v[i]);
             }
             out->roots.n = i;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // roots
     schemac__mcp_need(d, seen, 0x1);
@@ -10959,11 +10915,9 @@ static void schemac__mcp_dec_ElicitResult_Content(
     case '[':
         out->kind = MCP_ELICIT_RESULT_CONTENT_ARRAY;
         {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->array.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->array.v[i] = schemac__mcp_str(d);
             }
             out->array.n = i;
@@ -11003,20 +10957,17 @@ static void schemac__mcp_dec_ElicitResult(
             else
                 SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
         } else if (schemac__mcp_is(d, k, "content", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->content.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->content.v), n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
                 out->content.v[i].k = schemac__mcp_str(d);
                 schemac__ws(d);
                 schemac__mcp_byte(d, ':');
                 schemac__mcp_dec_ElicitResult_Content(d, &out->content.v[i].v);
             }
             out->content.n = i;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // action
     schemac__mcp_need(d, seen, 0x1);
@@ -11050,11 +11001,9 @@ static void schemac__mcp_dec_InputResponse(
 static void schemac__mcp_dec_InputResponses(
     struct Schemac__Dec *d, struct McpInputResponses *out
 ) {
-    uint32_t n = schemac__mcp_count(d);
+    uint32_t n = schemac__mcp_count(d), i = 0;
     out->v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->v), n);
-    uint32_t i = 0;
-    for (; schemac__mcp_more(d, i, '}'); i++) {
-        if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+    for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
         out->v[i].k = schemac__mcp_str(d);
         schemac__ws(d);
         schemac__mcp_byte(d, ':');
@@ -11073,17 +11022,15 @@ static void schemac__mcp_dec_CallToolRequestParams(
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
         else if (schemac__mcp_is(d, k, "arguments", &seen, 1)) {
             out->arguments = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->arguments.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->arguments.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->arguments, "{");
         } else if (schemac__mcp_is(d, k, "inputResponses", &seen, 2))
             schemac__mcp_dec_InputResponses(d, &out->inputResponses);
         else if (schemac__mcp_is(d, k, "name", &seen, 3))
             out->name = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "requestState", &seen, 4))
             out->requestState = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // _meta name
     schemac__mcp_need(d, seen, 0x9);
@@ -11103,9 +11050,8 @@ static void schemac__mcp_dec_CallToolRequest(
             schemac__mcp_const(d, "tools/call");
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_CallToolRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -11121,11 +11067,9 @@ static void schemac__mcp_dec_CallToolResult(
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
         } else if (schemac__mcp_is(d, k, "content", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->content.v = SCHEMAC__MCP_NEW(d->data, struct McpContentBlock, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_ContentBlock(d, &out->content.v[i]);
             }
             out->content.n = i;
@@ -11136,9 +11080,8 @@ static void schemac__mcp_dec_CallToolResult(
             out->resultType = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "structuredContent", &seen, 4))
             out->structuredContent = schemac__mcp_raw(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // content resultType
     schemac__mcp_need(d, seen, 0xa);
@@ -11152,15 +11095,13 @@ static void schemac__mcp_dec_SamplingMessage(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "content", &seen, 1))
             schemac__mcp_dec_Content(d, &out->content);
         else if (schemac__mcp_is(d, k, "role", &seen, 2))
             schemac__mcp_dec_Role(d, &out->role);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // content role
     schemac__mcp_need(d, seen, 0x6);
@@ -11174,9 +11115,8 @@ static void schemac__mcp_dec_ModelHint(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "name", &seen, 0))
             out->name = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -11192,11 +11132,9 @@ static void schemac__mcp_dec_ModelPreferences(
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             out->has.costPriority = true;
         } else if (schemac__mcp_is(d, k, "hints", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->hints.v = SCHEMAC__MCP_NEW(d->data, struct McpModelHint, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_ModelHint(d, &out->hints.v[i]);
             }
             out->hints.n = i;
@@ -11210,9 +11148,8 @@ static void schemac__mcp_dec_ModelPreferences(
             if (SCHEMAC_VALIDATE && (out->speedPriority < 0 || out->speedPriority > 1))
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             out->has.speedPriority = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -11232,9 +11169,8 @@ static void schemac__mcp_dec_ToolChoice(
                 out->mode = MCP_TOOL_CHOICE_MODE_REQUIRED;
             else
                 SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -11258,9 +11194,8 @@ static void schemac__mcp_dec_ToolAnnotations(
             out->has.readOnlyHint = true;
         } else if (schemac__mcp_is(d, k, "title", &seen, 4))
             out->title = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -11275,9 +11210,8 @@ static void schemac__mcp_dec_Tool_InputSchema(
             out->_schema = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 1))
             schemac__mcp_const(d, "object");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // type
     schemac__mcp_need(d, seen, 0x2);
@@ -11293,9 +11227,8 @@ static void schemac__mcp_dec_Tool_OutputSchema(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "$schema", &seen, 0))
             out->_schema = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     schemac__mcp_keep_end(d);
 }
@@ -11306,19 +11239,16 @@ static void schemac__mcp_dec_Tool(struct Schemac__Dec *d, struct McpTool *out) {
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "annotations", &seen, 1)) {
             schemac__mcp_dec_ToolAnnotations(d, &out->annotations);
             out->has.annotations = true;
         } else if (schemac__mcp_is(d, k, "description", &seen, 2))
             out->description = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "icons", &seen, 3)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Icon(d, &out->icons.v[i]);
             }
             out->icons.n = i;
@@ -11331,9 +11261,8 @@ static void schemac__mcp_dec_Tool(struct Schemac__Dec *d, struct McpTool *out) {
             out->has.outputSchema = true;
         } else if (schemac__mcp_is(d, k, "title", &seen, 7))
             out->title = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // inputSchema name
     schemac__mcp_need(d, seen, 0x30);
@@ -11358,11 +11287,9 @@ static void schemac__mcp_dec_CreateMessageRequestParams(
         } else if (schemac__mcp_is(d, k, "maxTokens", &seen, 1))
             out->maxTokens = schemac__mcp_i64(d);
         else if (schemac__mcp_is(d, k, "messages", &seen, 2)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->messages.v = SCHEMAC__MCP_NEW(d->data, struct McpSamplingMessage, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_SamplingMessage(d, &out->messages.v[i]);
             }
             out->messages.n = i;
@@ -11372,11 +11299,9 @@ static void schemac__mcp_dec_CreateMessageRequestParams(
             schemac__mcp_dec_ModelPreferences(d, &out->modelPreferences);
             out->has.modelPreferences = true;
         } else if (schemac__mcp_is(d, k, "stopSequences", &seen, 5)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->stopSequences.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->stopSequences.v[i] = schemac__mcp_str(d);
             }
             out->stopSequences.n = i;
@@ -11389,17 +11314,14 @@ static void schemac__mcp_dec_CreateMessageRequestParams(
             schemac__mcp_dec_ToolChoice(d, &out->toolChoice);
             out->has.toolChoice = true;
         } else if (schemac__mcp_is(d, k, "tools", &seen, 9)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->tools.v = SCHEMAC__MCP_NEW(d->data, struct McpTool, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Tool(d, &out->tools.v[i]);
             }
             out->tools.n = i;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // maxTokens messages
     schemac__mcp_need(d, seen, 0x6);
@@ -11415,9 +11337,8 @@ static void schemac__mcp_dec_CreateMessageRequest(
             schemac__mcp_const(d, "sampling/createMessage");
         else if (schemac__mcp_is(d, k, "params", &seen, 1))
             schemac__mcp_dec_CreateMessageRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // method params
     schemac__mcp_need(d, seen, 0x3);
@@ -11431,11 +11352,9 @@ static void schemac__mcp_dec_ListRootsRequest_Params(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
-        } else {
+            schemac__mcp_raw_opens(out->_meta, "{");
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -11450,9 +11369,8 @@ static void schemac__mcp_dec_ListRootsRequest(
         else if (schemac__mcp_is(d, k, "params", &seen, 1)) {
             schemac__mcp_dec_ListRootsRequest_Params(d, &out->params);
             out->has.params = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // method
     schemac__mcp_need(d, seen, 0x1);
@@ -11490,9 +11408,8 @@ static void schemac__mcp_dec_StringSchema(
             out->title = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 6))
             schemac__mcp_const(d, "string");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // type
     schemac__mcp_need(d, seen, 0x40);
@@ -11525,9 +11442,8 @@ static void schemac__mcp_dec_NumberSchema(
                 out->type = MCP_NUMBER_SCHEMA_TYPE_NUMBER;
             else
                 SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // type
     schemac__mcp_need(d, seen, 0x20);
@@ -11544,11 +11460,9 @@ static void schemac__mcp_dec_UntitledSingleSelectEnumSchema(
         else if (schemac__mcp_is(d, k, "description", &seen, 1))
             out->description = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "enum", &seen, 2)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->enum_.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->enum_.v[i] = schemac__mcp_str(d);
             }
             out->enum_.n = i;
@@ -11556,9 +11470,8 @@ static void schemac__mcp_dec_UntitledSingleSelectEnumSchema(
             out->title = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 4))
             schemac__mcp_const(d, "string");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // enum type
     schemac__mcp_need(d, seen, 0x14);
@@ -11575,9 +11488,8 @@ static void schemac__mcp_dec_TitledSingleSelectEnumSchema_OneOf_Item(
             out->const_ = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "title", &seen, 1))
             out->title = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // const title
     schemac__mcp_need(d, seen, 0x3);
@@ -11594,11 +11506,9 @@ static void schemac__mcp_dec_TitledSingleSelectEnumSchema(
         else if (schemac__mcp_is(d, k, "description", &seen, 1))
             out->description = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "oneOf", &seen, 2)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->oneOf.v = SCHEMAC__MCP_NEW(d->data, struct McpTitledSingleSelectEnumSchema_OneOf_Item, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_TitledSingleSelectEnumSchema_OneOf_Item(d, &out->oneOf.v[i]);
             }
             out->oneOf.n = i;
@@ -11606,9 +11516,8 @@ static void schemac__mcp_dec_TitledSingleSelectEnumSchema(
             out->title = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 4))
             schemac__mcp_const(d, "string");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // oneOf type
     schemac__mcp_need(d, seen, 0x14);
@@ -11622,19 +11531,16 @@ static void schemac__mcp_dec_UntitledMultiSelectEnumSchema_Items(
     uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "enum", &seen, 0)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->enum_.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->enum_.v[i] = schemac__mcp_str(d);
             }
             out->enum_.n = i;
         } else if (schemac__mcp_is(d, k, "type", &seen, 1))
             schemac__mcp_const(d, "string");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // enum type
     schemac__mcp_need(d, seen, 0x3);
@@ -11647,11 +11553,9 @@ static void schemac__mcp_dec_UntitledMultiSelectEnumSchema(
     uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "default", &seen, 0)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->default_.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->default_.v[i] = schemac__mcp_str(d);
             }
             out->default_.n = i;
@@ -11669,9 +11573,8 @@ static void schemac__mcp_dec_UntitledMultiSelectEnumSchema(
             out->title = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 6))
             schemac__mcp_const(d, "array");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // items type
     schemac__mcp_need(d, seen, 0x44);
@@ -11688,9 +11591,8 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema_ItemsAnyOf_Item(
             out->const_ = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "title", &seen, 1))
             out->title = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // const title
     schemac__mcp_need(d, seen, 0x3);
@@ -11704,17 +11606,14 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema_Items(
     uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "anyOf", &seen, 0)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->anyOf.v = SCHEMAC__MCP_NEW(d->data, struct McpTitledMultiSelectEnumSchema_ItemsAnyOf_Item, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_TitledMultiSelectEnumSchema_ItemsAnyOf_Item(d, &out->anyOf.v[i]);
             }
             out->anyOf.n = i;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // anyOf
     schemac__mcp_need(d, seen, 0x1);
@@ -11727,11 +11626,9 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema(
     uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "default", &seen, 0)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->default_.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->default_.v[i] = schemac__mcp_str(d);
             }
             out->default_.n = i;
@@ -11749,9 +11646,8 @@ static void schemac__mcp_dec_TitledMultiSelectEnumSchema(
             out->title = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 6))
             schemac__mcp_const(d, "array");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // items type
     schemac__mcp_need(d, seen, 0x44);
@@ -11768,20 +11664,16 @@ static void schemac__mcp_dec_LegacyTitledEnumSchema(
         else if (schemac__mcp_is(d, k, "description", &seen, 1))
             out->description = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "enum", &seen, 2)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->enum_.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->enum_.v[i] = schemac__mcp_str(d);
             }
             out->enum_.n = i;
         } else if (schemac__mcp_is(d, k, "enumNames", &seen, 3)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->enumNames.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->enumNames.v[i] = schemac__mcp_str(d);
             }
             out->enumNames.n = i;
@@ -11789,9 +11681,8 @@ static void schemac__mcp_dec_LegacyTitledEnumSchema(
             out->title = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 5))
             schemac__mcp_const(d, "string");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // enum type
     schemac__mcp_need(d, seen, 0x24);
@@ -11876,11 +11767,9 @@ static void schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(
         if (schemac__mcp_is(d, k, "$schema", &seen, 0))
             out->_schema = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "properties", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->properties.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->properties.v), n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
                 out->properties.v[i].k = schemac__mcp_str(d);
                 schemac__ws(d);
                 schemac__mcp_byte(d, ':');
@@ -11888,19 +11777,16 @@ static void schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(
             }
             out->properties.n = i;
         } else if (schemac__mcp_is(d, k, "required", &seen, 2)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->required.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->required.v[i] = schemac__mcp_str(d);
             }
             out->required.n = i;
         } else if (schemac__mcp_is(d, k, "type", &seen, 3))
             schemac__mcp_const(d, "object");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // properties type
     schemac__mcp_need(d, seen, 0xa);
@@ -11921,9 +11807,8 @@ static void schemac__mcp_dec_ElicitRequestFormParams(
             out->has.mode = true;
         } else if (schemac__mcp_is(d, k, "requestedSchema", &seen, 2))
             schemac__mcp_dec_ElicitRequestFormParams_RequestedSchema(d, &out->requestedSchema);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // message requestedSchema
     schemac__mcp_need(d, seen, 0x5);
@@ -11941,9 +11826,8 @@ static void schemac__mcp_dec_ElicitRequestURLParams(
             schemac__mcp_const(d, "url");
         else if (schemac__mcp_is(d, k, "url", &seen, 2))
             out->url = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // message mode url
     schemac__mcp_need(d, seen, 0x7);
@@ -11979,9 +11863,8 @@ static void schemac__mcp_dec_ElicitRequest(
             schemac__mcp_const(d, "elicitation/create");
         else if (schemac__mcp_is(d, k, "params", &seen, 1))
             schemac__mcp_dec_ElicitRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // method params
     schemac__mcp_need(d, seen, 0x3);
@@ -12013,11 +11896,9 @@ static void schemac__mcp_dec_InputRequest(
 static void schemac__mcp_dec_InputRequests(
     struct Schemac__Dec *d, struct McpInputRequests *out
 ) {
-    uint32_t n = schemac__mcp_count(d);
+    uint32_t n = schemac__mcp_count(d), i = 0;
     out->v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->v), n);
-    uint32_t i = 0;
-    for (; schemac__mcp_more(d, i, '}'); i++) {
-        if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+    for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
         out->v[i].k = schemac__mcp_str(d);
         schemac__ws(d);
         schemac__mcp_byte(d, ':');
@@ -12041,9 +11922,8 @@ static void schemac__mcp_dec_InputRequiredResult(
             out->requestState = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "resultType", &seen, 3))
             out->resultType = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // resultType
     schemac__mcp_need(d, seen, 0x8);
@@ -12082,9 +11962,8 @@ static void schemac__mcp_dec_CallToolResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_CallToolResultResponse_Result(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -12098,9 +11977,8 @@ static void schemac__mcp_dec_NotificationMetaObject(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "io.modelcontextprotocol/subscriptionId", &seen, 0))
             schemac__mcp_dec_RequestId(d, &out->io_modelcontextprotocol_subscriptionId);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -12117,9 +11995,8 @@ static void schemac__mcp_dec_CancelledNotificationParams(
             out->reason = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "requestId", &seen, 2))
             schemac__mcp_dec_RequestId(d, &out->requestId);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // requestId
     schemac__mcp_need(d, seen, 0x4);
@@ -12137,9 +12014,8 @@ static void schemac__mcp_dec_CancelledNotification(
             schemac__mcp_const(d, "notifications/cancelled");
         else if (schemac__mcp_is(d, k, "params", &seen, 2))
             schemac__mcp_dec_CancelledNotificationParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // jsonrpc method params
     schemac__mcp_need(d, seen, 0x7);
@@ -12153,9 +12029,8 @@ static void schemac__mcp_dec_RequestParams(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0))
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // _meta
     schemac__mcp_need(d, seen, 0x1);
@@ -12175,9 +12050,8 @@ static void schemac__mcp_dec_DiscoverRequest(
             schemac__mcp_const(d, "server/discover");
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_RequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -12193,9 +12067,8 @@ static void schemac__mcp_dec_PaginatedRequestParams(
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
         else if (schemac__mcp_is(d, k, "cursor", &seen, 1))
             out->cursor = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // _meta
     schemac__mcp_need(d, seen, 0x1);
@@ -12215,9 +12088,8 @@ static void schemac__mcp_dec_ListResourcesRequest(
             schemac__mcp_const(d, "resources/list");
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_PaginatedRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -12237,9 +12109,8 @@ static void schemac__mcp_dec_ListResourceTemplatesRequest(
             schemac__mcp_const(d, "resources/templates/list");
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_PaginatedRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -12259,9 +12130,8 @@ static void schemac__mcp_dec_ReadResourceRequestParams(
             out->requestState = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "uri", &seen, 3))
             out->uri = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // _meta uri
     schemac__mcp_need(d, seen, 0x9);
@@ -12281,9 +12151,8 @@ static void schemac__mcp_dec_ReadResourceRequest(
             schemac__mcp_const(d, "resources/read");
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_ReadResourceRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -12299,11 +12168,9 @@ static void schemac__mcp_dec_SubscriptionFilter(
             out->promptsListChanged = schemac__mcp_bool(d);
             out->has.promptsListChanged = true;
         } else if (schemac__mcp_is(d, k, "resourceSubscriptions", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->resourceSubscriptions.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->resourceSubscriptions.v[i] = schemac__mcp_str(d);
             }
             out->resourceSubscriptions.n = i;
@@ -12313,9 +12180,8 @@ static void schemac__mcp_dec_SubscriptionFilter(
         } else if (schemac__mcp_is(d, k, "toolsListChanged", &seen, 3)) {
             out->toolsListChanged = schemac__mcp_bool(d);
             out->has.toolsListChanged = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -12329,9 +12195,8 @@ static void schemac__mcp_dec_SubscriptionsListenRequestParams(
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
         else if (schemac__mcp_is(d, k, "notifications", &seen, 1))
             schemac__mcp_dec_SubscriptionFilter(d, &out->notifications);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // _meta notifications
     schemac__mcp_need(d, seen, 0x3);
@@ -12351,9 +12216,8 @@ static void schemac__mcp_dec_SubscriptionsListenRequest(
             schemac__mcp_const(d, "subscriptions/listen");
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_SubscriptionsListenRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -12373,9 +12237,8 @@ static void schemac__mcp_dec_ListPromptsRequest(
             schemac__mcp_const(d, "prompts/list");
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_PaginatedRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -12390,11 +12253,9 @@ static void schemac__mcp_dec_GetPromptRequestParams(
         if (schemac__mcp_is(d, k, "_meta", &seen, 0))
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
         else if (schemac__mcp_is(d, k, "arguments", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->arguments.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->arguments.v), n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
                 out->arguments.v[i].k = schemac__mcp_str(d);
                 schemac__ws(d);
                 schemac__mcp_byte(d, ':');
@@ -12407,9 +12268,8 @@ static void schemac__mcp_dec_GetPromptRequestParams(
             out->name = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "requestState", &seen, 4))
             out->requestState = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // _meta name
     schemac__mcp_need(d, seen, 0x9);
@@ -12429,9 +12289,8 @@ static void schemac__mcp_dec_GetPromptRequest(
             schemac__mcp_const(d, "prompts/get");
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_GetPromptRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -12451,9 +12310,8 @@ static void schemac__mcp_dec_ListToolsRequest(
             schemac__mcp_const(d, "tools/list");
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_PaginatedRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -12470,9 +12328,8 @@ static void schemac__mcp_dec_CompleteRequestParams_Argument(
             out->name = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "value", &seen, 1))
             out->value = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // name value
     schemac__mcp_need(d, seen, 0x3);
@@ -12486,20 +12343,17 @@ static void schemac__mcp_dec_CompleteRequestParams_Context(
     uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "arguments", &seen, 0)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->arguments.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->arguments.v), n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
                 out->arguments.v[i].k = schemac__mcp_str(d);
                 schemac__ws(d);
                 schemac__mcp_byte(d, ':');
                 out->arguments.v[i].v = schemac__mcp_str(d);
             }
             out->arguments.n = i;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -12515,9 +12369,8 @@ static void schemac__mcp_dec_PromptReference(
             out->title = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "type", &seen, 2))
             schemac__mcp_const(d, "ref/prompt");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // name type
     schemac__mcp_need(d, seen, 0x5);
@@ -12533,9 +12386,8 @@ static void schemac__mcp_dec_ResourceTemplateReference(
             schemac__mcp_const(d, "ref/resource");
         else if (schemac__mcp_is(d, k, "uri", &seen, 1))
             out->uri = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // type uri
     schemac__mcp_need(d, seen, 0x3);
@@ -12574,9 +12426,8 @@ static void schemac__mcp_dec_CompleteRequestParams(
             out->has.context = true;
         } else if (schemac__mcp_is(d, k, "ref", &seen, 3))
             schemac__mcp_dec_CompleteRequestParams_Ref(d, &out->ref);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // _meta argument ref
     schemac__mcp_need(d, seen, 0xb);
@@ -12596,9 +12447,8 @@ static void schemac__mcp_dec_CompleteRequest(
             schemac__mcp_const(d, "completion/complete");
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_CompleteRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -12674,9 +12524,8 @@ static void schemac__mcp_dec_Result(
             out->has._meta = true;
         } else if (schemac__mcp_is(d, k, "resultType", &seen, 1))
             out->resultType = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // resultType
     schemac__mcp_need(d, seen, 0x2);
@@ -12696,19 +12545,16 @@ static void schemac__mcp_dec_CompleteResult_Completion(
             out->total = schemac__mcp_i64(d);
             out->has.total = true;
         } else if (schemac__mcp_is(d, k, "values", &seen, 2)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             if (SCHEMAC_VALIDATE && n > 100)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
             out->values.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->values.v[i] = schemac__mcp_str(d);
             }
             out->values.n = i;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // values
     schemac__mcp_need(d, seen, 0x4);
@@ -12727,9 +12573,8 @@ static void schemac__mcp_dec_CompleteResult(
             schemac__mcp_dec_CompleteResult_Completion(d, &out->completion);
         else if (schemac__mcp_is(d, k, "resultType", &seen, 2))
             out->resultType = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // completion resultType
     schemac__mcp_need(d, seen, 0x6);
@@ -12747,9 +12592,8 @@ static void schemac__mcp_dec_CompleteResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_CompleteResult(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -12764,9 +12608,8 @@ static void schemac__mcp_dec_ServerCapabilities_Prompts(
         if (schemac__mcp_is(d, k, "listChanged", &seen, 0)) {
             out->listChanged = schemac__mcp_bool(d);
             out->has.listChanged = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -12782,9 +12625,8 @@ static void schemac__mcp_dec_ServerCapabilities_Resources(
         } else if (schemac__mcp_is(d, k, "subscribe", &seen, 1)) {
             out->subscribe = schemac__mcp_bool(d);
             out->has.subscribe = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -12797,9 +12639,8 @@ static void schemac__mcp_dec_ServerCapabilities_Tools(
         if (schemac__mcp_is(d, k, "listChanged", &seen, 0)) {
             out->listChanged = schemac__mcp_bool(d);
             out->has.listChanged = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -12812,11 +12653,9 @@ static void schemac__mcp_dec_ServerCapabilities(
         if (schemac__mcp_is(d, k, "completions", &seen, 0))
             schemac__mcp_dec_JSONObject(d, &out->completions);
         else if (schemac__mcp_is(d, k, "experimental", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->experimental.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->experimental.v), n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
                 out->experimental.v[i].k = schemac__mcp_str(d);
                 schemac__ws(d);
                 schemac__mcp_byte(d, ':');
@@ -12824,11 +12663,9 @@ static void schemac__mcp_dec_ServerCapabilities(
             }
             out->experimental.n = i;
         } else if (schemac__mcp_is(d, k, "extensions", &seen, 2)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->extensions.v = SCHEMAC__MCP_NEW(d->data, __typeof__(*out->extensions.v), n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, '}'); i++) {
                 out->extensions.v[i].k = schemac__mcp_str(d);
                 schemac__ws(d);
                 schemac__mcp_byte(d, ':');
@@ -12846,9 +12683,8 @@ static void schemac__mcp_dec_ServerCapabilities(
         } else if (schemac__mcp_is(d, k, "tools", &seen, 6)) {
             schemac__mcp_dec_ServerCapabilities_Tools(d, &out->tools);
             out->has.tools = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -12870,11 +12706,9 @@ static void schemac__mcp_dec_DiscoverResult(
         else if (schemac__mcp_is(d, k, "resultType", &seen, 4))
             out->resultType = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "supportedVersions", &seen, 5)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->supportedVersions.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->supportedVersions.v[i] = schemac__mcp_str(d);
             }
             out->supportedVersions.n = i;
@@ -12882,9 +12716,8 @@ static void schemac__mcp_dec_DiscoverResult(
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // cacheScope capabilities resultType supportedVersions ttlMs
     schemac__mcp_need(d, seen, 0x76);
@@ -12902,9 +12735,8 @@ static void schemac__mcp_dec_DiscoverResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_DiscoverResult(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -12968,9 +12800,8 @@ static void schemac__mcp_dec_Error(
             out->data = schemac__mcp_raw(d);
         else if (schemac__mcp_is(d, k, "message", &seen, 2))
             out->message = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // code message
     schemac__mcp_need(d, seen, 0x5);
@@ -12986,9 +12817,8 @@ static void schemac__mcp_dec_PromptMessage(
             schemac__mcp_dec_ContentBlock(d, &out->content);
         else if (schemac__mcp_is(d, k, "role", &seen, 1))
             schemac__mcp_dec_Role(d, &out->role);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // content role
     schemac__mcp_need(d, seen, 0x3);
@@ -13006,19 +12836,16 @@ static void schemac__mcp_dec_GetPromptResult(
         } else if (schemac__mcp_is(d, k, "description", &seen, 1))
             out->description = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "messages", &seen, 2)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->messages.v = SCHEMAC__MCP_NEW(d->data, struct McpPromptMessage, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_PromptMessage(d, &out->messages.v[i]);
             }
             out->messages.n = i;
         } else if (schemac__mcp_is(d, k, "resultType", &seen, 3))
             out->resultType = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // messages resultType
     schemac__mcp_need(d, seen, 0xc);
@@ -13057,9 +12884,8 @@ static void schemac__mcp_dec_GetPromptResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_GetPromptResultResponse_Result(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -13081,9 +12907,8 @@ static void schemac__mcp_dec_HeaderMismatchError_Error(
             out->data = schemac__mcp_raw(d);
         else if (schemac__mcp_is(d, k, "message", &seen, 2))
             out->message = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // code message
     schemac__mcp_need(d, seen, 0x5);
@@ -13101,9 +12926,8 @@ static void schemac__mcp_dec_HeaderMismatchError(
             schemac__mcp_dec_RequestId(d, &out->id);
         else if (schemac__mcp_is(d, k, "jsonrpc", &seen, 2))
             schemac__mcp_const(d, "2.0");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // error jsonrpc
     schemac__mcp_need(d, seen, 0x5);
@@ -13116,17 +12940,14 @@ static void schemac__mcp_dec_Icons(
     uint64_t seen = 0;
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "icons", &seen, 0)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Icon(d, &out->icons.v[i]);
             }
             out->icons.n = i;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -13142,9 +12963,8 @@ static void schemac__mcp_dec_InputResponseRequestParams(
             schemac__mcp_dec_InputResponses(d, &out->inputResponses);
         else if (schemac__mcp_is(d, k, "requestState", &seen, 2))
             out->requestState = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // _meta
     schemac__mcp_need(d, seen, 0x1);
@@ -13166,9 +12986,8 @@ static void schemac__mcp_dec_InternalError(
             out->data = schemac__mcp_raw(d);
         else if (schemac__mcp_is(d, k, "message", &seen, 2))
             out->message = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // code message
     schemac__mcp_need(d, seen, 0x5);
@@ -13190,9 +13009,8 @@ static void schemac__mcp_dec_InvalidParamsError(
             out->data = schemac__mcp_raw(d);
         else if (schemac__mcp_is(d, k, "message", &seen, 2))
             out->message = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // code message
     schemac__mcp_need(d, seen, 0x5);
@@ -13214,9 +13032,8 @@ static void schemac__mcp_dec_InvalidRequestError(
             out->data = schemac__mcp_raw(d);
         else if (schemac__mcp_is(d, k, "message", &seen, 2))
             out->message = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // code message
     schemac__mcp_need(d, seen, 0x5);
@@ -13234,9 +13051,8 @@ static void schemac__mcp_dec_JSONRPCErrorResponse(
             schemac__mcp_dec_RequestId(d, &out->id);
         else if (schemac__mcp_is(d, k, "jsonrpc", &seen, 2))
             schemac__mcp_const(d, "2.0");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // error jsonrpc
     schemac__mcp_need(d, seen, 0x5);
@@ -13256,11 +13072,9 @@ static void schemac__mcp_dec_JSONRPCRequest(
             out->method = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "params", &seen, 3)) {
             out->params = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->params.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->params.p, MCP_ERR_TYPE);
-        } else {
+            schemac__mcp_raw_opens(out->params, "{");
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method
     schemac__mcp_need(d, seen, 0x7);
@@ -13278,11 +13092,9 @@ static void schemac__mcp_dec_JSONRPCNotification(
             out->method = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "params", &seen, 2)) {
             out->params = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->params.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->params.p, MCP_ERR_TYPE);
-        } else {
+            schemac__mcp_raw_opens(out->params, "{");
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // jsonrpc method
     schemac__mcp_need(d, seen, 0x3);
@@ -13300,9 +13112,8 @@ static void schemac__mcp_dec_JSONRPCResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_Result(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -13373,9 +13184,8 @@ static void schemac__mcp_dec_PromptArgument(
             out->has.required = true;
         } else if (schemac__mcp_is(d, k, "title", &seen, 3))
             out->title = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // name
     schemac__mcp_need(d, seen, 0x2);
@@ -13389,25 +13199,20 @@ static void schemac__mcp_dec_Prompt(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "arguments", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->arguments.v = SCHEMAC__MCP_NEW(d->data, struct McpPromptArgument, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_PromptArgument(d, &out->arguments.v[i]);
             }
             out->arguments.n = i;
         } else if (schemac__mcp_is(d, k, "description", &seen, 2))
             out->description = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "icons", &seen, 3)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Icon(d, &out->icons.v[i]);
             }
             out->icons.n = i;
@@ -13415,9 +13220,8 @@ static void schemac__mcp_dec_Prompt(
             out->name = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "title", &seen, 5))
             out->title = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // name
     schemac__mcp_need(d, seen, 0x10);
@@ -13437,11 +13241,9 @@ static void schemac__mcp_dec_ListPromptsResult(
         else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
             out->nextCursor = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "prompts", &seen, 3)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->prompts.v = SCHEMAC__MCP_NEW(d->data, struct McpPrompt, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Prompt(d, &out->prompts.v[i]);
             }
             out->prompts.n = i;
@@ -13451,9 +13253,8 @@ static void schemac__mcp_dec_ListPromptsResult(
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // cacheScope prompts resultType ttlMs
     schemac__mcp_need(d, seen, 0x3a);
@@ -13471,9 +13272,8 @@ static void schemac__mcp_dec_ListPromptsResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_ListPromptsResult(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -13487,19 +13287,16 @@ static void schemac__mcp_dec_ResourceTemplate(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "annotations", &seen, 1)) {
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
         } else if (schemac__mcp_is(d, k, "description", &seen, 2))
             out->description = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "icons", &seen, 3)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Icon(d, &out->icons.v[i]);
             }
             out->icons.n = i;
@@ -13511,9 +13308,8 @@ static void schemac__mcp_dec_ResourceTemplate(
             out->title = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "uriTemplate", &seen, 7))
             out->uriTemplate = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // name uriTemplate
     schemac__mcp_need(d, seen, 0xa0);
@@ -13533,11 +13329,9 @@ static void schemac__mcp_dec_ListResourceTemplatesResult(
         else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
             out->nextCursor = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "resourceTemplates", &seen, 3)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->resourceTemplates.v = SCHEMAC__MCP_NEW(d->data, struct McpResourceTemplate, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_ResourceTemplate(d, &out->resourceTemplates.v[i]);
             }
             out->resourceTemplates.n = i;
@@ -13547,9 +13341,8 @@ static void schemac__mcp_dec_ListResourceTemplatesResult(
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // cacheScope resourceTemplates resultType ttlMs
     schemac__mcp_need(d, seen, 0x3a);
@@ -13567,9 +13360,8 @@ static void schemac__mcp_dec_ListResourceTemplatesResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_ListResourceTemplatesResult(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -13583,19 +13375,16 @@ static void schemac__mcp_dec_Resource(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "annotations", &seen, 1)) {
             schemac__mcp_dec_Annotations(d, &out->annotations);
             out->has.annotations = true;
         } else if (schemac__mcp_is(d, k, "description", &seen, 2))
             out->description = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "icons", &seen, 3)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->icons.v = SCHEMAC__MCP_NEW(d->data, struct McpIcon, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Icon(d, &out->icons.v[i]);
             }
             out->icons.n = i;
@@ -13610,9 +13399,8 @@ static void schemac__mcp_dec_Resource(
             out->title = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "uri", &seen, 8))
             out->uri = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // name uri
     schemac__mcp_need(d, seen, 0x120);
@@ -13632,11 +13420,9 @@ static void schemac__mcp_dec_ListResourcesResult(
         else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
             out->nextCursor = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "resources", &seen, 3)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->resources.v = SCHEMAC__MCP_NEW(d->data, struct McpResource, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Resource(d, &out->resources.v[i]);
             }
             out->resources.n = i;
@@ -13646,9 +13432,8 @@ static void schemac__mcp_dec_ListResourcesResult(
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // cacheScope resources resultType ttlMs
     schemac__mcp_need(d, seen, 0x3a);
@@ -13666,9 +13451,8 @@ static void schemac__mcp_dec_ListResourcesResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_ListResourcesResult(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -13690,11 +13474,9 @@ static void schemac__mcp_dec_ListToolsResult(
         else if (schemac__mcp_is(d, k, "resultType", &seen, 3))
             out->resultType = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "tools", &seen, 4)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->tools.v = SCHEMAC__MCP_NEW(d->data, struct McpTool, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_Tool(d, &out->tools.v[i]);
             }
             out->tools.n = i;
@@ -13702,9 +13484,8 @@ static void schemac__mcp_dec_ListToolsResult(
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // cacheScope resultType tools ttlMs
     schemac__mcp_need(d, seen, 0x3a);
@@ -13722,9 +13503,8 @@ static void schemac__mcp_dec_ListToolsResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_ListToolsResult(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -13745,9 +13525,8 @@ static void schemac__mcp_dec_LoggingMessageNotificationParams(
             schemac__mcp_dec_LoggingLevel(d, &out->level);
         else if (schemac__mcp_is(d, k, "logger", &seen, 3))
             out->logger = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // data level
     schemac__mcp_need(d, seen, 0x6);
@@ -13765,9 +13544,8 @@ static void schemac__mcp_dec_LoggingMessageNotification(
             schemac__mcp_const(d, "notifications/message");
         else if (schemac__mcp_is(d, k, "params", &seen, 2))
             schemac__mcp_dec_LoggingMessageNotificationParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // jsonrpc method params
     schemac__mcp_need(d, seen, 0x7);
@@ -13789,9 +13567,8 @@ static void schemac__mcp_dec_MethodNotFoundError(
             out->data = schemac__mcp_raw(d);
         else if (schemac__mcp_is(d, k, "message", &seen, 2))
             out->message = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // code message
     schemac__mcp_need(d, seen, 0x5);
@@ -13806,9 +13583,8 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError_ErrorData(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "requiredCapabilities", &seen, 0))
             schemac__mcp_dec_ClientCapabilities(d, &out->requiredCapabilities);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // requiredCapabilities
     schemac__mcp_need(d, seen, 0x1);
@@ -13831,9 +13607,8 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError_Error(
             schemac__mcp_dec_MissingRequiredClientCapabilityError_ErrorData(d, &out->data);
         else if (schemac__mcp_is(d, k, "message", &seen, 2))
             out->message = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // code data message
     schemac__mcp_need(d, seen, 0x7);
@@ -13851,9 +13626,8 @@ static void schemac__mcp_dec_MissingRequiredClientCapabilityError(
             schemac__mcp_dec_RequestId(d, &out->id);
         else if (schemac__mcp_is(d, k, "jsonrpc", &seen, 2))
             schemac__mcp_const(d, "2.0");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // error jsonrpc
     schemac__mcp_need(d, seen, 0x5);
@@ -13895,11 +13669,9 @@ static void schemac__mcp_dec_Notification(
             out->method = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "params", &seen, 1)) {
             out->params = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->params.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->params.p, MCP_ERR_TYPE);
-        } else {
+            schemac__mcp_raw_opens(out->params, "{");
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // method
     schemac__mcp_need(d, seen, 0x1);
@@ -13914,9 +13686,8 @@ static void schemac__mcp_dec_NotificationParams(
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             schemac__mcp_dec_NotificationMetaObject(d, &out->_meta);
             out->has._meta = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
 }
 
@@ -13934,9 +13705,8 @@ static void schemac__mcp_dec_PaginatedRequest(
             out->method = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "params", &seen, 3))
             schemac__mcp_dec_PaginatedRequestParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc method params
     schemac__mcp_need(d, seen, 0xf);
@@ -13955,9 +13725,8 @@ static void schemac__mcp_dec_PaginatedResult(
             out->nextCursor = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "resultType", &seen, 2))
             out->resultType = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // resultType
     schemac__mcp_need(d, seen, 0x4);
@@ -13979,9 +13748,8 @@ static void schemac__mcp_dec_ParseError(
             out->data = schemac__mcp_raw(d);
         else if (schemac__mcp_is(d, k, "message", &seen, 2))
             out->message = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // code message
     schemac__mcp_need(d, seen, 0x5);
@@ -14005,9 +13773,8 @@ static void schemac__mcp_dec_ProgressNotificationParams(
         else if (schemac__mcp_is(d, k, "total", &seen, 4)) {
             out->total = schemac__mcp_real(d, 64);
             out->has.total = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // progress progressToken
     schemac__mcp_need(d, seen, 0xc);
@@ -14025,9 +13792,8 @@ static void schemac__mcp_dec_ProgressNotification(
             schemac__mcp_const(d, "notifications/progress");
         else if (schemac__mcp_is(d, k, "params", &seen, 2))
             schemac__mcp_dec_ProgressNotificationParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // jsonrpc method params
     schemac__mcp_need(d, seen, 0x7);
@@ -14046,9 +13812,8 @@ static void schemac__mcp_dec_PromptListChangedNotification(
         else if (schemac__mcp_is(d, k, "params", &seen, 2)) {
             schemac__mcp_dec_NotificationParams(d, &out->params);
             out->has.params = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // jsonrpc method
     schemac__mcp_need(d, seen, 0x3);
@@ -14066,11 +13831,9 @@ static void schemac__mcp_dec_ReadResourceResult(
         } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1))
             schemac__mcp_dec_CacheScope(d, &out->cacheScope);
         else if (schemac__mcp_is(d, k, "contents", &seen, 2)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->contents.v = SCHEMAC__MCP_NEW(d->data, struct McpEmbeddedResource_Resource, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 schemac__mcp_dec_EmbeddedResource_Resource(d, &out->contents.v[i]);
             }
             out->contents.n = i;
@@ -14080,9 +13843,8 @@ static void schemac__mcp_dec_ReadResourceResult(
             out->ttlMs = schemac__mcp_i64(d);
             if (SCHEMAC_VALIDATE && out->ttlMs < 0)
                 SCHEMAC__MCP_FAIL(d->p, MCP_ERR_RANGE);
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // cacheScope contents resultType ttlMs
     schemac__mcp_need(d, seen, 0x1e);
@@ -14121,9 +13883,8 @@ static void schemac__mcp_dec_ReadResourceResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_ReadResourceResultResponse_Result(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -14137,15 +13898,13 @@ static void schemac__mcp_dec_ResourceContents(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             out->_meta = schemac__mcp_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->_meta.p[0] == '{'))
-                SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
+            schemac__mcp_raw_opens(out->_meta, "{");
         } else if (schemac__mcp_is(d, k, "mimeType", &seen, 1))
             out->mimeType = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "uri", &seen, 2))
             out->uri = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // uri
     schemac__mcp_need(d, seen, 0x4);
@@ -14164,9 +13923,8 @@ static void schemac__mcp_dec_ResourceListChangedNotification(
         else if (schemac__mcp_is(d, k, "params", &seen, 2)) {
             schemac__mcp_dec_NotificationParams(d, &out->params);
             out->has.params = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // jsonrpc method
     schemac__mcp_need(d, seen, 0x3);
@@ -14182,9 +13940,8 @@ static void schemac__mcp_dec_ResourceRequestParams(
             schemac__mcp_dec_RequestMetaObject(d, &out->_meta);
         else if (schemac__mcp_is(d, k, "uri", &seen, 1))
             out->uri = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // _meta uri
     schemac__mcp_need(d, seen, 0x3);
@@ -14201,9 +13958,8 @@ static void schemac__mcp_dec_ResourceUpdatedNotificationParams(
             out->has._meta = true;
         } else if (schemac__mcp_is(d, k, "uri", &seen, 1))
             out->uri = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // uri
     schemac__mcp_need(d, seen, 0x2);
@@ -14221,9 +13977,8 @@ static void schemac__mcp_dec_ResourceUpdatedNotification(
             schemac__mcp_const(d, "notifications/resources/updated");
         else if (schemac__mcp_is(d, k, "params", &seen, 2))
             schemac__mcp_dec_ResourceUpdatedNotificationParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // jsonrpc method params
     schemac__mcp_need(d, seen, 0x7);
@@ -14241,9 +13996,8 @@ static void schemac__mcp_dec_SubscriptionsAcknowledgedNotificationParams(
             out->has._meta = true;
         } else if (schemac__mcp_is(d, k, "notifications", &seen, 1))
             schemac__mcp_dec_SubscriptionFilter(d, &out->notifications);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // notifications
     schemac__mcp_need(d, seen, 0x2);
@@ -14261,9 +14015,8 @@ static void schemac__mcp_dec_SubscriptionsAcknowledgedNotification(
             schemac__mcp_const(d, "notifications/subscriptions/acknowledged");
         else if (schemac__mcp_is(d, k, "params", &seen, 2))
             schemac__mcp_dec_SubscriptionsAcknowledgedNotificationParams(d, &out->params);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // jsonrpc method params
     schemac__mcp_need(d, seen, 0x7);
@@ -14282,9 +14035,8 @@ static void schemac__mcp_dec_ToolListChangedNotification(
         else if (schemac__mcp_is(d, k, "params", &seen, 2)) {
             schemac__mcp_dec_NotificationParams(d, &out->params);
             out->has.params = true;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // jsonrpc method
     schemac__mcp_need(d, seen, 0x3);
@@ -14349,9 +14101,8 @@ static void schemac__mcp_dec_SubscriptionsListenResultMetaObject(
             out->has.io_modelcontextprotocol_serverInfo = true;
         } else if (schemac__mcp_is(d, k, "io.modelcontextprotocol/subscriptionId", &seen, 1))
             schemac__mcp_dec_RequestId(d, &out->io_modelcontextprotocol_subscriptionId);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // io.modelcontextprotocol/subscriptionId
     schemac__mcp_need(d, seen, 0x2);
@@ -14367,9 +14118,8 @@ static void schemac__mcp_dec_SubscriptionsListenResult(
             schemac__mcp_dec_SubscriptionsListenResultMetaObject(d, &out->_meta);
         else if (schemac__mcp_is(d, k, "resultType", &seen, 1))
             out->resultType = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // _meta resultType
     schemac__mcp_need(d, seen, 0x3);
@@ -14484,9 +14234,8 @@ static void schemac__mcp_dec_SubscriptionsListenResultResponse(
             schemac__mcp_const(d, "2.0");
         else if (schemac__mcp_is(d, k, "result", &seen, 2))
             schemac__mcp_dec_SubscriptionsListenResult(d, &out->result);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // id jsonrpc result
     schemac__mcp_need(d, seen, 0x7);
@@ -14502,17 +14251,14 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError_ErrorData(
         if (schemac__mcp_is(d, k, "requested", &seen, 0))
             out->requested = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "supported", &seen, 1)) {
-            uint32_t n = schemac__mcp_count(d);
+            uint32_t n = schemac__mcp_count(d), i = 0;
             out->supported.v = SCHEMAC__MCP_NEW(d->data, const char *, n);
-            uint32_t i = 0;
-            for (; schemac__mcp_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
+            for (; schemac__mcp_more_of(d, i, n, ']'); i++) {
                 out->supported.v[i] = schemac__mcp_str(d);
             }
             out->supported.n = i;
-        } else {
+        } else
             schemac__mcp_skip(d);
-        }
     }
     // requested supported
     schemac__mcp_need(d, seen, 0x3);
@@ -14535,9 +14281,8 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError_Error(
             schemac__mcp_dec_UnsupportedProtocolVersionError_ErrorData(d, &out->data);
         else if (schemac__mcp_is(d, k, "message", &seen, 2))
             out->message = schemac__mcp_str(d);
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // code data message
     schemac__mcp_need(d, seen, 0x7);
@@ -14555,9 +14300,8 @@ static void schemac__mcp_dec_UnsupportedProtocolVersionError(
             schemac__mcp_dec_RequestId(d, &out->id);
         else if (schemac__mcp_is(d, k, "jsonrpc", &seen, 2))
             schemac__mcp_const(d, "2.0");
-        else {
+        else
             schemac__mcp_skip(d);
-        }
     }
     // error jsonrpc
     schemac__mcp_need(d, seen, 0x5);

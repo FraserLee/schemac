@@ -405,6 +405,15 @@ static inline bool schemac__nested_more(
     return true;
 }
 
+// The same for a container counted to have n of them.
+static inline bool schemac__nested_more_of(
+    struct Schemac__Dec *d, uint32_t i, uint32_t n, char close
+) {
+    if (!schemac__nested_more(d, i, close)) return false;
+    if (i == n) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
+    return true;
+}
+
 // No longer text spells a name looked for.
 #define SCHEMAC__NESTED_SPARE(n) ((n) <= 32 ? d->peek : NULL)
 
@@ -953,11 +962,9 @@ static void schemac__nested_dec_Nested(
         if (schemac__nested_is(d, k, "id", &seen, 0))
             out->id = schemac__nested_str(d);
         else if (schemac__nested_is(d, k, "lines", &seen, 1)) {
-            uint32_t n = schemac__nested_count(d);
+            uint32_t n = schemac__nested_count(d), i = 0;
             out->lines.v = SCHEMAC__NESTED_NEW(d->data, struct Lines_Item, n);
-            uint32_t i = 0;
-            for (; schemac__nested_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__NESTED_FAIL(d->p, NESTED_ERR_SYNTAX);
+            for (; schemac__nested_more_of(d, i, n, ']'); i++) {
                 schemac__nested_dec_Lines_Item(d, &out->lines.v[i]);
             }
             out->lines.n = i;

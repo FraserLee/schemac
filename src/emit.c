@@ -2020,21 +2020,14 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
             check(d, ind, sb_done(&c, d->a), S("d->p"), "ENUM");
         }
         if (t->raw.kinds) {
-            static const char *const is[N_KINDS] = {
-                [K_OBJ]  = "$ == '{'",
-                [K_ARR]  = "$ == '['",
-                [K_STR]  = "$ == '\"'",
-                [K_NUM]  = "$ == '-' || ($ >= '0' && $ <= '9')",
-                [K_BOOL] = "$ == 't' || $ == 'f'",
-                [K_NULL] = "$ == 'n'",
+            static const char *const first[N_KINDS] = {
+                [K_OBJ] = "{", [K_ARR]  = "[",  [K_STR]  = "\\\"", [K_NUM] = "-0123456789",
+                [K_BOOL] = "tf", [K_NULL] = "n",
             };
-            Str c0 = fmt(d, "$.p[0]", lv, (Str){0});
-            Sb  c  = sb_new(d->a);
+            sb_fmt(d->b, "%s%S_raw_opens(%S, \"", ind, d->fn, lv);
             for (int32_t k = 0; k < N_KINDS; k++)
-                if (t->raw.kinds & (1u << k))
-                    sb_fmt(&c, "%s%S", c.len ? " || " : "", fmt(d, is[k], c0, (Str){0}));
-            check(d, ind, fmt(d, "!($)", sb_done(&c, d->a), (Str){0}),
-                  fmt(d, "$.p", lv, (Str){0}), "TYPE");
+                if (t->raw.kinds & (1u << k)) sb_cstr(d->b, first[k]);
+            sb_cstr(d->b, "\");\n");
         }
         return;
     case T_NULL:
@@ -2178,17 +2171,20 @@ static void check_unique(D *d, bool unique, const char *ind)
               "DUPLICATE");
 }
 
-// Make room in the slice v for element i. The count holds even trusted input to the
-// room there is, as a capacity does.
+// The test for element i. A count holds even trusted input to the room there is.
+static Str more(D *d, const Type *t, Str i, char close)
+{
+    return str_fmt(d->a, counted(d, t) ? "%S_more_of(d, %S, n, '%c')" : "%S_more(d, %S, '%c')",
+                   d->fn, i, close);
+}
+
+// Make room in the slice v for element i. A capacity holds even trusted input to it.
 static void make_room(D *d, const Type *t, Str v, Str i, const char *ind)
 {
     if (t->cap)
         sb_fmt(d->b, "%sif (%S == %l) %S_FAIL(d->p, %S_ERR_RANGE);\n", ind, i, t->cap,
                d->mac, d->screaming);
-    else if (counted(d, t))
-        sb_fmt(d->b, "%sif (%S == n) %S_FAIL(d->p, %S_ERR_SYNTAX);\n", ind, i, d->mac,
-               d->screaming);
-    else
+    else if (!counted(d, t))
         sb_fmt(d->b, "%s%S = %S_PUSH(d->data, %S, %S);\n", ind, v, d->mac, v, i);
 }
 
@@ -2201,7 +2197,7 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
     bool  many = counted(d, t), stores = ir_stores(d->ir, t->arr.elem);
 
     if (many) {
-        sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
+        sb_fmt(d->b, "%suint32_t n = %S_count(d), %S = 0;\n", ind, d->fn, i);
         check_bounds(d, S("n"), t->arr.min_items, t->arr.max_items, 0, ind);
     }
     check_unique(d, t->arr.unique, ind);
@@ -2219,8 +2215,8 @@ static void decode_array(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%sif (!%S_more(d, %S, ']'))\n%s    %S_FAIL(d->p, %S_ERR_RANGE);\n",
                deep.p, d->fn, i, deep.p, d->mac, d->screaming);
     } else {
-        sb_fmt(d->b, "%suint32_t %S = 0;\n", ind, i);
-        sb_fmt(d->b, "%sfor (; %S_more(d, %S, ']'); %S++) {\n", ind, d->fn, i, i);
+        if (!many) sb_fmt(d->b, "%suint32_t %S = 0;\n", ind, i);
+        sb_fmt(d->b, "%sfor (; %S; %S++) {\n", ind, more(d, t, i, ']'), i);
         if (t->cap || stores) make_room(d, t, v, i, deep.p);
     }
     d->loops++;
@@ -2288,10 +2284,10 @@ static void decode_tuple(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%s%S = %S_NEW(d->data, __typeof__(*%S), ", ind, v, d->mac, v);
         if (many) sb_fmt(d->b, "n > %d ? n - %d : 0);\n", (int)t->tup.n, (int)t->tup.n);
         else if (stores) sb_cstr(d->b, "0);\n");
-        sb_fmt(d->b, "%sfor (; %S%S_more(d, %S, ']'); %S++) {\n", ind, full, d->fn, i, i);
+        sb_fmt(d->b, "%sfor (; %S%S; %S++) {\n", ind, full, more(d, t, i, ']'), i);
         if (rest) {
             Str at = str_fmt(d->a, "%S - %d", i, (int)t->tup.n);
-            if (stores) make_room(d, t, v, many ? i : at, deep.p);
+            if (stores) make_room(d, t, v, at, deep.p);
             d->loops++;
             decode_into(d, t->tup.rest, fmt(d, "$[@]", v, at), deep.p, true);
             d->loops--;
@@ -2326,7 +2322,7 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
     Str   at    = fmt(d, "$[@]", v, to);
 
     if (many) {
-        sb_fmt(d->b, "%suint32_t n = %S_count(d);\n", ind, d->fn);
+        sb_fmt(d->b, "%suint32_t n = %S_count(d), %S = 0;\n", ind, d->fn, i);
         check_bounds(d, S("n"), t->map.min_props, t->map.max_props, 0, ind);
     }
     depth_open(d, t, ind);
@@ -2334,8 +2330,8 @@ static void decode_map(D *d, TypeId id, Str lv, const char *ind)
     if (!t->cap)
         sb_fmt(d->b, "%s%S = %S_NEW(d->data, __typeof__(*%S), %s);\n", ind, v, d->mac, v,
                many ? "n" : "0");
-    sb_fmt(d->b, "%suint32_t %S = 0;\n", ind, i);
-    sb_fmt(d->b, "%sfor (; %S_more(d, %S, '}'); %S++) {\n", ind, d->fn, i, i);
+    if (!many) sb_fmt(d->b, "%suint32_t %S = 0;\n", ind, i);
+    sb_fmt(d->b, "%sfor (; %S; %S++) {\n", ind, more(d, t, i, '}'), i);
     if (!t->map.key.n) {
         make_room(d, t, v, to, deep.p);
         sb_fmt(d->b, "%s    %S.k = %S_str(d);\n", ind, at, d->fn);
@@ -2432,9 +2428,9 @@ static void key_arm(D *d, Type *t, Str m, int32_t j, const char *ind)
     d->b = out;
 
     bool one = memchr(body.p, '\n', (size_t)body.len) == body.p + body.len - 1;
-    sb_fmt(d->b, "if (%S_is(d, k, \"%Q\", &%S, %d))%s\n%S", d->fn, f->json, seen, j % 64,
-           one ? "" : " {", (Str){body.p, body.len});
-    sb_fmt(d->b, one ? "%selse " : "%s} else ", ind);
+    sb_fmt(d->b, "%sif (%S_is(d, k, \"%Q\", &%S, %d))%s\n%S", j ? " " : "", d->fn,
+           f->json, seen, j % 64, one ? "" : " {", (Str){body.p, body.len});
+    sb_fmt(d->b, one ? "%selse" : "%s} else", ind);
 }
 
 static void bag_new(D *d, Str m, Str bag, const char *ind)
@@ -2556,10 +2552,11 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
                ind, (int)dep_names[i].n, dep_names[i], (int)dep_names[i].n, ind,
                hex64(d, UINT64_C(1) << i));
     const char *body = fmt(d, "$    ", str_from(ind), (Str){0}).p, *outer = body;
+    bool one = !t->st.n_routes && t->st.extra == NO_TYPE && !t->st.closed;
     if (t->st.n) {
         sb_cstr(d->b, body);
         for (int32_t i = 0; i < t->st.n; i++) key_arm(d, t, m, i, body);
-        sb_cstr(d->b, "{\n");
+        sb_cstr(d->b, one ? "\n" : " {\n");
         body = fmt(d, "$    ", str_from(body), (Str){0}).p;
     }
 
@@ -2587,7 +2584,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s%S_skip(d);\n", tail, d->fn);
     }
     if (t->st.n_routes) sb_fmt(d->b, "%s}\n", body);
-    if (t->st.n) sb_fmt(d->b, "%s}\n", outer);
+    if (t->st.n && !one) sb_fmt(d->b, "%s}\n", outer);
 
     sb_fmt(d->b, "%s}\n", ind);
 

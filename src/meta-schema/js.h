@@ -596,6 +596,15 @@ static inline bool schemac__js_more(
     return true;
 }
 
+// The same for a container counted to have n of them.
+static inline bool schemac__js_more_of(
+    struct Schemac__Dec *d, uint32_t i, uint32_t n, char close
+) {
+    if (!schemac__js_more(d, i, close)) return false;
+    if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+    return true;
+}
+
 // Move to the first container scanned at or after the cursor.
 static inline void schemac__js_seek(struct Schemac__Dec *d) {
     uint32_t p = (uint32_t)(d->p - d->base);
@@ -1999,9 +2008,8 @@ static void schemac__js_dec_Object_Discriminator_Alt(
                 out->mapping.v[i].v = schemac__js_str(d);
             }
             out->mapping.n = i;
-        } else {
+        } else
             schemac__js_skip(d);
-        }
     }
     // propertyName
     if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)
@@ -2071,11 +2079,9 @@ static void schemac__js_dec_Object(
         } else if (schemac__js_is(d, k, "$comment", &seen[0], 7))
             out->_comment = schemac__js_str(d);
         else if (schemac__js_is(d, k, "$defs", &seen[0], 8)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             out->_defs.v = SCHEMAC__JS_NEW(d->data, __typeof__(*out->_defs.v), n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, '}'); i++) {
                 out->_defs.v[i].k = schemac__js_str(d);
                 schemac__ws(d);
                 schemac__js_byte(d, ':');
@@ -2083,13 +2089,11 @@ static void schemac__js_dec_Object(
             }
             out->_defs.n = i;
         } else if (schemac__js_is(d, k, "prefixItems", &seen[0], 9)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             if (SCHEMAC_VALIDATE && n < 1)
                 SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
             out->prefixItems.v = SCHEMAC__JS_NEW(d->data, struct JsSchema, n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, ']'); i++) {
                 schemac__js_dec_Schema(d, &out->prefixItems.v[i]);
             }
             out->prefixItems.n = i;
@@ -2103,11 +2107,9 @@ static void schemac__js_dec_Object(
             out->additionalProperties = SCHEMAC__JS_NEW(d->data, struct JsSchema, 1);
             schemac__js_dec_Schema(d, out->additionalProperties);
         } else if (schemac__js_is(d, k, "properties", &seen[0], 13)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             out->properties.v = SCHEMAC__JS_NEW(d->data, __typeof__(*out->properties.v), n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, '}'); i++) {
                 out->properties.v[i].k = schemac__js_str(d);
                 schemac__ws(d);
                 schemac__js_byte(d, ':');
@@ -2115,11 +2117,9 @@ static void schemac__js_dec_Object(
             }
             out->properties.n = i;
         } else if (schemac__js_is(d, k, "patternProperties", &seen[0], 14)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             out->patternProperties.v = SCHEMAC__JS_NEW(d->data, __typeof__(*out->patternProperties.v), n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, '}'); i++) {
                 out->patternProperties.v[i].k = schemac__js_str(d);
                 schemac__ws(d);
                 schemac__js_byte(d, ':');
@@ -2127,11 +2127,9 @@ static void schemac__js_dec_Object(
             }
             out->patternProperties.n = i;
         } else if (schemac__js_is(d, k, "dependentSchemas", &seen[0], 15)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             out->dependentSchemas.v = SCHEMAC__JS_NEW(d->data, __typeof__(*out->dependentSchemas.v), n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, '}'); i++) {
                 out->dependentSchemas.v[i].k = schemac__js_str(d);
                 schemac__ws(d);
                 schemac__js_byte(d, ':');
@@ -2151,35 +2149,29 @@ static void schemac__js_dec_Object(
             out->else_ = SCHEMAC__JS_NEW(d->data, struct JsSchema, 1);
             schemac__js_dec_Schema(d, out->else_);
         } else if (schemac__js_is(d, k, "allOf", &seen[0], 20)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             if (SCHEMAC_VALIDATE && n < 1)
                 SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
             out->allOf.v = SCHEMAC__JS_NEW(d->data, struct JsSchema, n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, ']'); i++) {
                 schemac__js_dec_Schema(d, &out->allOf.v[i]);
             }
             out->allOf.n = i;
         } else if (schemac__js_is(d, k, "anyOf", &seen[0], 21)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             if (SCHEMAC_VALIDATE && n < 1)
                 SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
             out->anyOf.v = SCHEMAC__JS_NEW(d->data, struct JsSchema, n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, ']'); i++) {
                 schemac__js_dec_Schema(d, &out->anyOf.v[i]);
             }
             out->anyOf.n = i;
         } else if (schemac__js_is(d, k, "oneOf", &seen[0], 22)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             if (SCHEMAC_VALIDATE && n < 1)
                 SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
             out->oneOf.v = SCHEMAC__JS_NEW(d->data, struct JsSchema, n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, ']'); i++) {
                 schemac__js_dec_Schema(d, &out->oneOf.v[i]);
             }
             out->oneOf.n = i;
@@ -2269,11 +2261,9 @@ static void schemac__js_dec_Object(
         } else if (schemac__js_is(d, k, "required", &seen[0], 44))
             schemac__js_dec_StringArray(d, &out->required);
         else if (schemac__js_is(d, k, "dependentRequired", &seen[0], 45)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             out->dependentRequired.v = SCHEMAC__JS_NEW(d->data, __typeof__(*out->dependentRequired.v), n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, '}'); i++) {
                 out->dependentRequired.v[i].k = schemac__js_str(d);
                 schemac__ws(d);
                 schemac__js_byte(d, ':');
@@ -2313,11 +2303,9 @@ static void schemac__js_dec_Object(
             out->contentSchema = SCHEMAC__JS_NEW(d->data, struct JsSchema, 1);
             schemac__js_dec_Schema(d, out->contentSchema);
         } else if (schemac__js_is(d, k, "definitions", &seen[0], 57)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             out->definitions.v = SCHEMAC__JS_NEW(d->data, __typeof__(*out->definitions.v), n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, '}'); i++) {
                 out->definitions.v[i].k = schemac__js_str(d);
                 schemac__ws(d);
                 schemac__js_byte(d, ':');
@@ -2325,11 +2313,9 @@ static void schemac__js_dec_Object(
             }
             out->definitions.n = i;
         } else if (schemac__js_is(d, k, "dependencies", &seen[0], 58)) {
-            uint32_t n = schemac__js_count(d);
+            uint32_t n = schemac__js_count(d), i = 0;
             out->dependencies.v = SCHEMAC__JS_NEW(d->data, __typeof__(*out->dependencies.v), n);
-            uint32_t i = 0;
-            for (; schemac__js_more(d, i, '}'); i++) {
-                if (i == n) SCHEMAC__JS_FAIL(d->p, JS_ERR_SYNTAX);
+            for (; schemac__js_more_of(d, i, n, '}'); i++) {
                 out->dependencies.v[i].k = schemac__js_str(d);
                 schemac__ws(d);
                 schemac__js_byte(d, ':');

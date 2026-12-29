@@ -1146,9 +1146,8 @@ static void schemac__monster_dec_Slime(
             schemac__monster_const(d, "slime");
         else if (schemac__monster_is(d, k, "splitsInto", &seen, 1))
             out->splits_into = schemac__monster_u32(d);
-        else {
+        else
             schemac__monster_skip(d);
-        }
     }
     // kind splitsInto
     schemac__monster_need(d, seen, 0x3);
@@ -1172,9 +1171,8 @@ static void schemac__monster_dec_Skeleton(
                 out->weapon = SKELETON_WEAPON_STAFF;
             else
                 SCHEMAC__MONSTER_FAIL(s, MONSTER_ERR_ENUM);
-        } else {
+        } else
             schemac__monster_skip(d);
-        }
     }
     // kind weapon
     schemac__monster_need(d, seen, 0x3);
@@ -1221,9 +1219,8 @@ static void schemac__monster_dec_Species(
             for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
                 if (schemac__monster_is(d, k, "kind", &seen, 0))
                     schemac__monster_const(d, "goblin");
-                else {
+                else
                     schemac__monster_skip(d);
-                }
             }
             // kind
             schemac__monster_need(d, seen, 0x1);
@@ -1268,9 +1265,8 @@ static void schemac__monster_dec_Monster(
         } else if (schemac__monster_is(d, k, "target", &seen, 6)) {
             out->target = schemac__monster_u32(d);
             out->has.target = true;
-        } else {
+        } else
             schemac__monster_skip(d);
-        }
     }
     // name health position resistances species
     schemac__monster_need(d, seen, 0x1f);

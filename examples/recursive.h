@@ -372,6 +372,15 @@ static inline bool schemac__recursive_more(
     return true;
 }
 
+// The same for a container counted to have n of them.
+static inline bool schemac__recursive_more_of(
+    struct Schemac__Dec *d, uint32_t i, uint32_t n, char close
+) {
+    if (!schemac__recursive_more(d, i, close)) return false;
+    if (i == n) SCHEMAC__RECURSIVE_FAIL(d->p, RECURSIVE_ERR_SYNTAX);
+    return true;
+}
+
 // Move to the first container scanned at or after the cursor.
 static inline void schemac__recursive_seek(struct Schemac__Dec *d) {
     uint32_t p = (uint32_t)(d->p - d->base);
@@ -859,11 +868,9 @@ static void schemac__recursive_dec_Recursive(
         if (schemac__recursive_is(d, k, "name", &seen, 0))
             out->name = schemac__recursive_str(d);
         else if (schemac__recursive_is(d, k, "children", &seen, 1)) {
-            uint32_t n = schemac__recursive_count(d);
+            uint32_t n = schemac__recursive_count(d), i = 0;
             out->children.v = SCHEMAC__RECURSIVE_NEW(d->data, struct Recursive, n);
-            uint32_t i = 0;
-            for (; schemac__recursive_more(d, i, ']'); i++) {
-                if (i == n) SCHEMAC__RECURSIVE_FAIL(d->p, RECURSIVE_ERR_SYNTAX);
+            for (; schemac__recursive_more_of(d, i, n, ']'); i++) {
                 schemac__recursive_dec_Recursive(d, &out->children.v[i]);
             }
             out->children.n = i;

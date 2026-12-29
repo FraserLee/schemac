@@ -354,6 +354,11 @@ static inline void schemac__open_byte(struct Schemac__Dec *d, char c) {
     d->p++;
 }
 
+// Whether a raw value is of the right type shows in its first byte, one of first.
+static inline void schemac__open_raw_opens(struct Raw r, const char *first) {
+    if (SCHEMAC_VALIDATE && !strchr(first, *r.p)) SCHEMAC__OPEN_FAIL(r.p, OPEN_ERR_TYPE);
+}
+
 // Saved parse and count cursors for rereading a value.
 struct Schemac__OpenMark { char *p; uint32_t count_at; };
 
@@ -1038,11 +1043,9 @@ static void schemac__open_dec_Open(struct Schemac__Dec *d, struct Open *out) {
             out->kind = schemac__open_str(d);
         else if (schemac__open_is(d, k, "body", &seen, 1)) {
             out->body = schemac__open_raw(d);
-            if (SCHEMAC_VALIDATE && !(out->body.p[0] == '{'))
-                SCHEMAC__OPEN_FAIL(out->body.p, OPEN_ERR_TYPE);
-        } else {
+            schemac__open_raw_opens(out->body, "{");
+        } else
             schemac__open_skip(d);
-        }
     }
     // kind
     if (SCHEMAC_VALIDATE && (seen & 0x1) != 0x1)

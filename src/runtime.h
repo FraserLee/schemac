@@ -391,6 +391,24 @@ static inline bool schemac__more(struct Schemac__Dec *d, uint32_t i, char close)
 }
 //#end
 
+//#opt schemac__more_of
+// The same for a container counted to have n of them.
+static inline bool schemac__more_of(
+    struct Schemac__Dec *d, uint32_t i, uint32_t n, char close
+) {
+    if (!schemac__more(d, i, close)) return false;
+    if (i == n) SCHEMAC__FAIL(d->p, SCHEMAC_ERR_SYNTAX);
+    return true;
+}
+//#end
+
+//#opt schemac__raw_opens
+// Whether a raw value is of the right type shows in its first byte, one of first.
+static inline void schemac__raw_opens(struct Raw r, const char *first) {
+    if (SCHEMAC_VALIDATE && !strchr(first, *r.p)) SCHEMAC__FAIL(r.p, SCHEMAC_ERR_TYPE);
+}
+//#end
+
 SCHEMAC__API char *schemac__str(struct Schemac__Dec *d);
 //#opt schemac__str_into
 SCHEMAC__API void schemac__str_into(
