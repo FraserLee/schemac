@@ -1138,41 +1138,6 @@ static Str type_name(enum JsSimpleTypes t)
     return names[t];
 }
 
-static uint32_t hex4(const char *p)
-{
-    uint32_t v = 0;
-    for (int i = 0; i < 4; i++) {
-        char c = p[i];
-        v = v * 16 + (uint32_t)(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
-    }
-    return v;
-}
-
-// UTF-8 for one code point, returning how many bytes it took.
-static ptrdiff_t utf8_put(char *w, uint32_t cp)
-{
-    if (cp < 0x80) {
-        w[0] = (char)cp;
-        return 1;
-    }
-    if (cp < 0x800) {
-        w[0] = (char)(0xC0 | cp >> 6);
-        w[1] = (char)(0x80 | (cp & 0x3F));
-        return 2;
-    }
-    if (cp < 0x10000) {
-        w[0] = (char)(0xE0 | cp >> 12);
-        w[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
-        w[2] = (char)(0x80 | (cp & 0x3F));
-        return 3;
-    }
-    w[0] = (char)(0xF0 | cp >> 18);
-    w[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
-    w[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
-    w[3] = (char)(0x80 | (cp & 0x3F));
-    return 4;
-}
-
 static Str unquote(Arena *a, struct Raw raw)
 {
     Str in = {(char *)raw.p + 1, (ptrdiff_t)raw.n - 2};
@@ -1189,7 +1154,7 @@ static Str unquote(Arena *a, struct Raw raw)
         case 'r': out[w++] = '\r'; break;
         case 't': out[w++] = '\t'; break;
         case 'u': {
-            uint32_t cp = hex4(in.p + i + 1);
+            uint32_t cp = schemac__js_hex4(in.p + i + 1);
             i += 4;
             // Preserve escaped NUL to match the runtime representation used by enum
             // comparisons.
@@ -1200,10 +1165,10 @@ static Str unquote(Arena *a, struct Raw raw)
             }
             if (cp >= 0xD800 && cp <= 0xDBFF) { // surrogate pair
                 cp = 0x10000 + ((cp - 0xD800) << 10)
-                   + (hex4(in.p + i + 3) - 0xDC00);
+                   + (schemac__js_hex4(in.p + i + 3) - 0xDC00);
                 i += 6;
             }
-            w += utf8_put(out + w, cp);
+            w = schemac__utf8_put(out + w, cp) - out;
             break;
         }
         default: out[w++] = in.p[i]; break; // a quote, backslash or solidus
