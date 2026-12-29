@@ -1886,6 +1886,28 @@ static void schemac__js_dec_Schema(
     struct Schemac__Dec *d, struct JsSchema *out
 );
 
+static void schemac__js_dec_SimpleTypes(
+    struct Schemac__Dec *d, enum JsSimpleTypes *out
+) {
+    char *s = schemac__js_str(d);
+    if (schemac__js_same(d, s, "array"))
+        *out = JS_SIMPLE_TYPES_ARRAY;
+    else if (schemac__js_same(d, s, "boolean"))
+        *out = JS_SIMPLE_TYPES_BOOLEAN;
+    else if (schemac__js_same(d, s, "integer"))
+        *out = JS_SIMPLE_TYPES_INTEGER;
+    else if (schemac__js_same(d, s, "null"))
+        *out = JS_SIMPLE_TYPES_NULL;
+    else if (schemac__js_same(d, s, "number"))
+        *out = JS_SIMPLE_TYPES_NUMBER;
+    else if (schemac__js_same(d, s, "object"))
+        *out = JS_SIMPLE_TYPES_OBJECT;
+    else if (schemac__js_same(d, s, "string"))
+        *out = JS_SIMPLE_TYPES_STRING;
+    else
+        SCHEMAC__JS_FAIL(s, JS_ERR_ENUM);
+}
+
 static void schemac__js_dec_Object_Type(
     struct Schemac__Dec *d, SCHEMAC__STRUCT JsObject_Type *out
 ) {
@@ -1893,25 +1915,7 @@ static void schemac__js_dec_Object_Type(
     switch (*d->p) {
     case '"':
         out->kind = JS_OBJECT_TYPE_SIMPLE_TYPES;
-        {
-            char *s = schemac__js_str(d);
-            if (schemac__js_same(d, s, "array"))
-                out->simple_types = JS_SIMPLE_TYPES_ARRAY;
-            else if (schemac__js_same(d, s, "boolean"))
-                out->simple_types = JS_SIMPLE_TYPES_BOOLEAN;
-            else if (schemac__js_same(d, s, "integer"))
-                out->simple_types = JS_SIMPLE_TYPES_INTEGER;
-            else if (schemac__js_same(d, s, "null"))
-                out->simple_types = JS_SIMPLE_TYPES_NULL;
-            else if (schemac__js_same(d, s, "number"))
-                out->simple_types = JS_SIMPLE_TYPES_NUMBER;
-            else if (schemac__js_same(d, s, "object"))
-                out->simple_types = JS_SIMPLE_TYPES_OBJECT;
-            else if (schemac__js_same(d, s, "string"))
-                out->simple_types = JS_SIMPLE_TYPES_STRING;
-            else
-                SCHEMAC__JS_FAIL(s, JS_ERR_ENUM);
-        }
+        schemac__js_dec_SimpleTypes(d, &out->simple_types);
         break;
     case '[':
         out->kind = JS_OBJECT_TYPE_ARRAY;
@@ -1922,23 +1926,7 @@ static void schemac__js_dec_Object_Type(
             uint32_t i = 0;
             for (; schemac__js_more(d, i, ']'); i++) {
                 out->array.v = SCHEMAC__JS_PUSH(d->data, out->array.v, i);
-                char *s = schemac__js_str(d);
-                if (schemac__js_same(d, s, "array"))
-                    out->array.v[i] = JS_SIMPLE_TYPES_ARRAY;
-                else if (schemac__js_same(d, s, "boolean"))
-                    out->array.v[i] = JS_SIMPLE_TYPES_BOOLEAN;
-                else if (schemac__js_same(d, s, "integer"))
-                    out->array.v[i] = JS_SIMPLE_TYPES_INTEGER;
-                else if (schemac__js_same(d, s, "null"))
-                    out->array.v[i] = JS_SIMPLE_TYPES_NULL;
-                else if (schemac__js_same(d, s, "number"))
-                    out->array.v[i] = JS_SIMPLE_TYPES_NUMBER;
-                else if (schemac__js_same(d, s, "object"))
-                    out->array.v[i] = JS_SIMPLE_TYPES_OBJECT;
-                else if (schemac__js_same(d, s, "string"))
-                    out->array.v[i] = JS_SIMPLE_TYPES_STRING;
-                else
-                    SCHEMAC__JS_FAIL(s, JS_ERR_ENUM);
+                schemac__js_dec_SimpleTypes(d, &out->array.v[i]);
             }
             if (SCHEMAC_VALIDATE && i < 1)
                 SCHEMAC__JS_FAIL(d->p, JS_ERR_RANGE);
@@ -2403,44 +2391,33 @@ static void schemac__js_enc_Schema(
     struct Schemac__Enc *e, const struct JsSchema *v
 );
 
+static void schemac__js_enc_SimpleTypes(
+    struct Schemac__Enc *e, const enum JsSimpleTypes *v
+) {
+    switch (*v) {
+    case JS_SIMPLE_TYPES_ARRAY:   schemac__json(e, "\"array\""); break;
+    case JS_SIMPLE_TYPES_BOOLEAN: schemac__json(e, "\"boolean\""); break;
+    case JS_SIMPLE_TYPES_INTEGER: schemac__json(e, "\"integer\""); break;
+    case JS_SIMPLE_TYPES_NULL:    schemac__json(e, "\"null\""); break;
+    case JS_SIMPLE_TYPES_NUMBER:  schemac__json(e, "\"number\""); break;
+    case JS_SIMPLE_TYPES_OBJECT:  schemac__json(e, "\"object\""); break;
+    case JS_SIMPLE_TYPES_STRING:  schemac__json(e, "\"string\""); break;
+    default: SCHEMAC__JS_ENC_FAIL("SimpleTypes", JS_ERR_MISSING);
+    }
+}
+
 static void schemac__js_enc_Object_Type(
     struct Schemac__Enc *e, const SCHEMAC__STRUCT JsObject_Type *v
 ) {
     switch (v->kind) {
     case JS_OBJECT_TYPE_SIMPLE_TYPES:
-        switch (v->simple_types) {
-        case JS_SIMPLE_TYPES_ARRAY:   schemac__json(e, "\"array\""); break;
-        case JS_SIMPLE_TYPES_BOOLEAN: schemac__json(e, "\"boolean\""); break;
-        case JS_SIMPLE_TYPES_INTEGER: schemac__json(e, "\"integer\""); break;
-        case JS_SIMPLE_TYPES_NULL:    schemac__json(e, "\"null\""); break;
-        case JS_SIMPLE_TYPES_NUMBER:  schemac__json(e, "\"number\""); break;
-        case JS_SIMPLE_TYPES_OBJECT:  schemac__json(e, "\"object\""); break;
-        case JS_SIMPLE_TYPES_STRING:  schemac__json(e, "\"string\""); break;
-        default: SCHEMAC__JS_ENC_FAIL("SimpleTypes", JS_ERR_MISSING);
-        }
+        schemac__js_enc_SimpleTypes(e, &v->simple_types);
         break;
     case JS_OBJECT_TYPE_ARRAY:
         schemac__json(e, "[");
         for (uint32_t i = 0; i < v->array.n; i++) {
             schemac__json(e, ",");
-            switch (v->array.v[i]) {
-            case JS_SIMPLE_TYPES_ARRAY:
-                schemac__json(e, "\"array\""); break;
-            case JS_SIMPLE_TYPES_BOOLEAN:
-                schemac__json(e, "\"boolean\""); break;
-            case JS_SIMPLE_TYPES_INTEGER:
-                schemac__json(e, "\"integer\""); break;
-            case JS_SIMPLE_TYPES_NULL:
-                schemac__json(e, "\"null\""); break;
-            case JS_SIMPLE_TYPES_NUMBER:
-                schemac__json(e, "\"number\""); break;
-            case JS_SIMPLE_TYPES_OBJECT:
-                schemac__json(e, "\"object\""); break;
-            case JS_SIMPLE_TYPES_STRING:
-                schemac__json(e, "\"string\""); break;
-            default:
-                SCHEMAC__JS_ENC_FAIL("SimpleTypes", JS_ERR_MISSING);
-            }
+            schemac__js_enc_SimpleTypes(e, &v->array.v[i]);
         }
         schemac__json(e, "]");
         break;

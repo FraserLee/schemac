@@ -5537,6 +5537,18 @@ void schemac_mcp20241105_enc_fail_hook(
 }
 #endif
 
+static void schemac__mcp20241105_dec_Role(
+    struct Schemac__Dec *d, enum Mcp20241105Role *out
+) {
+    char *s = schemac__mcp20241105_str(d);
+    if (schemac__mcp20241105_same(d, s, "assistant"))
+        *out = MCP20241105_ROLE_ASSISTANT;
+    else if (schemac__mcp20241105_same(d, s, "user"))
+        *out = MCP20241105_ROLE_USER;
+    else
+        SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
+}
+
 static void schemac__mcp20241105_dec_Annotations(
     struct Schemac__Dec *d, struct Mcp20241105Annotations *out
 ) {
@@ -5549,13 +5561,7 @@ static void schemac__mcp20241105_dec_Annotations(
             uint32_t i = 0;
             for (; schemac__mcp20241105_more(d, i, ']'); i++) {
                 if (i == n) SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_SYNTAX);
-                char *s = schemac__mcp20241105_str(d);
-                if (schemac__mcp20241105_same(d, s, "assistant"))
-                    out->audience.v[i] = MCP20241105_ROLE_ASSISTANT;
-                else if (schemac__mcp20241105_same(d, s, "user"))
-                    out->audience.v[i] = MCP20241105_ROLE_USER;
-                else
-                    SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
+                schemac__mcp20241105_dec_Role(d, &out->audience.v[i]);
             }
             out->audience.n = i;
         } else if (schemac__mcp20241105_is(d, k, "priority", &seen, 1)) {
@@ -6398,6 +6404,30 @@ static void schemac__mcp20241105_dec_ListToolsRequest(
     schemac__mcp20241105_need(d, seen, 0x1);
 }
 
+static void schemac__mcp20241105_dec_LoggingLevel(
+    struct Schemac__Dec *d, enum Mcp20241105LoggingLevel *out
+) {
+    char *s = schemac__mcp20241105_str(d);
+    if (schemac__mcp20241105_same(d, s, "alert"))
+        *out = MCP20241105_LOGGING_LEVEL_ALERT;
+    else if (schemac__mcp20241105_same(d, s, "critical"))
+        *out = MCP20241105_LOGGING_LEVEL_CRITICAL;
+    else if (schemac__mcp20241105_same(d, s, "debug"))
+        *out = MCP20241105_LOGGING_LEVEL_DEBUG;
+    else if (schemac__mcp20241105_same(d, s, "emergency"))
+        *out = MCP20241105_LOGGING_LEVEL_EMERGENCY;
+    else if (schemac__mcp20241105_same(d, s, "error"))
+        *out = MCP20241105_LOGGING_LEVEL_ERROR;
+    else if (schemac__mcp20241105_same(d, s, "info"))
+        *out = MCP20241105_LOGGING_LEVEL_INFO;
+    else if (schemac__mcp20241105_same(d, s, "notice"))
+        *out = MCP20241105_LOGGING_LEVEL_NOTICE;
+    else if (schemac__mcp20241105_same(d, s, "warning"))
+        *out = MCP20241105_LOGGING_LEVEL_WARNING;
+    else
+        SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
+}
+
 static void schemac__mcp20241105_dec_SetLevelRequest_Params(
     struct Schemac__Dec *d,
     SCHEMAC__STRUCT Mcp20241105SetLevelRequest_Params *out
@@ -6405,27 +6435,9 @@ static void schemac__mcp20241105_dec_SetLevelRequest_Params(
     memset(out, 0, sizeof *out);
     uint64_t seen = 0;
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
-        if (schemac__mcp20241105_is(d, k, "level", &seen, 0)) {
-            char *s = schemac__mcp20241105_str(d);
-            if (schemac__mcp20241105_same(d, s, "alert"))
-                out->level = MCP20241105_LOGGING_LEVEL_ALERT;
-            else if (schemac__mcp20241105_same(d, s, "critical"))
-                out->level = MCP20241105_LOGGING_LEVEL_CRITICAL;
-            else if (schemac__mcp20241105_same(d, s, "debug"))
-                out->level = MCP20241105_LOGGING_LEVEL_DEBUG;
-            else if (schemac__mcp20241105_same(d, s, "emergency"))
-                out->level = MCP20241105_LOGGING_LEVEL_EMERGENCY;
-            else if (schemac__mcp20241105_same(d, s, "error"))
-                out->level = MCP20241105_LOGGING_LEVEL_ERROR;
-            else if (schemac__mcp20241105_same(d, s, "info"))
-                out->level = MCP20241105_LOGGING_LEVEL_INFO;
-            else if (schemac__mcp20241105_same(d, s, "notice"))
-                out->level = MCP20241105_LOGGING_LEVEL_NOTICE;
-            else if (schemac__mcp20241105_same(d, s, "warning"))
-                out->level = MCP20241105_LOGGING_LEVEL_WARNING;
-            else
-                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-        } else {
+        if (schemac__mcp20241105_is(d, k, "level", &seen, 0))
+            schemac__mcp20241105_dec_LoggingLevel(d, &out->level);
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6685,15 +6697,9 @@ static void schemac__mcp20241105_dec_CreateMessageResult(
             schemac__mcp20241105_dec_Content(d, &out->content);
         else if (schemac__mcp20241105_is(d, k, "model", &seen, 2))
             out->model = schemac__mcp20241105_str(d);
-        else if (schemac__mcp20241105_is(d, k, "role", &seen, 3)) {
-            char *s = schemac__mcp20241105_str(d);
-            if (schemac__mcp20241105_same(d, s, "assistant"))
-                out->role = MCP20241105_ROLE_ASSISTANT;
-            else if (schemac__mcp20241105_same(d, s, "user"))
-                out->role = MCP20241105_ROLE_USER;
-            else
-                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-        } else if (schemac__mcp20241105_is(d, k, "stopReason", &seen, 4))
+        else if (schemac__mcp20241105_is(d, k, "role", &seen, 3))
+            schemac__mcp20241105_dec_Role(d, &out->role);
+        else if (schemac__mcp20241105_is(d, k, "stopReason", &seen, 4))
             out->stopReason = schemac__mcp20241105_str(d);
         else {
             schemac__mcp20241105_skip(d);
@@ -6831,15 +6837,9 @@ static void schemac__mcp20241105_dec_SamplingMessage(
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
         if (schemac__mcp20241105_is(d, k, "content", &seen, 0))
             schemac__mcp20241105_dec_Content(d, &out->content);
-        else if (schemac__mcp20241105_is(d, k, "role", &seen, 1)) {
-            char *s = schemac__mcp20241105_str(d);
-            if (schemac__mcp20241105_same(d, s, "assistant"))
-                out->role = MCP20241105_ROLE_ASSISTANT;
-            else if (schemac__mcp20241105_same(d, s, "user"))
-                out->role = MCP20241105_ROLE_USER;
-            else
-                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-        } else {
+        else if (schemac__mcp20241105_is(d, k, "role", &seen, 1))
+            schemac__mcp20241105_dec_Role(d, &out->role);
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -6980,15 +6980,9 @@ static void schemac__mcp20241105_dec_PromptMessage(
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
         if (schemac__mcp20241105_is(d, k, "content", &seen, 0))
             schemac__mcp20241105_dec_CallToolResult_Content_Item(d, &out->content);
-        else if (schemac__mcp20241105_is(d, k, "role", &seen, 1)) {
-            char *s = schemac__mcp20241105_str(d);
-            if (schemac__mcp20241105_same(d, s, "assistant"))
-                out->role = MCP20241105_ROLE_ASSISTANT;
-            else if (schemac__mcp20241105_same(d, s, "user"))
-                out->role = MCP20241105_ROLE_USER;
-            else
-                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-        } else {
+        else if (schemac__mcp20241105_is(d, k, "role", &seen, 1))
+            schemac__mcp20241105_dec_Role(d, &out->role);
+        else {
             schemac__mcp20241105_skip(d);
         }
     }
@@ -7579,27 +7573,9 @@ static void schemac__mcp20241105_dec_LoggingMessageNotification_Params(
     for (char *k = schemac__mcp20241105_first_key(d); k; k = schemac__mcp20241105_next_key(d)) {
         if (schemac__mcp20241105_is(d, k, "data", &seen, 0))
             out->data = schemac__mcp20241105_raw(d);
-        else if (schemac__mcp20241105_is(d, k, "level", &seen, 1)) {
-            char *s = schemac__mcp20241105_str(d);
-            if (schemac__mcp20241105_same(d, s, "alert"))
-                out->level = MCP20241105_LOGGING_LEVEL_ALERT;
-            else if (schemac__mcp20241105_same(d, s, "critical"))
-                out->level = MCP20241105_LOGGING_LEVEL_CRITICAL;
-            else if (schemac__mcp20241105_same(d, s, "debug"))
-                out->level = MCP20241105_LOGGING_LEVEL_DEBUG;
-            else if (schemac__mcp20241105_same(d, s, "emergency"))
-                out->level = MCP20241105_LOGGING_LEVEL_EMERGENCY;
-            else if (schemac__mcp20241105_same(d, s, "error"))
-                out->level = MCP20241105_LOGGING_LEVEL_ERROR;
-            else if (schemac__mcp20241105_same(d, s, "info"))
-                out->level = MCP20241105_LOGGING_LEVEL_INFO;
-            else if (schemac__mcp20241105_same(d, s, "notice"))
-                out->level = MCP20241105_LOGGING_LEVEL_NOTICE;
-            else if (schemac__mcp20241105_same(d, s, "warning"))
-                out->level = MCP20241105_LOGGING_LEVEL_WARNING;
-            else
-                SCHEMAC__MCP20241105_FAIL(s, MCP20241105_ERR_ENUM);
-        } else if (schemac__mcp20241105_is(d, k, "logger", &seen, 2))
+        else if (schemac__mcp20241105_is(d, k, "level", &seen, 1))
+            schemac__mcp20241105_dec_LoggingLevel(d, &out->level);
+        else if (schemac__mcp20241105_is(d, k, "logger", &seen, 2))
             out->logger = schemac__mcp20241105_str(d);
         else {
             schemac__mcp20241105_skip(d);
@@ -7966,6 +7942,16 @@ static void schemac__mcp20241105_dec_ServerResult(
     SCHEMAC__MCP20241105_FAIL(d->p, MCP20241105_ERR_AMBIGUOUS);
 }
 
+static void schemac__mcp20241105_enc_Role(
+    struct Schemac__Enc *e, const enum Mcp20241105Role *v
+) {
+    switch (*v) {
+    case MCP20241105_ROLE_ASSISTANT: schemac__json(e, "\"assistant\""); break;
+    case MCP20241105_ROLE_USER:      schemac__json(e, "\"user\""); break;
+    default: SCHEMAC__MCP20241105_ENC_FAIL("Role", MCP20241105_ERR_MISSING);
+    }
+}
+
 static void schemac__mcp20241105_enc_Annotations(
     struct Schemac__Enc *e, const struct Mcp20241105Annotations *v
 ) {
@@ -7974,14 +7960,7 @@ static void schemac__mcp20241105_enc_Annotations(
         schemac__json(e, ",\"audience\":[");
         for (uint32_t i = 0; i < v->audience.n; i++) {
             schemac__json(e, ",");
-            switch (v->audience.v[i]) {
-            case MCP20241105_ROLE_ASSISTANT:
-                schemac__json(e, "\"assistant\""); break;
-            case MCP20241105_ROLE_USER:
-                schemac__json(e, "\"user\""); break;
-            default:
-                SCHEMAC__MCP20241105_ENC_FAIL("Role", MCP20241105_ERR_MISSING);
-            }
+            schemac__mcp20241105_enc_Role(e, &v->audience.v[i]);
         }
         schemac__json(e, "]");
     }
@@ -8507,12 +8486,10 @@ static void schemac__mcp20241105_enc_ListToolsRequest(
     schemac__json(e, "}");
 }
 
-static void schemac__mcp20241105_enc_SetLevelRequest_Params(
-    struct Schemac__Enc *e,
-    const SCHEMAC__STRUCT Mcp20241105SetLevelRequest_Params *v
+static void schemac__mcp20241105_enc_LoggingLevel(
+    struct Schemac__Enc *e, const enum Mcp20241105LoggingLevel *v
 ) {
-    schemac__json(e, "{\"level\":");
-    switch (v->level) {
+    switch (*v) {
     case MCP20241105_LOGGING_LEVEL_ALERT:
         schemac__json(e, "\"alert\""); break;
     case MCP20241105_LOGGING_LEVEL_CRITICAL:
@@ -8532,6 +8509,14 @@ static void schemac__mcp20241105_enc_SetLevelRequest_Params(
     default:
         SCHEMAC__MCP20241105_ENC_FAIL("LoggingLevel", MCP20241105_ERR_MISSING);
     }
+}
+
+static void schemac__mcp20241105_enc_SetLevelRequest_Params(
+    struct Schemac__Enc *e,
+    const SCHEMAC__STRUCT Mcp20241105SetLevelRequest_Params *v
+) {
+    schemac__json(e, "{\"level\":");
+    schemac__mcp20241105_enc_LoggingLevel(e, &v->level);
     schemac__json(e, "}");
 }
 
@@ -8689,11 +8674,7 @@ static void schemac__mcp20241105_enc_CreateMessageResult(
     schemac__json(e, ",\"model\":");
     schemac__mcp20241105_enc_req_str(e, "CreateMessageResult.model", v->model);
     schemac__json(e, ",\"role\":");
-    switch (v->role) {
-    case MCP20241105_ROLE_ASSISTANT: schemac__json(e, "\"assistant\""); break;
-    case MCP20241105_ROLE_USER:      schemac__json(e, "\"user\""); break;
-    default: SCHEMAC__MCP20241105_ENC_FAIL("Role", MCP20241105_ERR_MISSING);
-    }
+    schemac__mcp20241105_enc_Role(e, &v->role);
     schemac__mcp20241105_enc_opt_str(e, ",\"stopReason\":", v->stopReason);
     schemac__json(e, "}");
 }
@@ -8780,11 +8761,7 @@ static void schemac__mcp20241105_enc_SamplingMessage(
     schemac__json(e, "{\"content\":");
     schemac__mcp20241105_enc_Content(e, &v->content);
     schemac__json(e, ",\"role\":");
-    switch (v->role) {
-    case MCP20241105_ROLE_ASSISTANT: schemac__json(e, "\"assistant\""); break;
-    case MCP20241105_ROLE_USER:      schemac__json(e, "\"user\""); break;
-    default: SCHEMAC__MCP20241105_ENC_FAIL("Role", MCP20241105_ERR_MISSING);
-    }
+    schemac__mcp20241105_enc_Role(e, &v->role);
     schemac__json(e, "}");
 }
 
@@ -8886,11 +8863,7 @@ static void schemac__mcp20241105_enc_PromptMessage(
     schemac__json(e, "{\"content\":");
     schemac__mcp20241105_enc_CallToolResult_Content_Item(e, &v->content);
     schemac__json(e, ",\"role\":");
-    switch (v->role) {
-    case MCP20241105_ROLE_ASSISTANT: schemac__json(e, "\"assistant\""); break;
-    case MCP20241105_ROLE_USER:      schemac__json(e, "\"user\""); break;
-    default: SCHEMAC__MCP20241105_ENC_FAIL("Role", MCP20241105_ERR_MISSING);
-    }
+    schemac__mcp20241105_enc_Role(e, &v->role);
     schemac__json(e, "}");
 }
 
@@ -9267,26 +9240,7 @@ static void schemac__mcp20241105_enc_LoggingMessageNotification_Params(
     schemac__json(e, ",\"data\":");
     schemac__mcp20241105_enc_raw(e, v->data);
     schemac__json(e, ",\"level\":");
-    switch (v->level) {
-    case MCP20241105_LOGGING_LEVEL_ALERT:
-        schemac__json(e, "\"alert\""); break;
-    case MCP20241105_LOGGING_LEVEL_CRITICAL:
-        schemac__json(e, "\"critical\""); break;
-    case MCP20241105_LOGGING_LEVEL_DEBUG:
-        schemac__json(e, "\"debug\""); break;
-    case MCP20241105_LOGGING_LEVEL_EMERGENCY:
-        schemac__json(e, "\"emergency\""); break;
-    case MCP20241105_LOGGING_LEVEL_ERROR:
-        schemac__json(e, "\"error\""); break;
-    case MCP20241105_LOGGING_LEVEL_INFO:
-        schemac__json(e, "\"info\""); break;
-    case MCP20241105_LOGGING_LEVEL_NOTICE:
-        schemac__json(e, "\"notice\""); break;
-    case MCP20241105_LOGGING_LEVEL_WARNING:
-        schemac__json(e, "\"warning\""); break;
-    default:
-        SCHEMAC__MCP20241105_ENC_FAIL("LoggingLevel", MCP20241105_ERR_MISSING);
-    }
+    schemac__mcp20241105_enc_LoggingLevel(e, &v->level);
     schemac__mcp20241105_enc_opt_str(e, ",\"logger\":", v->logger);
     schemac__json(e, "}");
 }

@@ -232,12 +232,18 @@ static const char *num_ctype(NumRepr r)
 static void emit_def(E *e, TypeId id);
 static void emit_dep(E *e, const Type *from, TypeId id, bool pointed_to);
 
-// Named composites get definitions and codecs; other types are inline.
+// Named composites get definitions and codecs, and enums used twice only codecs; other
+// types are inline.
 static bool has_fn(const Type *t)
 {
     return t->name.n && (t->kind == T_STRUCT || t->kind == T_UNION ||
                          t->kind == T_TUPLE || t->kind == T_MAP ||
-                         t->kind == T_ARRAY);
+                         t->kind == T_ARRAY || (t->kind == T_ENUM && t->uses > 1));
+}
+
+static bool is_entry(const Type *t)
+{
+    return t->is_def && t->kind != T_ENUM && has_fn(t);
 }
 
 static void emit_digits(Sb *b, Wide v)
@@ -455,9 +461,10 @@ static void emit_aliases(E *e, const Type *t)
                t->aliases[i].name);
 }
 
-// Spell t's struct in a codec.
+// Spell t's type in a codec.
 static Str codec_type(Arena *a, const Type *t)
 {
+    if (t->kind == T_ENUM) return str_fmt(a, "enum %S", t->name);
     return str_fmt(a, t->nested_in ? "SCHEMAC__STRUCT %S" : "struct %S", t->name);
 }
 
@@ -2050,7 +2057,8 @@ static void spells(D *d, const char *s, const Str *vs, int32_t n, const char *in
 static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
 {
     Type *t  = ir_at(d->ir, id);
-    Str   up = to_screaming(d->a, bare_name(d->ir, t->name));
+    Str   up = to_screaming(d->a, bare_name(d->ir, t->name)), p = deref(lv);
+    if (p.n) lv = fmt(d, "*$", p, (Str){0});
 
     sb_fmt(d->b, "%schar *s = %S_str(d);\n", ind, d->fn);
 
@@ -3197,7 +3205,7 @@ static CodecOrder codec_order(Ir *ir, Arena *a)
     };
     for (TypeId id = 1; id < (TypeId)ir->n; id++) {
         Type *t = &ir->types[id];
-        if (t->is_def && has_fn(t) && w.st[id] == UNSEEN)
+        if (is_entry(t) && w.st[id] == UNSEEN)
             order_visit(ir, id, &w);
     }
     return w.o;
@@ -3409,7 +3417,8 @@ static Str enc_fn(N *n, TypeId id)
 static void encode_enum(N *n, TypeId id, Str v, const char *ind)
 {
     Type *t  = ir_at(n->ir, id);
-    Str   up = to_screaming(n->a, bare_name(n->ir, t->name));
+    Str   up = to_screaming(n->a, bare_name(n->ir, t->name)), p = deref(v);
+    if (p.n) v = join(n, "*$", p, (Str){0});
 
     // Reject unset or invalid enum values to avoid emitting a key without a value.
     Sb d = sb_new(n->a);
@@ -3943,11 +3952,6 @@ static void define_pair(Sb *b, Names nm, Str decode, Str encode, Str type, Str c
               "    %S_enc_%S(&e, v);\n"
               "    return schemac__enc_end(&e);\n"
               "}", nm.fn, codec);
-}
-
-static bool is_entry(const Type *t)
-{
-    return t->is_def && has_fn(t);
 }
 
 // One macro defines the functions of every type, if there are several.

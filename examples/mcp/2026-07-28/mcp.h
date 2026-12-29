@@ -10066,6 +10066,16 @@ static void schemac__mcp_dec_JSONObject(
     struct Schemac__Dec *d, struct McpJSONObject *out
 );
 
+static void schemac__mcp_dec_Role(struct Schemac__Dec *d, enum McpRole *out) {
+    char *s = schemac__mcp_str(d);
+    if (schemac__mcp_same(d, s, "assistant"))
+        *out = MCP_ROLE_ASSISTANT;
+    else if (schemac__mcp_same(d, s, "user"))
+        *out = MCP_ROLE_USER;
+    else
+        SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
+}
+
 static void schemac__mcp_dec_Annotations(
     struct Schemac__Dec *d, struct McpAnnotations *out
 ) {
@@ -10078,13 +10088,7 @@ static void schemac__mcp_dec_Annotations(
             uint32_t i = 0;
             for (; schemac__mcp_more(d, i, ']'); i++) {
                 if (i == n) SCHEMAC__MCP_FAIL(d->p, MCP_ERR_SYNTAX);
-                char *s = schemac__mcp_str(d);
-                if (schemac__mcp_same(d, s, "assistant"))
-                    out->audience.v[i] = MCP_ROLE_ASSISTANT;
-                else if (schemac__mcp_same(d, s, "user"))
-                    out->audience.v[i] = MCP_ROLE_USER;
-                else
-                    SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
+                schemac__mcp_dec_Role(d, &out->audience.v[i]);
             }
             out->audience.n = i;
         } else if (schemac__mcp_is(d, k, "lastModified", &seen, 1))
@@ -10273,6 +10277,18 @@ static void schemac__mcp_dec_ResultMetaObject(
     }
 }
 
+static void schemac__mcp_dec_CacheScope(
+    struct Schemac__Dec *d, enum McpCacheScope *out
+) {
+    char *s = schemac__mcp_str(d);
+    if (schemac__mcp_same(d, s, "private"))
+        *out = MCP_CACHE_SCOPE_PRIVATE;
+    else if (schemac__mcp_same(d, s, "public"))
+        *out = MCP_CACHE_SCOPE_PUBLIC;
+    else
+        SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
+}
+
 static void schemac__mcp_dec_CacheableResult(
     struct Schemac__Dec *d, struct McpCacheableResult *out
 ) {
@@ -10282,15 +10298,9 @@ static void schemac__mcp_dec_CacheableResult(
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
-        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "private"))
-                out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
-            else if (schemac__mcp_same(d, s, "public"))
-                out->cacheScope = MCP_CACHE_SCOPE_PUBLIC;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else if (schemac__mcp_is(d, k, "resultType", &seen, 2))
+        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1))
+            schemac__mcp_dec_CacheScope(d, &out->cacheScope);
+        else if (schemac__mcp_is(d, k, "resultType", &seen, 2))
             out->resultType = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "ttlMs", &seen, 3)) {
             out->ttlMs = schemac__mcp_i64(d);
@@ -10458,6 +10468,30 @@ static void schemac__mcp_dec_ClientCapabilities(
     }
 }
 
+static void schemac__mcp_dec_LoggingLevel(
+    struct Schemac__Dec *d, enum McpLoggingLevel *out
+) {
+    char *s = schemac__mcp_str(d);
+    if (schemac__mcp_same(d, s, "alert"))
+        *out = MCP_LOGGING_LEVEL_ALERT;
+    else if (schemac__mcp_same(d, s, "critical"))
+        *out = MCP_LOGGING_LEVEL_CRITICAL;
+    else if (schemac__mcp_same(d, s, "debug"))
+        *out = MCP_LOGGING_LEVEL_DEBUG;
+    else if (schemac__mcp_same(d, s, "emergency"))
+        *out = MCP_LOGGING_LEVEL_EMERGENCY;
+    else if (schemac__mcp_same(d, s, "error"))
+        *out = MCP_LOGGING_LEVEL_ERROR;
+    else if (schemac__mcp_same(d, s, "info"))
+        *out = MCP_LOGGING_LEVEL_INFO;
+    else if (schemac__mcp_same(d, s, "notice"))
+        *out = MCP_LOGGING_LEVEL_NOTICE;
+    else if (schemac__mcp_same(d, s, "warning"))
+        *out = MCP_LOGGING_LEVEL_WARNING;
+    else
+        SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
+}
+
 static void schemac__mcp_dec_ProgressToken(
     struct Schemac__Dec *d, struct McpProgressToken *out
 ) {
@@ -10487,27 +10521,9 @@ static void schemac__mcp_dec_RequestMetaObject(
         else if (schemac__mcp_is(d, k, "io.modelcontextprotocol/clientInfo", &seen, 1)) {
             schemac__mcp_dec_Implementation(d, &out->io_modelcontextprotocol_clientInfo);
             out->has.io_modelcontextprotocol_clientInfo = true;
-        } else if (schemac__mcp_is(d, k, "io.modelcontextprotocol/logLevel", &seen, 2)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "alert"))
-                out->io_modelcontextprotocol_logLevel = MCP_LOGGING_LEVEL_ALERT;
-            else if (schemac__mcp_same(d, s, "critical"))
-                out->io_modelcontextprotocol_logLevel = MCP_LOGGING_LEVEL_CRITICAL;
-            else if (schemac__mcp_same(d, s, "debug"))
-                out->io_modelcontextprotocol_logLevel = MCP_LOGGING_LEVEL_DEBUG;
-            else if (schemac__mcp_same(d, s, "emergency"))
-                out->io_modelcontextprotocol_logLevel = MCP_LOGGING_LEVEL_EMERGENCY;
-            else if (schemac__mcp_same(d, s, "error"))
-                out->io_modelcontextprotocol_logLevel = MCP_LOGGING_LEVEL_ERROR;
-            else if (schemac__mcp_same(d, s, "info"))
-                out->io_modelcontextprotocol_logLevel = MCP_LOGGING_LEVEL_INFO;
-            else if (schemac__mcp_same(d, s, "notice"))
-                out->io_modelcontextprotocol_logLevel = MCP_LOGGING_LEVEL_NOTICE;
-            else if (schemac__mcp_same(d, s, "warning"))
-                out->io_modelcontextprotocol_logLevel = MCP_LOGGING_LEVEL_WARNING;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else if (schemac__mcp_is(d, k, "io.modelcontextprotocol/protocolVersion", &seen, 3))
+        } else if (schemac__mcp_is(d, k, "io.modelcontextprotocol/logLevel", &seen, 2))
+            schemac__mcp_dec_LoggingLevel(d, &out->io_modelcontextprotocol_logLevel);
+        else if (schemac__mcp_is(d, k, "io.modelcontextprotocol/protocolVersion", &seen, 3))
             out->io_modelcontextprotocol_protocolVersion = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "progressToken", &seen, 4))
             schemac__mcp_dec_ProgressToken(d, &out->progressToken);
@@ -10879,15 +10895,9 @@ static void schemac__mcp_dec_CreateMessageResult(
             schemac__mcp_dec_Content(d, &out->content);
         else if (schemac__mcp_is(d, k, "model", &seen, 2))
             out->model = schemac__mcp_str(d);
-        else if (schemac__mcp_is(d, k, "role", &seen, 3)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "assistant"))
-                out->role = MCP_ROLE_ASSISTANT;
-            else if (schemac__mcp_same(d, s, "user"))
-                out->role = MCP_ROLE_USER;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else if (schemac__mcp_is(d, k, "stopReason", &seen, 4))
+        else if (schemac__mcp_is(d, k, "role", &seen, 3))
+            schemac__mcp_dec_Role(d, &out->role);
+        else if (schemac__mcp_is(d, k, "stopReason", &seen, 4))
             out->stopReason = schemac__mcp_str(d);
         else {
             schemac__mcp_skip(d);
@@ -11145,15 +11155,9 @@ static void schemac__mcp_dec_SamplingMessage(
                 SCHEMAC__MCP_FAIL(out->_meta.p, MCP_ERR_TYPE);
         } else if (schemac__mcp_is(d, k, "content", &seen, 1))
             schemac__mcp_dec_Content(d, &out->content);
-        else if (schemac__mcp_is(d, k, "role", &seen, 2)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "assistant"))
-                out->role = MCP_ROLE_ASSISTANT;
-            else if (schemac__mcp_same(d, s, "user"))
-                out->role = MCP_ROLE_USER;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else {
+        else if (schemac__mcp_is(d, k, "role", &seen, 2))
+            schemac__mcp_dec_Role(d, &out->role);
+        else {
             schemac__mcp_skip(d);
         }
     }
@@ -12856,15 +12860,9 @@ static void schemac__mcp_dec_DiscoverResult(
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
-        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "private"))
-                out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
-            else if (schemac__mcp_same(d, s, "public"))
-                out->cacheScope = MCP_CACHE_SCOPE_PUBLIC;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else if (schemac__mcp_is(d, k, "capabilities", &seen, 2))
+        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1))
+            schemac__mcp_dec_CacheScope(d, &out->cacheScope);
+        else if (schemac__mcp_is(d, k, "capabilities", &seen, 2))
             schemac__mcp_dec_ServerCapabilities(d, &out->capabilities);
         else if (schemac__mcp_is(d, k, "instructions", &seen, 3))
             out->instructions = schemac__mcp_str(d);
@@ -12985,15 +12983,9 @@ static void schemac__mcp_dec_PromptMessage(
     for (char *k = schemac__mcp_first_key(d); k; k = schemac__mcp_next_key(d)) {
         if (schemac__mcp_is(d, k, "content", &seen, 0))
             schemac__mcp_dec_ContentBlock(d, &out->content);
-        else if (schemac__mcp_is(d, k, "role", &seen, 1)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "assistant"))
-                out->role = MCP_ROLE_ASSISTANT;
-            else if (schemac__mcp_same(d, s, "user"))
-                out->role = MCP_ROLE_USER;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else {
+        else if (schemac__mcp_is(d, k, "role", &seen, 1))
+            schemac__mcp_dec_Role(d, &out->role);
+        else {
             schemac__mcp_skip(d);
         }
     }
@@ -13439,15 +13431,9 @@ static void schemac__mcp_dec_ListPromptsResult(
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
-        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "private"))
-                out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
-            else if (schemac__mcp_same(d, s, "public"))
-                out->cacheScope = MCP_CACHE_SCOPE_PUBLIC;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
+        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1))
+            schemac__mcp_dec_CacheScope(d, &out->cacheScope);
+        else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
             out->nextCursor = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "prompts", &seen, 3)) {
             uint32_t n = schemac__mcp_count(d);
@@ -13541,15 +13527,9 @@ static void schemac__mcp_dec_ListResourceTemplatesResult(
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
-        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "private"))
-                out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
-            else if (schemac__mcp_same(d, s, "public"))
-                out->cacheScope = MCP_CACHE_SCOPE_PUBLIC;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
+        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1))
+            schemac__mcp_dec_CacheScope(d, &out->cacheScope);
+        else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
             out->nextCursor = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "resourceTemplates", &seen, 3)) {
             uint32_t n = schemac__mcp_count(d);
@@ -13646,15 +13626,9 @@ static void schemac__mcp_dec_ListResourcesResult(
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
-        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "private"))
-                out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
-            else if (schemac__mcp_same(d, s, "public"))
-                out->cacheScope = MCP_CACHE_SCOPE_PUBLIC;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
+        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1))
+            schemac__mcp_dec_CacheScope(d, &out->cacheScope);
+        else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
             out->nextCursor = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "resources", &seen, 3)) {
             uint32_t n = schemac__mcp_count(d);
@@ -13708,15 +13682,9 @@ static void schemac__mcp_dec_ListToolsResult(
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
-        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "private"))
-                out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
-            else if (schemac__mcp_same(d, s, "public"))
-                out->cacheScope = MCP_CACHE_SCOPE_PUBLIC;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
+        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1))
+            schemac__mcp_dec_CacheScope(d, &out->cacheScope);
+        else if (schemac__mcp_is(d, k, "nextCursor", &seen, 2))
             out->nextCursor = schemac__mcp_str(d);
         else if (schemac__mcp_is(d, k, "resultType", &seen, 3))
             out->resultType = schemac__mcp_str(d);
@@ -13772,27 +13740,9 @@ static void schemac__mcp_dec_LoggingMessageNotificationParams(
             out->has._meta = true;
         } else if (schemac__mcp_is(d, k, "data", &seen, 1))
             out->data = schemac__mcp_raw(d);
-        else if (schemac__mcp_is(d, k, "level", &seen, 2)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "alert"))
-                out->level = MCP_LOGGING_LEVEL_ALERT;
-            else if (schemac__mcp_same(d, s, "critical"))
-                out->level = MCP_LOGGING_LEVEL_CRITICAL;
-            else if (schemac__mcp_same(d, s, "debug"))
-                out->level = MCP_LOGGING_LEVEL_DEBUG;
-            else if (schemac__mcp_same(d, s, "emergency"))
-                out->level = MCP_LOGGING_LEVEL_EMERGENCY;
-            else if (schemac__mcp_same(d, s, "error"))
-                out->level = MCP_LOGGING_LEVEL_ERROR;
-            else if (schemac__mcp_same(d, s, "info"))
-                out->level = MCP_LOGGING_LEVEL_INFO;
-            else if (schemac__mcp_same(d, s, "notice"))
-                out->level = MCP_LOGGING_LEVEL_NOTICE;
-            else if (schemac__mcp_same(d, s, "warning"))
-                out->level = MCP_LOGGING_LEVEL_WARNING;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else if (schemac__mcp_is(d, k, "logger", &seen, 3))
+        else if (schemac__mcp_is(d, k, "level", &seen, 2))
+            schemac__mcp_dec_LoggingLevel(d, &out->level);
+        else if (schemac__mcp_is(d, k, "logger", &seen, 3))
             out->logger = schemac__mcp_str(d);
         else {
             schemac__mcp_skip(d);
@@ -14112,15 +14062,9 @@ static void schemac__mcp_dec_ReadResourceResult(
         if (schemac__mcp_is(d, k, "_meta", &seen, 0)) {
             schemac__mcp_dec_ResultMetaObject(d, &out->_meta);
             out->has._meta = true;
-        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1)) {
-            char *s = schemac__mcp_str(d);
-            if (schemac__mcp_same(d, s, "private"))
-                out->cacheScope = MCP_CACHE_SCOPE_PRIVATE;
-            else if (schemac__mcp_same(d, s, "public"))
-                out->cacheScope = MCP_CACHE_SCOPE_PUBLIC;
-            else
-                SCHEMAC__MCP_FAIL(s, MCP_ERR_ENUM);
-        } else if (schemac__mcp_is(d, k, "contents", &seen, 2)) {
+        } else if (schemac__mcp_is(d, k, "cacheScope", &seen, 1))
+            schemac__mcp_dec_CacheScope(d, &out->cacheScope);
+        else if (schemac__mcp_is(d, k, "contents", &seen, 2)) {
             uint32_t n = schemac__mcp_count(d);
             out->contents.v = SCHEMAC__MCP_NEW(d->data, struct McpEmbeddedResource_Resource, n);
             uint32_t i = 0;
@@ -14625,6 +14569,16 @@ static void schemac__mcp_enc_JSONObject(
     struct Schemac__Enc *e, const struct McpJSONObject *v
 );
 
+static void schemac__mcp_enc_Role(
+    struct Schemac__Enc *e, const enum McpRole *v
+) {
+    switch (*v) {
+    case MCP_ROLE_ASSISTANT: schemac__json(e, "\"assistant\""); break;
+    case MCP_ROLE_USER:      schemac__json(e, "\"user\""); break;
+    default: SCHEMAC__MCP_ENC_FAIL("Role", MCP_ERR_MISSING);
+    }
+}
+
 static void schemac__mcp_enc_Annotations(
     struct Schemac__Enc *e, const struct McpAnnotations *v
 ) {
@@ -14633,11 +14587,7 @@ static void schemac__mcp_enc_Annotations(
         schemac__json(e, ",\"audience\":[");
         for (uint32_t i = 0; i < v->audience.n; i++) {
             schemac__json(e, ",");
-            switch (v->audience.v[i]) {
-            case MCP_ROLE_ASSISTANT: schemac__json(e, "\"assistant\""); break;
-            case MCP_ROLE_USER:      schemac__json(e, "\"user\""); break;
-            default: SCHEMAC__MCP_ENC_FAIL("Role", MCP_ERR_MISSING);
-            }
+            schemac__mcp_enc_Role(e, &v->audience.v[i]);
         }
         schemac__json(e, "]");
     }
@@ -14763,6 +14713,16 @@ static void schemac__mcp_enc_ResultMetaObject(
     schemac__json(e, "}");
 }
 
+static void schemac__mcp_enc_CacheScope(
+    struct Schemac__Enc *e, const enum McpCacheScope *v
+) {
+    switch (*v) {
+    case MCP_CACHE_SCOPE_PRIVATE: schemac__json(e, "\"private\""); break;
+    case MCP_CACHE_SCOPE_PUBLIC:  schemac__json(e, "\"public\""); break;
+    default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
+    }
+}
+
 static void schemac__mcp_enc_CacheableResult(
     struct Schemac__Enc *e, const struct McpCacheableResult *v
 ) {
@@ -14772,11 +14732,7 @@ static void schemac__mcp_enc_CacheableResult(
         schemac__mcp_enc_ResultMetaObject(e, &v->_meta);
     }
     schemac__json(e, ",\"cacheScope\":");
-    switch (v->cacheScope) {
-    case MCP_CACHE_SCOPE_PRIVATE: schemac__json(e, "\"private\""); break;
-    case MCP_CACHE_SCOPE_PUBLIC:  schemac__json(e, "\"public\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_CacheScope(e, &v->cacheScope);
     schemac__json(e, ",\"resultType\":");
     schemac__mcp_enc_req_str(e, "CacheableResult.resultType", v->resultType);
     schemac__json(e, ",\"ttlMs\":");
@@ -14921,6 +14877,22 @@ static void schemac__mcp_enc_ClientCapabilities(
     schemac__json(e, "}");
 }
 
+static void schemac__mcp_enc_LoggingLevel(
+    struct Schemac__Enc *e, const enum McpLoggingLevel *v
+) {
+    switch (*v) {
+    case MCP_LOGGING_LEVEL_ALERT:     schemac__json(e, "\"alert\""); break;
+    case MCP_LOGGING_LEVEL_CRITICAL:  schemac__json(e, "\"critical\""); break;
+    case MCP_LOGGING_LEVEL_DEBUG:     schemac__json(e, "\"debug\""); break;
+    case MCP_LOGGING_LEVEL_EMERGENCY: schemac__json(e, "\"emergency\""); break;
+    case MCP_LOGGING_LEVEL_ERROR:     schemac__json(e, "\"error\""); break;
+    case MCP_LOGGING_LEVEL_INFO:      schemac__json(e, "\"info\""); break;
+    case MCP_LOGGING_LEVEL_NOTICE:    schemac__json(e, "\"notice\""); break;
+    case MCP_LOGGING_LEVEL_WARNING:   schemac__json(e, "\"warning\""); break;
+    default: SCHEMAC__MCP_ENC_FAIL("LoggingLevel", MCP_ERR_MISSING);
+    }
+}
+
 static void schemac__mcp_enc_ProgressToken(
     struct Schemac__Enc *e, const struct McpProgressToken *v
 ) {
@@ -14947,26 +14919,7 @@ static void schemac__mcp_enc_RequestMetaObject(
     }
     if (v->io_modelcontextprotocol_logLevel) {
         schemac__json(e, ",\"io.modelcontextprotocol/logLevel\":");
-        switch (v->io_modelcontextprotocol_logLevel) {
-        case MCP_LOGGING_LEVEL_ALERT:
-            schemac__json(e, "\"alert\""); break;
-        case MCP_LOGGING_LEVEL_CRITICAL:
-            schemac__json(e, "\"critical\""); break;
-        case MCP_LOGGING_LEVEL_DEBUG:
-            schemac__json(e, "\"debug\""); break;
-        case MCP_LOGGING_LEVEL_EMERGENCY:
-            schemac__json(e, "\"emergency\""); break;
-        case MCP_LOGGING_LEVEL_ERROR:
-            schemac__json(e, "\"error\""); break;
-        case MCP_LOGGING_LEVEL_INFO:
-            schemac__json(e, "\"info\""); break;
-        case MCP_LOGGING_LEVEL_NOTICE:
-            schemac__json(e, "\"notice\""); break;
-        case MCP_LOGGING_LEVEL_WARNING:
-            schemac__json(e, "\"warning\""); break;
-        default:
-            SCHEMAC__MCP_ENC_FAIL("LoggingLevel", MCP_ERR_MISSING);
-        }
+        schemac__mcp_enc_LoggingLevel(e, &v->io_modelcontextprotocol_logLevel);
     }
     schemac__json(e, ",\"io.modelcontextprotocol/protocolVersion\":");
     schemac__mcp_enc_req_str(e, "RequestMetaObject.io.modelcontextprotocol/protocolVersion", v->io_modelcontextprotocol_protocolVersion);
@@ -15211,11 +15164,7 @@ static void schemac__mcp_enc_CreateMessageResult(
     schemac__json(e, ",\"model\":");
     schemac__mcp_enc_req_str(e, "CreateMessageResult.model", v->model);
     schemac__json(e, ",\"role\":");
-    switch (v->role) {
-    case MCP_ROLE_ASSISTANT: schemac__json(e, "\"assistant\""); break;
-    case MCP_ROLE_USER:      schemac__json(e, "\"user\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("Role", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_Role(e, &v->role);
     schemac__mcp_enc_opt_str(e, ",\"stopReason\":", v->stopReason);
     schemac__json(e, "}");
 }
@@ -15389,11 +15338,7 @@ static void schemac__mcp_enc_SamplingMessage(
     schemac__json(e, ",\"content\":");
     schemac__mcp_enc_Content(e, &v->content);
     schemac__json(e, ",\"role\":");
-    switch (v->role) {
-    case MCP_ROLE_ASSISTANT: schemac__json(e, "\"assistant\""); break;
-    case MCP_ROLE_USER:      schemac__json(e, "\"user\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("Role", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_Role(e, &v->role);
     schemac__json(e, "}");
 }
 
@@ -16521,11 +16466,7 @@ static void schemac__mcp_enc_DiscoverResult(
         schemac__mcp_enc_ResultMetaObject(e, &v->_meta);
     }
     schemac__json(e, ",\"cacheScope\":");
-    switch (v->cacheScope) {
-    case MCP_CACHE_SCOPE_PRIVATE: schemac__json(e, "\"private\""); break;
-    case MCP_CACHE_SCOPE_PUBLIC:  schemac__json(e, "\"public\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_CacheScope(e, &v->cacheScope);
     schemac__json(e, ",\"capabilities\":");
     schemac__mcp_enc_ServerCapabilities(e, &v->capabilities);
     schemac__mcp_enc_opt_str(e, ",\"instructions\":", v->instructions);
@@ -16594,11 +16535,7 @@ static void schemac__mcp_enc_PromptMessage(
     schemac__json(e, "{\"content\":");
     schemac__mcp_enc_ContentBlock(e, &v->content);
     schemac__json(e, ",\"role\":");
-    switch (v->role) {
-    case MCP_ROLE_ASSISTANT: schemac__json(e, "\"assistant\""); break;
-    case MCP_ROLE_USER:      schemac__json(e, "\"user\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("Role", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_Role(e, &v->role);
     schemac__json(e, "}");
 }
 
@@ -16860,11 +16797,7 @@ static void schemac__mcp_enc_ListPromptsResult(
         schemac__mcp_enc_ResultMetaObject(e, &v->_meta);
     }
     schemac__json(e, ",\"cacheScope\":");
-    switch (v->cacheScope) {
-    case MCP_CACHE_SCOPE_PRIVATE: schemac__json(e, "\"private\""); break;
-    case MCP_CACHE_SCOPE_PUBLIC:  schemac__json(e, "\"public\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_CacheScope(e, &v->cacheScope);
     schemac__mcp_enc_opt_str(e, ",\"nextCursor\":", v->nextCursor);
     if (!v->prompts.v)
         SCHEMAC__MCP_ENC_FAIL("ListPromptsResult.prompts", MCP_ERR_MISSING);
@@ -16926,11 +16859,7 @@ static void schemac__mcp_enc_ListResourceTemplatesResult(
         schemac__mcp_enc_ResultMetaObject(e, &v->_meta);
     }
     schemac__json(e, ",\"cacheScope\":");
-    switch (v->cacheScope) {
-    case MCP_CACHE_SCOPE_PRIVATE: schemac__json(e, "\"private\""); break;
-    case MCP_CACHE_SCOPE_PUBLIC:  schemac__json(e, "\"public\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_CacheScope(e, &v->cacheScope);
     schemac__mcp_enc_opt_str(e, ",\"nextCursor\":", v->nextCursor);
     if (!v->resourceTemplates.v)
         SCHEMAC__MCP_ENC_FAIL("ListResourceTemplatesResult.resourceTemplates", MCP_ERR_MISSING);
@@ -16997,11 +16926,7 @@ static void schemac__mcp_enc_ListResourcesResult(
         schemac__mcp_enc_ResultMetaObject(e, &v->_meta);
     }
     schemac__json(e, ",\"cacheScope\":");
-    switch (v->cacheScope) {
-    case MCP_CACHE_SCOPE_PRIVATE: schemac__json(e, "\"private\""); break;
-    case MCP_CACHE_SCOPE_PUBLIC:  schemac__json(e, "\"public\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_CacheScope(e, &v->cacheScope);
     schemac__mcp_enc_opt_str(e, ",\"nextCursor\":", v->nextCursor);
     if (!v->resources.v)
         SCHEMAC__MCP_ENC_FAIL("ListResourcesResult.resources", MCP_ERR_MISSING);
@@ -17036,11 +16961,7 @@ static void schemac__mcp_enc_ListToolsResult(
         schemac__mcp_enc_ResultMetaObject(e, &v->_meta);
     }
     schemac__json(e, ",\"cacheScope\":");
-    switch (v->cacheScope) {
-    case MCP_CACHE_SCOPE_PRIVATE: schemac__json(e, "\"private\""); break;
-    case MCP_CACHE_SCOPE_PUBLIC:  schemac__json(e, "\"public\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_CacheScope(e, &v->cacheScope);
     schemac__mcp_enc_opt_str(e, ",\"nextCursor\":", v->nextCursor);
     schemac__json(e, ",\"resultType\":");
     schemac__mcp_enc_req_str(e, "ListToolsResult.resultType", v->resultType);
@@ -17079,17 +17000,7 @@ static void schemac__mcp_enc_LoggingMessageNotificationParams(
     schemac__json(e, ",\"data\":");
     schemac__mcp_enc_raw(e, v->data);
     schemac__json(e, ",\"level\":");
-    switch (v->level) {
-    case MCP_LOGGING_LEVEL_ALERT:     schemac__json(e, "\"alert\""); break;
-    case MCP_LOGGING_LEVEL_CRITICAL:  schemac__json(e, "\"critical\""); break;
-    case MCP_LOGGING_LEVEL_DEBUG:     schemac__json(e, "\"debug\""); break;
-    case MCP_LOGGING_LEVEL_EMERGENCY: schemac__json(e, "\"emergency\""); break;
-    case MCP_LOGGING_LEVEL_ERROR:     schemac__json(e, "\"error\""); break;
-    case MCP_LOGGING_LEVEL_INFO:      schemac__json(e, "\"info\""); break;
-    case MCP_LOGGING_LEVEL_NOTICE:    schemac__json(e, "\"notice\""); break;
-    case MCP_LOGGING_LEVEL_WARNING:   schemac__json(e, "\"warning\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("LoggingLevel", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_LoggingLevel(e, &v->level);
     schemac__mcp_enc_opt_str(e, ",\"logger\":", v->logger);
     schemac__json(e, "}");
 }
@@ -17264,11 +17175,7 @@ static void schemac__mcp_enc_ReadResourceResult(
         schemac__mcp_enc_ResultMetaObject(e, &v->_meta);
     }
     schemac__json(e, ",\"cacheScope\":");
-    switch (v->cacheScope) {
-    case MCP_CACHE_SCOPE_PRIVATE: schemac__json(e, "\"private\""); break;
-    case MCP_CACHE_SCOPE_PUBLIC:  schemac__json(e, "\"public\""); break;
-    default: SCHEMAC__MCP_ENC_FAIL("CacheScope", MCP_ERR_MISSING);
-    }
+    schemac__mcp_enc_CacheScope(e, &v->cacheScope);
     if (!v->contents.v)
         SCHEMAC__MCP_ENC_FAIL("ReadResourceResult.contents", MCP_ERR_MISSING);
     schemac__json(e, ",\"contents\":[");
