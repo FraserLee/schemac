@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L // getcwd
-#include "meta/js.h"
+#include "meta-schema/js.h"
 #include "schemac.h"
 
 #include <stdio.h>

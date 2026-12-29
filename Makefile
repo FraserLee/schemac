@@ -17,19 +17,19 @@ all: build/schemac
 build:
 	@mkdir -p build
 
-build/schemac: $(SRC) src/schemac.h $(RUNTIME) src/ucd.bin src/meta/js.h src/meta/schemac.json LICENSE | build
+build/schemac: $(SRC) src/schemac.h $(RUNTIME) src/ucd.bin src/meta-schema/js.h src/meta-schema/schemac.json LICENSE | build
 	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
 
 # Bootstrap the tracked schema reader from the 2020-12 meta-schema and our extensions.
-META := $(patsubst %,-r %,$(wildcard src/meta/2020-12/*.json)) src/meta/schemac.json
+META := $(patsubst %,-r %,$(wildcard src/meta-schema/2020-12/*.json)) src/meta-schema/schemac.json
 
 # Compare against the working copy used to build schemac.
 bootstrap: build/schemac
-	@cp src/meta/js.h build/js.h.prev
-	./build/schemac -p Js -o src/meta $(META)
-	@cmp -s build/js.h.prev src/meta/js.h \
-		&& echo "bootstrap: src/meta/js.h reproduces" \
-		|| { echo "bootstrap: src/meta/js.h was stale, and has been regenerated" >&2; \
+	@cp src/meta-schema/js.h build/js.h.prev
+	./build/schemac -p Js -o src/meta-schema $(META)
+	@cmp -s build/js.h.prev src/meta-schema/js.h \
+		&& echo "bootstrap: src/meta-schema/js.h reproduces" \
+		|| { echo "bootstrap: src/meta-schema/js.h was stale, and has been regenerated" >&2; \
 		     rm build/schemac; exit 1; }
 
 # Only the Unicode update downloads data.
