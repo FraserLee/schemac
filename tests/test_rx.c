@@ -390,7 +390,7 @@ static void emit(Arena *a, const char *pat)
     sb_fmt(&dfa, "dfa%d", ++n_pats);
     sb_fmt(&sim, "sim%d", n_pats);
     rx_emit(a, &code, &tables, sb_done(&dfa, a), p);
-    gen_sim(a, &code, sb_done(&sim, a), parse_or_die(a, p, "test_rx"));
+    gen_sim(a, &code, &tables, sb_done(&sim, a), parse_or_die(a, p, "test_rx"));
 }
 
 static void try(Arena *a, const char *pat, bool want, const char *unit, int reps, Str tail,
