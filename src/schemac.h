@@ -495,6 +495,8 @@ typedef struct {
 
     Targets ids; // $id and $anchor, by absolute URI
 
+    Targets extended; // each schemac-extends, by the URI it names
+
     // Outermost anchor first so #meta resolves to the root schema.
     Targets dynamic;
 
@@ -505,6 +507,8 @@ Refs  refs_new  (Arena *a);
 
 // Index IDs and anchors with their active base URI, visiting only schema positions.
 void  refs_index (Refs *r, struct JsSchema *root, Str base);
+
+Str   uri_bare (Str uri); // without its fragment
 
 // RFC 3986 section 5: resolve `ref` against `base`.
 Str   uri_resolve (Arena *a, Str base, Str ref);

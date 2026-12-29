@@ -25,7 +25,7 @@ static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
 {
     Str id = doc->kind == JS_SCHEMA_OBJECT ? str_of(doc->object->_id)
                                            : (Str){0};
-    if (id.n) return id;
+    if (id.n) return uri_bare(id);
 
     // Resolve ".." from the root, as a $ref does.
     Str full = str_from(path);

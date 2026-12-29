@@ -1,0 +1,1 @@
+{"$schema":"http://json-schema.org/draft-07/schema#","$id":"http://e.x/tree.json","type":"object","properties":{"kids":{"type":"array","items":{"$ref":"#"}},"leaf":{"$ref":"#/definitions/leaf"}},"definitions":{"leaf":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}}}

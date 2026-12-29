@@ -1,0 +1,1 @@
+{"$id":"http://e.x/extends.json","schemac-extends":"http://e.x/tree.json","properties":{"mine":{"type":"boolean"}},"$defs":{"leaf":{"schemac-extends":"http://e.x/tree.json#/definitions/leaf","properties":{"n":{"schemac-identifier":"count"}}}}}

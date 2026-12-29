@@ -157,6 +157,7 @@ struct JsObject {
     bool schemac_indirect;      // default false
     bool schemac_apply_default; // default false
     bool schemac_discard;       // default false
+    const char *schemac_extends;
 
     struct { struct { const char *k; struct Raw v; } *v; uint32_t n; } extra;
 
@@ -2303,7 +2304,9 @@ static void schemac__js_dec_Object(
         } else if (schemac__js_is(d, k, "schemac-discard", &seen[1], 6)) {
             out->schemac_discard = schemac__js_bool(d);
             out->has.schemac_discard = true;
-        } else {
+        } else if (schemac__js_is(d, k, "schemac-extends", &seen[1], 7))
+            out->schemac_extends = schemac__js_str(d);
+        else {
             out->extra.v[out->extra.n].k = schemac__js_key_cstr(d, k);
             out->extra.v[out->extra.n].v = schemac__js_raw(d);
             out->extra.n++;
@@ -2742,9 +2745,10 @@ static void schemac__js_enc_Object(
         schemac__json(e, ",\"schemac-discard\":");
         schemac__js_enc_bool(e, v->schemac_discard);
     }
-    static const char *const declared[] = {"$id", "$schema", "$ref", "$anchor", "$dynamicRef", "$dynamicAnchor", "$vocabulary", "$comment", "$defs", "prefixItems", "items", "contains", "additionalProperties", "properties", "patternProperties", "dependentSchemas", "propertyNames", "if", "then", "else", "allOf", "anyOf", "oneOf", "not", "unevaluatedItems", "unevaluatedProperties", "type", "const", "enum", "multipleOf", "maximum", "exclusiveMaximum", "minimum", "exclusiveMinimum", "maxLength", "minLength", "pattern", "maxItems", "minItems", "uniqueItems", "maxContains", "minContains", "maxProperties", "minProperties", "required", "dependentRequired", "title", "description", "default", "deprecated", "readOnly", "writeOnly", "examples", "format", "contentEncoding", "contentMediaType", "contentSchema", "definitions", "dependencies", "$recursiveAnchor", "$recursiveRef", "nullable", "discriminator", "x-kubernetes-int-or-string", "x-kubernetes-preserve-unknown-fields", "schemac-inline", "schemac-inline-size", "schemac-identifier", "schemac-indirect", "schemac-apply-default", "schemac-discard"};
+    schemac__js_enc_opt_str(e, ",\"schemac-extends\":", v->schemac_extends);
+    static const char *const declared[] = {"$id", "$schema", "$ref", "$anchor", "$dynamicRef", "$dynamicAnchor", "$vocabulary", "$comment", "$defs", "prefixItems", "items", "contains", "additionalProperties", "properties", "patternProperties", "dependentSchemas", "propertyNames", "if", "then", "else", "allOf", "anyOf", "oneOf", "not", "unevaluatedItems", "unevaluatedProperties", "type", "const", "enum", "multipleOf", "maximum", "exclusiveMaximum", "minimum", "exclusiveMinimum", "maxLength", "minLength", "pattern", "maxItems", "minItems", "uniqueItems", "maxContains", "minContains", "maxProperties", "minProperties", "required", "dependentRequired", "title", "description", "default", "deprecated", "readOnly", "writeOnly", "examples", "format", "contentEncoding", "contentMediaType", "contentSchema", "definitions", "dependencies", "$recursiveAnchor", "$recursiveRef", "nullable", "discriminator", "x-kubernetes-int-or-string", "x-kubernetes-preserve-unknown-fields", "schemac-inline", "schemac-inline-size", "schemac-identifier", "schemac-indirect", "schemac-apply-default", "schemac-discard", "schemac-extends"};
     for (uint32_t i = 0; i < v->extra.n; i++) {
-        schemac__js_enc_key(e, v->extra.v[i].k, declared, 71);
+        schemac__js_enc_key(e, v->extra.v[i].k, declared, 72);
         schemac__js_enc_raw(e, v->extra.v[i].v);
     }
     schemac__json(e, "}");

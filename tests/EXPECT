@@ -394,6 +394,11 @@ rt          ref-constrained                   {"deep":[{"u":[{},{}]}]} -> !SCHEM
 
 rt          dependencies-as-schema            {"a":"x"} -> !SCHEMA
 
+# A schema that extends another stands in for it
+
+ident       extends                           count
+rt          extends                           {"kids":[{"leaf":{"n":1},"mine":true}]} -> {"kids":[{"leaf":{"n":1},"mine":true}]}
+
 # Union selection and overlapping patterns
 
 rt          anyof-discriminable-by-required   {"bar":2} -> {"bar":2}

@@ -23,9 +23,10 @@ static const char dialect[] = {
 Refs refs_new(Arena *a)
 {
     return (Refs){
-        .a       = a,
-        .ids     = {.v = New(a, Target, MAX_TARGETS)},
-        .dynamic = {.v = New(a, Target, MAX_TARGETS)},
+        .a        = a,
+        .ids      = {.v = New(a, Target, MAX_TARGETS)},
+        .dynamic  = {.v = New(a, Target, MAX_TARGETS)},
+        .extended = {.v = New(a, Target, MAX_TARGETS)},
     };
 }
 
@@ -36,6 +37,12 @@ static ptrdiff_t find_char(Str s, char c)
     for (ptrdiff_t i = 0; i < s.n; i++)
         if (s.p[i] == c) return i;
     return -1;
+}
+
+Str uri_bare(Str uri)
+{
+    ptrdiff_t hash = find_char(uri, '#');
+    return hash < 0 ? uri : (Str){uri.p, hash};
 }
 
 static bool has_scheme(Str s)
@@ -239,8 +246,13 @@ static Str refs_base(Refs *r, const struct JsObject *o, Str base)
         if (b->id == o->_id) return b->uri;
 
     // Strip the fragment from the base URI.
-    ptrdiff_t hash = find_char(id, '#');
-    return rebase(r, o->_id, uri_resolve(r->a, base, hash < 0 ? id : (Str){id.p, hash}));
+    return rebase(r, o->_id, uri_resolve(r->a, base, uri_bare(id)));
+}
+
+// An empty fragment names what the URI without it does.
+static Str whole_uri(Str uri)
+{
+    return uri.n && uri.p[uri.n - 1] == '#' ? (Str){uri.p, uri.n - 1} : uri;
 }
 
 static int32_t own_keywords(Str *names, int32_t cap)
@@ -324,6 +336,14 @@ static void index_node(Refs *r, struct JsSchema *node, Str base, Str in)
     if (o->_id) {
         base = refs_base(r, o, base);
         record(&r->ids, base, node, base);
+    }
+
+    if (o->schemac_extends) {
+        if (o->_ref)
+            keyword_die(node, S("schemac-extends"),
+                        S("is a reference itself, so it takes no $ref beside it"), (Str){0});
+        o->_ref = o->schemac_extends;
+        record(&r->extended, whole_uri(uri_resolve(r->a, base, str_from(o->_ref))), node, base);
     }
 
     if (o->_anchor)
@@ -504,7 +524,13 @@ static Str did_you_mean_id(Refs *r, Str want, const Str *doc)
 // Resolve a reference to its node and base URI; fail with the reference text on error.
 static struct JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
 {
-    Str absolute = uri_resolve(r->a, base, ref);
+    Str absolute = whole_uri(uri_resolve(r->a, base, ref));
+
+    const Target *over = find_target(&r->extended, absolute);
+    if (over && ref.p != over->node->object->schemac_extends) {
+        *base_out = over->base;
+        return over->node;
+    }
 
     ptrdiff_t hash = find_char(absolute, '#');
     Str doc_uri = hash < 0 ? absolute : (Str){absolute.p, hash};

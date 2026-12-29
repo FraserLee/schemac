@@ -70,6 +70,10 @@
             "$comment": "Check an optional member without storing it.",
             "type": "boolean",
             "default": false
+        },
+        "schemac-extends": {
+            "$comment": "Add to the schema this names, and stand in for it wherever it is referenced.",
+            "type": "string"
         }
     },
 

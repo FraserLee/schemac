@@ -122,6 +122,13 @@ The member has no
 bit and is always encoded.
 .It Ic schemac-discard : Li true
 Check an optional member without storing or encoding it.
+.It Ic schemac-extends : Ar uri
+Add to the schema at
+.Ar uri ,
+and stand in for it wherever it is referenced, itself included.
+A document given with
+.Fl r
+can so gain members or C names without being edited.
 .El
 .Pp
 Inline capacity counts UTF-8 bytes while
