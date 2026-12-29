@@ -236,12 +236,6 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__space_end(d->p, &d->end);
 }
 
-// Whether a name picked out by its length and at most one byte is the whole of
-// it, which only untrusted input can fail.
-static inline bool schemac__spells(const char *p, const char *name, size_t n) {
-    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
-}
-
 // Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
@@ -338,14 +332,21 @@ static inline void *schemac__map_push(
 #define SCHEMAC__MAP_PUSH(a, v, n) \
     ((__typeof__(v))schemac__map_push((a), (v), (n), sizeof *(v), alignof(__typeof__(*(v)))))
 
+// Whether s, the string or key just read, is lit. Unless told to inline this, gcc
+// calls it.
+[[gnu::always_inline]] static inline bool schemac__map_same(
+    struct Schemac__Dec *d, const char *s, const char *lit
+) {
+    return d->len == strlen(lit) && memcmp(s, lit, strlen(lit)) == 0;
+}
+
 // Whether the key k is name, whose bit in seen is then set. Validation rejects
 // duplicates; without it, the last value wins. Map entries and unknown members
-// retain duplicates. Unless told to inline this, gcc calls it.
+// retain duplicates.
 [[gnu::always_inline]] static inline bool schemac__map_is(
     struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    size_t n = strlen(name);
-    if (d->len != n || memcmp(k, name, n) != 0) return false;
+    if (!schemac__map_same(d, k, name)) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__MAP_FAIL(k, MAP_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
@@ -442,9 +443,10 @@ static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
 // Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
 [[gnu::always_inline]] static inline void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
-    char was = e->last;
+    size_t n   = strlen(s);
+    char   was = e->last;
     e->last = s[n - 1];
     if (*s == ',' && schemac__opens(was)) {
         schemac__put(e, s + 1, n - 1);
@@ -461,10 +463,10 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 [[maybe_unused]] static void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
     bool quoted = false;
-    for (const char *end = s + n; s < end; s++) {
+    for (; *s; s++) {
         bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
         if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
@@ -910,28 +912,28 @@ static void schemac__map_dec_Map(struct Schemac__Dec *d, struct Map *out) {
 }
 
 static void schemac__map_enc_Map(struct Schemac__Enc *e, const struct Map *v) {
-    schemac__json(e, "{", 1);
+    schemac__json(e, "{");
     if (v->versions.v) {
-        schemac__json(e, ",\"versions\":{", 13);
+        schemac__json(e, ",\"versions\":{");
         for (uint32_t i = 0; i < v->versions.n; i++) {
-            schemac__json(e, ",", 1);
+            schemac__json(e, ",");
             schemac__enc_cstr(e, v->versions.v[i].k);
-            schemac__json(e, ":", 1);
+            schemac__json(e, ":");
             schemac__enc_cstr(e, v->versions.v[i].v);
         }
-        schemac__json(e, "}", 1);
+        schemac__json(e, "}");
     }
     if (v->counts.v) {
-        schemac__json(e, ",\"counts\":{", 11);
+        schemac__json(e, ",\"counts\":{");
         for (uint32_t i = 0; i < v->counts.n; i++) {
-            schemac__json(e, ",", 1);
+            schemac__json(e, ",");
             schemac__enc_cstr(e, v->counts.v[i].k);
-            schemac__json(e, ":", 1);
+            schemac__json(e, ":");
             schemac__map_enc_i64(e, v->counts.v[i].v);
         }
-        schemac__json(e, "}", 1);
+        schemac__json(e, "}");
     }
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 size_t decode_Map(char *buf, struct Arena *data, struct Map *out) {

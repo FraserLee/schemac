@@ -301,12 +301,6 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__space_end(d->p, &d->end);
 }
 
-// Whether a name picked out by its length and at most one byte is the whole of
-// it, which only untrusted input can fail.
-static inline bool schemac__spells(const char *p, const char *name, size_t n) {
-    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
-}
-
 // Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
@@ -365,14 +359,21 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__MONSTER_FAIL(at, err) schemac_monster_fail_hook((at), (err))
 #define SCHEMAC__MONSTER_ENC_FAIL(what, err) schemac_monster_enc_fail_hook((what), (err))
 
+// Whether s, the string or key just read, is lit. Unless told to inline this, gcc
+// calls it.
+[[gnu::always_inline]] static inline bool schemac__monster_same(
+    struct Schemac__Dec *d, const char *s, const char *lit
+) {
+    return d->len == strlen(lit) && memcmp(s, lit, strlen(lit)) == 0;
+}
+
 // Whether the key k is name, whose bit in seen is then set. Validation rejects
 // duplicates; without it, the last value wins. Map entries and unknown members
-// retain duplicates. Unless told to inline this, gcc calls it.
+// retain duplicates.
 [[gnu::always_inline]] static inline bool schemac__monster_is(
     struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    size_t n = strlen(name);
-    if (d->len != n || memcmp(k, name, n) != 0) return false;
+    if (!schemac__monster_same(d, k, name)) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
@@ -494,9 +495,10 @@ static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
 // Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
 [[gnu::always_inline]] static inline void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
-    char was = e->last;
+    size_t n   = strlen(s);
+    char   was = e->last;
     e->last = s[n - 1];
     if (*s == ',' && schemac__opens(was)) {
         schemac__put(e, s + 1, n - 1);
@@ -513,10 +515,10 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 [[maybe_unused]] static void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
     bool quoted = false;
-    for (const char *end = s + n; s < end; s++) {
+    for (; *s; s++) {
         bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
         if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
@@ -966,8 +968,8 @@ static const double schemac__monster_pow10_exact[] = {
 }
 
 // Read a string that can only be s, or skip it when validation is off.
-[[maybe_unused]] static void schemac__monster_const(
-    struct Schemac__Dec *d, const char *s, uint32_t n
+[[maybe_unused, gnu::always_inline]] static inline void schemac__monster_const(
+    struct Schemac__Dec *d, const char *s
 ) {
     if (!SCHEMAC_VALIDATE) {
         schemac__ws(d);
@@ -975,7 +977,7 @@ static const double schemac__monster_pow10_exact[] = {
         return;
     }
     const char *got = schemac__monster_str(d);
-    if (d->len != n || memcmp(got, s, n) != 0) SCHEMAC__MONSTER_FAIL(got, MONSTER_ERR_ENUM);
+    if (!schemac__monster_same(d, got, s)) SCHEMAC__MONSTER_FAIL(got, MONSTER_ERR_ENUM);
 }
 
 // Decode a string, quotes included, but leave the input be. It may lack a NUL
@@ -1028,12 +1030,12 @@ static inline char *schemac__monster_text(
 }
 
 // Read an object's string tag without modifying input or advancing the cursor.
-// Return null, and a length of 0, if there is none.
+// Return null, and a length that no string has, if there is none.
 [[maybe_unused]] static const char *schemac__monster_peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
     const char *tag = NULL;
-    d->len = 0;
+    d->len = UINT32_MAX;
     schemac__ws(d);
     if (*d->p != '{') return tag;
 
@@ -1046,7 +1048,7 @@ static inline char *schemac__monster_text(
         }
         schemac__monster_skip(d);
     }
-    if (!tag) d->len = 0;
+    if (!tag) d->len = UINT32_MAX;
     schemac__monster_release(d, m);
     return tag;
 }
@@ -1141,7 +1143,7 @@ static void schemac__monster_dec_Slime(
     uint64_t seen = 0;
     for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
         if (schemac__monster_is(d, k, "kind", &seen, 0))
-            schemac__monster_const(d, "slime", 5);
+            schemac__monster_const(d, "slime");
         else if (schemac__monster_is(d, k, "splitsInto", &seen, 1))
             out->splits_into = schemac__monster_u32(d);
         else {
@@ -1159,14 +1161,14 @@ static void schemac__monster_dec_Skeleton(
     uint64_t seen = 0;
     for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
         if (schemac__monster_is(d, k, "kind", &seen, 0))
-            schemac__monster_const(d, "skeleton", 8);
+            schemac__monster_const(d, "skeleton");
         else if (schemac__monster_is(d, k, "weapon", &seen, 1)) {
             char *s = schemac__monster_str(d);
-            if (d->len == 5 && s[1] == 'w' && schemac__spells(s, "sword", 5))
+            if (schemac__monster_same(d, s, "sword"))
                 out->weapon = SKELETON_WEAPON_SWORD;
-            else if (d->len == 3 && s[1] == 'o' && schemac__spells(s, "bow", 3))
+            else if (schemac__monster_same(d, s, "bow"))
                 out->weapon = SKELETON_WEAPON_BOW;
-            else if (d->len == 5 && s[1] == 't' && schemac__spells(s, "staff", 5))
+            else if (schemac__monster_same(d, s, "staff"))
                 out->weapon = SKELETON_WEAPON_STAFF;
             else
                 SCHEMAC__MONSTER_FAIL(s, MONSTER_ERR_ENUM);
@@ -1205,12 +1207,12 @@ static void schemac__monster_dec_Species(
 ) {
     schemac__ws(d);
     const char *tag = schemac__monster_peek_tag(d, "kind", 4);
-    if (d->len == 5 && schemac__spells(tag, "slime", 5)) {
+    if (schemac__monster_same(d, tag, "slime")) {
         out->kind = SPECIES_SLIME;
         schemac__monster_dec_Slime(d, &out->slime);
         return;
     }
-    if (d->len == 6 && schemac__spells(tag, "goblin", 6)) {
+    if (schemac__monster_same(d, tag, "goblin")) {
         out->kind = SPECIES_GOBLIN;
         if (!SCHEMAC_VALIDATE) {
             schemac__monster_skip(d);
@@ -1218,7 +1220,7 @@ static void schemac__monster_dec_Species(
             uint64_t seen = 0;
             for (char *k = schemac__monster_first_key(d); k; k = schemac__monster_next_key(d)) {
                 if (schemac__monster_is(d, k, "kind", &seen, 0))
-                    schemac__monster_const(d, "goblin", 6);
+                    schemac__monster_const(d, "goblin");
                 else {
                     schemac__monster_skip(d);
                 }
@@ -1228,7 +1230,7 @@ static void schemac__monster_dec_Species(
         }
         return;
     }
-    if (d->len == 8 && schemac__spells(tag, "skeleton", 8)) {
+    if (schemac__monster_same(d, tag, "skeleton")) {
         out->kind = SPECIES_SKELETON;
         schemac__monster_dec_Skeleton(d, &out->skeleton);
         return;
@@ -1277,36 +1279,36 @@ static void schemac__monster_dec_Monster(
 static void schemac__monster_enc_Slime(
     struct Schemac__Enc *e, const struct Slime *v
 ) {
-    schemac__json(e, "{\"kind\":\"slime\",\"splitsInto\":", 29);
+    schemac__json(e, "{\"kind\":\"slime\",\"splitsInto\":");
     schemac__monster_enc_u64(e, v->splits_into);
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 static void schemac__monster_enc_Skeleton(
     struct Schemac__Enc *e, const struct Skeleton *v
 ) {
-    schemac__json(e, "{\"kind\":\"skeleton\",\"weapon\":", 28);
+    schemac__json(e, "{\"kind\":\"skeleton\",\"weapon\":");
     switch (v->weapon) {
-    case SKELETON_WEAPON_SWORD: schemac__put(e, "\"sword\"", 7); break;
-    case SKELETON_WEAPON_BOW:   schemac__put(e, "\"bow\"", 5); break;
-    case SKELETON_WEAPON_STAFF: schemac__put(e, "\"staff\"", 7); break;
+    case SKELETON_WEAPON_SWORD: schemac__json(e, "\"sword\""); break;
+    case SKELETON_WEAPON_BOW:   schemac__json(e, "\"bow\""); break;
+    case SKELETON_WEAPON_STAFF: schemac__json(e, "\"staff\""); break;
     default: SCHEMAC__MONSTER_ENC_FAIL("Skeleton_Weapon", MONSTER_ERR_MISSING);
     }
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 static void schemac__monster_enc_Position(
     struct Schemac__Enc *e, const SCHEMAC__STRUCT Position *v
 ) {
-    schemac__json(e, "{\"x\":", 5);
+    schemac__json(e, "{\"x\":");
     schemac__monster_enc_real(e, v->x, 32);
-    schemac__json(e, ",\"y\":", 5);
+    schemac__json(e, ",\"y\":");
     schemac__monster_enc_real(e, v->y, 32);
     if (v->has.z) {
-        schemac__json(e, ",\"z\":", 5);
+        schemac__json(e, ",\"z\":");
         schemac__monster_enc_real(e, v->z, 32);
     }
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 static void schemac__monster_enc_Species(
@@ -1317,7 +1319,7 @@ static void schemac__monster_enc_Species(
         schemac__monster_enc_Slime(e, &v->slime);
         break;
     case SPECIES_GOBLIN:
-        schemac__json(e, "{\"kind\":\"goblin\"}", 17);
+        schemac__json(e, "{\"kind\":\"goblin\"}");
         break;
     case SPECIES_SKELETON:
         schemac__monster_enc_Skeleton(e, &v->skeleton);
@@ -1330,33 +1332,33 @@ static void schemac__monster_enc_Species(
 static void schemac__monster_enc_Monster(
     struct Schemac__Enc *e, const struct Monster *v
 ) {
-    schemac__json(e, "{\"name\":", 8);
+    schemac__json(e, "{\"name\":");
     schemac__monster_enc_inline(e, v->name, sizeof v->name);
-    schemac__json(e, ",\"health\":", 10);
+    schemac__json(e, ",\"health\":");
     schemac__monster_enc_u64(e, v->health);
-    schemac__json(e, ",\"position\":", 12);
+    schemac__json(e, ",\"position\":");
     schemac__monster_enc_Position(e, &v->position);
-    schemac__json(e, ",\"resistances\":", 15);
+    schemac__json(e, ",\"resistances\":");
     if (v->resistances.n > 4)
         SCHEMAC__MONSTER_ENC_FAIL("a count past its capacity", MONSTER_ERR_RANGE);
-    schemac__json(e, "{", 1);
+    schemac__json(e, "{");
     for (uint32_t i = 0; i < v->resistances.n; i++) {
-        schemac__json(e, ",", 1);
+        schemac__json(e, ",");
         schemac__enc_cstr(e, v->resistances.v[i].k);
-        schemac__json(e, ":", 1);
+        schemac__json(e, ":");
         schemac__monster_enc_real(e, v->resistances.v[i].v, 32);
     }
-    schemac__json(e, "},\"species\":", 12);
+    schemac__json(e, "},\"species\":");
     schemac__monster_enc_Species(e, &v->species);
     if (v->has.despawn_timer) {
-        schemac__json(e, ",\"despawn_timer\":", 17);
+        schemac__json(e, ",\"despawn_timer\":");
         schemac__monster_enc_real(e, v->despawn_timer, 32);
     }
     if (v->has.target) {
-        schemac__json(e, ",\"target\":", 10);
+        schemac__json(e, ",\"target\":");
         schemac__monster_enc_u64(e, v->target);
     }
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 #define SCHEMAC__MONSTER_CODEC(T) \

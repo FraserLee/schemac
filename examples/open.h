@@ -247,12 +247,6 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__space_end(d->p, &d->end);
 }
 
-// Whether a name picked out by its length and at most one byte is the whole of
-// it, which only untrusted input can fail.
-static inline bool schemac__spells(const char *p, const char *name, size_t n) {
-    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
-}
-
 // Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
@@ -333,14 +327,21 @@ static inline void *schemac__open_alloc(
 #define SCHEMAC__OPEN_NEW(a, T, n) \
     ((T *)schemac__open_alloc((a), sizeof(T), alignof(T), (n)))
 
+// Whether s, the string or key just read, is lit. Unless told to inline this, gcc
+// calls it.
+[[gnu::always_inline]] static inline bool schemac__open_same(
+    struct Schemac__Dec *d, const char *s, const char *lit
+) {
+    return d->len == strlen(lit) && memcmp(s, lit, strlen(lit)) == 0;
+}
+
 // Whether the key k is name, whose bit in seen is then set. Validation rejects
 // duplicates; without it, the last value wins. Map entries and unknown members
-// retain duplicates. Unless told to inline this, gcc calls it.
+// retain duplicates.
 [[gnu::always_inline]] static inline bool schemac__open_is(
     struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    size_t n = strlen(name);
-    if (d->len != n || memcmp(k, name, n) != 0) return false;
+    if (!schemac__open_same(d, k, name)) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__OPEN_FAIL(k, OPEN_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
@@ -448,9 +449,10 @@ static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
 // Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
 [[gnu::always_inline]] static inline void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
-    char was = e->last;
+    size_t n   = strlen(s);
+    char   was = e->last;
     e->last = s[n - 1];
     if (*s == ',' && schemac__opens(was)) {
         schemac__put(e, s + 1, n - 1);
@@ -467,10 +469,10 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 [[maybe_unused]] static void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
     bool quoted = false;
-    for (const char *end = s + n; s < end; s++) {
+    for (; *s; s++) {
         bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
         if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
@@ -994,9 +996,9 @@ static inline void schemac__open_raw_check(bool ok) {
                          : schemac__open_val_is(key, p, skip[i], lens[i]);
         held = held || (routed && routed(self, key, p));
         if (!held) {
-            schemac__json(e, ",", 1);
+            schemac__json(e, ",");
             schemac__put(e, key, key_n);
-            schemac__json(e, ":", 1);
+            schemac__json(e, ":");
         }
         p = schemac__ws_end(p, end);
         schemac__open_raw_check(p < end && *p == ':');
@@ -1050,19 +1052,19 @@ static void schemac__open_dec_Open(struct Schemac__Dec *d, struct Open *out) {
 static void schemac__open_enc_Open(
     struct Schemac__Enc *e, const struct Open *v
 ) {
-    schemac__json(e, "{", 1);
+    schemac__json(e, "{");
     if (!v->kind)
         SCHEMAC__OPEN_ENC_FAIL("Open.kind", OPEN_ERR_MISSING);
-    schemac__json(e, ",\"kind\":", 8);
+    schemac__json(e, ",\"kind\":");
     schemac__enc_cstr(e, v->kind);
     if (v->body.p) {
-        schemac__json(e, ",\"body\":", 8);
+        schemac__json(e, ",\"body\":");
         schemac__open_enc_raw(e, v->body);
     }
     static const char *const declared[] = {"kind", "body"};
     static const uint32_t declared_n[] = {4, 4};
     schemac__open_enc_raw_except(e, v->raw, declared, declared_n, 2, 0, 0);
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 size_t decode_Open(char *buf, struct Arena *data, struct Open *out) {

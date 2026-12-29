@@ -316,12 +316,6 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__space_end(d->p, &d->end);
 }
 
-// Whether a name picked out by its length and at most one byte is the whole of
-// it, which only untrusted input can fail.
-static inline bool schemac__spells(const char *p, const char *name, size_t n) {
-    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
-}
-
 // Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
@@ -402,14 +396,21 @@ static inline void *schemac__override_alloc(
 #define SCHEMAC__OVERRIDE_NEW(a, T, n) \
     ((T *)schemac__override_alloc((a), sizeof(T), alignof(T), (n)))
 
+// Whether s, the string or key just read, is lit. Unless told to inline this, gcc
+// calls it.
+[[gnu::always_inline]] static inline bool schemac__override_same(
+    struct Schemac__Dec *d, const char *s, const char *lit
+) {
+    return d->len == strlen(lit) && memcmp(s, lit, strlen(lit)) == 0;
+}
+
 // Whether the key k is name, whose bit in seen is then set. Validation rejects
 // duplicates; without it, the last value wins. Map entries and unknown members
-// retain duplicates. Unless told to inline this, gcc calls it.
+// retain duplicates.
 [[gnu::always_inline]] static inline bool schemac__override_is(
     struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    size_t n = strlen(name);
-    if (d->len != n || memcmp(k, name, n) != 0) return false;
+    if (!schemac__override_same(d, k, name)) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
@@ -506,9 +507,10 @@ static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
 // Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
 [[gnu::always_inline]] static inline void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
-    char was = e->last;
+    size_t n   = strlen(s);
+    char   was = e->last;
     e->last = s[n - 1];
     if (*s == ',' && schemac__opens(was)) {
         schemac__put(e, s + 1, n - 1);
@@ -525,10 +527,10 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 [[maybe_unused]] static void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
     bool quoted = false;
-    for (const char *end = s + n; s < end; s++) {
+    for (; *s; s++) {
         bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
         if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
@@ -1167,27 +1169,27 @@ static void schemac__override_dec_Override(
 static void schemac__override_enc_Plain(
     struct Schemac__Enc *e, const struct Plain *v
 ) {
-    schemac__json(e, "{", 1);
+    schemac__json(e, "{");
     if (v->text) {
-        schemac__json(e, ",\"text\":", 8);
+        schemac__json(e, ",\"text\":");
         schemac__enc_cstr(e, v->text);
     }
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 static void schemac__override_enc_Detailed(
     struct Schemac__Enc *e, const struct Detailed *v
 ) {
-    schemac__json(e, "{", 1);
+    schemac__json(e, "{");
     if (v->text) {
-        schemac__json(e, ",\"text\":", 8);
+        schemac__json(e, ",\"text\":");
         schemac__enc_cstr(e, v->text);
     }
     if (v->note) {
-        schemac__json(e, ",\"note\":", 8);
+        schemac__json(e, ",\"note\":");
         schemac__enc_cstr(e, v->note);
     }
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 static void schemac__override_enc_Result(
@@ -1208,9 +1210,9 @@ static void schemac__override_enc_Result(
 static void schemac__override_enc_Override(
     struct Schemac__Enc *e, const struct Override *v
 ) {
-    schemac__json(e, "{\"result\":", 10);
+    schemac__json(e, "{\"result\":");
     schemac__override_enc_Result(e, &v->result);
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 #define SCHEMAC__OVERRIDE_CODEC(T) \

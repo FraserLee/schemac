@@ -184,12 +184,6 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__space_end(d->p, &d->end);
 }
 
-// Whether a name picked out by its length and at most one byte is the whole of
-// it, which only untrusted input can fail.
-static inline bool schemac__spells(const char *p, const char *name, size_t n) {
-    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
-}
-
 // Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
@@ -248,14 +242,21 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__NULLABLE_FAIL(at, err) schemac_nullable_fail_hook((at), (err))
 #define SCHEMAC__NULLABLE_ENC_FAIL(what, err) schemac_nullable_enc_fail_hook((what), (err))
 
+// Whether s, the string or key just read, is lit. Unless told to inline this, gcc
+// calls it.
+[[gnu::always_inline]] static inline bool schemac__nullable_same(
+    struct Schemac__Dec *d, const char *s, const char *lit
+) {
+    return d->len == strlen(lit) && memcmp(s, lit, strlen(lit)) == 0;
+}
+
 // Whether the key k is name, whose bit in seen is then set. Validation rejects
 // duplicates; without it, the last value wins. Map entries and unknown members
-// retain duplicates. Unless told to inline this, gcc calls it.
+// retain duplicates.
 [[gnu::always_inline]] static inline bool schemac__nullable_is(
     struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    size_t n = strlen(name);
-    if (d->len != n || memcmp(k, name, n) != 0) return false;
+    if (!schemac__nullable_same(d, k, name)) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__NULLABLE_FAIL(k, NULLABLE_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
@@ -336,9 +337,10 @@ static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
 // Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
 [[gnu::always_inline]] static inline void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
-    char was = e->last;
+    size_t n   = strlen(s);
+    char   was = e->last;
     e->last = s[n - 1];
     if (*s == ',' && schemac__opens(was)) {
         schemac__put(e, s + 1, n - 1);
@@ -355,10 +357,10 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 [[maybe_unused]] static void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
     bool quoted = false;
-    for (const char *end = s + n; s < end; s++) {
+    for (; *s; s++) {
         bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
         if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
@@ -892,26 +894,26 @@ static void schemac__nullable_dec_Nullable(
 static void schemac__nullable_enc_Nullable(
     struct Schemac__Enc *e, const struct Nullable *v
 ) {
-    schemac__json(e, "{", 1);
+    schemac__json(e, "{");
     if (!v->sensor)
         SCHEMAC__NULLABLE_ENC_FAIL("Nullable.sensor", NULLABLE_ERR_MISSING);
-    schemac__json(e, ",\"sensor\":", 10);
+    schemac__json(e, ",\"sensor\":");
     schemac__enc_cstr(e, v->sensor);
-    schemac__json(e, ",\"celsius\":", 11);
+    schemac__json(e, ",\"celsius\":");
     if (v->is_null.celsius) {
-        schemac__put(e, "null", 4);
+        schemac__json(e, "null");
     } else {
         schemac__nullable_enc_real(e, v->celsius, 64);
     }
     if (v->note || v->is_null.note) {
-        schemac__json(e, ",\"note\":", 8);
+        schemac__json(e, ",\"note\":");
         if (v->is_null.note) {
-            schemac__put(e, "null", 4);
+            schemac__json(e, "null");
         } else {
             schemac__enc_cstr(e, v->note);
         }
     }
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 size_t decode_Nullable(char *buf, struct Nullable *out) {

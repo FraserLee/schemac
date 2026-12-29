@@ -219,12 +219,6 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__space_end(d->p, &d->end);
 }
 
-// Whether a name picked out by its length and at most one byte is the whole of
-// it, which only untrusted input can fail.
-static inline bool schemac__spells(const char *p, const char *name, size_t n) {
-    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
-}
-
 // Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
@@ -331,15 +325,24 @@ static inline void *schemac__push(
 //#end
 //#end
 
+//#opt schemac__same
+// Whether s, the string or key just read, is lit. Unless told to inline this, gcc
+// calls it.
+[[gnu::always_inline]] static inline bool schemac__same(
+    struct Schemac__Dec *d, const char *s, const char *lit
+) {
+    return d->len == strlen(lit) && memcmp(s, lit, strlen(lit)) == 0;
+}
+//#end
+
 //#opt schemac__is
 // Whether the key k is name, whose bit in seen is then set. Validation rejects
 // duplicates; without it, the last value wins. Map entries and unknown members
-// retain duplicates. Unless told to inline this, gcc calls it.
+// retain duplicates.
 [[gnu::always_inline]] static inline bool schemac__is(
     struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    size_t n = strlen(name);
-    if (d->len != n || memcmp(k, name, n) != 0) return false;
+    if (!schemac__same(d, k, name)) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__FAIL(k, SCHEMAC_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
@@ -441,9 +444,6 @@ SCHEMAC__API struct Raw schemac__raw(struct Schemac__Dec *d);
 //#end
 //#opt schemac__skip
 SCHEMAC__API void schemac__skip(struct Schemac__Dec *d);
-//#end
-//#opt schemac__const
-SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t n);
 //#end
 
 //#opt schemac__key

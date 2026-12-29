@@ -206,12 +206,6 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__space_end(d->p, &d->end);
 }
 
-// Whether a name picked out by its length and at most one byte is the whole of
-// it, which only untrusted input can fail.
-static inline bool schemac__spells(const char *p, const char *name, size_t n) {
-    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
-}
-
 // Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
@@ -270,14 +264,21 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__TASK_FAIL(at, err) schemac_task_fail_hook((at), (err))
 #define SCHEMAC__TASK_ENC_FAIL(what, err) schemac_task_enc_fail_hook((what), (err))
 
+// Whether s, the string or key just read, is lit. Unless told to inline this, gcc
+// calls it.
+[[gnu::always_inline]] static inline bool schemac__task_same(
+    struct Schemac__Dec *d, const char *s, const char *lit
+) {
+    return d->len == strlen(lit) && memcmp(s, lit, strlen(lit)) == 0;
+}
+
 // Whether the key k is name, whose bit in seen is then set. Validation rejects
 // duplicates; without it, the last value wins. Map entries and unknown members
-// retain duplicates. Unless told to inline this, gcc calls it.
+// retain duplicates.
 [[gnu::always_inline]] static inline bool schemac__task_is(
     struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    size_t n = strlen(name);
-    if (d->len != n || memcmp(k, name, n) != 0) return false;
+    if (!schemac__task_same(d, k, name)) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__TASK_FAIL(k, TASK_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
@@ -351,9 +352,10 @@ static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
 // Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
 [[gnu::always_inline]] static inline void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
-    char was = e->last;
+    size_t n   = strlen(s);
+    char   was = e->last;
     e->last = s[n - 1];
     if (*s == ',' && schemac__opens(was)) {
         schemac__put(e, s + 1, n - 1);
@@ -370,10 +372,10 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 [[maybe_unused]] static void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
     bool quoted = false;
-    for (const char *end = s + n; s < end; s++) {
+    for (; *s; s++) {
         bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
         if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
@@ -723,21 +725,21 @@ static void schemac__task_dec_Task(struct Schemac__Dec *d, struct Task *out) {
     for (char *k = schemac__task_first_key(d); k; k = schemac__task_next_key(d)) {
         if (schemac__task_is(d, k, "state", &seen, 0)) {
             char *s = schemac__task_str(d);
-            if (d->len == 7 && s[0] == 'p' && schemac__spells(s, "pending", 7))
+            if (schemac__task_same(d, s, "pending"))
                 out->state = STATE_PENDING;
-            else if (d->len == 7 && s[0] == 'r' && schemac__spells(s, "running", 7))
+            else if (schemac__task_same(d, s, "running"))
                 out->state = STATE_RUNNING;
-            else if (d->len == 4 && s[0] == 'd' && schemac__spells(s, "done", 4))
+            else if (schemac__task_same(d, s, "done"))
                 out->state = STATE_DONE;
-            else if (d->len == 6 && s[0] == 'f' && schemac__spells(s, "failed", 6))
+            else if (schemac__task_same(d, s, "failed"))
                 out->state = STATE_FAILED;
             else
                 SCHEMAC__TASK_FAIL(s, TASK_ERR_ENUM);
         } else if (schemac__task_is(d, k, "priority", &seen, 1)) {
             char *s = schemac__task_str(d);
-            if (d->len == 3 && schemac__spells(s, "low", 3))
+            if (schemac__task_same(d, s, "low"))
                 out->priority = PRIORITY_LOW;
-            else if (d->len == 4 && schemac__spells(s, "high", 4))
+            else if (schemac__task_same(d, s, "high"))
                 out->priority = PRIORITY_HIGH;
             else
                 SCHEMAC__TASK_FAIL(s, TASK_ERR_ENUM);
@@ -754,23 +756,23 @@ static void schemac__task_dec_Task(struct Schemac__Dec *d, struct Task *out) {
 static void schemac__task_enc_Task(
     struct Schemac__Enc *e, const struct Task *v
 ) {
-    schemac__json(e, "{\"state\":", 9);
+    schemac__json(e, "{\"state\":");
     switch (v->state) {
-    case STATE_PENDING: schemac__put(e, "\"pending\"", 9); break;
-    case STATE_RUNNING: schemac__put(e, "\"running\"", 9); break;
-    case STATE_DONE:    schemac__put(e, "\"done\"", 6); break;
-    case STATE_FAILED:  schemac__put(e, "\"failed\"", 8); break;
+    case STATE_PENDING: schemac__json(e, "\"pending\""); break;
+    case STATE_RUNNING: schemac__json(e, "\"running\""); break;
+    case STATE_DONE:    schemac__json(e, "\"done\""); break;
+    case STATE_FAILED:  schemac__json(e, "\"failed\""); break;
     default: SCHEMAC__TASK_ENC_FAIL("State", TASK_ERR_MISSING);
     }
     if (v->priority) {
-        schemac__json(e, ",\"priority\":", 12);
+        schemac__json(e, ",\"priority\":");
         switch (v->priority) {
-        case PRIORITY_LOW:  schemac__put(e, "\"low\"", 5); break;
-        case PRIORITY_HIGH: schemac__put(e, "\"high\"", 6); break;
+        case PRIORITY_LOW:  schemac__json(e, "\"low\""); break;
+        case PRIORITY_HIGH: schemac__json(e, "\"high\""); break;
         default: SCHEMAC__TASK_ENC_FAIL("Priority", TASK_ERR_MISSING);
         }
     }
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 size_t decode_Task(char *buf, struct Task *out) {

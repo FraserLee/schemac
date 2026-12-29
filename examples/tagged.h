@@ -273,12 +273,6 @@ static inline void schemac__ws(struct Schemac__Dec *d) {
     d->p = schemac__space_end(d->p, &d->end);
 }
 
-// Whether a name picked out by its length and at most one byte is the whole of
-// it, which only untrusted input can fail.
-static inline bool schemac__spells(const char *p, const char *name, size_t n) {
-    return !SCHEMAC_VALIDATE || memcmp(p, name, n) == 0;
-}
-
 // Count all output bytes even after the buffer fills.
 #ifdef SCHEMAC_PRETTY
 #  define SCHEMAC__ENC_NEST 32
@@ -337,14 +331,21 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 #define SCHEMAC__TAGGED_FAIL(at, err) schemac_tagged_fail_hook((at), (err))
 #define SCHEMAC__TAGGED_ENC_FAIL(what, err) schemac_tagged_enc_fail_hook((what), (err))
 
+// Whether s, the string or key just read, is lit. Unless told to inline this, gcc
+// calls it.
+[[gnu::always_inline]] static inline bool schemac__tagged_same(
+    struct Schemac__Dec *d, const char *s, const char *lit
+) {
+    return d->len == strlen(lit) && memcmp(s, lit, strlen(lit)) == 0;
+}
+
 // Whether the key k is name, whose bit in seen is then set. Validation rejects
 // duplicates; without it, the last value wins. Map entries and unknown members
-// retain duplicates. Unless told to inline this, gcc calls it.
+// retain duplicates.
 [[gnu::always_inline]] static inline bool schemac__tagged_is(
     struct Schemac__Dec *d, const char *k, const char *name, uint64_t *seen, int bit
 ) {
-    size_t n = strlen(name);
-    if (d->len != n || memcmp(k, name, n) != 0) return false;
+    if (!schemac__tagged_same(d, k, name)) return false;
     if (SCHEMAC_VALIDATE && (*seen >> bit & 1))
         SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_DUPLICATE);
     *seen |= UINT64_C(1) << bit;
@@ -443,9 +444,10 @@ static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
 // Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
 [[gnu::always_inline]] static inline void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
-    char was = e->last;
+    size_t n   = strlen(s);
+    char   was = e->last;
     e->last = s[n - 1];
     if (*s == ',' && schemac__opens(was)) {
         schemac__put(e, s + 1, n - 1);
@@ -462,10 +464,10 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
 }
 
 [[maybe_unused]] static void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
     bool quoted = false;
-    for (const char *end = s + n; s < end; s++) {
+    for (; *s; s++) {
         bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
         if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
@@ -810,8 +812,8 @@ static uint64_t schemac__tagged_integer(
 }
 
 // Read a string that can only be s, or skip it when validation is off.
-[[maybe_unused]] static void schemac__tagged_const(
-    struct Schemac__Dec *d, const char *s, uint32_t n
+[[maybe_unused, gnu::always_inline]] static inline void schemac__tagged_const(
+    struct Schemac__Dec *d, const char *s
 ) {
     if (!SCHEMAC_VALIDATE) {
         schemac__ws(d);
@@ -819,7 +821,7 @@ static uint64_t schemac__tagged_integer(
         return;
     }
     const char *got = schemac__tagged_str(d);
-    if (d->len != n || memcmp(got, s, n) != 0) SCHEMAC__TAGGED_FAIL(got, TAGGED_ERR_ENUM);
+    if (!schemac__tagged_same(d, got, s)) SCHEMAC__TAGGED_FAIL(got, TAGGED_ERR_ENUM);
 }
 
 // Decode a string, quotes included, but leave the input be. It may lack a NUL
@@ -870,12 +872,12 @@ static inline char *schemac__tagged_text(
 }
 
 // Read an object's string tag without modifying input or advancing the cursor.
-// Return null, and a length of 0, if there is none.
+// Return null, and a length that no string has, if there is none.
 [[maybe_unused]] static const char *schemac__tagged_peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
     const char *tag = NULL;
-    d->len = 0;
+    d->len = UINT32_MAX;
     schemac__ws(d);
     if (*d->p != '{') return tag;
 
@@ -888,7 +890,7 @@ static inline char *schemac__tagged_text(
         }
         schemac__tagged_skip(d);
     }
-    if (!tag) d->len = 0;
+    if (!tag) d->len = UINT32_MAX;
     schemac__tagged_release(d, m);
     return tag;
 }
@@ -931,7 +933,7 @@ static void schemac__tagged_dec_Initialize(
     uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
         if (schemac__tagged_is(d, k, "method", &seen, 0))
-            schemac__tagged_const(d, "initialize", 10);
+            schemac__tagged_const(d, "initialize");
         else if (schemac__tagged_is(d, k, "version", &seen, 1))
             out->version = schemac__tagged_str(d);
         else {
@@ -950,7 +952,7 @@ static void schemac__tagged_dec_CallTool(
     uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
         if (schemac__tagged_is(d, k, "method", &seen, 0))
-            schemac__tagged_const(d, "tools/call", 10);
+            schemac__tagged_const(d, "tools/call");
         else if (schemac__tagged_is(d, k, "name", &seen, 1))
             out->name = schemac__tagged_str(d);
         else {
@@ -969,7 +971,7 @@ static void schemac__tagged_dec_Cancel(
     uint64_t seen = 0;
     for (char *k = schemac__tagged_first_key(d); k; k = schemac__tagged_next_key(d)) {
         if (schemac__tagged_is(d, k, "method", &seen, 0))
-            schemac__tagged_const(d, "notifications/cancelled", 23);
+            schemac__tagged_const(d, "notifications/cancelled");
         else if (schemac__tagged_is(d, k, "reason", &seen, 1))
             out->reason = schemac__tagged_str(d);
         else {
@@ -986,17 +988,17 @@ static void schemac__tagged_dec_Request(
 ) {
     schemac__ws(d);
     const char *tag = schemac__tagged_peek_tag(d, "method", 6);
-    if (d->len == 10 && tag[0] == 'i' && schemac__spells(tag, "initialize", 10)) {
+    if (schemac__tagged_same(d, tag, "initialize")) {
         out->kind = REQUEST_INITIALIZE;
         schemac__tagged_dec_Initialize(d, &out->initialize);
         return;
     }
-    if (d->len == 10 && tag[0] == 't' && schemac__spells(tag, "tools/call", 10)) {
+    if (schemac__tagged_same(d, tag, "tools/call")) {
         out->kind = REQUEST_CALL_TOOL;
         schemac__tagged_dec_CallTool(d, &out->call_tool);
         return;
     }
-    if (d->len == 23 && tag[0] == 'n' && schemac__spells(tag, "notifications/cancelled", 23)) {
+    if (schemac__tagged_same(d, tag, "notifications/cancelled")) {
         out->kind = REQUEST_CANCEL;
         schemac__tagged_dec_Cancel(d, &out->cancel);
         return;
@@ -1027,34 +1029,34 @@ static void schemac__tagged_dec_Tagged(
 static void schemac__tagged_enc_Initialize(
     struct Schemac__Enc *e, const struct Initialize *v
 ) {
-    schemac__json(e, "{\"method\":\"initialize\"", 22);
+    schemac__json(e, "{\"method\":\"initialize\"");
     if (!v->version)
         SCHEMAC__TAGGED_ENC_FAIL("Initialize.version", TAGGED_ERR_MISSING);
-    schemac__json(e, ",\"version\":", 11);
+    schemac__json(e, ",\"version\":");
     schemac__enc_cstr(e, v->version);
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 static void schemac__tagged_enc_CallTool(
     struct Schemac__Enc *e, const struct CallTool *v
 ) {
-    schemac__json(e, "{\"method\":\"tools/call\"", 22);
+    schemac__json(e, "{\"method\":\"tools/call\"");
     if (!v->name)
         SCHEMAC__TAGGED_ENC_FAIL("CallTool.name", TAGGED_ERR_MISSING);
-    schemac__json(e, ",\"name\":", 8);
+    schemac__json(e, ",\"name\":");
     schemac__enc_cstr(e, v->name);
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 static void schemac__tagged_enc_Cancel(
     struct Schemac__Enc *e, const struct Cancel *v
 ) {
-    schemac__json(e, "{\"method\":\"notifications/cancelled\"", 35);
+    schemac__json(e, "{\"method\":\"notifications/cancelled\"");
     if (v->reason) {
-        schemac__json(e, ",\"reason\":", 10);
+        schemac__json(e, ",\"reason\":");
         schemac__enc_cstr(e, v->reason);
     }
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 static void schemac__tagged_enc_Request(
@@ -1078,14 +1080,14 @@ static void schemac__tagged_enc_Request(
 static void schemac__tagged_enc_Tagged(
     struct Schemac__Enc *e, const struct Tagged *v
 ) {
-    schemac__json(e, "{", 1);
+    schemac__json(e, "{");
     if (v->has.id) {
-        schemac__json(e, ",\"id\":", 6);
+        schemac__json(e, ",\"id\":");
         schemac__tagged_enc_i64(e, v->id);
     }
-    schemac__json(e, ",\"request\":", 11);
+    schemac__json(e, ",\"request\":");
     schemac__tagged_enc_Request(e, &v->request);
-    schemac__json(e, "}", 1);
+    schemac__json(e, "}");
 }
 
 #define SCHEMAC__TAGGED_CODEC(T) \

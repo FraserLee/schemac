@@ -1164,7 +1164,7 @@ static Test opens(Checks *c, unsigned kinds)
 
 static Test same(Checks *c, const char *what, Str s)
 {
-    return TEST(c, ATOM, "%S_same(d, %s, \"%Q\", %d)", c->nm.fn, what, s, (int)s.n);
+    return TEST(c, ATOM, "%S_same(d, %s, \"%Q\")", c->nm.fn, what, s);
 }
 
 static Test equals(Checks *c, Str json)
@@ -2038,19 +2038,13 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     }
 }
 
-static void spells(D *d, const char *s, const Str *vs, int32_t n, int32_t byte,
-                   const char *ind)
+// Whether the string s, just read, is one of vs.
+static void spells(D *d, const char *s, const Str *vs, int32_t n, const char *ind)
 {
     for (int32_t i = 0; i < n; i++) {
-        Str v = vs[i];
         if (i) sb_fmt(d->b, " ||\n%s    ", ind);
-        sb_fmt(d->b, "%sd->len == %d", n > 1 ? "(" : "", (int)v.n);
-        if (byte >= 0) sb_fmt(d->b, " && %s[%d] == '%Q'", s, (int)byte, (Str){&v.p[byte], 1});
-        sb_fmt(d->b, byte == -2 ? " && memcmp(%s, \"%Q\", %d) == 0"
-                                : " && schemac__spells(%s, \"%Q\", %d)", s, v, (int)v.n);
-        if (n > 1) sb_ch(d->b, ')');
+        sb_fmt(d->b, "%S_same(d, %s, \"%Q\")", d->fn, s, vs[i]);
     }
-    sb_ch(d->b, ')');
 }
 
 static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
@@ -2060,13 +2054,10 @@ static void decode_enum(D *d, TypeId id, Str lv, const char *ind)
 
     sb_fmt(d->b, "%schar *s = %S_str(d);\n", ind, d->fn);
 
-    // Use object-key dispatch planning for enum constants.
-    int32_t byte = ir_min_byte(t->en.values, t->en.n);
     for (int32_t i = 0; i < t->en.n; i++) {
-        Str v = t->en.values[i];
         sb_fmt(d->b, "%s%sif (", ind, i ? "else " : "");
-        spells(d, "s", &v, 1, byte, ind);
-        sb_fmt(d->b, "\n%s    %S = %S%S_%S;\n", ind, lv, d->tag, up, t->en.names[i]);
+        spells(d, "s", &t->en.values[i], 1, ind);
+        sb_fmt(d->b, ")\n%s    %S = %S%S_%S;\n", ind, lv, d->tag, up, t->en.names[i]);
     }
     sb_fmt(d->b, "%selse\n%s    %S_FAIL(s, %S_ERR_ENUM);\n", ind, ind, d->mac,
            d->screaming);
@@ -2797,7 +2788,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
                    d->ty, d->fn);
             sb_fmt(d->b, "%s    if (%S_enter(d, \"%Q\", %d))\n"
                          "%s        tag = %S_peek_tag(d, \"%Q\", %d);\n"
-                         "%s    else\n%s        d->len = 0;\n",
+                         "%s    else\n%s        d->len = UINT32_MAX;\n",
                    ind, d->fn, t->un.nest_key, (int)t->un.nest_key.n,
                    ind, d->fn, t->un.disc_prop, (int)t->un.disc_prop.n, ind, ind);
             sb_fmt(d->b, "%s    %S_release(d, here);\n%s}\n", ind, d->fn, ind);
@@ -2806,24 +2797,12 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
                    ind, d->fn, t->un.disc_prop,
                    (int)t->un.disc_prop.n);
         }
-        int32_t n_tags = 0;
-        for (int32_t i = 0; i < t->un.n; i++)
-            if (t->un.variants[i].tokens == (1u << 0))
-                n_tags += t->un.variants[i].n_disc;
-        Str *tags = New(d->a, Str, n_tags);
-        n_tags = 0;
-        for (int32_t i = 0; i < t->un.n; i++)
-            if (t->un.variants[i].tokens == (1u << 0))
-                for (int32_t k = 0; k < t->un.variants[i].n_disc; k++)
-                    tags[n_tags++] = t->un.variants[i].disc_values[k];
-        int32_t tbyte = ir_min_byte(tags, n_tags);
-
         for (int32_t i = 0; i < t->un.n; i++) {
             Variant *v = &t->un.variants[i];
             if (v->tokens != (1u << 0) || v->n_disc == 0) continue;
             sb_fmt(d->b, "%sif (", ind);
-            spells(d, "tag", v->disc_values, v->n_disc, tbyte, ind);
-            sb_cstr(d->b, " {\n");
+            spells(d, "tag", v->disc_values, v->n_disc, ind);
+            sb_cstr(d->b, ") {\n");
             decode_branch(d, id, i, lv, deep.p, true);
             sb_fmt(d->b, "%s    return;\n%s}\n", ind, ind);
         }
@@ -2911,8 +2890,8 @@ static void decode_ranked(D *d, TypeId id, Str lv, const char *ind)
             sb_fmt(d->b, "%sif (%S) have |= %S;\n", ind,
                    opens(d->checks, v->tokens).s, hex64(d, v->of_type));
         if (v->of_tag & ~done) {
-            sb_fmt(d->b, "%sif (tag && (", ind);
-            spells(d, "tag", v->disc_values, v->n_disc, -2, ind);
+            sb_fmt(d->b, "%sif (", ind);
+            spells(d, "tag", v->disc_values, v->n_disc, ind);
             sb_fmt(d->b, ") have |= %S;\n", hex64(d, v->of_tag));
         }
         done |= v->of_type | v->of_tag;
@@ -3052,7 +3031,7 @@ static void decode_pinned(D *d, TypeId id, const char *ind)
     }
     if (t->kind == T_ENUM) {
         Str v = t->en.values[0];
-        sb_fmt(d->b, "%s%S_const(d, \"%Q\", %d);\n", ind, d->fn, v, (int)v.n);
+        sb_fmt(d->b, "%s%S_const(d, \"%Q\");\n", ind, d->fn, v);
         return;
     }
     const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
@@ -3416,8 +3395,7 @@ static void write_json(N *n, const char *ind, Str text)
     }
     sb_str(&n->json, text);
     n->b->len = n->start;
-    sb_fmt(n->b, "%sschemac__json(e, \"%Q\", %d);\n", ind,
-           (Str){n->json.p, n->json.len}, (int)n->json.len);
+    sb_fmt(n->b, "%sschemac__json(e, \"%Q\");\n", ind, (Str){n->json.p, n->json.len});
     n->end = n->b->len;
 }
 
@@ -3444,8 +3422,7 @@ static void encode_enum(N *n, TypeId id, Str v, const char *ind)
     for (int32_t i = 0; i < t->en.n; i++) {
         Str json = to_json(n->a, t->en.values[i]);
         Sb  b    = sb_new(n->a);
-        sb_fmt(&b, "schemac__put(e, \"\\\"%Q\\\"\", %d); break;", json,
-               (int)json.n + 2);
+        sb_fmt(&b, "schemac__json(e, \"\\\"%Q\\\"\"); break;", json);
         body[i] = sb_done(&b, n->a);
 
         ptrdiff_t w = n->tag.n + up.n + t->en.names[i].n + 2;
@@ -3718,8 +3695,8 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
                 write_json(n, ind, key);
                 sb_fmt(n->b, "%s%S_%s(e, \"%S\", %S);\n", ind, n->fn, writers[w], what, value);
             } else {
-                sb_fmt(n->b, "%s%S_%s(e, \"%Q\", %d, %S);\n", ind, n->fn, writers[w], key,
-                       (int)key.n, value);
+                sb_fmt(n->b, "%s%S_%s(e, \"%Q\", %S);\n", ind, n->fn, writers[w], key,
+                       value);
             }
             continue;
         }
@@ -3745,7 +3722,7 @@ static void encode_struct(N *n, TypeId id, Str v, const char *ind)
         if (f->nullable) {
             // Brace composite encoders so else guards every emitted statement.
             sb_fmt(n->b, "%Sif (%Sis_null.%S) {\n", inner, m, f->cname);
-            sb_fmt(n->b, "%S    schemac__put(e, \"null\", 4);\n", inner);
+            sb_fmt(n->b, "%S    schemac__json(e, \"null\");\n", inner);
             sb_fmt(n->b, "%S} else {\n", inner);
             encode_value(n, f->type, value, join(n, "$    ", inner, (Str){0}).p);
             sb_fmt(n->b, "%S}\n", inner);

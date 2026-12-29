@@ -63,9 +63,10 @@ static inline bool schemac__opens(char c) { return c == '{' || c == '['; }
 // Write compact JSON text, less any comma it starts with just after a bracket.
 #ifndef SCHEMAC_PRETTY
 [[gnu::always_inline]] static inline void schemac__json(
-    struct Schemac__Enc *e, const char *s, size_t n
+    struct Schemac__Enc *e, const char *s
 ) {
-    char was = e->last;
+    size_t n   = strlen(s);
+    char   was = e->last;
     e->last = s[n - 1];
     if (*s == ',' && schemac__opens(was)) {
         schemac__put(e, s + 1, n - 1);
@@ -81,9 +82,9 @@ static void schemac__newline(struct Schemac__Enc *e, int d) {
     for (size_t i = 0; i < col; i++) schemac__putc(e, ' ');
 }
 
-SCHEMAC__API void schemac__json(struct Schemac__Enc *e, const char *s, size_t n) {
+SCHEMAC__API void schemac__json(struct Schemac__Enc *e, const char *s) {
     bool quoted = false;
-    for (const char *end = s + n; s < end; s++) {
+    for (; *s; s++) {
         bool first = !quoted && schemac__opens(e->last);
         e->last = *s;
         if (first && *s != '}' && *s != ']') schemac__putc(e, ' ');
@@ -671,14 +672,16 @@ SCHEMAC__API void schemac__skip(struct Schemac__Dec *d) {
 
 //#opt schemac__const
 // Read a string that can only be s, or skip it when validation is off.
-SCHEMAC__API void schemac__const(struct Schemac__Dec *d, const char *s, uint32_t n) {
+[[maybe_unused, gnu::always_inline]] static inline void schemac__const(
+    struct Schemac__Dec *d, const char *s
+) {
     if (!SCHEMAC_VALIDATE) {
         schemac__ws(d);
         d->p = schemac__str_end(d->p, &d->end);
         return;
     }
     const char *got = schemac__str(d);
-    if (d->len != n || memcmp(got, s, n) != 0) SCHEMAC__FAIL(got, SCHEMAC_ERR_ENUM);
+    if (!schemac__same(d, got, s)) SCHEMAC__FAIL(got, SCHEMAC_ERR_ENUM);
 }
 //#end
 
@@ -744,21 +747,22 @@ SCHEMAC__API void schemac__pass(struct Schemac__Dec *d) {
 //#end
 
 //#opt schemac__peek_str
-// Decode the string at the cursor, with its length in d->len, or return null for any
-// other value.
+// Decode the string at the cursor, with its length in d->len, or for any other value
+// return null, and a length that no string has.
 SCHEMAC__API const char *schemac__peek_str(struct Schemac__Dec *d) {
+    d->len = UINT32_MAX;
     return *d->p == '"' ? schemac__text(d, d->p, schemac__str_end(d->p, &d->end)) : NULL;
 }
 //#end
 
 //#opt schemac__peek_tag
 // Read an object's string tag without modifying input or advancing the cursor.
-// Return null, and a length of 0, if there is none.
+// Return null, and a length that no string has, if there is none.
 SCHEMAC__API const char *schemac__peek_tag(
     struct Schemac__Dec *d, const char *key, uint32_t key_n
 ) {
     const char *tag = NULL;
-    d->len = 0;
+    d->len = UINT32_MAX;
     schemac__ws(d);
     if (*d->p != '{') return tag;
 
@@ -774,7 +778,7 @@ SCHEMAC__API const char *schemac__peek_tag(
         }
         schemac__skip(d);
     }
-    if (!tag) d->len = 0;
+    if (!tag) d->len = UINT32_MAX;
     schemac__release(d, m);
     return tag;
 }
@@ -1440,12 +1444,12 @@ SCHEMAC__API void schemac__enc_bool(struct Schemac__Enc *e, bool v) {
 //#end
 
 //#opt schemac__enc_opt_str
-// key is the member's comma, name and colon, n bytes long.
-SCHEMAC__API void schemac__enc_opt_str(
-    struct Schemac__Enc *e, const char *key, size_t n, const char *s
+// key is the member's comma, name and colon.
+[[maybe_unused, gnu::always_inline]] static inline void schemac__enc_opt_str(
+    struct Schemac__Enc *e, const char *key, const char *s
 ) {
     if (!s) return;
-    schemac__json(e, key, n);
+    schemac__json(e, key);
     schemac__enc_cstr(e, s);
 }
 //#end
@@ -1643,14 +1647,6 @@ SCHEMAC__API void schemac__vet(struct Schemac__Dec *d) {
     struct Schemac__Mark m = schemac__mark(d);
     schemac__skip(d);
     schemac__release(d, m);
-}
-//#end
-
-//#opt schemac__same
-// Whether the string just read is lit.
-SCHEMAC__API bool schemac__same(struct Schemac__Dec *d, const char *s, const char *lit,
-                                uint32_t n) {
-    return s && d->len == n && memcmp(s, lit, n) == 0;
 }
 //#end
 
@@ -1893,11 +1889,11 @@ SCHEMAC__API bool schemac__val_is(const char *p, const char *end,
 //#end
 
 //#opt schemac__enc_opt_raw
-SCHEMAC__API void schemac__enc_opt_raw(
-    struct Schemac__Enc *e, const char *key, size_t n, struct Raw r
+[[maybe_unused, gnu::always_inline]] static inline void schemac__enc_opt_raw(
+    struct Schemac__Enc *e, const char *key, struct Raw r
 ) {
     if (!r.p) return;
-    schemac__json(e, key, n);
+    schemac__json(e, key);
     schemac__enc_raw(e, r);
 }
 //#end
@@ -1946,9 +1942,9 @@ SCHEMAC__API void schemac__enc_raw_except(struct Schemac__Enc *e,
                          : schemac__val_is(key, p, skip[i], lens[i]);
         held = held || (routed && routed(self, key, p));
         if (!held) {
-            schemac__json(e, ",", 1);
+            schemac__json(e, ",");
             schemac__put(e, key, key_n);
-            schemac__json(e, ":", 1);
+            schemac__json(e, ":");
         }
         p = schemac__ws_end(p, end);
         schemac__raw_check(p < end && *p == ':');
