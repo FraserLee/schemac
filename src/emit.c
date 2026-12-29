@@ -393,19 +393,13 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
     Type *t = ir_at(e->ir, id);
 
     // Scalar definitions use their underlying type; retain the name in a comment.
-    if (t->name.n) switch (t->kind) {
-    case T_ENUM:  sb_fmt(&e->b, "enum %S", t->name);   return false;
-    case T_STRUCT:
-    case T_TUPLE:
-    case T_MAP:
-    case T_ARRAY:
-    case T_UNION: sb_fmt(&e->b, "struct %S", t->name); return false;
-    default: break;
+    if (t->name.n && (t->kind == T_ENUM || has_fn(t))) {
+        sb_fmt(&e->b, t->kind == T_ENUM ? "enum %S" : "struct %S", t->name);
+        return false;
     }
 
     switch (t->kind) {
     case T_BOOL:  sb_cstr(&e->b, "bool");                     return false;
-    case T_NULL:  sb_cstr(&e->b, "char");                     return false;
     case T_INT:
     case T_NUM:   sb_cstr(&e->b, num_ctype(t->num.repr));     return false;
     case T_STR:
@@ -442,14 +436,11 @@ static bool emit_ref(E *e, TypeId id, const char *indent)
         sb_fmt(&e->b, "%s}", indent);
         return false;
     }
-    case T_TUPLE:
-    case T_ENUM:
-    case T_UNION:
+    default:
         die("%s %.*s should have been named",
             t->kind == T_ENUM ? "enum" : t->kind == T_TUPLE ? "tuple" : "union",
             (int)t->path.n, t->path.p);
     }
-    return false;
 }
 
 // --- definitions -------------------------------------------------------------
@@ -575,7 +566,7 @@ static void emit_union(E *e, const Type *t, const char *in)
 
     // Reserve tag 0 for uninitialized values; valid branches start at 1.
     sb_fmt(&e->b, "%senum %SKind : uint%d_t {\n", in, t->name,
-           t->un.n + 1 <= 256 ? 8 : t->un.n + 1 <= 65536 ? 16 : 32);
+           (int)count_bits(t->un.n)); // and 0
     for (int32_t i = 0; i < t->un.n; i++)
         sb_fmt(&e->b, "%s    %S%S_%S%s,\n", in, e->tag, up,
                to_screaming(e->a, t->un.variants[i].cname),
@@ -666,9 +657,8 @@ static void emit_body(E *e, TypeId id, const char *indent)
     const Type *t  = ir_at(e->ir, id);
     const char *in = str_fmt(e->a, "%s    ", indent).p;
     if (t->kind == T_ENUM)
-        // Choose a tag width that fits all values, reserving zero.
-        sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name,
-               t->en.n + 1 <= 256 ? 8 : t->en.n + 1 <= 65536 ? 16 : 32);
+        // The count bounds the values, which start at 1.
+        sb_fmt(&e->b, "enum %S : uint%d_t {\n", t->name, (int)count_bits(t->en.n));
     else
         sb_fmt(&e->b, "struct %S {\n", t->name);
     switch (t->kind) {
@@ -866,33 +856,19 @@ static void emit_def(E *e, TypeId id)
     emit_deps(e, id);
     if (t->nested_in) return;
 
-    switch (t->kind) {
-    case T_ENUM:
-    case T_STRUCT:
-    case T_UNION:
-    case T_TUPLE:
-    case T_MAP:
-    case T_ARRAY:
+    if (t->kind == T_NULL) return;
+    if (t->kind == T_ENUM || has_fn(t)) {
         emit_doc(e, t->doc, "");
         emit_aliases(e, t);
         emit_body(e, id, "");
         sb_cstr(&e->b, ";\n\n");
         return;
-    case T_RAW:
-    case T_STR:
-    case T_BYTES:
-    case T_BOOL:
-    case T_INT:
-    case T_NUM:
-        sb_fmt(&e->b, "\n// %S is ", t->name);
-        emit_ref(e, id, "");
-        if (is_c_array(t)) sb_fmt(&e->b, "[%l]", t->cap + 1);
-        sb_cstr(&e->b, ".\n");
-        emit_doc(e, t->doc, "");
-        return;
-    default:
-        return;
     }
+    sb_fmt(&e->b, "\n// %S is ", t->name);
+    emit_ref(e, id, "");
+    if (is_c_array(t)) sb_fmt(&e->b, "[%l]", t->cap + 1);
+    sb_cstr(&e->b, ".\n");
+    emit_doc(e, t->doc, "");
 }
 
 // --- patterns ----------------------------------------------------------------
@@ -1115,15 +1091,15 @@ static Str wrap(Checks *c, Str s, ptrdiff_t col, const char *ind)
     return sb_done(&b, c->a);
 }
 
-static Str hex(Checks *c, uint64_t v)
+static Str hex(Arena *a, uint64_t v)
 {
     char    text[16];
     int32_t n = 0;
     do text[n++] = "0123456789abcdef"[v & 15]; while (v >>= 4);
-    Sb b = sb_new(c->a);
+    Sb b = sb_new(a);
     sb_cstr(&b, "0x");
     while (n) sb_ch(&b, text[--n]);
-    return sb_done(&b, c->a);
+    return sb_done(&b, a);
 }
 
 // --- validating: functions ---------------------------------------------------
@@ -1143,26 +1119,28 @@ static void define(Checks *c, Str fn, Str body, Test t)
 
 // --- validating: scalars -----------------------------------------------------
 
-// Whether the value is of one of the kinds, given as TOK_ bits.
-static Test opens(Checks *c, unsigned kinds)
+// The bytes that can open a value of the kinds, given as TOK_ bits.
+static Str openers(Arena *a, unsigned kinds)
 {
     static const char *const by[N_KINDS] = {
-        [K_OBJ] = "{",           [K_ARR]  = "[",  [K_STR]  = "\\\"",
+        [K_OBJ] = "{",           [K_ARR]  = "[",  [K_STR]  = "\"",
         [K_NUM] = "-0123456789", [K_BOOL] = "tf", [K_NULL] = "n",
     };
+    Sb b = sb_new(a);
+    for (int32_t k = 0; k < N_KINDS; k++)
+        if (kinds & (1u << k)) sb_cstr(&b, by[k]);
+    return sb_done(&b, a);
+}
+
+// Whether the value is of one of the kinds.
+static Test opens(Checks *c, unsigned kinds)
+{
     if ((kinds & TOK_ANY) == TOK_ANY) return yes();
     if (kinds == TOK_BOOL) return (Test){S("*d->p == 't' || *d->p == 'f'"), EITHER};
-    Sb      b = sb_new(c->a);
-    int32_t n = 0;
-    for (int32_t k = 0; k < N_KINDS; k++) {
-        if (!(kinds & (1u << k))) continue;
-        sb_cstr(&b, by[k]);
-        n += k == K_NUM ? 11 : k == K_BOOL ? 2 : 1;
-    }
-    Str set = sb_done(&b, c->a);
-    if (!n) return no();
-    if (n > 1) return TEST(c, COMPARE, "memchr(\"%S\", *d->p, %d) != NULL", set, (int)n);
-    return TEST(c, COMPARE, "*d->p == '%s'", kinds == TOK_STR ? "\"" : set.p);
+    Str set = openers(c->a, kinds);
+    if (!set.n) return no();
+    if (set.n == 1) return TEST(c, COMPARE, "*d->p == '%S'", set);
+    return TEST(c, COMPARE, "memchr(\"%Q\", *d->p, %d) != NULL", set, (int)set.n);
 }
 
 static Test same(Checks *c, const char *what, Str s)
@@ -1184,7 +1162,7 @@ static Test whole(Checks *c, Wide lo, Wide hi)
 {
     uint64_t below = lo < 0 && -lo <= UINT64_MAX ? (uint64_t)-lo : 0;
     uint64_t above = hi > 0 && hi <= UINT64_MAX ? (uint64_t)hi : 0;
-    return TEST(c, ATOM, "%S_is_whole(d, %S, %S, %d)", c->nm.fn, hex(c, below), hex(c, above),
+    return TEST(c, ATOM, "%S_is_whole(d, %S, %S, %d)", c->nm.fn, hex(c->a, below), hex(c->a, above),
                 (-lo > UINT64_MAX) + 2 * (hi > UINT64_MAX));
 }
 
@@ -1394,7 +1372,7 @@ static Test has_all(Checks *c, const Noted *k, const uint64_t *want)
     Test all = yes();
     for (int32_t w = 0; w * 64 < k->n; w++) {
         if (!want[w]) continue;
-        Str mask = hex(c, want[w]);
+        Str mask = hex(c->a, want[w]);
         all = both(c, all, TEST(c, COMPARE, "(%S & %S) == %S", seen(c, k, w), mask, mask));
     }
     return all;
@@ -1435,7 +1413,7 @@ static Test fits_struct(Checks *c, const Type *t, Sb *body)
         }
         int32_t on  = noted(&k, t->st.deps[i].on);
         Test    has = TEST(c, COMPARE, "%S & %S", seen(c, &k, on / 64),
-                           hex(c, UINT64_C(1) << on % 64));
+                           hex(c->a, UINT64_C(1) << on % 64));
         all = both(c, all, either(c, negate(c, has), has_all(c, &k, need)));
     }
     all = both(c, all, counts(c, t->st.has_min_props ? t->st.min_props : 0,
@@ -1450,7 +1428,7 @@ static Test fits_struct(Checks *c, const Type *t, Sb *body)
     for (int32_t i = 0; i < k.n; i++)
         if (field_index(t, k.names[i]) < 0)
             sb_fmt(&in, "        if (%S) %S |= %S;\n", same(c, "k", k.names[i]).s,
-                   seen(c, &k, i / 64), hex(c, UINT64_C(1) << i % 64));
+                   seen(c, &k, i / 64), hex(c->a, UINT64_C(1) << i % 64));
     for (int32_t i = 0; i < t->st.n; i++) {
         const Field *f   = &t->st.fields[i];
         Test         val = fits(c, f->type);
@@ -1463,7 +1441,7 @@ static Test fits_struct(Checks *c, const Type *t, Sb *body)
 
         Sb say = sb_new(c->a);
         if (bit < k.n)
-            sb_fmt(&say, "%S |= %S", seen(c, &k, bit / 64), hex(c, UINT64_C(1) << bit % 64));
+            sb_fmt(&say, "%S |= %S", seen(c, &k, bit / 64), hex(c->a, UINT64_C(1) << bit % 64));
         if (bit == k.n || !is_yes(val)) sb_fmt(&say, "%sok = %S", say.len ? ", " : "", val.s);
         Str lead = str_fmt(c->a, "        %sif (%S) ", chain ? "else " : "",
                            same(c, "k", f->json).s);
@@ -1528,8 +1506,8 @@ static Test covers(Checks *c, const Eval *e)
 {
     Test when = yes();
     if (e->need | e->deny)
-        when = TEST(c, COMPARE, "(took & %S) == %S", hex(c, e->need | e->deny),
-                    hex(c, e->need));
+        when = TEST(c, COMPARE, "(took & %S) == %S", hex(c->a, e->need | e->deny),
+                    hex(c->a, e->need));
     switch (e->kind) {
     case E_ANY:      return when;
     case E_NAME:     return both(c, when, same(c, "k", e->s));
@@ -1553,7 +1531,7 @@ static Test covered(Checks *c, TypeId id, int32_t nth, const Assert *a)
     if (a->n_conds) sb_cstr(&body, "    uint64_t took = 0;\n");
     for (int32_t i = 0; i < a->n_conds; i++)
         sb_fmt(&body, "    if (%S) took |= %S;\n", fits(c, a->conds[i]).s,
-               hex(c, UINT64_C(1) << i));
+               hex(c->a, UINT64_C(1) << i));
     open_loop(c, &body, open);
     sb_fmt(&body, "        ok = %S;\n", wrap(c, ok.s, 13, "        "));
     Test done = close_loop(c, &body, open);
@@ -1801,19 +1779,6 @@ static Str fmt(D *d, const char *f, Str x, Str y) { return fill(d->a, f, x, y); 
 static Str dot(D *d, Str lv)                      { return member_of(d->a, lv); }
 static Str loop_index(D *d)                       { return index_name(d->a, d->loops); }
 
-// Format masks as hexadecimal, whose literals take an unsigned type as needed.
-static Str hex64(D *d, uint64_t v)
-{
-    Sb b = sb_new(d->a);
-    sb_cstr(&b, "0x");
-    for (int32_t shift = 60; shift >= 0; shift -= 4) {
-        uint64_t nibble = (v >> shift) & 15;
-        if (!nibble && shift && b.len == 2) continue; // no leading zeroes
-        sb_ch(&b, "0123456789abcdef"[nibble]);
-    }
-    return sb_done(&b, d->a);
-}
-
 static Str dec_fn(D *d, TypeId id)
 {
     Type *t = ir_at(d->ir, id);
@@ -1912,9 +1877,6 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
     switch (t->kind) {
     case T_BOOL:
         sb_fmt(d->b, "%s%S = %S_bool(d);\n", ind, lv, d->fn);
-        if (t->boo.has_only)
-            check(d, ind, fmt(d, t->boo.only ? "!$" : "$", lv, (Str){0}), S("d->p"),
-                  "ENUM");
         return;
     case T_INT:
         sb_fmt(d->b, "%s%S = %S_%s;\n", ind, lv, d->fn, num_reader[t->num.repr].call);
@@ -1932,13 +1894,9 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
                num_reader[t->num.repr].call);
 
         Sb c = sb_new(d->a);
-        if (t->num.has_min && t->num.has_max && t->num.min == t->num.max) {
-            sb_fmt(&c, "%S != %f", lv, t->num.min);
-        } else {
-            if (t->num.has_min) sb_fmt(&c, "%S < %f", lv, t->num.min);
-            if (t->num.has_max)
-                sb_fmt(&c, "%s%S > %f", c.len ? " || " : "", lv, t->num.max);
-        }
+        if (t->num.has_min) sb_fmt(&c, "%S < %f", lv, t->num.min);
+        if (t->num.has_max)
+            sb_fmt(&c, "%s%S > %f", c.len ? " || " : "", lv, t->num.max);
         if (t->num.has_emin)
             sb_fmt(&c, "%s%S <= %f", c.len ? " || " : "", lv, t->num.emin);
         if (t->num.has_emax)
@@ -1957,45 +1915,30 @@ static void decode_scalar(D *d, TypeId id, Str lv, const char *ind)
         if (wide) sb_fmt(d->b, "%s%S = (float)real;\n", ind, out);
         return;
     }
-    case T_STR: {
+    case T_STR:
+    case T_BYTES: {
         // A capacity counts bytes, so one no larger than the maximum leaves that
-        // nothing to reject.
-        bool max = t->str.has_max_len && !(t->cap && t->cap <= t->str.max_len);
+        // nothing to reject. Base64 has its bounds applied before it is decoded.
+        bool text = t->kind == T_STR;
+        bool max  = t->str.has_max_len && !(text && t->cap && t->cap <= t->str.max_len);
         if (t->str.min_len <= 0 && !max && !t->str.pattern.n) {
             store_text(d, t, lv, fmt(d, "$_str(d)", d->fn, (Str){0}), ind);
             return;
         }
-        // Byte count bounds code point count.
-        const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
-        sb_fmt(d->b, "%s{\n%schar *s = %S_str(d);\n", ind, in, d->fn);
-        Sb c = sb_new(d->a);
-        if (t->str.min_len > 0)
-            sb_fmt(&c, "d->len < %l || %S_cp_count(d, s, %l) < %l",
-                   t->str.min_len, d->fn, t->str.min_len, t->str.min_len);
-        if (max)
-            sb_fmt(&c, "%s(d->len > %l && %S_cp_count(d, s, %l) > %l)",
-                   t->str.min_len > 0 ? " || " : "", t->str.max_len, d->fn,
-                   t->str.max_len + 1, t->str.max_len);
-        if (c.len) check(d, in, sb_done(&c, d->a), S("s"), "RANGE");
-        if (t->str.pattern.n)
-            check(d, in, fmt(d, "!$(s, d->len)", matcher_of(d->rx, t->str.pattern),
-                             (Str){0}), S("s"), "PATTERN");
-        store_text(d, t, lv, S("s"), in);
-        sb_fmt(d->b, "%s}\n", ind);
-        return;
-    }
-    case T_BYTES: {
-        if (t->str.min_len <= 0 && !t->str.has_max_len && !t->str.pattern.n) {
-            store_text(d, t, lv, fmt(d, "$_str(d)", d->fn, (Str){0}), ind);
-            return;
-        }
-        // Apply constraints before decoding base64.
         const char *in = fmt(d, "$    ", str_from(ind), (Str){0}).p;
         sb_fmt(d->b, "%s{\n%schar *s = %S_str(d);\n", ind, in, d->fn);
         Sb c = sb_new(d->a);
         if (t->str.min_len > 0) sb_fmt(&c, "d->len < %l", t->str.min_len);
-        if (t->str.has_max_len)
-            sb_fmt(&c, "%sd->len > %l", c.len ? " || " : "", t->str.max_len);
+        // Byte count bounds code point count.
+        if (t->str.min_len > 0 && text)
+            sb_fmt(&c, " || %S_cp_count(d, s, %l) < %l", d->fn, t->str.min_len,
+                   t->str.min_len);
+        if (max && c.len) sb_cstr(&c, " || ");
+        if (max && text)
+            sb_fmt(&c, "(d->len > %l && %S_cp_count(d, s, %l) > %l)", t->str.max_len, d->fn,
+                   t->str.max_len + 1, t->str.max_len);
+        else if (max)
+            sb_fmt(&c, "d->len > %l", t->str.max_len);
         if (c.len) check(d, in, sb_done(&c, d->a), S("s"), "RANGE");
         if (t->str.pattern.n)
             check(d, in, fmt(d, "!$(s, d->len)", matcher_of(d->rx, t->str.pattern),
@@ -2129,6 +2072,15 @@ static bool counted(D *d, const Type *t)
     }
 }
 
+static bool is_object(const Variant *v) { return v->tokens == TOK_OBJ; }
+
+static int32_t object_branches(const Type *t)
+{
+    int32_t n = 0;
+    for (int32_t i = 0; i < t->un.n; i++) n += is_object(&t->un.variants[i]);
+    return n;
+}
+
 // Whether decoding a value reads what is inside it ahead of time.
 static bool scans(D *d, const Type *t)
 {
@@ -2137,11 +2089,7 @@ static bool scans(D *d, const Type *t)
     case T_TUPLE:  return counted(d, t) || t->tup.unique;
     case T_MAP:    return counted(d, t);
     case T_STRUCT: return t->st.keep_raw || t->st.n_routes || t->st.extra != NO_TYPE;
-    case T_UNION: {
-        int32_t objs = 0;
-        for (int32_t i = 0; i < t->un.n; i++) objs += t->un.variants[i].tokens == (1u << 0);
-        return objs > 1 || t->un.disc == DISC_RANK;
-    }
+    case T_UNION:  return object_branches(t) > 1 || t->un.disc == DISC_RANK;
     default:       return false;
     }
 }
@@ -2541,7 +2489,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%s    if (SCHEMAC_VALIDATE && d->len == %d && memcmp(k, \"%Q\", %d) == 0)\n"
                      "%s        dep_seen |= %S;\n",
                ind, (int)dep_names[i].n, dep_names[i], (int)dep_names[i].n, ind,
-               hex64(d, UINT64_C(1) << i));
+               hex(d->a, UINT64_C(1) << i));
     const char *body = fmt(d, "$    ", str_from(ind), (Str){0}).p, *outer = body;
     bool one = !t->st.n_routes && t->st.extra == NO_TYPE && !t->st.closed;
     if (t->st.n) {
@@ -2592,7 +2540,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_ch(d->b, '\n');
         for (int32_t w = 0; w < seen_words; w++) {
             if (!want[w]) continue;
-            Str seen = seen_word(d->a, t, w), mask = hex64(d, want[w]);
+            Str seen = seen_word(d->a, t, w), mask = hex(d->a, want[w]);
             if (d->needs > FEW)
                 sb_fmt(d->b, "%s%S_need(d, %S, %S);\n", ind, d->fn, seen, mask);
             else
@@ -2629,12 +2577,12 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         int32_t on = field_index(t, dep->on);
         Sb      b  = sb_new(d->a);
         if (on >= 0) {
-            sb_fmt(&b, "%S & %S", seen_word(d->a, t, on / 64), hex64(d, UINT64_C(1) << (on % 64)));
+            sb_fmt(&b, "%S & %S", seen_word(d->a, t, on / 64), hex(d->a, UINT64_C(1) << (on % 64)));
         } else {
             int32_t at = 0;
             for (int32_t k = 0; k < n_dep_names; k++)
                 if (str_eq(dep_names[k], dep->on)) at = k;
-            sb_fmt(&b, "dep_seen & %S", hex64(d, UINT64_C(1) << at));
+            sb_fmt(&b, "dep_seen & %S", hex(d->a, UINT64_C(1) << at));
         }
         Str on_bit = sb_done(&b, d->a);
 
@@ -2649,13 +2597,13 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
         sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE && %S) {\n", ind, on_bit);
         for (int32_t w = 0; w < seen_words; w++) {
             if (!want[w]) continue;
-            Str mask = hex64(d, want[w]);
+            Str mask = hex(d->a, want[w]);
             sb_fmt(d->b, "%s    if ((%S & %S) != %S)"
                          " %S_FAIL(d->p, %S_ERR_MISSING);\n",
                    ind, seen_word(d->a, t, w), mask, mask, d->mac, d->screaming);
         }
         if (want_extra) {
-            Str mask = hex64(d, want_extra);
+            Str mask = hex(d->a, want_extra);
             sb_fmt(d->b, "%s    if ((dep_seen & %S) != %S)"
                          " %S_FAIL(d->p, %S_ERR_MISSING);\n",
                    ind, mask, mask, d->mac, d->screaming);
@@ -2674,7 +2622,7 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
             emit_comment(d->b, t->st.need[i]);
         }
         sb_ch(d->b, '\n');
-        check(d, ind, fmt(d, "(dep_seen & $) != $", hex64(d, need), (Str){0}), S("d->p"),
+        check(d, ind, fmt(d, "(dep_seen & $) != $", hex(d->a, need), (Str){0}), S("d->p"),
               "MISSING");
     }
 
@@ -2689,24 +2637,10 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
 // Emits the case labels for the tokens a branch can open with, filling lines.
 static void token_cases(D *d, unsigned tk, const char *ind)
 {
-    char    labels[17];
-    int32_t n = 0;
-    if (tk & (1u << 0)) labels[n++] = '{';
-    if (tk & (1u << 1)) labels[n++] = '[';
-    if (tk & (1u << 2)) labels[n++] = '"';
-    if (tk & (1u << 3)) {
-        labels[n++] = '-';
-        for (char c = '0'; c <= '9'; c++) labels[n++] = c;
-    }
-    if (tk & (1u << 4)) {
-        labels[n++] = 't';
-        labels[n++] = 'f';
-    }
-    if (tk & (1u << 5)) labels[n++] = 'n';
-
-    ptrdiff_t start = (ptrdiff_t)strlen(ind), col = start;
+    Str       labels = openers(d->a, tk);
+    ptrdiff_t start  = (ptrdiff_t)strlen(ind), col = start;
     sb_cstr(d->b, ind);
-    for (int32_t i = 0; i < n; i++) {
+    for (ptrdiff_t i = 0; i < labels.n; i++) {
         if (i && col + 10 > 80) {
             sb_fmt(d->b, "\n%s", ind);
             col = start;
@@ -2714,7 +2648,7 @@ static void token_cases(D *d, unsigned tk, const char *ind)
             sb_ch(d->b, ' ');
             col++;
         }
-        sb_fmt(d->b, "case '%c':", labels[i]);
+        sb_fmt(d->b, "case '%c':", labels.p[i]);
         col += 9;
     }
     sb_ch(d->b, '\n');
@@ -2744,18 +2678,6 @@ static void decode_branch(D *d, TypeId id, int32_t i, Str lv, const char *ind,
            to_screaming(d->a, v->cname));
     decode_member(d, v->type, v->boxed,
                   fmt(d, "$@", m, branch_name(d->a, v)), ind, fresh);
-}
-
-// The branch the opening token alone settles, or -1 when objects need evidence.
-static int32_t only_object(Type *t)
-{
-    int32_t only = -1, n_objs = 0;
-    for (int32_t i = 0; i < t->un.n; i++)
-        if (t->un.variants[i].tokens == (1u << 0)) {
-            only = i;
-            n_objs++;
-        }
-    return n_objs == 1 ? only : -1;
 }
 
 static void key_tables(D *d, const Type *t, const char *ind)
@@ -2793,7 +2715,7 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
         }
         for (int32_t i = 0; i < t->un.n; i++) {
             Variant *v = &t->un.variants[i];
-            if (v->tokens != (1u << 0) || v->n_disc == 0) continue;
+            if (!is_object(v) || v->n_disc == 0) continue;
             sb_fmt(d->b, "%sif (", ind);
             spells(d, "tag", v->disc_values, v->n_disc, ind);
             sb_cstr(d->b, ") {\n");
@@ -2820,13 +2742,11 @@ static void decode_object_branches(D *d, TypeId id, Str lv, const char *ind)
                d->fn, (int)t->un.n_keys);
     }
 
-    int32_t n_objs = 0;
-    for (int32_t i = 0; i < t->un.n; i++) n_objs += t->un.variants[i].tokens == (1u << 0);
-    for (int32_t at = 0; at < n_objs; at++) {
+    for (int32_t at = 0; at < object_branches(t); at++) {
         int32_t  i = t->un.order[at];
         Variant *v = &t->un.variants[i];
         sb_fmt(d->b, "%sif ((have & %S) == %S) {\n", ind,
-               hex64(d, v->need | v->deny), hex64(d, v->need));
+               hex(d->a, v->need | v->deny), hex(d->a, v->need));
         decode_branch(d, id, i, lv, deep.p, true);
         sb_fmt(d->b, "%s    return;\n%s}\n", ind, ind);
     }
@@ -2847,8 +2767,8 @@ static void decode_ranked(D *d, TypeId id, Str lv, const char *ind)
         int32_t        i = t->un.order[at];
         const Variant *v = &t->un.variants[i];
         Str row = str_fmt(d->a, " {%d, %S, %S, %S, %S},", (int)i + 1,
-                          hex64(d, v->need | v->of_tag | v->of_type), hex64(d, v->deny),
-                          hex64(d, v->decl),
+                          hex(d->a, v->need | v->of_tag | v->of_type), hex(d->a, v->deny),
+                          hex(d->a, v->decl),
                           v->doubt ? checks_held(d->checks, v->type) : S("NULL"));
         if (col + row.n > WRAP) {
             sb_fmt(d->b, "\n%s   ", ind);
@@ -2882,11 +2802,11 @@ static void decode_ranked(D *d, TypeId id, Str lv, const char *ind)
         const Variant *v = &t->un.variants[i];
         if (v->of_type & ~done)
             sb_fmt(d->b, "%sif (%S) have |= %S;\n", ind,
-                   opens(d->checks, v->tokens).s, hex64(d, v->of_type));
+                   opens(d->checks, v->tokens).s, hex(d->a, v->of_type));
         if (v->of_tag & ~done) {
             sb_fmt(d->b, "%sif (", ind);
             spells(d, "tag", v->disc_values, v->n_disc, ind);
-            sb_fmt(d->b, ") have |= %S;\n", hex64(d, v->of_tag));
+            sb_fmt(d->b, ") have |= %S;\n", hex(d->a, v->of_tag));
         }
         done |= v->of_type | v->of_tag;
     }
@@ -2917,15 +2837,12 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
 
     sb_fmt(d->b, "%sschemac__ws(d);\n", ind);
 
-    int32_t objs = 0, others = 0;
-    for (int32_t i = 0; i < t->un.n; i++) {
-        if (t->un.variants[i].tokens == (1u << 0)) objs++;
-        else                                       others++;
-    }
-    int32_t only = only_object(t);
+    int32_t objs = object_branches(t), only = 0; // the last, which one alone settles
+    for (int32_t i = 0; i < t->un.n; i++)
+        if (is_object(&t->un.variants[i])) only = i;
 
-    if (others == 0) {
-        if (only >= 0) decode_branch(d, id, only, lv, ind, true);
+    if (objs == t->un.n) {
+        if (objs == 1) decode_branch(d, id, only, lv, ind, true);
         else           decode_object_branches(d, id, lv, ind);
         return;
     }
@@ -2933,12 +2850,12 @@ static void decode_union(D *d, TypeId id, Str lv, const char *ind)
     sb_fmt(d->b, "%sswitch (*d->p) {\n", ind);
     for (int32_t i = 0; i < t->un.n; i++) {
         Variant *v = &t->un.variants[i];
-        if (v->tokens == (1u << 0)) continue;
-        token_cases(d, objs ? v->tokens & ~(unsigned)(1u << 0) : v->tokens, ind);
+        if (is_object(v)) continue;
+        token_cases(d, objs ? v->tokens & ~(unsigned)TOK_OBJ : v->tokens, ind);
         decode_branch(d, id, i, lv, deep.p, false);
         sb_fmt(d->b, "%s    break;\n", ind);
     }
-    if (only >= 0) {
+    if (objs == 1) {
         sb_fmt(d->b, "%sdefault:\n", ind);
         decode_branch(d, id, only, lv, deep.p, false);
     } else if (objs) {
@@ -3145,33 +3062,9 @@ static void order_edge(Ir *ir, TypeId from, TypeId to, Walk *w)
 
 static void order_kids(Ir *ir, TypeId from, TypeId id, Walk *w)
 {
-    Type *t = ir_at(ir, id);
-    switch (t->kind) {
-    case T_ARRAY:
-        order_edge(ir, from, t->arr.elem, w);
-        return;
-    case T_MAP:
-        order_edge(ir, from, t->map.val, w);
-        return;
-    case T_TUPLE:
-        for (int32_t i = 0; i < t->tup.n; i++)
-            order_edge(ir, from, t->tup.fields[i].type, w);
-        if (t->tup.rest != NO_TYPE) order_edge(ir, from, t->tup.rest, w);
-        return;
-    case T_STRUCT:
-        for (int32_t i = 0; i < t->st.n; i++)
-            if (!t->st.fields[i].discard)
-                order_edge(ir, from, t->st.fields[i].type, w);
-        for (int32_t i = 0; i < t->st.n_routes; i++)
-            order_edge(ir, from, t->st.routes[i].type, w);
-        if (t->st.extra != NO_TYPE) order_edge(ir, from, t->st.extra, w);
-        return;
-    case T_UNION:
-        for (int32_t i = 0; i < t->un.n; i++)
-            order_edge(ir, from, t->un.variants[i].type, w);
-        return;
-    default:
-        return;
+    for (int32_t i = 0; i < ir_child_count(ir, id); i++) {
+        TypeId kid = ir_child(ir, id, i);
+        if (kid != NO_TYPE) order_edge(ir, from, kid, w);
     }
 }
 
@@ -3496,7 +3389,6 @@ static void encode_leaf(N *n, TypeId id, Str v, const char *ind)
         sb_fmt(n->b, "%s%S_enc_bytes(e, %S);\n", ind, n->fn, v);
         return;
     case T_RAW:   sb_fmt(n->b, "%s%S_enc_raw(e, %S);\n",   ind, n->fn, v); return;
-    case T_NULL:  write_json(n, ind, S("null")); return;
     default:      die("not a leaf");
     }
 }
@@ -4299,34 +4191,33 @@ typedef struct {
     ptrdiff_t end;             // the newline ending the signature, '{' included
 } Sig;
 
-static bool ident_ch(char c)
-{
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-           (c >= '0' && c <= '9') || c == '_';
-}
-
 static ptrdiff_t eol(Str s, ptrdiff_t i)
 {
     while (i < s.n && s.p[i] != '\n') i++;
     return i;
 }
 
-// Whether a block comment is still open after s[i..end). Literals end with the line.
-static bool in_comment(Str s, ptrdiff_t i, ptrdiff_t end, bool open)
+// Where a comment to the end of the line begins, or -1. block tells whether a comment of
+// the other kind is open. Literals end with the line.
+static ptrdiff_t comment_at(Str s, bool *block)
 {
-    for (; i < end; i++) {
-        char c = s.p[i], d = i + 1 < end ? s.p[i + 1] : 0;
-        if (open) {
-            if (c == '*' && d == '/') open = false, i++;
-        } else if (c == '/' && d == '/') {
-            return false;
-        } else if (c == '/' && d == '*') {
-            open = true, i++;
+    char q = 0;
+    for (ptrdiff_t i = 0; i < s.n; i++) {
+        char c = s.p[i], d = i + 1 < s.n ? s.p[i + 1] : 0;
+        if (*block) {
+            if (c == '*' && d == '/') *block = false, i++;
+        } else if (q) {
+            if (c == '\\') i++;
+            else if (c == q) q = 0;
         } else if (c == '"' || c == '\'') {
-            for (i++; i < end && s.p[i] != c; i++) i += s.p[i] == '\\';
+            q = c;
+        } else if (c == '/' && d == '*') {
+            *block = true, i++;
+        } else if (c == '/' && d == '/') {
+            return i;
         }
     }
-    return open;
+    return -1;
 }
 
 // Append c, collapsing whitespace runs to one space and dropping leading ones.
@@ -4343,17 +4234,17 @@ static void squash(Sb *b, bool *gap, char c)
 
 static bool parse(Arena *a, Str s, ptrdiff_t i, Sig *g)
 {
-    if (!ident_ch(s.p[i]) && s.p[i] != '[') return false;
+    if (!ident_char(s.p[i]) && s.p[i] != '[') return false;
     ptrdiff_t at    = i;
     int32_t   words = 0;
     for (; at < s.n && s.p[at] != '('; at++) {
         char c = s.p[at];
-        if (ident_ch(c)) words += at == i || !ident_ch(s.p[at - 1]);
+        if (ident_char(c)) words += at == i || !ident_char(s.p[at - 1]);
         else if (!c || !strchr(" *[]", c)) return false;
     }
     ptrdiff_t name = at;
     while (name > i && s.p[name - 1] == ' ') name--;
-    if (at == s.n || words < 2 || !ident_ch(s.p[name - 1])) return false;
+    if (at == s.n || words < 2 || !ident_char(s.p[name - 1])) return false;
     // Runtime declarations align names for placeholder lengths; renaming breaks it.
     Sb   p   = sb_new(a);
     bool gap = false;
@@ -4452,9 +4343,10 @@ static Str layout_signatures(Arena *a, Str s)
             layout(&b, a, &g);
             e = g.end;
         } else {
-            sb_str(&b, (Str){s.p + i, e - i});
-            comment = in_comment(s, i, e, comment);
-            cont    = e > i && s.p[e - 1] == '\\';
+            Str line = {s.p + i, e - i};
+            sb_str(&b, line);
+            comment_at(line, &comment);
+            cont = e > i && s.p[e - 1] == '\\';
         }
         if (e < s.n) sb_ch(&b, '\n');
         i = e + 1;
@@ -4474,27 +4366,6 @@ typedef struct {
     ptrdiff_t at;     // start of a trailing comment, or -1
     ptrdiff_t col;    // column to move it to, or -1 to leave the line alone
 } Line;
-
-static ptrdiff_t comment_at(Str s, bool *block)
-{
-    char q = 0;
-    for (ptrdiff_t i = 0; i < s.n; i++) {
-        char c = s.p[i], d = i + 1 < s.n ? s.p[i + 1] : 0;
-        if (*block) {
-            if (c == '*' && d == '/') *block = false, i++;
-        } else if (q) {
-            if (c == '\\') i++;
-            else if (c == q) q = 0;
-        } else if (c == '"' || c == '\'') {
-            q = c;
-        } else if (c == '/' && d == '*') {
-            *block = true, i++;
-        } else if (c == '/' && d == '/') {
-            return i;
-        }
-    }
-    return -1;
-}
 
 static void align(Line *l, ptrdiff_t from, ptrdiff_t to, ptrdiff_t col)
 {
