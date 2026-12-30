@@ -87,6 +87,14 @@ static Str remove_dot_segments(Arena *a, Str path)
     return (Str){out, n};
 }
 
+// What comes before any query or fragment.
+static Str before_query(Str uri)
+{
+    ptrdiff_t n = 0;
+    while (n < uri.n && uri.p[n] != '?' && uri.p[n] != '#') n++;
+    return (Str){uri.p, n};
+}
+
 Str uri_resolve(Arena *a, Str base, Str ref)
 {
     if (ref.n == 0) return base;
@@ -98,27 +106,32 @@ Str uri_resolve(Arena *a, Str base, Str ref)
 
     ptrdiff_t authority_end = 0; // a relative base is all path
     ptrdiff_t scheme_end    = find_char(b, ':');
-    if (scheme_end >= 0 && str_starts(str_cut(b, scheme_end), S("://"))) {
+    bool      has_authority = scheme_end >= 0 && str_starts(str_cut(b, scheme_end), S("://"));
+    if (has_authority) {
         authority_end = scheme_end + 3;
-        while (authority_end < b.n && b.p[authority_end] != '/')
+        while (authority_end < b.n && b.p[authority_end] != '/' && b.p[authority_end] != '?')
             authority_end++;
     } else if (scheme_end >= 0) {
         authority_end = scheme_end + 1;
     }
     Str prefix = {b.p, authority_end};
-    Str b_path = str_cut(b, authority_end);
+    Str b_path = before_query(str_cut(b, authority_end));
+    Str path   = before_query(ref);
+    Str query  = str_cut(ref, path.n); // and fragment
 
     if (ref.p[0] == '#') return str_cat(a, b, ref);
     if (str_starts(ref, S("//")))
         return str_cat(a, (Str){b.p, scheme_end + 1}, ref);
-    if (ref.p[0] == '/')
-        return str_cat(a, prefix, remove_dot_segments(a, ref));
+    if (!path.n) return str_cat(a, str_cat(a, prefix, b_path), query);
 
     // RFC 3986 section 5.2.3: merge drops the base path's last segment.
-    ptrdiff_t cut = b_path.n;
-    while (cut > 0 && b_path.p[cut - 1] != '/') cut--;
-    Str merged = str_cat(a, (Str){b_path.p, cut}, ref);
-    return str_cat(a, prefix, remove_dot_segments(a, merged));
+    if (path.p[0] != '/') {
+        ptrdiff_t cut = b_path.n;
+        while (cut > 0 && b_path.p[cut - 1] != '/') cut--;
+        Str dir = has_authority && !b_path.n ? S("/") : (Str){b_path.p, cut};
+        path = str_cat(a, dir, path);
+    }
+    return str_cat(a, str_cat(a, prefix, remove_dot_segments(a, path)), query);
 }
 
 // Schema-valued keyword slots; map and array slots consume the next pointer token as a

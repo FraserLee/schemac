@@ -1,0 +1,1 @@
+{"$id":"http://e.x","properties":{"a":{"$ref":"one"},"b":{"$ref":"?y"}},"$defs":{"one":{"$id":"http://e.x/one","type":"object","properties":{"c":{"$ref":"?z/../y"}}},"y":{"$id":"http://e.x?y","type":"integer"},"z":{"$id":"http://e.x/one?z/../y","type":"string"}}}
