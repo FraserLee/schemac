@@ -915,11 +915,7 @@ static void add_pattern(Patterns *ps, Arena *a, Str fn, Str pattern)
         if (str_eq(ps->at[i].pattern, pattern)) return;
 
     const char *why = rx_check(a, pattern);
-    if (why) {
-        Sb m = diag_msg();
-        sb_fmt(&m, "pattern %S: %s", pattern, why);
-        diag_die(diag_at(pattern.p), &m, (Str){0});
-    }
+    if (why) diag_fail(pattern.p, diag_fmt("pattern %S: %s", pattern, why), (Str){0});
     Sb nb = sb_new(a);
     sb_fmt(&nb, "%S_re_%d", fn, ps->n);
     ps->at[ps->n++] = (Rx){pattern, sb_done(&nb, a)};

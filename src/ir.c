@@ -763,55 +763,6 @@ void ir_assign_names(Ir *ir)
 //
 // Only branch selection assumes undeclared keys are absent.
 
-// --- minimum differentiation -------------------------------------------------
-
-int32_t ir_min_byte(const Str *values, int32_t n)
-{
-    if (n < 2) return -1;
-
-    ptrdiff_t shortest = values[0].n;
-    bool      len_ok   = true;
-    for (int32_t i = 0; i < n; i++) {
-        if (values[i].n < shortest) shortest = values[i].n;
-        for (int32_t j = i + 1; j < n; j++)
-            if (values[i].n == values[j].n) len_ok = false;
-    }
-    if (len_ok) return -1;
-
-    for (ptrdiff_t k = 0; k < shortest; k++) {
-        bool ok = true;
-        for (int32_t i = 0; i < n && ok; i++)
-            for (int32_t j = i + 1; j < n && ok; j++)
-                if (values[i].n == values[j].n &&
-                    values[i].p[k] == values[j].p[k])
-                    ok = false;
-        if (ok) return (int32_t)k;
-    }
-    return -2;
-}
-
-// --- key dispatch ------------------------------------------------------------
-
-int32_t ir_split_byte(const Str *keys, int32_t n)
-{
-    int32_t best = -1, best_groups = 1, best_big = n;
-    for (ptrdiff_t at = 0; at < keys[0].n; at++) {
-        int32_t count[256] = {0}, groups = 0, big = 0;
-        for (int32_t i = 0; i < n; i++) {
-            int32_t c = ++count[(uint8_t)keys[i].p[at]];
-            groups += c == 1;
-            if (c > big) big = c;
-        }
-        if (groups > best_groups || (groups == best_groups && big < best_big)) {
-            best        = (int32_t)at;
-            best_groups = groups;
-            best_big    = big;
-        }
-    }
-    assert(best >= 0); // distinct keys differ somewhere
-    return best;
-}
-
 // --- union dispatch ----------------------------------------------------------
 
 // Which JSON tokens a type's value can begin with.

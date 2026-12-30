@@ -519,15 +519,10 @@ Where diag_at(const char *at)
 
 // --- reporting ---------------------------------------------------------------
 
-Sb diag_msg(void)
-{
-    assert(arena); // no document read yet, so nothing can have failed in one
-    return sb_new(arena);
-}
-
 Str diag_fmt(const char *fmt, ...)
 {
-    Sb      b = diag_msg();
+    assert(arena); // no document read yet, so nothing can have failed in one
+    Sb      b = sb_new(arena);
     va_list ap;
     va_start(ap, fmt);
     sb_vfmt(&b, fmt, ap);
@@ -585,12 +580,6 @@ void diag_warn(const char *at, Str msg)
 [[noreturn]] void diag_fail(const char *at, Str msg, Str note)
 {
     report(diag_at(at), msg, note, "");
-    exit(1);
-}
-
-[[noreturn]] void diag_die(Where w, Sb *msg, Str note)
-{
-    report(w, sb_done(msg, arena), note, "");
     exit(1);
 }
 

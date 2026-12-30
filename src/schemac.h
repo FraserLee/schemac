@@ -109,10 +109,6 @@ Str               diag_fmt  (const char *fmt, ...);
              void diag_warn (const char *at, Str msg);
 [[noreturn]] void diag_fail (const char *at, Str msg, Str note);
 
-// The same for emit.c, which builds its message.
-Sb                diag_msg  (void);
-[[noreturn]] void diag_die  (Where w, Sb *msg, Str note);
-
 // Return the nearest plausible typo by edit distance, or an empty string.
 Str diag_nearest (Str want, const Str *names, int32_t n);
 
@@ -452,13 +448,6 @@ void    ir_plan_dispatch (Ir *ir);
 
 // Whether a oneOf's branch j may also accept what branch i does.
 bool    ir_rivals   (Ir *ir, const Type *u, int32_t i, int32_t j);
-
-// String dispatch: -1 for distinct lengths, byte offset to break ties, -2 for full
-// comparison.
-int32_t ir_min_byte (const Str *values, int32_t n);
-
-// Best split byte for equal-length keys.
-int32_t ir_split_byte (const Str *keys, int32_t n);
 
 void    ir_dump     (Ir *ir, Sb *out);
 
