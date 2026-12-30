@@ -1,0 +1,1 @@
+{"$id":"http://e.x/d/other.json","type":"object","properties":{"v":{"$ref":"leaf.json"}},"$defs":{"leaf":{"$anchor":"leaf","type":"integer"},"far":{"$id":"leaf.json","type":"string"}}}

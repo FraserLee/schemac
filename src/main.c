@@ -21,12 +21,8 @@ static void usage(void)
     exit(2);
 }
 
-static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
+static Str file_uri(Arena *a, const char *path)
 {
-    Str id = doc->kind == JS_SCHEMA_OBJECT ? str_of(doc->object->_id)
-                                           : (Str){0};
-    if (id.n) return uri_bare(id);
-
     // Resolve ".." from the root, as a $ref does.
     Str full = str_from(path);
     if (*path != '/') {
@@ -35,6 +31,13 @@ static Str doc_base(Arena *a, const struct JsSchema *doc, const char *path)
         full = str_cat(a, str_cat(a, str_from(dir), S("/")), full);
     }
     return uri_resolve(a, S("file:"), full);
+}
+
+static Str doc_base(const struct JsSchema *doc, Str file)
+{
+    Str id = doc->kind == JS_SCHEMA_OBJECT ? str_of(doc->object->_id)
+                                           : (Str){0};
+    return id.n ? uri_bare(id) : file;
 }
 
 static Str module_of(Arena *a, const char *prefix, const char *path)
@@ -111,13 +114,15 @@ int main(int argc, char **argv)
         if (name.p[i] == '/') ir.file = str_cut(name, i + 1);
 
     // Index the root first so its dynamic anchors take precedence.
-    Str base = doc_base(&a, root, path);
-    refs_index(&refs, root, base);
+    Str file = file_uri(&a, path);
+    Str base = doc_base(root, file);
+    refs_index(&refs, root, base, file);
 
     for (int i = 0; i < n_also; i++) {
         Str              text = read_file(&a, also[i]);
         struct JsSchema *doc  = schema_read(&a, text, also[i]);
-        refs_index(&refs, doc, doc_base(&a, doc, also[i]));
+        Str              file = file_uri(&a, also[i]);
+        refs_index(&refs, doc, doc_base(doc, file), file);
     }
 
     schema_lower(&ir, root, base, &refs);

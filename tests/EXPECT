@@ -65,6 +65,8 @@ rt          addlprops-array-uninitialised     {"a":[1],"b":[2,3]} -> {"a":[1],"b
 rt          relative-id                       {"p":{"x":1},"q":{"x":2}} -> {"p":{"x":1},"q":{"x":2}}
 rt          ref-alike-in-two-documents        {"a":{"v":[1]},"b":{"v":["x"]}} -> {"a":{"v":[1]},"b":{"v":["x"]}}
 rt          relative-id-with-directory        {"a":{"v":1},"b":{"v":2},"c":{"v":3}} -> {"a":{"v":1},"b":{"v":2},"c":{"v":3}}
+rt          ref-by-file                       {"a":{"v":"x"},"b":1} -> {"a":{"v":"x"},"b":1}
+rt          ref-by-file                       {"b":"x"} -> !TYPE
 rt          id-without-path:E                 {"a":{"c":"x"},"b":1} -> {"a":{"c":"x"},"b":1}
 rt          id-without-path:E                 {"a":{"c":1}} -> !SYNTAX
 clean       ref-pointer-crosses-id

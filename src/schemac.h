@@ -506,7 +506,8 @@ typedef struct {
 Refs  refs_new  (Arena *a);
 
 // Index IDs and anchors with their active base URI, visiting only schema positions.
-void  refs_index (Refs *r, struct JsSchema *root, Str base);
+// The document goes by file too.
+void  refs_index (Refs *r, struct JsSchema *root, Str base, Str file);
 
 Str   uri_bare (Str uri); // without its fragment
 

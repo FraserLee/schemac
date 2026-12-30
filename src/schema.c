@@ -392,10 +392,11 @@ static void index_node(Refs *r, struct JsSchema *node, Str base, Str in)
     split_dependencies(r->a, o);
 }
 
-void refs_index(Refs *r, struct JsSchema *root, Str base)
+void refs_index(Refs *r, struct JsSchema *root, Str base, Str file)
 {
     // Register the base URI even without an explicit $id.
     record(&r->ids, base, root, base);
+    record(&r->ids, file, root, base);
     if (root->kind == JS_SCHEMA_OBJECT) rebase(r, root->object->_id, base);
     index_node(r, root, base, (Str){0});
 }
@@ -568,19 +569,19 @@ static struct JsSchema *refs_find(Refs *r, Str ref, Str base, Str *base_out)
     Str frag    = hash < 0 ? (Str){0}
                            : percent_decode(r->a, str_cut(absolute, hash + 1));
 
-    // An exact hit covers a plain $id as well as a named $anchor.
-    *base_out = doc_uri;
-    const Target *exact = find_target(&r->ids, absolute);
-    if (exact) return exact->node;
-
     const Target *doc = find_target(&r->ids, doc_uri);
     if (!doc)
         ref_die(ref, diag_fmt("no document with id %S -- pass it with -r", doc_uri),
                 did_you_mean_id(r, doc_uri, nullptr));
 
+    // Its anchors go by its $id, which may not be the URI that found it.
+    *base_out = doc->base;
     if (frag.n == 0) return doc->node;
-    if (frag.p[0] != '/')
-        ref_die(ref, diag_fmt("no anchor %S", frag), did_you_mean_id(r, frag, &doc_uri));
+    if (frag.p[0] != '/') {
+        const Target *anchor = find_target(&r->ids, str_fmt(r->a, "%S#%S", doc->base, frag));
+        if (anchor) return anchor->node;
+        ref_die(ref, diag_fmt("no anchor %S", frag), did_you_mean_id(r, frag, &doc->base));
+    }
     return walk_pointer(r, doc->node, frag, ref, base_out);
 }
 
