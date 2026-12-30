@@ -20,9 +20,12 @@ build:
 META  := src/meta-schema
 JS    := js2020-12 js2019-09 jsDraft-07 jsDraft-06 jsDraft-04 jsDraft-03
 
-build/schemac: $(SRC) src/schemac.h src/draft.h $(RUNTIME) src/ucd.bin $(JS:%=$(META)/%.h) \
-               $(META)/schemac.json LICENSE | build
-	$(CC) $(STD) $(CFLAGS) -o $@ $(SRC)
+build/schemac: $(SRC:src/%.c=build/%.o)
+	$(CC) $(CFLAGS) -o $@ $^
+
+build/%.o: src/%.c src/schemac.h src/draft.h $(RUNTIME) src/ucd.bin $(JS:%=$(META)/%.h) \
+           $(META)/schemac.json LICENSE | build
+	$(CC) $(STD) $(CFLAGS) -c -o $@ $<
 
 # Bootstrap the tracked schema readers from the published meta-schemas and our extensions.
 # Lowering needs an encoder for 2020-12 only.
