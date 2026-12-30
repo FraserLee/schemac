@@ -404,6 +404,9 @@ rt          draft-07                          {"b":1} -> !SCHEMA
 rt          draft-07                          {"a":1,"b":2,"c":3} -> {"a":1,"b":2,"c":3}
 rt          draft-07                          {"tree":{"kids":[{"kids":[]}]}} -> {"tree":{"kids":[{"kids":[]}]}}
 rt          draft-07                          {"tree":{"kids":[{"x":[]}]}} -> !UNKNOWN
+rt          draft-06                          {"a":9,"b":[1]} -> {"a":9,"b":[1]}
+rt          draft-06                          {"a":10} -> !RANGE
+rt          draft-06                          {"b":[2]} -> !SCHEMA
 rt          draft-2019-09                     {"kids":[{"kids":[]}]} -> {"kids":[{"kids":[]}]}
 rt          draft-2019-09                     {"kids":[{"x":1}]} -> !UNKNOWN
 rt          draft-2019-09                     {"only":[1]} -> !SCHEMA

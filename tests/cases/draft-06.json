@@ -1,0 +1,1 @@
+{"$schema":"http://json-schema.org/draft-06/schema#","type":"object","properties":{"a":{"type":"integer","exclusiveMaximum":10},"b":{"type":"array","contains":{"const":1}}}}

@@ -17,7 +17,7 @@
 .Nm
 compiles a JSON Schema document into a C23 header with types,
 decoders, encoders and runtime code.
-It reads 2020-12, 2019-09 and draft-07, whichever the document's
+It reads 2020-12, 2019-09 and drafts 07 and 06, whichever the document's
 .Ic $schema
 names, and 2020-12 if it names none, or another with a warning.
 The core runtime requires
@@ -340,8 +340,8 @@ Headers that use them name the Unicode version.
 .Pp
 Keywords beside
 .Ic $ref
-apply in every draft, though draft-07 says to ignore them.
-A keyword from 2019-09 also applies in draft-07, and
+apply in every draft, though those up to draft-07 say to ignore them.
+A keyword from 2019-09 also applies in the drafts before it, and
 .Ic dependencies
 in every draft.
 .Pp

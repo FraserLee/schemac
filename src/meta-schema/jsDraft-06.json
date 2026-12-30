@@ -1,0 +1,32 @@
+{
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "$id": "https://schemac.invalid/draft-06/schema",
+    "$recursiveAnchor": true,
+
+    "schemac-extends": "http://json-schema.org/draft-06/schema",
+    "allOf": [{"$ref": "https://schemac.invalid/extensions"}],
+    "type": ["object", "boolean"],
+
+    "$comment": "Schemas that say draft-06 use newer keywords too.",
+    "properties": {
+        "$comment": {"$ref": "https://json-schema.org/draft/2019-09/meta/core#/properties/$comment"},
+        "readOnly": {"$ref": "https://json-schema.org/draft/2019-09/meta/meta-data#/properties/readOnly"},
+        "writeOnly": {"$ref": "https://json-schema.org/draft/2019-09/meta/meta-data#/properties/writeOnly"},
+        "contentMediaType": {"$ref": "https://json-schema.org/draft/2019-09/meta/content#/properties/contentMediaType"},
+        "contentEncoding": {"$ref": "https://json-schema.org/draft/2019-09/meta/content#/properties/contentEncoding"},
+        "if": {"$recursiveRef": "#"},
+        "then": {"$recursiveRef": "#"},
+        "else": {"$recursiveRef": "#"},
+        "$anchor": {"$ref": "https://json-schema.org/draft/2019-09/meta/core#/properties/$anchor"},
+        "$defs": {"$ref": "https://json-schema.org/draft/2019-09/meta/core#/properties/$defs"},
+        "dependentSchemas": {"$ref": "https://json-schema.org/draft/2019-09/meta/applicator#/properties/dependentSchemas"},
+        "unevaluatedItems": {"$recursiveRef": "#"},
+        "unevaluatedProperties": {"$recursiveRef": "#"},
+        "dependentRequired": {"$ref": "https://json-schema.org/draft/2019-09/meta/validation#/properties/dependentRequired"},
+        "maxContains": {"$ref": "https://json-schema.org/draft/2019-09/meta/validation#/properties/maxContains"},
+        "minContains": {"$ref": "https://json-schema.org/draft/2019-09/meta/validation#/properties/minContains"},
+        "deprecated": {"$ref": "https://json-schema.org/draft/2019-09/meta/meta-data#/properties/deprecated"},
+        "contentSchema": {"$recursiveRef": "#"},
+        "prefixItems": {"$ref": "https://json-schema.org/draft/2019-09/meta/applicator#/$defs/schemaArray"}
+    }
+}
