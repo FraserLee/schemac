@@ -485,11 +485,6 @@ static inline char *schemac__point_plain(char *p, const char **end) {
     return *p == '"' ? p + 1 : NULL;
 }
 
-static char *schemac__point_str_end(char *p, const char **end) {
-    char *q = schemac__point_plain_end(p, end);
-    return q ? q : schemac__point_unescape(NULL, p, end, NULL);
-}
-
 // Step past the digits at p, and append them to v, which holds 19.
 static inline char *schemac__point_digits(char *p, uint64_t *v) {
     for (; *p >= '0' && *p <= '9'; p++) *v = *v * 10 + (uint64_t)(*p - '0');
@@ -514,67 +509,6 @@ static char *schemac__point_num_end(char *p) {
         p = schemac__point_digits_end(p);
     }
     return p;
-}
-
-static char *schemac__point_lit_end(
-    char *p, const char **end, const char *lit, ptrdiff_t n
-) {
-    if (!schemac__has(end, p, n) || (SCHEMAC_VALIDATE && memcmp(p, lit, (size_t)n) != 0))
-        SCHEMAC__POINT_FAIL(p, POINT_ERR_SYNTAX);
-    return p + n;
-}
-
-// Measure the value at the cursor, and leave the cursor there.
-static struct Schemac__Count schemac__point_scan(struct Schemac__Dec *d) {
-    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p;
-    uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
-    bool                  bare  = false; // the container just opened holds nothing yet
-    struct Schemac__Count root  = {};
-    root.at = (uint32_t)(p - d->base);
-    do {
-        p = schemac__space_end(p, &d->end);
-        if (depth) {
-            if (*p == close[depth - 1]) {
-                p++;
-                depth--;
-                bare = false;
-                continue;
-            }
-            if (!bare) {
-                if (*p != ',') SCHEMAC__POINT_FAIL(p, POINT_ERR_SYNTAX);
-                p = schemac__space_end(p + 1, &d->end);
-            }
-            if (close[depth - 1] == '}') {
-                p = schemac__space_end(schemac__point_str_end(p, &d->end), &d->end);
-                if (*p != ':') SCHEMAC__POINT_FAIL(p, POINT_ERR_SYNTAX);
-                p = schemac__space_end(p + 1, &d->end);
-            }
-            root.n += depth == 1;
-        }
-
-        bare = false;
-        switch (*p) {
-        case '{':
-        case '[':
-            if (depth >= max) SCHEMAC__POINT_FAIL(p, POINT_ERR_DEPTH);
-            close[depth++] = (char)(*p++ + 2); // [ and ], as { and }, are 2 apart
-            bare = true;
-            break;
-        case '"': p = schemac__point_str_end(p, &d->end);             break;
-        case 't': p = schemac__point_lit_end(p, &d->end, "true", 4);  break;
-        case 'f': p = schemac__point_lit_end(p, &d->end, "false", 5); break;
-        case 'n': p = schemac__point_lit_end(p, &d->end, "null", 4);  break;
-        default:  p = schemac__point_num_end(p);                      break;
-        }
-    } while (depth);
-    root.end = (uint32_t)(p - d->base);
-    return root;
-}
-
-static struct Schemac__Count schemac__point_container(struct Schemac__Dec *d) {
-    if (!schemac__opens(*d->p)) SCHEMAC__POINT_FAIL(d->p, POINT_ERR_SYNTAX);
-    struct Schemac__Count c = schemac__point_scan(d);
-    return c;
 }
 
 // Read a string, and leave its length in d->len.
@@ -652,11 +586,6 @@ static uint64_t schemac__point_integer(
     return (int64_t)schemac__point_integer(d, (uint64_t)INT64_MAX + 1, INT64_MAX);
 }
 
-[[maybe_unused]] static void schemac__point_skip(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    d->p = d->base + (schemac__opens(*d->p) ? schemac__point_container(d) : schemac__point_scan(d)).end;
-}
-
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__point_key(struct Schemac__Dec *d) {
     char *k = schemac__point_str(d);
@@ -722,8 +651,7 @@ static void schemac__point_dec_Point(
         else if (schemac__point_is(d, k, "label", &seen, 2))
             out->label = schemac__point_str(d);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__POINT_FAIL(k, POINT_ERR_UNKNOWN);
-            schemac__point_skip(d);
+            SCHEMAC__POINT_FAIL(k, POINT_ERR_UNKNOWN);
         }
     }
     // x y

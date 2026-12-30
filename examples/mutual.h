@@ -774,11 +774,6 @@ static struct Schemac__Count schemac__mutual_container(struct Schemac__Dec *d) {
     return s;
 }
 
-[[maybe_unused]] static void schemac__mutual_skip(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    d->p = d->base + (schemac__opens(*d->p) ? schemac__mutual_container(d) : schemac__mutual_scan(d)).end;
-}
-
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__mutual_key(struct Schemac__Dec *d) {
     char *k = schemac__mutual_str(d);
@@ -846,8 +841,7 @@ static void schemac__mutual_dec_Mutual(
             }
             out->entries.n = i;
         } else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__MUTUAL_FAIL(k, MUTUAL_ERR_UNKNOWN);
-            schemac__mutual_skip(d);
+            SCHEMAC__MUTUAL_FAIL(k, MUTUAL_ERR_UNKNOWN);
         }
     }
     // name
@@ -869,8 +863,7 @@ static void schemac__mutual_dec_Entry(
             schemac__mutual_dec_Mutual(d, &out->folder);
             out->has.folder = true;
         } else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__MUTUAL_FAIL(k, MUTUAL_ERR_UNKNOWN);
-            schemac__mutual_skip(d);
+            SCHEMAC__MUTUAL_FAIL(k, MUTUAL_ERR_UNKNOWN);
         }
     }
     // label

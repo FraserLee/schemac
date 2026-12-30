@@ -936,8 +936,7 @@ static void schemac__shape_dec_Circle(
         if (schemac__shape_is(d, k, "radius", &seen, 0))
             out->radius = schemac__shape_real(d, 64);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_UNKNOWN);
-            schemac__shape_skip(d);
+            SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_UNKNOWN);
         }
     }
     // radius
@@ -954,8 +953,7 @@ static void schemac__shape_dec_Rect(struct Schemac__Dec *d, struct Rect *out) {
         else if (schemac__shape_is(d, k, "h", &seen, 1))
             out->h = schemac__shape_real(d, 64);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_UNKNOWN);
-            schemac__shape_skip(d);
+            SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_UNKNOWN);
         }
     }
     // w h
@@ -1002,8 +1000,7 @@ static void schemac__shape_dec_Shape(
         else if (schemac__shape_is(d, k, "geometry", &seen, 1))
             schemac__shape_dec_Geometry(d, &out->geometry);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_UNKNOWN);
-            schemac__shape_skip(d);
+            SCHEMAC__SHAPE_FAIL(k, SHAPE_ERR_UNKNOWN);
         }
     }
     // geometry

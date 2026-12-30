@@ -906,8 +906,7 @@ static void schemac__tagged_dec_Initialize(
         else if (schemac__tagged_is(d, k, "version", &seen, 1))
             out->version = schemac__tagged_str(d);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
-            schemac__tagged_skip(d);
+            SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
         }
     }
     // method version
@@ -925,8 +924,7 @@ static void schemac__tagged_dec_CallTool(
         else if (schemac__tagged_is(d, k, "name", &seen, 1))
             out->name = schemac__tagged_str(d);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
-            schemac__tagged_skip(d);
+            SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
         }
     }
     // method name
@@ -944,8 +942,7 @@ static void schemac__tagged_dec_Cancel(
         else if (schemac__tagged_is(d, k, "reason", &seen, 1))
             out->reason = schemac__tagged_str(d);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
-            schemac__tagged_skip(d);
+            SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
         }
     }
     // method
@@ -987,8 +984,7 @@ static void schemac__tagged_dec_Tagged(
         } else if (schemac__tagged_is(d, k, "request", &seen, 1))
             schemac__tagged_dec_Request(d, &out->request);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
-            schemac__tagged_skip(d);
+            SCHEMAC__TAGGED_FAIL(k, TAGGED_ERR_UNKNOWN);
         }
     }
     // request

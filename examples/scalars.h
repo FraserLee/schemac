@@ -1097,8 +1097,7 @@ static void schemac__scalars_dec_Scalars(
         else if (schemac__scalars_is(d, k, "any", &seen, 6))
             out->any = schemac__scalars_raw(d);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__SCALARS_FAIL(k, SCALARS_ERR_UNKNOWN);
-            schemac__scalars_skip(d);
+            SCHEMAC__SCALARS_FAIL(k, SCALARS_ERR_UNKNOWN);
         }
     }
 }

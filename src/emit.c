@@ -2535,11 +2535,6 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     }
     sb_fmt(d->b, "%sfor (char *k = %S_first_key(d); k; k = %S_next_key(d)) {\n",
            ind, d->fn, d->fn);
-    // Read keys even without declared fields if dependencies reference them.
-    bool keyless = !t->st.n && !t->st.n_routes && t->st.extra == NO_TYPE;
-    if (keyless && t->st.closed)
-        sb_fmt(d->b, "%s    if (SCHEMAC_VALIDATE) %S_FAIL(k, %S_ERR_UNKNOWN);\n",
-               ind, d->mac, d->screaming);
     if (t->st.has_min_props || t->st.has_max_props)
         sb_fmt(d->b, "%s    n_props++;\n", ind);
     for (int32_t i = 0; i < n_dep_names; i++)
@@ -2572,10 +2567,8 @@ static void decode_struct_body(D *d, TypeId id, Str lv, const char *ind)
     }
     if (t->st.extra != NO_TYPE) {
         bag_put(d, t->st.extra, m, S("extra"), tail, t->st.n_routes || !t->st.n);
-    } else if (t->st.closed && !keyless) {
-        sb_fmt(d->b, "%sif (SCHEMAC_VALIDATE) %S_FAIL(k, %S_ERR_UNKNOWN);\n",
-               tail, d->mac, d->screaming);
-        sb_fmt(d->b, "%s%S_skip(d);\n", tail, d->fn);
+    } else if (t->st.closed) {
+        sb_fmt(d->b, "%s%S_FAIL(k, %S_ERR_UNKNOWN);\n", tail, d->mac, d->screaming);
     } else {
         sb_fmt(d->b, "%s%S_skip(d);\n", tail, d->fn);
     }

@@ -1161,8 +1161,7 @@ static void schemac__monster_dec_Position(
             out->z = (float)schemac__monster_real(d, 32);
             out->has.z = true;
         } else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_UNKNOWN);
-            schemac__monster_skip(d);
+            SCHEMAC__MONSTER_FAIL(k, MONSTER_ERR_UNKNOWN);
         }
     }
     // x y

@@ -1045,8 +1045,7 @@ static void schemac__override_dec_Plain(
         if (schemac__override_is(d, k, "text", &seen, 0))
             out->text = schemac__override_str(d);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
-            schemac__override_skip(d);
+            SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
         }
     }
 }
@@ -1062,8 +1061,7 @@ static void schemac__override_dec_Detailed(
         else if (schemac__override_is(d, k, "note", &seen, 1))
             out->note = schemac__override_str(d);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
-            schemac__override_skip(d);
+            SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
         }
     }
 }
@@ -1112,8 +1110,7 @@ static void schemac__override_dec_Override(
         if (schemac__override_is(d, k, "result", &seen, 0))
             schemac__override_dec_Result(d, &out->result);
         else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
-            schemac__override_skip(d);
+            SCHEMAC__OVERRIDE_FAIL(k, OVERRIDE_ERR_UNKNOWN);
         }
     }
     // result

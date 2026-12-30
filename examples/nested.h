@@ -808,11 +808,6 @@ static uint64_t schemac__nested_integer(
     return (int64_t)schemac__nested_integer(d, (uint64_t)INT64_MAX + 1, INT64_MAX);
 }
 
-[[maybe_unused]] static void schemac__nested_skip(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    d->p = d->base + (schemac__opens(*d->p) ? schemac__nested_container(d) : schemac__nested_scan(d)).end;
-}
-
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__nested_key(struct Schemac__Dec *d) {
     char *k = schemac__nested_str(d);
@@ -894,8 +889,7 @@ static void schemac__nested_dec_Lines_Item(
             }
             out->tags.n = i;
         } else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__NESTED_FAIL(k, NESTED_ERR_UNKNOWN);
-            schemac__nested_skip(d);
+            SCHEMAC__NESTED_FAIL(k, NESTED_ERR_UNKNOWN);
         }
     }
     // sku qty
@@ -919,8 +913,7 @@ static void schemac__nested_dec_Nested(
             }
             out->lines.n = i;
         } else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__NESTED_FAIL(k, NESTED_ERR_UNKNOWN);
-            schemac__nested_skip(d);
+            SCHEMAC__NESTED_FAIL(k, NESTED_ERR_UNKNOWN);
         }
     }
     // id lines

@@ -987,8 +987,7 @@ static void schemac__tuple_dec_Tuple(
             schemac__tuple_dec_Named(d, &out->named);
             out->has.named = true;
         } else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__TUPLE_FAIL(k, TUPLE_ERR_UNKNOWN);
-            schemac__tuple_skip(d);
+            SCHEMAC__TUPLE_FAIL(k, TUPLE_ERR_UNKNOWN);
         }
     }
     // range

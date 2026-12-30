@@ -265,6 +265,8 @@ static void test_trusted(void)
     struct ApiWidths w;
     DECODE(widths, "{\"i8\":129,\"u16\":65537}", &w); // clamped, not wrapped
     CHECK(w.i8 == 127 && w.u16 == 65535);
+    struct ApiEntity e;
+    FAILS(DECODE(entity, "{\"nmae\":\"x\"}", &e), API_ERR_UNKNOWN);
 }
 
 static void test_pretty(void)

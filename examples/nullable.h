@@ -499,98 +499,10 @@ static inline char *schemac__nullable_plain(char *p, const char **end) {
     return *p == '"' ? p + 1 : NULL;
 }
 
-static char *schemac__nullable_str_end(char *p, const char **end) {
-    char *q = schemac__nullable_plain_end(p, end);
-    return q ? q : schemac__nullable_unescape(NULL, p, end, NULL);
-}
-
 // Step past the digits at p, and append them to v, which holds 19.
 static inline char *schemac__nullable_digits(char *p, uint64_t *v) {
     for (; *p >= '0' && *p <= '9'; p++) *v = *v * 10 + (uint64_t)(*p - '0');
     return p;
-}
-
-// Step past a run of digits, which must have at least one.
-static char *schemac__nullable_digits_end(char *p) {
-    uint64_t v = 0;
-    char    *q = schemac__nullable_digits(p, &v);
-    if (q == p) SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-    return q;
-}
-
-static char *schemac__nullable_num_end(char *p) {
-    if (*p == '-') p++;
-    p = *p == '0' ? p + 1 : schemac__nullable_digits_end(p);
-    if (*p == '.') p = schemac__nullable_digits_end(p + 1);
-    if (*p == 'e' || *p == 'E') {
-        p++;
-        if (*p == '+' || *p == '-') p++;
-        p = schemac__nullable_digits_end(p);
-    }
-    return p;
-}
-
-static char *schemac__nullable_lit_end(
-    char *p, const char **end, const char *lit, ptrdiff_t n
-) {
-    if (!schemac__has(end, p, n) || (SCHEMAC_VALIDATE && memcmp(p, lit, (size_t)n) != 0))
-        SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-    return p + n;
-}
-
-// Measure the value at the cursor, and leave the cursor there.
-static struct Schemac__Count schemac__nullable_scan(struct Schemac__Dec *d) {
-    char                  close[SCHEMAC_MAX_DEPTH], *p = d->p;
-    uint32_t              depth = 0, max = SCHEMAC_MAX_DEPTH - d->depth;
-    bool                  bare  = false; // the container just opened holds nothing yet
-    struct Schemac__Count root  = {};
-    root.at = (uint32_t)(p - d->base);
-    do {
-        p = schemac__space_end(p, &d->end);
-        if (depth) {
-            if (*p == close[depth - 1]) {
-                p++;
-                depth--;
-                bare = false;
-                continue;
-            }
-            if (!bare) {
-                if (*p != ',') SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-                p = schemac__space_end(p + 1, &d->end);
-            }
-            if (close[depth - 1] == '}') {
-                p = schemac__space_end(schemac__nullable_str_end(p, &d->end), &d->end);
-                if (*p != ':') SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_SYNTAX);
-                p = schemac__space_end(p + 1, &d->end);
-            }
-            root.n += depth == 1;
-        }
-
-        bare = false;
-        switch (*p) {
-        case '{':
-        case '[':
-            if (depth >= max) SCHEMAC__NULLABLE_FAIL(p, NULLABLE_ERR_DEPTH);
-            close[depth++] = (char)(*p++ + 2); // [ and ], as { and }, are 2 apart
-            bare = true;
-            break;
-        case '"': p = schemac__nullable_str_end(p, &d->end);             break;
-        case 't': p = schemac__nullable_lit_end(p, &d->end, "true", 4);  break;
-        case 'f': p = schemac__nullable_lit_end(p, &d->end, "false", 5); break;
-        case 'n': p = schemac__nullable_lit_end(p, &d->end, "null", 4);  break;
-        default:  p = schemac__nullable_num_end(p);                      break;
-        }
-    } while (depth);
-    root.end = (uint32_t)(p - d->base);
-    return root;
-}
-
-static struct Schemac__Count schemac__nullable_container(
-    struct Schemac__Dec *d
-) {
-    if (!schemac__opens(*d->p)) SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_SYNTAX);
-    struct Schemac__Count c = schemac__nullable_scan(d);
-    return c;
 }
 
 // Read a string, and leave its length in d->len.
@@ -707,11 +619,6 @@ static const double schemac__nullable_pow10_exact[] = {
     double max = bits == 32 ? 0x1.fffffefffffffp127 : DBL_MAX; // rounds to FLT_MAX
     if (SCHEMAC_VALIDATE && bits && v > max) SCHEMAC__NULLABLE_FAIL(d->p, NULLABLE_ERR_RANGE);
     return neg ? -v : v;
-}
-
-[[maybe_unused]] static void schemac__nullable_skip(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    d->p = d->base + (schemac__opens(*d->p) ? schemac__nullable_container(d) : schemac__nullable_scan(d)).end;
 }
 
 // Read a key and its colon.
@@ -832,8 +739,7 @@ static void schemac__nullable_dec_Nullable(
                 out->note = schemac__nullable_str(d);
             }
         } else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__NULLABLE_FAIL(k, NULLABLE_ERR_UNKNOWN);
-            schemac__nullable_skip(d);
+            SCHEMAC__NULLABLE_FAIL(k, NULLABLE_ERR_UNKNOWN);
         }
     }
     // sensor celsius

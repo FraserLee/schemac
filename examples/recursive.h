@@ -756,11 +756,6 @@ static struct Schemac__Count schemac__recursive_container(
     return s;
 }
 
-[[maybe_unused]] static void schemac__recursive_skip(struct Schemac__Dec *d) {
-    schemac__ws(d);
-    d->p = d->base + (schemac__opens(*d->p) ? schemac__recursive_container(d) : schemac__recursive_scan(d)).end;
-}
-
 // Read a key and its colon.
 [[maybe_unused]] static char *schemac__recursive_key(struct Schemac__Dec *d) {
     char *k = schemac__recursive_str(d);
@@ -826,8 +821,7 @@ static void schemac__recursive_dec_Recursive(
             }
             out->children.n = i;
         } else {
-            if (SCHEMAC_VALIDATE) SCHEMAC__RECURSIVE_FAIL(k, RECURSIVE_ERR_UNKNOWN);
-            schemac__recursive_skip(d);
+            SCHEMAC__RECURSIVE_FAIL(k, RECURSIVE_ERR_UNKNOWN);
         }
     }
     // name

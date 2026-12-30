@@ -179,6 +179,9 @@ Set to 1 to always validate, as for external input, or to 0 to trust that
 JSON matches the schema.
 Defaults to 1 with asserts and 0 without
 .Pq Dv NDEBUG .
+Either way,
+.Ic additionalProperties : Li false
+refuses undeclared members of a struct.
 Also controls extra checks when encoding, including for duplicate keys.
 .It Dv SCHEMAC_PRETTY
 Enable indented output.
