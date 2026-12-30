@@ -49,6 +49,10 @@ bug:nodec   scalar-root-no-decoder
 rt          has-macro-collision           {"pod":{"metadata":"x"},"podSet":{"metadata":7}} -> {"pod":{"metadata":"x"},"podSet":{"metadata":7}}
 rt          key-with-newline                  {"foo\nbar":1} -> {"foo\nbar":1}
 rt          ref-empty-pointer-segment         {"a":"x"} -> {"a":"x"}
+rt          ref-empty                         {"k":{"v":1}} -> {"k":{"v":1}}
+rt          ref-empty                         {"k":{"v":"x"}} -> !TYPE
+rt          ref-beside-id-in-allof            {"p":"ab"} -> {"p":"ab"}
+rt          ref-beside-id-in-allof            {"p":"a"} -> !RANGE
 rt          empty-struct                      {"a":{}} -> {"a":{}}
 rt          empty-struct                      {"a":{"b":1}} -> !UNKNOWN
 rt          over-256-properties               {"p256":1} -> {"p256":1}
@@ -65,6 +69,7 @@ clean       ref-pointer-crosses-id
 clean       dynamic-ref-into-document
 refuse      ref-index-out-of-range            index 4294967296, where the array holds 1
 refuse      ref-chain-is-a-loop               leads back to itself
+refuse      ref-beside-keywords-loops         leads back to itself
 refuse      ref-to-itself                     leads back to itself
 rt          ref-percent-encoded               {"a":1,"b":"x"} -> {"a":1,"b":"x"}
 rt          ref-beside-document               {"a":{"b":{"a":{"n":1}},"n":2}} -> {"a":{"b":{"a":{"n":1}},"n":2}}

@@ -225,7 +225,7 @@ static Str rebase(Refs *r, const char *id, Str uri)
 // An $id that refs_base takes to mean uri.
 static const char *refs_id(Refs *r, Str uri)
 {
-    char *id = str_cat(r->a, uri, S("")).p;
+    char *id = str_fmt(r->a, "%S", uri).p;
     rebase(r, id, uri);
     return id;
 }
@@ -714,7 +714,7 @@ static void   lower_object(L *l, TypeId id, struct JsSchema *schema, Str path, S
 static struct JsSchema *follow(L *l, const struct JsObject *o, bool dyn, Str *base)
 {
     Str ref = str_of(dyn ? o->_dynamicRef : o->_ref), inner;
-    if (!ref.n) return nullptr;
+    if (!ref.p) return nullptr;
     struct JsSchema *t = dyn ? refs_find_dynamic(l->refs, ref, &inner)
                              : refs_find(l->refs, ref, *base, &inner);
     if (inner.n) *base = inner;
@@ -1843,6 +1843,7 @@ static bool only_type(L *l, struct JsSchema *s, Str base, unsigned shape, int de
         if (o->nullable) k |= TOK_NULL;
         if (!shape || (shape & k) != shape) return false;
     }
+    base = refs_base(l->refs, o, base);
     struct JsSchema *t = follow(l, o, false, &base);
     return !t || only_type(l, t, base, shape, depth + 1);
 }
@@ -3502,7 +3503,7 @@ static struct JsSchema *one_ref(L *l, struct JsSchema *node, Str *base, Str *ref
     const struct JsObject *o   = keywords(node);
     bool                   dyn = o->_dynamicRef;
     *ref = str_of(dyn ? o->_dynamicRef : o->_ref);
-    if (!ref->n || (dyn && o->_ref)) return nullptr;
+    if (!ref->p || (dyn && o->_ref)) return nullptr;
 
     Str              at     = *base;
     struct JsSchema *target = follow(l, o, dyn, &at);
@@ -3516,7 +3517,7 @@ enum { MAX_NEST = 2000 };
 [[noreturn]] static void endless_ref(const struct JsObject *o)
 {
     Str ref = str_of(o->_ref ? o->_ref : o->_dynamicRef);
-    if (!ref.n) die("schemas nested more than %d deep", MAX_NEST);
+    if (!ref.p) die("a $ref leads back to itself, or schemas nest over %d deep", MAX_NEST);
     diag_fail(ref.p, diag_fmt("$ref %S leads back to itself, or over %d deep", ref, MAX_NEST),
               (Str){0});
 }
@@ -3648,7 +3649,7 @@ static TypeId lower_type(L *l, struct JsSchema *node, Str path, Str base)
     if (!constrains(o)) {
         struct JsSchema *target = one_ref(l, node, &inner, &ref);
         if (target) return *slot = used(l, lower(l, target, ref, inner), ref);
-        if (ref.n && !(o->_ref && o->_dynamicRef)) endless_ref(o);
+        if (ref.p && !(o->_ref && o->_dynamicRef)) endless_ref(o);
     }
 
     // Deduplicate using schema re-encoding in declaration order, independent of input
@@ -3848,7 +3849,7 @@ static struct JsSchema *unwrap(L *l, struct JsSchema *node, Str base)
 
 // Lay out a use of a reference as a copy of what it names, with the storage keywords
 // and constraints beside it.
-static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
+static TypeId lower_use(L *l, struct JsSchema *node, Str path, Str base)
 {
     struct JsSchema *plain = unwrap(l, node, base);
     if (plain == node) plain = lift_ref(l, node, base);
@@ -3860,11 +3861,7 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     const struct JsObject *use  = keywords(node);
     bool                   told = has_storage(use);
     if (!told && !layout_referenced(l, node, base)) {
-        if (l->depth == MAX_NEST) endless_ref(use);
-        l->depth++;
-        TypeId id = lower_type(l, node, path, base);
-        l->depth--;
-        return id;
+        return lower_type(l, node, path, base);
     }
 
     TypeId *slot = cache_slot(l, node);
@@ -3920,6 +3917,15 @@ static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
     *slot     = id;
     if (like < id) ir_at(l->ir, id)->like = like;
     if (use->schemac_inline || use->has.schemac_inline_size) store(l, id, shape->object, node);
+    return id;
+}
+
+static TypeId lower(L *l, struct JsSchema *node, Str path, Str base)
+{
+    if (l->depth == MAX_NEST) endless_ref(keywords(node));
+    l->depth++;
+    TypeId id = lower_use(l, node, path, base);
+    l->depth--;
     return id;
 }
 

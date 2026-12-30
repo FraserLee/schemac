@@ -1,0 +1,1 @@
+{"$defs":{"A":{"anyOf":[{"$ref":"#/$defs/A","minLength":4}]}}}

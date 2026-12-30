@@ -1,0 +1,1 @@
+{"$id":"http://x.test/a/root","type":"object","properties":{"p":{"minLength":2,"allOf":[{"$id":"http://x.test/b/in","$ref":"other"}]}},"$defs":{"o":{"$id":"http://x.test/b/other","type":"string"}}}
