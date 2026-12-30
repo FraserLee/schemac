@@ -334,7 +334,11 @@ static bool noise(Str seg)
     return seg.n && digits == seg.n;
 }
 
-static void append_pascal(Sb *b, Str seg) { sb_str(b, schemac_pascal(b->a, seg)); }
+static void append_pascal(Sb *b, Str seg)
+{
+    Str p = schemac_pascal(b->a, seg);
+    sb_str(b, p.n || !seg.n ? p : S("Anon"));
+}
 
 // Name shared types from the leaf segment; resolve collisions separately.
 static Str name_from_path(Ir *ir, Str path, bool leaf_only)

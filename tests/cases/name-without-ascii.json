@@ -1,0 +1,1 @@
+{"type":"object","properties":{"π":{"enum":["a","b"]},"#":{"enum":["c","d"]},"ß":{"anyOf":[{"type":"string"},{"type":"integer"}]}}}

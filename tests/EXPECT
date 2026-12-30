@@ -51,6 +51,7 @@ rt          key-with-newline                  {"foo\nbar":1} -> {"foo\nbar":1}
 rt          ref-empty-pointer-segment         {"a":"x"} -> {"a":"x"}
 rt          ref-empty                         {"k":{"v":1}} -> {"k":{"v":1}}
 rt          ref-empty                         {"k":{"v":"x"}} -> !TYPE
+rt          name-without-ascii                {"π":"b","ß":3} -> {"π":"b","ß":3}
 rt          ref-beside-id-in-allof            {"p":"ab"} -> {"p":"ab"}
 rt          ref-beside-id-in-allof            {"p":"a"} -> !RANGE
 rt          empty-struct                      {"a":{}} -> {"a":{}}
