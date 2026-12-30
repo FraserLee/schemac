@@ -763,11 +763,9 @@ void ir_assign_names(Ir *ir)
     nest_types(ir, laid_out);
 }
 
-// --- dispatch ----------------------------------------------------------------
+// --- union dispatch ----------------------------------------------------------
 //
 // Only branch selection assumes undeclared keys are absent.
-
-// --- union dispatch ----------------------------------------------------------
 
 // Which JSON tokens a type's value can begin with.
 static unsigned tokens_of(Ir *ir, TypeId id, int depth)
