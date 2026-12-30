@@ -634,7 +634,8 @@ typedef const char *See(void *ctx, const char *text, struct JsSchema *node);
 static const char *walk_text(const char *text, struct JsSchema *root, See *see, void *ctx)
 {
     text = next_token(text);
-    if (root->kind != JS_SCHEMA_OBJECT) return nullptr;
+    // Draft-03 can name a type where a schema is.
+    if (root->kind != JS_SCHEMA_OBJECT || *text != '{') return nullptr;
     const char *found = see(ctx, text, root);
     if (found) return found;
 
@@ -643,7 +644,7 @@ static const char *walk_text(const char *text, struct JsSchema *root, See *see, 
         const char *p = s.at == AT_NONE ? nullptr : find_key(text, s.key);
         if (!p) continue;
         p = next_token(past_value(p));
-        if (s.at != AT_SCHEMA) p = next_token(p + 1);
+        if (s.at != AT_SCHEMA && (s.at != AT_ARRAY || *p == '[')) p = next_token(p + 1);
 
         struct JsSchema *entry;
         // split_dependencies may have added entries.
@@ -819,8 +820,8 @@ static Str older_draft(Where w)
         return S("2020-12 spells a tuple prefixItems, and items is what "
                  "follows one; $schema can name an older draft");
     if (str_eq(w.key, S("required")) && flag)
-        return S("draft-03 marked each property; 2020-12 lists the names on "
-                 "the object that holds them");
+        return S("2020-12 lists the names on the object that holds them; $schema can "
+                 "name draft-03, which marked each property");
     if (flag && STR_IN(w.key, "exclusiveMaximum", "exclusiveMinimum"))
         return S("2020-12 makes it the bound itself; $schema can name draft-04, which "
                  "made it a flag beside maximum");
@@ -842,7 +843,7 @@ static Str explain(Where w, enum JsErr err)
                         w.found == '-' || isdigit((unsigned char)w.found)
                             ? w.token : found_kind(w.found));
     case JS_ERR_RANGE:
-        if (str_eq(w.key, S("multipleOf")) && strtod(w.token.p, nullptr) <= 0)
+        if (STR_IN(w.key, "multipleOf", "divisibleBy") && strtod(w.token.p, nullptr) <= 0)
             return S("must be above 0");
         if (STR_IN(w.key, "multipleOf", "minimum", "maximum", "exclusiveMinimum",
                    "exclusiveMaximum"))

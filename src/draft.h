@@ -66,7 +66,7 @@ static struct JsSchema *OLD(Schemas)(Arena *a, const SCHEMA *from, uint32_t n,
 #define EXCLUSIVE(f, bound) NUMBER(f)
 #endif
 
-#if DRAFT == 2019
+#if DRAFT == 3 || DRAFT == 2019
 static void OLD(Step)(Arena *a, const struct OLD(Object) *o,
                       const struct OLD(Object) *resource, struct JsObject *to);
 #endif
@@ -125,9 +125,16 @@ static struct JsObject *OLD(Copy)(Arena *a, const struct OLD(Object) *o,
         struct JsDependenciesEntry          *e = &to->dependencies.v[to->dependencies.n];
         e->k      = d->k;
         e->v.kind = JS_OBJECT_DEPENDENCIES_STRING_ARRAY;
+#if DRAFT == 3
+        if (d->v.kind == JS03_DEPENDENCIES_STRING)
+            e->v.string_array = (struct JsStringArray){(const char **)&d->v.string, 1};
+        else if (d->v.kind == JS03_DEPENDENCIES_ARRAY)
+            e->v.string_array = (struct JsStringArray){d->v.array.v, d->v.array.n};
+#else
         if (d->v.kind == KIND(DEPENDENCIES_STRING_ARRAY))
             e->v.string_array = (struct JsStringArray){d->v.string_array.v,
                                                        d->v.string_array.n};
+#endif
         else
             e->v = (struct JsObject_Dependencies){
                 .kind   = JS_OBJECT_DEPENDENCIES_SCHEMA,
@@ -135,8 +142,10 @@ static struct JsObject *OLD(Copy)(Arena *a, const struct OLD(Object) *o,
             };
     }
 
+#if DRAFT != 3
     LIST(required) UNION(type)
-#if DRAFT == 2019
+#endif
+#if DRAFT == 3 || DRAFT == 2019
     OLD(Step)(a, o, resource, to);
 #endif
 #if DRAFT < 2019

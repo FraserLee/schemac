@@ -18,7 +18,7 @@ build:
 	@mkdir -p build
 
 META  := src/meta-schema
-JS    := js2020-12 js2019-09 jsDraft-07 jsDraft-06 jsDraft-04
+JS    := js2020-12 js2019-09 jsDraft-07 jsDraft-06 jsDraft-04 jsDraft-03
 
 build/schemac: $(SRC) src/schemac.h src/draft.h $(RUNTIME) src/ucd.bin $(JS:%=$(META)/%.h) \
                $(META)/schemac.json LICENSE | build
@@ -32,6 +32,7 @@ JS_2019-09  := -p Js19 $(R_2019-09)
 JS_Draft-07 := -p Js07 $(R_2019-09) -r $(META)/draft-07/schema.json
 JS_Draft-06 := -p Js06 $(R_2019-09) -r $(META)/draft-06/schema.json
 JS_Draft-04 := -p Js04 $(R_2019-09) -r $(META)/draft-04/schema.json
+JS_Draft-03 := -p Js03 $(R_2019-09) -r $(META)/draft-03/schema.json
 
 # Compare against the working copies used to build schemac.
 bootstrap: build/schemac

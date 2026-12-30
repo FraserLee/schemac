@@ -17,7 +17,7 @@ refuse      empty-anyof                       anyOf: needs at least one subschem
 refuse      empty-allof                       allOf: needs at least one subschema
 refuse      number-outside-a-double           outside what a double can hold
 refuse      items-array-form                  $schema can name an older draft
-bug:refuse  required-true-draft3              required: this dialect does not take true
+refuse      required-true-draft3              $schema can name draft-03
 refuse      exclusive-maximum-boolean         $schema can name draft-04
 bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subschemas
 refuse      pattern-lookahead                 lookahead is not supported
@@ -412,6 +412,16 @@ rt          draft-04                          {"a":10} -> !RANGE
 rt          draft-04                          {"b":0} -> !RANGE
 rt          draft-04                          {"big":9007199254740993} -> !RANGE
 rt          draft-04                          {"rest":["x",1]} -> !SYNTAX
+rt          draft-03                          {"a":3,"b":"x","c":1,"e":null} -> {"a":3,"b":"x","c":1,"e":null}
+rt          draft-03                          {"a":3,"b":{"z":1},"c":1} -> {"a":3,"b":{"z":1},"c":1}
+rt          draft-03                          {"c":1} -> !MISSING
+rt          draft-03                          {"a":4} -> !RANGE
+rt          draft-03                          {"a":3,"b":"x"} -> !MISSING
+rt          draft-03                          {"a":3,"c":"s"} -> !SCHEMA
+rt          draft-03                          {"a":3,"c":6} -> !SCHEMA
+rt          draft-03                          {"a":3,"d":10} -> !RANGE
+rt          draft-03                          {"a":3,"d":0} -> !SCHEMA
+rt          draft-03                          {"a":3,"t":["x",[1]]} -> {"a":3,"t":["x",[1]]}
 rt          draft-2019-09                     {"kids":[{"kids":[]}]} -> {"kids":[{"kids":[]}]}
 rt          draft-2019-09                     {"kids":[{"x":1}]} -> !UNKNOWN
 rt          draft-2019-09                     {"only":[1]} -> !SCHEMA
