@@ -18,7 +18,7 @@ refuse      empty-allof                       allOf: needs at least one subschem
 refuse      number-outside-a-double           outside what a double can hold
 refuse      items-array-form                  $schema can name an older draft
 bug:refuse  required-true-draft3              required: this dialect does not take true
-bug:refuse  exclusive-maximum-boolean         exclusiveMaximum: this dialect does not take true
+refuse      exclusive-maximum-boolean         $schema can name draft-04
 bug:refuse  ref-into-unknown-keyword          is not a keyword that holds subschemas
 refuse      pattern-lookahead                 lookahead is not supported
 refuse      anchor-pattern                    an anchor is a letter or underscore
@@ -407,6 +407,11 @@ rt          draft-07                          {"tree":{"kids":[{"x":[]}]}} -> !U
 rt          draft-06                          {"a":9,"b":[1]} -> {"a":9,"b":[1]}
 rt          draft-06                          {"a":10} -> !RANGE
 rt          draft-06                          {"b":[2]} -> !SCHEMA
+rt          draft-04                          {"a":9,"b":1} -> {"a":9,"b":1}
+rt          draft-04                          {"a":10} -> !RANGE
+rt          draft-04                          {"b":0} -> !RANGE
+rt          draft-04                          {"big":9007199254740993} -> !RANGE
+rt          draft-04                          {"rest":["x",1]} -> !SYNTAX
 rt          draft-2019-09                     {"kids":[{"kids":[]}]} -> {"kids":[{"kids":[]}]}
 rt          draft-2019-09                     {"kids":[{"x":1}]} -> !UNKNOWN
 rt          draft-2019-09                     {"only":[1]} -> !SCHEMA

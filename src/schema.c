@@ -683,7 +683,7 @@ static const char *see_bounds(void *ctx, const char *text, struct JsSchema *node
     typeof(o->extra.v)      v = New((Arena *)ctx, typeof(*v), n + N);
     for (uint32_t i = 0; i < n; i++) v[i] = o->extra.v[i];
     for (int i = 0; i < N; i++) {
-        const char *p = find_key(text, str_from(names[i] + 1));
+        const char *p = find_key(text, spelling(node->object, names[i]));
         if (!p) continue;
         p = next_token(past_value(p));
         v[n].k   = names[i];
@@ -822,8 +822,8 @@ static Str older_draft(Where w)
         return S("draft-03 marked each property; 2020-12 lists the names on "
                  "the object that holds them");
     if (flag && STR_IN(w.key, "exclusiveMaximum", "exclusiveMinimum"))
-        return S("draft-04 made it a flag beside maximum; 2020-12 makes it the "
-                 "bound itself");
+        return S("2020-12 makes it the bound itself; $schema can name draft-04, which "
+                 "made it a flag beside maximum");
     return (Str){0};
 }
 

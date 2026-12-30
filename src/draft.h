@@ -2,9 +2,15 @@
 // once per draft, with DRAFT its number, OLD and OLD_ spelling its types and constants,
 // and DECODE its decoder.
 
+#if DRAFT < 6 // where every schema is an object, the root too
+#define SCHEMA        struct OLD(Object)
+#define ARM           object
+#define KIND(name)    OLD_(name)
+#else
 #define SCHEMA        struct OLD(Schema)
 #define ARM           schema
 #define KIND(name)    OLD_(OBJECT_##name)
+#endif
 
 static struct JsObject *OLD(Copy)(Arena *a, const struct OLD(Object) *o,
                                   const struct OLD(Object) *resource);
@@ -15,9 +21,13 @@ static struct JsSchema *OLD(Schemas)(Arena *a, const SCHEMA *from, uint32_t n,
     if (!from) return nullptr;
     struct JsSchema *to = New(a, struct JsSchema, n);
     for (uint32_t i = 0; i < n; i++) {
+#if DRAFT < 6
+        to[i] = object_schema(OLD(Copy)(a, &from[i], resource));
+#else
         to[i] = from[i].kind == OLD_(SCHEMA_OBJECT)
                     ? object_schema(OLD(Copy)(a, from[i].object, resource))
                     : boolean_schema(from[i].boolean);
+#endif
     }
     return to;
 }
@@ -39,8 +49,22 @@ static struct JsSchema *OLD(Schemas)(Arena *a, const SCHEMA *from, uint32_t n,
         to->f.v[to->f.n].v = *OLD(Schemas)(a, &o->f.v[to->f.n].v, 1, resource); \
     }
 
+#if DRAFT < 6
+#define REST(f, from)                                                          \
+    if (o->from && o->from->kind == OLD_(ADDITIONAL_ITEMS_BOOLEAN))            \
+        *(to->f = New(a, struct JsSchema, 1)) = boolean_schema(o->from->boolean); \
+    else if (o->from)                                                          \
+        to->f = OLD(Schemas)(a, o->from->object, 1, resource);
+#define EXCLUSIVE(f, bound)                                                    \
+    if (o->f && o->has.bound) {                                                \
+        to->f = o->bound; to->has.f = true;                                    \
+        to->bound = 0;    to->has.bound = false;                               \
+        mark(a, to, "==" #f, #bound);                                          \
+    }
+#else
 #define REST(f, from)       to->f = OLD(Schemas)(a, o->from, 1, resource);
 #define EXCLUSIVE(f, bound) NUMBER(f)
+#endif
 
 #if DRAFT == 2019
 static void OLD(Step)(Arena *a, const struct OLD(Object) *o,
@@ -53,7 +77,11 @@ static struct JsObject *OLD(Copy)(Arena *a, const struct OLD(Object) *o,
 {
     struct JsObject *to = New(a, struct JsObject, 1);
     bool             root = !resource;
+#if DRAFT < 6
+    const char *id = o->_id ? o->_id : o->id;
+#else
     const char *id = o->_id;
+#endif
     if (root || id) resource = o;
 
     LIST(extra) // first, as others mark it

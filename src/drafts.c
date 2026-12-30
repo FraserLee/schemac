@@ -1,11 +1,13 @@
 // The readers of the older drafts. Each copies what it decodes into the structs of
 // 2020-12, the only ones the rest of schemac knows.
+#define JS04_IMPLEMENTATION
 #define JS06_IMPLEMENTATION
 #define JS07_IMPLEMENTATION
 #define JS19_IMPLEMENTATION
 #define SCHEMAC_VALIDATE 1
 #include "meta-schema/js2019-09.h"
 #include "meta-schema/js2020-12.h"
+#include "meta-schema/jsDraft-04.h"
 #include "meta-schema/jsDraft-06.h"
 #include "meta-schema/jsDraft-07.h"
 #include "schemac.h"
@@ -21,6 +23,7 @@
         schemac_js_fail_hook(at, (enum JsErr)err);                             \
     }
 
+HOOK(js04, Js04, JS04)
 HOOK(js06, Js06, JS06)
 HOOK(js07, Js07, JS07)
 HOOK(js19, Js19, JS19)
@@ -57,6 +60,12 @@ static void fragment_id(struct JsObject *o, bool root)
     if (id[0] == '#' && isalpha((unsigned char)id[1])) o->_anchor = id + 1;
     if (id[0] == '#' || (o->_ref && !root)) o->_id = nullptr;
 }
+
+#define DRAFT      4
+#define OLD(name)  Js04##name
+#define OLD_(name) JS04_##name
+#define DECODE     js04_decode_object
+#include "draft.h"
 
 #define DRAFT      6
 #define OLD(name)  Js06##name
@@ -121,6 +130,7 @@ size_t draft_read(Arena *a, char *text, struct Arena *data, struct Arena *scratc
                   struct JsSchema *doc)
 {
     static const struct { const char *uri; typeof(draft_read) *read; } drafts[] = {
+        {"draft-04/schema",      Js04Read},
         {"draft-06/schema",      Js06Read},
         {"draft-07/schema",      Js07Read},
         {"draft/2019-09/schema", Js19Read},
