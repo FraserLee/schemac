@@ -551,7 +551,7 @@ void schema_lower (Ir *ir, struct JsSchema *root, Str base, Refs *refs);
 // --- the header --------------------------------------------------------------
 
 // Bumped by hand; recorded in every generated header.
-#define SCHEMAC_VERSION "0.7"
+#define SCHEMAC_VERSION "0.8"
 
 // Emit declarations and implementation guarded by <MODULE>_IMPLEMENTATION.
 Str emit_header (Ir *ir, Arena *a);
