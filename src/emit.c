@@ -3011,34 +3011,16 @@ static CodecOrder codec_order(Ir *ir, Arena *a)
 // --- decoding: entry ---------------------------------------------------------
 
 // An object answers for the hooks inside it, so they stop there.
-static bool passes_hook(const G *g, TypeId id)
-{
-    return ir_at(g->ir, id)->kind != T_STRUCT && g->hooked[id];
-}
-
 static bool calls_hook(const G *g, TypeId id)
 {
     const Type *t = ir_at(g->ir, id);
-    switch (t->kind) {
-    case T_ARRAY: return passes_hook(g, t->arr.elem);
-    case T_MAP:   return passes_hook(g, t->map.val);
-    case T_TUPLE:
-        for (int32_t i = 0; i < t->tup.n; i++)
-            if (passes_hook(g, t->tup.fields[i].type)) return true;
-        return t->tup.rest != NO_TYPE && passes_hook(g, t->tup.rest);
-    case T_STRUCT:
-        for (int32_t i = 0; i < t->st.n; i++)
-            if (passes_hook(g, t->st.fields[i].type)) return true;
-        for (int32_t i = 0; i < t->st.n_routes; i++)
-            if (passes_hook(g, t->st.routes[i].type)) return true;
-        return t->st.extra != NO_TYPE && passes_hook(g, t->st.extra);
-    case T_UNION:
-        if (t->un.disc == DISC_RANK) return true;
-        for (int32_t i = 0; i < t->un.n; i++)
-            if (passes_hook(g, t->un.variants[i].type)) return true;
-        return false;
-    default: return false;
+    if (t->kind == T_UNION && t->un.disc == DISC_RANK) return true;
+    for (int32_t i = 0; i < ir_child_count(g->ir, id); i++) {
+        TypeId kid = ir_child(g->ir, id, i);
+        if (kid != NO_TYPE && ir_at(g->ir, kid)->kind != T_STRUCT && g->hooked[kid])
+            return true;
     }
+    return false;
 }
 
 // Whether one container read ahead of time may be inside another. Reading either
