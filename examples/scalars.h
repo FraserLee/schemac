@@ -324,9 +324,20 @@ static inline char *schemac__run(
 }
 
 static char *schemac__utf8_put(char *w, uint32_t cp) {
-    int more = (cp >= 0x80) + (cp >= 0x800) + (cp >= 0x10000);
-    *w++ = (char)(more ? 0xFF80 >> more | cp >> 6 * more : cp);
-    while (more--) *w++ = (char)(0x80 | (cp >> 6 * more & 0x3F));
+    if (cp < 0x80) { *w++ = (char)cp; }
+    else if (cp < 0x800) {
+        *w++ = (char)(0xC0 | (cp >> 6));
+        *w++ = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        *w++ = (char)(0xE0 | (cp >> 12));
+        *w++ = (char)(0x80 | ((cp >> 6) & 0x3F));
+        *w++ = (char)(0x80 | (cp & 0x3F));
+    } else {
+        *w++ = (char)(0xF0 | (cp >> 18));
+        *w++ = (char)(0x80 | ((cp >> 12) & 0x3F));
+        *w++ = (char)(0x80 | ((cp >> 6) & 0x3F));
+        *w++ = (char)(0x80 | (cp & 0x3F));
+    }
     return w;
 }
 
@@ -421,9 +432,13 @@ static void schemac__esc(struct Schemac__Enc *e, unsigned char c) {
 static uint32_t schemac__scalars_hex4(const char *p) {
     uint32_t v = 0;
     for (int i = 0; i < 4; i++) {
-        uint32_t c = (unsigned char)p[i], digit = c - '0', letter = (c | 32) - 'a';
-        if (digit > 9 && letter > 5) SCHEMAC__SCALARS_FAIL(p + i, SCALARS_ERR_SYNTAX);
-        v = v << 4 | (digit > 9 ? letter + 10 : digit);
+        char     c = p[i];
+        uint32_t x;
+        if      (c >= '0' && c <= '9') x = (uint32_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') x = (uint32_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') x = (uint32_t)(c - 'A' + 10);
+        else SCHEMAC__SCALARS_FAIL(p + i, SCALARS_ERR_SYNTAX);
+        v = (v << 4) | x;
     }
     return v;
 }
@@ -433,9 +448,9 @@ static uint32_t schemac__scalars_hex4(const char *p) {
 static uint32_t schemac__scalars_u_escape(const char **p) {
     uint32_t cp = schemac__scalars_hex4(*p), lo = 0;
     *p += 4;
-    if (cp >> 11 != 0xD800 >> 11) return cp;
+    if (cp < 0xD800 || cp > 0xDFFF) return cp;
     if (cp < 0xDC00 && (*p)[0] == '\\' && (*p)[1] == 'u') lo = schemac__scalars_hex4(*p + 2);
-    if (lo >> 10 != 0xDC00 >> 10) SCHEMAC__SCALARS_FAIL(*p - 5, SCALARS_ERR_UTF8);
+    if (lo < 0xDC00 || lo > 0xDFFF) SCHEMAC__SCALARS_FAIL(*p - 5, SCALARS_ERR_UTF8);
     *p += 6;
     return 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
 }
@@ -451,15 +466,19 @@ static char schemac__scalars_escape(char c) {
 // forms, surrogates and anything past 10FFFF show in the first two bytes.
 static char *schemac__scalars_utf8_end(char *p) {
     if ((unsigned char)*p < 0x20) SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_SYNTAX);
-    for (const unsigned char *s; *(s = (const unsigned char *)p) >= 0x80;) {
-        uint32_t two = (uint32_t)*s << 8 | s[1];
-        int      n   = s[1] >> 6 != 2 || two < 0xC280 ? 0
-                     : two < 0xE000 ? 2
-                     : s[2] >> 6 != 2 || two < 0xE0A0 || two >> 5 == 0xEDA0 >> 5 ? 0
-                     : two < 0xF000 ? 3
-                     : s[3] >> 6 == 2 && two >= 0xF090 && two < 0xF490 ? 4 : 0;
-        if (!n) SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_UTF8);
-        p += n;
+    while ((unsigned char)*p >= 0x80) {
+        const unsigned char *s = (const unsigned char *)p;
+        if (*s >= 0xC2 && *s < 0xE0 && s[1] >> 6 == 2)
+            p += 2;
+        else if (*s >> 4 == 14 && s[1] >> 6 == 2 && s[2] >> 6 == 2 &&
+                 (*s != 0xE0 || s[1] >= 0xA0) && (*s != 0xED || s[1] < 0xA0))
+            p += 3;
+        else if (*s >= 0xF0 && *s < 0xF5 && s[1] >> 6 == 2 &&
+                 s[2] >> 6 == 2 && s[3] >> 6 == 2 &&
+                 (*s != 0xF0 || s[1] >= 0x90) && (*s != 0xF4 || s[1] < 0x90))
+            p += 4;
+        else
+            SCHEMAC__SCALARS_FAIL(p, SCALARS_ERR_UTF8);
     }
     return p;
 }

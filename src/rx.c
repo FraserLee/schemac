@@ -110,11 +110,23 @@ static bool pat_cp(P *ps, uint32_t *cp)
 
 static Str utf8_enc(Arena *a, uint32_t c)
 {
-    int more = (c >= 0x80) + (c >= 0x800) + (c >= 0x10000);
-    Str s    = {New(a, char, 4), more + 1};
-    s.p[0]   = (char)(more ? 0xFF80 >> more | c >> 6 * more : c);
-    for (int i = 1; i <= more; i++) s.p[i] = (char)(0x80 | (c >> 6 * (more - i) & 0x3F));
-    return s;
+    char     *q = New(a, char, 4);
+    ptrdiff_t n = 0;
+    if (c < 0x80) q[n++] = (char)c;
+    else if (c < 0x800) {
+        q[n++] = (char)(0xC0 | (c >> 6));
+        q[n++] = (char)(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+        q[n++] = (char)(0xE0 | (c >> 12));
+        q[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
+        q[n++] = (char)(0x80 | (c & 0x3F));
+    } else {
+        q[n++] = (char)(0xF0 | (c >> 18));
+        q[n++] = (char)(0x80 | ((c >> 12) & 0x3F));
+        q[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
+        q[n++] = (char)(0x80 | (c & 0x3F));
+    }
+    return (Str){q, n};
 }
 
 // --- character classes -------------------------------------------------------
@@ -370,11 +382,11 @@ static bool esc_cp(P *ps, uint32_t *cp)
         } else {
             uint32_t lo;
             if (!hex_digits(ps, 4, cp)) return bad(ps, "\\u needs four hex digits");
-            if (*cp >> 10 == 0xD800 >> 10 && eat(ps, '\\') && eat(ps, 'u') &&
-                hex_digits(ps, 4, &lo) && lo >> 10 == 0xDC00 >> 10)
+            if (*cp >= 0xD800 && *cp <= 0xDBFF && eat(ps, '\\') && eat(ps, 'u') &&
+                hex_digits(ps, 4, &lo) && lo >= 0xDC00 && lo <= 0xDFFF)
                 *cp = 0x10000 + ((*cp - 0xD800) << 10) + (lo - 0xDC00);
         }
-        if (*cp >> 11 == 0xD800 >> 11)
+        if (*cp >= 0xD800 && *cp <= 0xDFFF)
             return bad(ps, "a lone surrogate escape cannot be matched");
         return true;
     case 'k': return bad(ps, "named backreferences are not supported");
