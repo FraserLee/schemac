@@ -1,5 +1,4 @@
 {
-    "description": "The kind field selects the species.",
     "properties": {
         "name": {"type": "string", "maxLength": 31, "schemac-inline": true},
         "health": {"type": "integer", "format": "uint32"},

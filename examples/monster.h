@@ -20,7 +20,6 @@
 
 /* Generated from:
 {
-    "description": "The kind field selects the species.",
     "properties": {
         "name": {"type": "string", "maxLength": 31, "schemac-inline": true},
         "health": {"type": "integer", "format": "uint32"},
@@ -91,7 +90,6 @@ struct Skeleton {
     } weapon;
 };
 
-// The kind field selects the species.
 struct Monster {
     char name[32];
     uint32_t health;
