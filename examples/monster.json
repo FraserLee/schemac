@@ -9,7 +9,7 @@
         },
         "resistances": {
             "additionalProperties": {"type": "number", "format": "float"},
-            "maxProperties": 4, "schemac-inline": true
+            "maxProperties": 4
         },
         "species": {"oneOf": [
             {"$ref": "#/$defs/Slime"},
@@ -25,7 +25,7 @@
             "description": "Id of the entity it is chasing."
         }
     },
-    "required": ["name", "health", "position", "resistances", "species"],
+    "required": ["name", "health", "position", "species"],
     "$defs": {
         "Slime": {
             "properties": {

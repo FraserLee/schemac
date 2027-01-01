@@ -20,7 +20,7 @@ info about the intended C layout.
             },
             "resistances": {
                 "additionalProperties": {"type": "number", "format": "float"},
-                "maxProperties": 4, "schemac-inline": true
+                "maxProperties": 4
             },
             "species": {"oneOf": [
                 {"$ref": "#/$defs/Slime"},
@@ -36,7 +36,7 @@ info about the intended C layout.
                 "description": "Id of the entity it is chasing."
             }
         },
-        "required": ["name", "health", "position", "resistances", "species"],
+        "required": ["name", "health", "position", "species"],
         "$defs": {
             "Slime": {
                 "properties": {
@@ -87,7 +87,7 @@ Output:
             struct { bool z : 1; } has;
         } position;
 
-        struct { struct { const char *k; float v; } v[4]; uint8_t n; } resistances;
+        struct { struct { const char *k; float v; } *v; uint32_t n; } resistances;
 
         struct Species {
             enum SpeciesKind : uint8_t {
@@ -112,7 +112,7 @@ Output:
         struct { bool despawn_timer : 1; bool target : 1; } has;
     };
 
-    size_t decode_Monster(char *buf, struct Monster *out);
+    size_t decode_Monster(char *buf, struct Arena *data, struct Monster *out);
     size_t encode_Monster(char *out, size_t cap, const struct Monster *v);
 
 Performance

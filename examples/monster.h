@@ -11,7 +11,7 @@
 //
 //     SCHEMAC_VALIDATE 0|1  validate decoded input; 0 under NDEBUG, else 1
 //     SCHEMAC_PRETTY        multiline encoded output
-//     SCHEMAC_DEFAULTS      aborting failure hooks
+//     SCHEMAC_DEFAULTS      heap arenas and aborting failure hooks
 //
 // Without SCHEMAC_DEFAULTS, define:
 //
@@ -30,7 +30,7 @@
         },
         "resistances": {
             "additionalProperties": {"type": "number", "format": "float"},
-            "maxProperties": 4, "schemac-inline": true
+            "maxProperties": 4
         },
         "species": {"oneOf": [
             {"$ref": "#/$defs/Slime"},
@@ -46,7 +46,7 @@
             "description": "Id of the entity it is chasing."
         }
     },
-    "required": ["name", "health", "position", "resistances", "species"],
+    "required": ["name", "health", "position", "species"],
     "$defs": {
         "Slime": {
             "properties": {
@@ -101,7 +101,7 @@ struct Monster {
         struct { bool z : 1; } has;
     } position;
 
-    struct { struct { const char *k; float v; } v[4]; uint8_t n; } resistances;
+    struct { struct { const char *k; float v; } *v; uint32_t n; } resistances;
 
     struct Species {
         enum SpeciesKind : uint8_t {
@@ -150,6 +150,24 @@ using SpeciesKind = Monster::Species::SpeciesKind;
 // --- decode and encode -------------------------------------------------------
 #include <stddef.h>
 
+#ifndef SCHEMAC__ARENA
+#define SCHEMAC__ARENA
+struct Arena {
+    char *beg, *end;
+    // On success, set beg and end to a new block and return 1.
+    // Return 0 on failure. Keep previous allocations valid.
+    int  (*grow)(struct Arena *a, size_t need);
+    void  *grow_ctx;
+};
+
+static inline struct Arena arena(void *mem, size_t n) {
+    struct Arena a = {};
+    a.beg = (char *)mem;
+    a.end = a.beg + n;
+    return a;
+}
+#endif
+
 enum Err {
     MONSTER_ERR_SYNTAX = 1,
     MONSTER_ERR_DEPTH,
@@ -160,6 +178,7 @@ enum Err {
     MONSTER_ERR_ENUM,
     MONSTER_ERR_RANGE,
     MONSTER_ERR_AMBIGUOUS, // cannot select a union branch
+    MONSTER_ERR_SPACE,     // arena exhausted
     MONSTER_ERR_DUPLICATE, // duplicate member or uniqueItems violation
 };
 
@@ -169,9 +188,9 @@ extern "C" {
 
 // buf ends with a NUL, is changed by decoding, and must outlive the result. Returns
 // the length of the first value, with any whitespace around it.
-size_t decode_Slime(char *buf, struct Slime *out);
-size_t decode_Skeleton(char *buf, struct Skeleton *out);
-size_t decode_Monster(char *buf, struct Monster *out);
+size_t decode_Slime(char *buf, struct Arena *data, struct Slime *out);
+size_t decode_Skeleton(char *buf, struct Arena *data, struct Skeleton *out);
+size_t decode_Monster(char *buf, struct Arena *data, struct Monster *out);
 
 size_t encode_Slime(char *out, size_t cap, const struct Slime *v);
 size_t encode_Skeleton(char *out, size_t cap, const struct Skeleton *v);
@@ -186,6 +205,48 @@ size_t encode_Monster(char *out, size_t cap, const struct Monster *v);
 #endif
 
 #endif // SCHEMAC_MONSTER_H
+
+#ifdef SCHEMAC_DEFAULTS
+#include <stdlib.h>
+
+#ifndef SCHEMAC__HEAP
+#define SCHEMAC__HEAP
+
+// Decoded pointers must stay valid, so growth links blocks through grow_ctx.
+struct Schemac__Block { struct Schemac__Block *prev; size_t size; };
+
+static inline int schemac__heap_grow(struct Arena *a, size_t need) {
+    struct Schemac__Block *last = (struct Schemac__Block *)a->grow_ctx;
+    size_t size = last ? last->size * 2 : (size_t)1 << 17;
+    while (size < need + sizeof(struct Schemac__Block)) size *= 2;
+
+    struct Schemac__Block *b = (struct Schemac__Block *)malloc(size);
+    if (!b) return 0;
+    b->prev     = last;
+    b->size     = size;
+    a->grow_ctx = b;
+    a->beg      = (char *)(b + 1);
+    a->end      = (char *)b + size;
+    return 1;
+}
+
+static inline struct Arena heap(void) {
+    struct Arena a = {};
+    a.grow = schemac__heap_grow;
+    return a;
+}
+
+static inline void heap_free(struct Arena *a) {
+    struct Schemac__Block *b = (struct Schemac__Block *)a->grow_ctx;
+    while (b) {
+        struct Schemac__Block *prev = b->prev;
+        free(b);
+        b = prev;
+    }
+    *a = heap();
+}
+#endif
+#endif
 
 #ifdef MONSTER_IMPLEMENTATION
 
@@ -356,6 +417,45 @@ static inline void schemac__putc(struct Schemac__Enc *e, char c) {
 
 #define SCHEMAC__MONSTER_FAIL(at, err) schemac_monster_fail_hook((at), (err))
 #define SCHEMAC__MONSTER_ENC_FAIL(what, err) schemac_monster_enc_fail_hook((what), (err))
+
+static inline void *schemac__monster_alloc(
+    struct Arena *a, size_t size, size_t align, size_t n
+) {
+    size_t want = size * n;
+    if (n && want / n != size) SCHEMAC__MONSTER_FAIL(a->beg, MONSTER_ERR_SPACE);
+
+    size_t pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
+    if (!a->beg || want + pad > (size_t)(a->end - a->beg)) {
+        if (!a->grow || !a->grow(a, want + align))
+            SCHEMAC__MONSTER_FAIL(a->beg, MONSTER_ERR_SPACE);
+        pad = (size_t)(-(uintptr_t)a->beg & (align - 1));
+        if (want + pad > (size_t)(a->end - a->beg))
+            SCHEMAC__MONSTER_FAIL(a->beg, MONSTER_ERR_SPACE);
+    }
+    char *p = a->beg + pad;
+    a->beg += pad + want;
+    return p;
+}
+
+#define SCHEMAC__MONSTER_NEW(a, T, n) \
+    ((T *)schemac__monster_alloc((a), sizeof(T), alignof(T), (n)))
+
+// Room for v[n], where v is the last thing allocated in a.
+static inline void *schemac__monster_push(
+    struct Arena *a, void *v, size_t n, size_t size, size_t align
+) {
+    if ((size_t)(a->end - a->beg) < size) {
+        void *old = v;
+        v = schemac__monster_alloc(a, size, align, 2 * n + 1);
+        if (n) memcpy(v, old, n * size);
+        a->beg = (char *)v + n * size;
+    }
+    a->beg += size;
+    return v;
+}
+
+#define SCHEMAC__MONSTER_PUSH(a, v, n) \
+    ((__typeof__(v))schemac__monster_push((a), (v), (n), sizeof *(v), alignof(__typeof__(*(v)))))
 
 // Whether s, the string or key just read, is lit. Unless told to inline this, gcc
 // calls it.
@@ -1233,14 +1333,17 @@ static void schemac__monster_dec_Monster(
         else if (schemac__monster_is(d, k, "position", &seen, 2))
             schemac__monster_dec_Position(d, &out->position);
         else if (schemac__monster_is(d, k, "resistances", &seen, 3)) {
+            out->resistances.v = SCHEMAC__MONSTER_NEW(d->data, __typeof__(*out->resistances.v), 0);
             uint32_t i = 0;
             for (; schemac__monster_more(d, i, '}'); i++) {
-                if (i == 4) SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
+                out->resistances.v = SCHEMAC__MONSTER_PUSH(d->data, out->resistances.v, i);
                 out->resistances.v[i].k = schemac__monster_str(d);
                 schemac__ws(d);
                 schemac__monster_byte(d, ':');
                 out->resistances.v[i].v = (float)schemac__monster_real(d, 32);
             }
+            if (SCHEMAC_VALIDATE && i > 4)
+                SCHEMAC__MONSTER_FAIL(d->p, MONSTER_ERR_RANGE);
             out->resistances.n = i;
         } else if (schemac__monster_is(d, k, "species", &seen, 4))
             schemac__monster_dec_Species(d, &out->species);
@@ -1253,8 +1356,8 @@ static void schemac__monster_dec_Monster(
         } else
             schemac__monster_skip(d);
     }
-    // name health position resistances species
-    schemac__monster_need(d, seen, 0x1f);
+    // name health position species
+    schemac__monster_need(d, seen, 0x17);
 }
 
 static void schemac__monster_enc_Slime(
@@ -1319,17 +1422,17 @@ static void schemac__monster_enc_Monster(
     schemac__monster_enc_u64(e, v->health);
     schemac__json(e, ",\"position\":");
     schemac__monster_enc_Position(e, &v->position);
-    schemac__json(e, ",\"resistances\":");
-    if (v->resistances.n > 4)
-        SCHEMAC__MONSTER_ENC_FAIL("a count past its capacity", MONSTER_ERR_RANGE);
-    schemac__json(e, "{");
-    for (uint32_t i = 0; i < v->resistances.n; i++) {
-        schemac__json(e, ",");
-        schemac__enc_cstr(e, v->resistances.v[i].k);
-        schemac__json(e, ":");
-        schemac__monster_enc_real(e, v->resistances.v[i].v, 32);
+    if (v->resistances.v) {
+        schemac__json(e, ",\"resistances\":{");
+        for (uint32_t i = 0; i < v->resistances.n; i++) {
+            schemac__json(e, ",");
+            schemac__enc_cstr(e, v->resistances.v[i].k);
+            schemac__json(e, ":");
+            schemac__monster_enc_real(e, v->resistances.v[i].v, 32);
+        }
+        schemac__json(e, "}");
     }
-    schemac__json(e, "},\"species\":");
+    schemac__json(e, ",\"species\":");
     schemac__monster_enc_Species(e, &v->species);
     if (v->has.despawn_timer) {
         schemac__json(e, ",\"despawn_timer\":");
@@ -1343,8 +1446,8 @@ static void schemac__monster_enc_Monster(
 }
 
 #define SCHEMAC__MONSTER_CODEC(T) \
-    size_t decode_##T(char *buf, struct T *out) { \
-        struct Schemac__Dec d = schemac__dec(buf, NULL, NULL); \
+    size_t decode_##T(char *buf, struct Arena *data, struct T *out) { \
+        struct Schemac__Dec d = schemac__dec(buf, data, NULL); \
         char peek[80]; \
         d.peek = peek; \
         schemac__monster_dec_##T(&d, out); \
